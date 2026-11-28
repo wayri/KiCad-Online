@@ -44,7 +44,16 @@
 - **Design Review & Visual Git Diffs:** Pin point/area comments with coordinates and revision metadata, browse/reply to GitHub & GitLab Issues/Discussions, compare revisions, and resolve Git conflicts visually in VS Code.
 - **BoM, Gerbers, Draftsman & Saved Analysis:** Grouped BoM tables with variant/DNP tracking and CSV export, Gerber/Excellon viewer, Draftsman mechanical drawings, saved ERC/DRC/EMerge/simulation viewers, and experimental Fast PI DC screening.
 
+## Use Cases
+
+- **Hardware Pull Requests & Design Reviews:** Open a KiCad repository on GitHub or GitLab, pin coordinate-bound comments on schematics or PCBs, and reply to Issue/Discussion threads without leaving the browser.
+- **Firmware & Bring-Up Inside VS Code:** Inspect schematics, pinouts, copper net names, and BoMs right beside your C/C++/Rust firmware — and resolve `.kicad_sch`/`.kicad_pcb` Git conflicts visually.
+- **Bus & Subsheet Tracing on Dense Boards:** Search `DATA[0..7]`, `SPI{MOSI MISO SCK CS}`, `${VAR}` variables, or component properties and highlight entire buses or groups in one click at 60 FPS.
+- **Assembly, Manufacturing & Lab Bench:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, generate Draftsman mechanical sheets, and review saved ERC/DRC or EMerge/Fast PI results offline.
+
 ## Performance Benchmarks (`v0.20.4`)
+
+![KiCad Online v0.20.4 Pan and Zoom Performance Benchmarks](docs/images/0.20.4/benchmark-0.20.4.svg)
 
 Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an identical 3-second gesture sweep (`1.5s` pan + `1.5s` wheel zoom) using `requestAnimationFrame` deltas:
 
@@ -75,15 +84,15 @@ Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an 
 
 *See [docs/COMPARISON.md](docs/COMPARISON.md) for detailed criteria. Each tool targets a different workflow: KiCanvas is a lightweight open-source MIT web viewer; InteractiveHtmlBom excels at shop-floor assembly HTML; Desktop KiCad remains the authoritative CAD and sign-off tool.*
 
-## Screenshots
+## Screenshots (`v0.20.4`)
 
-| Schematic | PCB Layout | 3D View |
+| PCB Layout (Obsidian UI) | Schematic Viewer | Comments & Review Panel |
 | :---: | :---: | :---: |
-| ![Schematic viewer](docs/images/0.12.85/02-schematic.jpg) | ![PCB layout viewer](docs/images/0.12.85/03-layout.jpg) | ![3D viewer](docs/images/0.12.85/04-3d.jpg) |
+| ![PCB layout in Obsidian dark UI](docs/images/0.20.4/pcb-obsidian.png) | ![Schematic viewer with explorer and files](docs/images/0.20.4/schematic-obsidian.png) | ![Comments dock and review composer](docs/images/0.20.4/comments-panel.png) |
 
-| Review Comments | Draftsman |
-| :---: | :---: |
-| ![Local review composer](docs/images/0.12.85/08-comment-composer.jpg) | ![Draftsman mechanical view](docs/images/0.12.90/draftsman-top-desktop.jpg) |
+| Project Dashboard | 3D Board View | Draftsman Mechanical View |
+| :---: | :---: | :---: |
+| ![Project dashboard](docs/images/0.20.4/dashboard.png) | ![3D viewer](docs/images/0.12.85/04-3d.jpg) | ![Draftsman mechanical view](docs/images/0.12.90/draftsman-top-desktop.jpg) |
 
 ## Compatibility, Limits & Documentation
 
