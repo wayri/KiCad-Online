@@ -1,102 +1,98 @@
 <p align="center">
-  <img src="docs/play-store/assets/store-icon-512.png" alt="KiCad Online app icon" width="112" height="112">
+  <img src="docs/play-store/assets/store-icon-512.png" alt="KiCad Online app icon" width="96" height="96">
 </p>
 
-# KiCad Online
+<h1 align="center">KiCad Online</h1>
 
-View schematics, PCB layouts and 3D models, follow connections across a project, and record review findings in your browser, VS Code or Android device. Ordinary viewing needs no KiCad installation or rendering server. Local projects can be used offline.
+<p align="center">
+  Inspect KiCad schematics, PCB layouts, 3D boards, Gerbers, and Bills of Materials directly in your browser, VS Code, or Android — no KiCad installation or rendering server required.
+</p>
 
-KiCad Online is an independent viewer and review tool, formerly Pocket KiView / KiCad Visual Review. It is not affiliated with or endorsed by the KiCad project.
+<p align="center">
+  <a href="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/wayri/KiCad-Online/releases/tag/v0.20.4"><img alt="Release v0.20.4" src="https://img.shields.io/badge/version-0.20.4-2563eb"></a>
+  <a href="docs/DOWNLOAD-STATS.md"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=downloads&color=2ea44f"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-source--available-slate"></a>
+</p>
 
-[Comparison guide](docs/COMPARISON.md) · [User guide](USER-GUIDE.md) · [Documentation](docs/README.md) · [Install](docs/INSTALL.md) · [Release notes](https://github.com/wayri/KiCad-Online/releases) · [Report an issue](https://github.com/wayri/KiCad-Online/issues)
+<p align="center">
+  <a href="https://wayri.github.io/kicad-online/">Website</a> ·
+  <a href="USER-GUIDE.md">User Guide</a> ·
+  <a href="docs/INSTALL.md">Install</a> ·
+  <a href="docs/COMPARISON.md">Detailed Comparison</a> ·
+  <a href="https://github.com/wayri/KiCad-Online/releases">Releases</a> ·
+  <a href="https://github.com/wayri/KiCad-Online/issues">Issues</a>
+</p>
 
-[![CI](https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml)
-[![Release asset downloads](https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=release%20downloads&color=2ea44f)](docs/DOWNLOAD-STATS.md)
-[![Status](https://img.shields.io/badge/status-preview-orange)](#downloads)
-[![License](https://img.shields.io/badge/license-source--available-blue)](LICENSE)
+---
 
-## Downloads
+## Install (`v0.20.4`)
 
-| Platform | Install | Requirements |
+| Platform | Install | Notes |
 | --- | --- | --- |
-| Chrome / Chromium | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browser; [manual ZIP installation](docs/INSTALL.md#chrome--chromium--windows-linux-and-macos) is also available. Edge, Brave, Opera and Vivaldi compatibility varies. |
-| VS Code | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux or macOS |
-| Firefox | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ declared for 0.12.102; [Firefox installation and mobile limits](docs/FIREFOX.md) |
-| Android app | [Download APK 1.100](https://github.com/wayri/KiCad-Online/releases/download/v0.12.102/pocket-kivi-android-phone-tablet-1.100-development.apk) | Android 8+; development-signed preview, manually installed and updated |
-| Safari development package | [Download 0.12.102](https://github.com/wayri/KiCad-Online/releases/download/v0.12.102/kicad-visual-review-safari-0.12.102.zip) | macOS, Xcode conversion and signing; [setup and limits](docs/SAFARI.md) |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP](https://github.com/wayri/KiCad-Online/releases/tag/v0.20.4) also available |
+| **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
+| **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
+| **Android & Safari** | [GitHub Releases (`v0.20.4`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.20.4) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
 
-The [0.12.102 GitHub preview](https://github.com/wayri/KiCad-Online/releases/tag/v0.12.102) includes the Chromium ZIP, Firefox development ZIP, offline VSIX and matching Android 1.100 APK. [Verify downloads](docs/INSTALL.md#verify-downloads) with the release checksums. GitHub's automatic source archives are not installable packages. Comment transport safeguards passed automated and independent source review. The user confirmed installed comment-navigation and UI checks for 0.12.100. The 0.12.102 checks used public KERO source harnesses; installed comment round trips and physical-phone acceptance remain unverified for this version. See the release notes for the exact scope.
+## Key Capabilities
 
-Stores approve updates separately. The [dated channel status](docs/RELEASE-STATUS.md) distinguishes available downloads from pending submissions. There is no Google Play or Apple App Store release. The experimental Altium viewer is distributed separately.
+- **GitHub, GitLab & Local Offline Viewing:** Open projects directly from repository pages (using your signed-in browser session), local folders, or ZIP archives — parsed locally in-browser.
+- **60 FPS Pan & Zoom + Obsidian Workspace:** Unified dark obsidian/slate/cobalt UI with zero-stall gesture rendering for dense multi-layer boards and multi-sheet schematics.
+- **Universal Search, Buses & Group Highlighting:** Search across components, pins, nets, values, `${VAR}` text variables (`var:`), and properties (`prop:`). Expand KiCad bus notations (`DATA[0..7]`, `SPI{MOSI MISO SCK CS}`) and highlight entire buses, subsheets, or groups in one click.
+- **Cross-Probing, 3D & Layer Control:** Linked schematic-to-PCB cross-probing, layer focus/isolation, upright copper net labels, 3D board inspection (STEP/VRML), and 2D/3D measurements.
+- **Design Review & Visual Git Diffs:** Pin point/area comments with coordinates and revision metadata, browse/reply to GitHub & GitLab Issues/Discussions, compare revisions, and resolve Git conflicts visually in VS Code.
+- **BoM, Gerbers, Draftsman & Saved Analysis:** Grouped BoM tables with variant/DNP tracking and CSV export, Gerber/Excellon viewer, Draftsman mechanical drawings, saved ERC/DRC/EMerge/simulation viewers, and experimental Fast PI DC screening.
 
-## Open your first project
+## Performance Benchmarks (`v0.20.4`)
 
-1. Install an edition and open a complete project folder or ZIP, including subsheets and model files.
-2. Choose **Schematic**, **Layout** or **3D**. Select a part or net to inspect its fields and connections.
-3. Open **Comments** to save a local finding, or explicitly send it to a supported GitHub/GitLab thread.
+Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an identical 3-second gesture sweep (`1.5s` pan + `1.5s` wheel zoom) using `requestAnimationFrame` deltas:
 
-In the browser extension, open a repository and click the toolbar icon. One detected project opens directly; multiple projects offer a chooser. Optional in-page viewing is available. Private projects use the authorized browser session for supported reads; organization SSO and download policies still apply. A separate review account is optional for viewing. See [repository access](docs/GIT-HOSTS.md).
+| Board | Build | Median FPS | Median Frame | p95 Frame | p99 Frame | Jank (>33 ms) | JS Heap |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **wayri/KERO** (726 KB PCB) | Baseline (`v0.20.3`) | 30.12 FPS | 33.20 ms | 57.61 ms | — | 51.96% | 105.21 MB |
+| **wayri/KERO** (726 KB PCB) | **`v0.20.4` (current)** | **59.88 FPS** | **16.70 ms** | **16.80 ms** | **24.15 ms** | **1.11%** | **18.29 MB** |
+| **OLIMEX/ESP32-P4-DevKit** (3.17 MB PCB) | WebGL 1.5× overscan | 59.88 FPS | 16.70 ms | 156.82 ms | 266.69 ms | 8.41% | 32.23 MB |
+| **OLIMEX/ESP32-P4-DevKit** (3.17 MB PCB) | **`v0.20.4` (current)** | **59.88 FPS** | **16.70 ms** | **16.80 ms** | **66.17 ms** | **1.78%** | **45.59 MB** |
 
-Local notes and assembly progress are stored separately from the design. Ordinary viewing does not edit KiCad source. Export review data to carry it between devices.
+*Desktop browser benchmark on public boards; mobile and low-memory device performance varies with board size and loaded 3D assets.*
 
-## Explore, inspect and review
+## Feature Comparison
 
-| Work with | What you can do |
-| --- | --- |
-| Schematics | Navigate sheet hierarchy and all-sheets views, search parts and pins, and follow nets across loaded sheets. |
-| PCB layouts | Inspect copper layers, highlight nets in layer colors, keep other layers visible with **Highlight layer**, and measure saved geometry. |
-| 3D | Inspect supported linked models, switch to orthographic projection, select parts and nets, and open independent cross-probe windows. Missing models are identified. |
-| BoM and assembly | Group and filter fields, cross-select parts, track local assembly progress, inspect variants and comment on properties or BoM fields. |
-| Review comments | Save point or area notes, attach source locations, browse supported provider threads, and explicitly post replies. Supported synchronized notes can restore drawing markers. |
-| Draftsman | Create drawing sheets with mechanical views, dimensions, notes and BoM tables; export PDF, SVG and editable documents, or save to an authorized repository branch. |
-| Fabrication files | Inspect supported Gerber, Excellon/drill and fabrication-job data, layers and geometry summaries. |
-| Reports and results | Display saved ERC/DRC findings and supported analysis exports; use circuit calculators and experimental Fast DC drop DC screening. |
-| Revisions | Compare saved revisions and review highlighted changes. VS Code also offers explicit visual Git conflict resolution. |
+| Capability | KiCad Online | KiCanvas | InteractiveHtmlBom | KiRI / KiDiff | Desktop KiCad |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Zero-install browser viewing | ✅ | ✅ | ✅ (pre-generated) | ⚠️ (CI / local gen) | ❌ |
+| Native GitHub / GitLab repo extension | ✅ | ⚠️ (URL load) | ❌ | ⚠️ (CI report) | ❌ |
+| VS Code extension & visual Git conflicts | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Schematic + PCB + Cross-probing | ✅ | ✅ | ⚠️ (PCB + BoM) | ✅ (rendered diff) | ✅ |
+| Interactive 3D board view | ✅ | ❌ | ❌ | ❌ | ✅ |
+| Universal search, bus expansion & group highlight | ✅ | ⚠️ (basic search) | ⚠️ (BoM filter) | ❌ | ✅ |
+| Pinned review comments & Issue/PR threads | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Interactive BoM & assembly tracking | ✅ | ❌ | ✅ | ❌ | ⚠️ (plugin/export) |
+| Gerber / Excellon & Draftsman drawings | ✅ | ❌ | ❌ | ❌ | ✅ (GerbView) |
+| Visual revision / commit comparison | ✅ | ❌ | ❌ | ✅ | ❌ |
+| Native CAD editing & sign-off ERC/DRC | ❌ | ❌ | ❌ | ❌ | ✅ |
 
-[Browse the illustrated guide](USER-GUIDE.md) for controls, shortcuts and platform differences.
+*See [docs/COMPARISON.md](docs/COMPARISON.md) for detailed criteria. Each tool targets a different workflow: KiCanvas is a lightweight open-source MIT web viewer; InteractiveHtmlBom excels at shop-floor assembly HTML; Desktop KiCad remains the authoritative CAD and sign-off tool.*
 
-## See it in use
+## Screenshots
 
-The public OLIMEX ESP32-PoE M2 example below shows the shared browser viewer. Its captured 3D view loaded 126 of 143 linked models; unresolved assets are reported. [Capture details](docs/BRAND-SCREENSHOTS-0.12.85.md).
-
-| Schematic | Layout | 3D |
+| Schematic | PCB Layout | 3D View |
 | :---: | :---: | :---: |
 | ![Schematic viewer](docs/images/0.12.85/02-schematic.jpg) | ![PCB layout viewer](docs/images/0.12.85/03-layout.jpg) | ![3D viewer](docs/images/0.12.85/04-3d.jpg) |
 
-| Review comments | Draftsman |
+| Review Comments | Draftsman |
 | :---: | :---: |
-| ![Local review composer on the public PIC Programmer demo](docs/images/0.12.85/08-comment-composer.jpg) | ![Top-positioned Draftsman controls on a small demonstration board](docs/images/0.12.90/draftsman-top-desktop.jpg) |
+| ![Local review composer](docs/images/0.12.85/08-comment-composer.jpg) | ![Draftsman mechanical view](docs/images/0.12.90/draftsman-top-desktop.jpg) |
 
-These are browser captures; the comment example is a local note and the Draftsman image uses a small fixture. They do not demonstrate live posting or physical-device behavior. Explore the [screenshot gallery](docs/SCREENSHOT-GALLERY-0.12.83.md), [Marble layer-color examples](docs/QA-LAYER-HIGHLIGHTS-0.12.89.md), and [0.12.90 controls and projection examples](docs/QA-TOP-CONTROLS-0.12.90.md) for more views and their source details.
+## Compatibility, Limits & Documentation
 
-## Compatibility and limits
+- **KiCad coverage:** KiCad **8–10** `.kicad_sch` / `.kicad_pcb` (limited coverage for KiCad 4–7; see [format matrix](docs/KICAD-COMPATIBILITY.md)).
+- **Read-only inspection:** Displays saved ERC/DRC, EMerge (`.egres`, Touchstone `.sNp`), and simulation outputs without running native KiCad engines. Validate sign-off decisions in native tools.
+- **Guides:** [User Guide](USER-GUIDE.md) · [Install](docs/INSTALL.md) · [Comments](docs/COMMENTS.md) · [Draftsman](docs/DRAFTSMAN.md) · [Fast PI](docs/FAST-PI.md) · [VS Code Guide](vscode-extension/GUIDE.md) · [Security](SECURITY.md)
 
-Recognized KiCad 8–10 constructs use the shared renderer. KiCad 4–7 and legacy schematics have restricted coverage; newer formats can produce incomplete previews. See the [format matrix](docs/KICAD-COMPATIBILITY.md).
+## License & Acknowledgements
 
-For saved electromagnetic results, open **Simulation → EMerge** and select a result from the project, or use **Open local result** in the browser. The viewer reads EMerge GUI `.egres`, Touchstone 1.x `.sNp`, and Quick EMerge plugin result JSON. Use the plot selector to switch between available sweeps, S-parameter magnitude and phase, field slices, radiation maps, and array-factor cuts. Mark A and B to compare saved values. Field maps use the coordinates and quantities in the export.
+Copyright © 2026 **Yawar B (wayri)**. Licensed under the [KiCad Online Source-Available License 1.0](LICENSE) (personal and internal professional use permitted; paid distribution and monetized hosting require written permission; [details](LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
 
-3D realism depends on accessible, supported model assets. Missing geometry may use labelled stand-ins. Imported ERC/DRC reports and analysis files are saved results; the viewer does not run native KiCad rule checks or simulation engines. Experimental Fast DC drop provides fixed-temperature, single-net DC screening, not engineering sign-off. Verify important design and manufacturing decisions in the appropriate native tools.
-
-## Documentation and support
-
-- [Installation](docs/INSTALL.md) and [illustrated user guide](USER-GUIDE.md)
-- [Comments](docs/COMMENTS.md), [Draftsman](docs/DRAFTSMAN.md) and [Fast DC drop](docs/FAST-PI.md)
-- [Private and managed repositories](docs/GIT-HOSTS.md) and [troubleshooting](docs/VIEWER-RELIABILITY.md)
-- [VS Code guide](vscode-extension/GUIDE.md) and [offline local workspace](docs/LOCAL-VIEWER.md)
-- [Development](docs/DEVELOPMENT.md), [security](SECURITY.md) and [third-party notices](THIRD-PARTY-NOTICES.md)
-
-For help, [open an issue](https://github.com/wayri/KiCad-Online/issues) or email [support.kivi@sigharmonic.com](mailto:support.kivi@sigharmonic.com). Include your version, platform, steps and a non-confidential example. Keep credentials and private designs out of public reports.
-
-## Acknowledgements
-
-Thanks to the KiCad developers and community, and to the maintainers and contributors of **Three.js, PDF.js, fzstd, Open CASCADE Technology, occt-import-js and Emscripten**, whose work supports this viewer.
-
-Our public board demos use **[OLIMEX ESP32-PoE](https://github.com/OLIMEX/ESP32-POE)**, **[Berkeley Lab Marble](https://github.com/BerkeleyLab/Marble)**, **[Ttl/FMCW3](https://github.com/Ttl/fmcw3)** and the **[KiCad PIC Programmer demo](https://github.com/KiCad/kicad-source-mirror/tree/29798a640054e91411a44d230bd3a3425b3166e4/demos/pic_programmer)**. Thank you to their authors and contributors, and everyone who tests KiCad Online, reports issues or suggests improvements. See [demo board credits and recorded source revisions](docs/DEMO-BOARD-CREDITS.md); upstream design and model licenses remain applicable.
-
-Dependency licenses, copyright notices and source information are retained in [Third-party notices](THIRD-PARTY-NOTICES.md) and the accompanying packages. These acknowledgements do not imply affiliation, sponsorship or endorsement.
-
-## License and support
-
-Copyright (c) 2026 **Yawar B (wayri)**. Licensed under the [KiCad Online Source-Available License 1.0](LICENSE), **not an OSI-approved open-source license**. Personal and internal professional use are permitted. Paid distribution, paid bundles and monetized hosted access require written permission. Your designs and outputs remain yours under the license. [Licensing details](LICENSING.md) | [Third-party notices](THIRD-PARTY-NOTICES.md).
-
-Support and commercial licensing: **[support.kivi@sigharmonic.com](mailto:support.kivi@sigharmonic.com)**. Optional sponsorship does not unlock app features. This independent project is not affiliated with or endorsed by KiCad, GitHub, GitLab, Google, Apple or Microsoft.
+Built with **Three.js, PDF.js, fzstd, Open CASCADE, occt-import-js, and Emscripten** ([notices](THIRD-PARTY-NOTICES.md)). Public demo boards credited in [docs/DEMO-BOARD-CREDITS.md](docs/DEMO-BOARD-CREDITS.md). Support & commercial inquiries: **support.kivi@sigharmonic.com**.
