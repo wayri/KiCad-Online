@@ -580,11 +580,10 @@
       ctx.setTransform(scale,0,0,scale,cx+dx-cx*scale,cy+dy-cy*scale);
       ctx.drawImage(this.bitmapSnapshot.canvas,0,0);
       ctx.setTransform(1,0,0,1,0,0);
-      this.motionActive=true;return true;
+      return true;
     }
     motionFrame(){
       if(!this.isMoving())return false;
-      if(this.bitmapMotionFrame())return true;
       if(!this.prepareMotion())return false;
       const state=this.cameraState(),dpr=globalThis.devicePixelRatio||1;
       if(!this.motion.show(state,dpr)){this.motion.saved=null;if(!this.prepareMotion()||!this.motion.show(state,dpr))return false;}
@@ -603,7 +602,7 @@
         if(this.hoverCanvas)this.hoverCanvas.hidden=true;
         if(!this.motionFrame()){
           this.motion?.hide();this.canvas.style.opacity='';this.motionActive=false;
-          if(!this.paintMotionSnapshot())this.drawGeometry(!this.pcb);
+          if(!this.paintMotionSnapshot()&&!this.bitmapMotionFrame())this.drawGeometry(!this.pcb);
         }
         this.dispatchEvent(new CustomEvent('kicad:viewframe'));
       });
