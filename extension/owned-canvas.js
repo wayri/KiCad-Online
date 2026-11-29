@@ -602,7 +602,9 @@
         if(this.hoverCanvas)this.hoverCanvas.hidden=true;
         if(!this.motionFrame()){
           this.motion?.hide();this.canvas.style.opacity='';this.motionActive=false;
-          if(!this.paintMotionSnapshot()&&!this.bitmapMotionFrame())this.drawGeometry(!this.pcb);
+          const useFastBitmap=this._hasDrawnFrame&&this.paint===Viewport.prototype.paint;
+          if(useFastBitmap&&this.bitmapMotionFrame()){/* zero-stall viewport snapshot */}
+          else if(!this.paintMotionSnapshot()&&!this.bitmapMotionFrame())this.drawGeometry(!this.pcb);
         }
         this.dispatchEvent(new CustomEvent('kicad:viewframe'));
       });
@@ -708,16 +710,39 @@
       if(!this.pcb)this.drawGrid();
       const view=c.bbox;
       const margin=3/c.zoom;
-      let lineBatch=null,batched=0,batches=0;const selectedPaint=[],drillPaint=[];
+      const fastProj=!c.quarterTurns&&!c.flipped,halfW=c.width/2,halfH=c.height/2,camX=c.center.x,camY=c.center.y,camZ=c.zoom;
+      const isDefaultPaint=this.paint===Viewport.prototype.paint;
+      let lineBatch=null,circleBatch=null,polyBatch=null,batched=0,batches=0;const selectedPaint=[],drillPaint=[];
       const flushLines=()=>{if(lineBatch){ctx.stroke();ctx.restore();lineBatch=null;batches++;}};
-      const batchLine=(p,override,opacity)=>{const source=p.color||'#819baa',color=override||p.sourceColor||(this.pcb?(root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||source):schematicColor(source,this.dark)),width=Math.max(.65,(p.width||.15)*c.zoom),ps=this.primitivePoints(p);if(!ps.length)return;
+      const flushCircles=()=>{if(circleBatch){ctx.fill();ctx.restore();circleBatch=null;batches++;}};
+      const flushPolys=()=>{if(polyBatch){ctx.fill();ctx.restore();polyBatch=null;batches++;}};
+      const flushAll=()=>{flushLines();flushCircles();flushPolys();};
+      const batchLine=(p,override,opacity)=>{flushCircles();flushPolys();const source=p.color||'#819baa',color=override||p.sourceColor||(this.pcb?(root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||source):schematicColor(source,this.dark)),width=Math.max(.65,(p.width||.15)*camZ),ps=this.primitivePoints(p);if(!ps.length)return;
         if(lineBatch&&(lineBatch.color!==color||lineBatch.width!==width||lineBatch.opacity!==opacity||lineBatch.count>=512))flushLines();
         if(!lineBatch){ctx.save();ctx.strokeStyle=color;ctx.globalAlpha=opacity;ctx.lineWidth=width;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();lineBatch={color,width,opacity,count:0};}
-        let q=c.world_to_screen(ps[0]);ctx.moveTo(q.x,q.y);for(let i=1;i<ps.length;i++){q=c.world_to_screen(ps[i]);ctx.lineTo(q.x,q.y);}lineBatch.count++;batched++;
+        if(fastProj){ctx.moveTo(halfW+(ps[0].x-camX)*camZ,halfH+(ps[0].y-camY)*camZ);for(let i=1;i<ps.length;i++)ctx.lineTo(halfW+(ps[i].x-camX)*camZ,halfH+(ps[i].y-camY)*camZ);}
+        else{let q=c.world_to_screen(ps[0]);ctx.moveTo(q.x,q.y);for(let i=1;i<ps.length;i++){q=c.world_to_screen(ps[i]);ctx.lineTo(q.x,q.y);}}
+        lineBatch.count++;batched++;
+      };
+      const batchCircle=(p,override,opacity)=>{flushLines();flushPolys();const color=p.hole?(this.paperVisible?this.paperColor():this.background()):(override||p.sourceColor||(this.pcb?(root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color||'#819baa'):schematicColor(p.color||'#819baa',this.dark)));
+        const r=p.r*camZ+(!p.hole&&p.stroke!==false?Math.max(.65,(p.width||.15)*camZ)*0.5:0);if(!(r>0))return;
+        if(circleBatch&&(circleBatch.color!==color||circleBatch.opacity!==opacity||circleBatch.count>=1024))flushCircles();
+        if(!circleBatch){ctx.save();ctx.fillStyle=color;ctx.globalAlpha=opacity;ctx.beginPath();circleBatch={color,opacity,count:0};}
+        let sx,sy;if(fastProj){sx=halfW+(p.x-camX)*camZ;sy=halfH+(p.y-camY)*camZ;}else{const q=c.world_to_screen(p);sx=q.x;sy=q.y;}
+        ctx.moveTo(sx+r,sy);ctx.arc(sx,sy,r,0,6.283185307179586);circleBatch.count++;batched++;
+      };
+      const batchPoly=(p,override,opacity)=>{flushLines();flushCircles();const ps=this.primitivePoints(p);if(ps.length<3)return;
+        const color=override||p.sourceColor||(this.pcb?(root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color||'#819baa'):schematicColor(p.color||'#819baa',this.dark));
+        if(polyBatch&&(polyBatch.color!==color||polyBatch.opacity!==opacity||polyBatch.count>=1024))flushPolys();
+        if(!polyBatch){ctx.save();ctx.fillStyle=color;ctx.globalAlpha=opacity;ctx.beginPath();polyBatch={color,opacity,count:0};}
+        if(fastProj){ctx.moveTo(halfW+(ps[0].x-camX)*camZ,halfH+(ps[0].y-camY)*camZ);for(let i=1;i<ps.length;i++)ctx.lineTo(halfW+(ps[i].x-camX)*camZ,halfH+(ps[i].y-camY)*camZ);}
+        else{let q=c.world_to_screen(ps[0]);ctx.moveTo(q.x,q.y);for(let i=1;i<ps.length;i++){q=c.world_to_screen(ps[i]);ctx.lineTo(q.x,q.y);}}
+        ctx.closePath();polyBatch.count++;batched++;
       };
       // Selection is painted on saved geometry, never on an enclosing box.
       const picked=new Set(this.selected?.kind==='footprint-hit'?(this.ownedGeometry.get(this.selected.ownerUuid||this.selected.uuid)||[]):this.selected?[this.selected]:[]);
       const candidates=this.renderPrimitives?[]:this.candidates({x:view.x-margin,y:view.y-margin,w:view.w+2*margin,h:view.h+2*margin});
+      const denseView=candidates.length>15000&&isDefaultPaint;
       const previewBudget=this.primitives.length>=20000?2800:8000;
       const simplify=preview&&candidates.length>previewBudget;
       const step=simplify?Math.ceil(candidates.length/previewBudget):1;
@@ -726,6 +751,11 @@
         if(simplify&&!matches&&!p.frame&&p.layer!=='Edge.Cuts'){
           // Vary the sample within each group so interleaved layers still appear.
           if(i%step!==Math.floor(i/step)%step||p.type==='text'||p.type==='image'||p.kind==='zone'||p.hole)continue;
+        }
+        if(denseView&&!matches&&!p.frame&&p.layer!=='Edge.Cuts'){
+          if(p.type==='text'&&(p.fontHeight||p.size||1.27)*camZ<1.8)continue;
+          if(p.hole&&(p.r||0)*camZ<0.45)continue;
+          if((p.type==='circle'||p.type==='pad'&&p.r)&&(p.r||0)*camZ<0.35)continue;
         }
 
         if(p.kind==='footprint-hit'||p.frame&&!this.paperVisible||!p.frame&&p.layer&&!this.visibleLayers.has(p.layer))continue;
@@ -743,19 +773,22 @@
         const color=p.kind==='via'?'#c5aa6c':matches&&!p.hole?(this.selectionColor==='layer'&&this.pcb&&p.layer?root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color:this.selectionColor!=='source'&&this.selectionColor!=='layer'?(this.pcb?'#ffe18b':this.dark?'#78d5ff':'#006ca8'):pinOneColor||netColor):pinOneColor||netColor,opacity=Math.min(dim&&!p.hole&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(this.pcb?.045:.38):1,layerDim&&!p.hole?.18:1);
         const contextGray=dim&&this.highlightMode!=='bright'&&!p.hole&&!p.frame;
         const style={color:contextGray?(this.pcb&&p.layer?root.KiCadLayerColors?.contextColorFor?.(p.layer,this.dark)||(this.dark?'#87919b':'#737b83'):(this.dark?'#87919b':'#737b83')):color,opacity:matches&&!p.hole?1:opacity};
-        if(!matches&&!p.frame&&!p.hole&&(style.opacity===1||contextGray)&&p.type==='line'&&!p.fill&&!p.lineStyle&&p.stroke!==false&&(p.opacity===undefined||p.opacity===1)&&this.paint===Viewport.prototype.paint){
-          batchLine(p,style.color,style.opacity);continue;
+        if(isDefaultPaint&&!matches&&!p.frame&&(style.opacity===1||contextGray)&&(p.opacity===undefined||p.opacity===1)&&!(this.pcb&&this.netHighlight&&this.highlightMode!=='bright'&&p.hole)){
+          if(!p.hole&&p.type==='line'&&!p.fill&&!p.lineStyle&&p.stroke!==false){batchLine(p,style.color,style.opacity);continue;}
+          if((p.type==='circle'||p.type==='pad'&&p.r)&&p.r&&(p.fill===true||p.hole)&&!p.lineStyle&&!p.fillColor){batchCircle(p,style.color,style.opacity);continue;}
+          if(p.type==='pad'&&!p.r&&p.fill===true&&!p.lineStyle&&!p.fillColor){batchPoly(p,style.color,style.opacity);continue;}
         }
-        flushLines();if(this.pcb&&this.netHighlight&&this.highlightMode!=='bright'){if(p.hole)drillPaint.push({p,style});else if(matches)selectedPaint.push({p,style});else this.paint(p,style);}else this.paint(p,style);
+        flushAll();if(this.pcb&&this.netHighlight&&this.highlightMode!=='bright'){if(p.hole)drillPaint.push({p,style});else if(matches)selectedPaint.push({p,style});else this.paint(p,style);}else this.paint(p,style);
 
       }
 
-      flushLines();
+      flushAll();
       if(this.pcb)this.drawGrid();
       // Selected saved copper stays above the faint context; physical drill cutouts stay open.
       for(const {p,style}of selectedPaint)this.paint(p,style);for(const {p,style}of drillPaint)this.paint(p,style);
       if(this.host.dataset){this.host.dataset.strokeBatches=String(batches);this.host.dataset.batchedPrimitives=String(batched);}
       if(!preview)this.drawNetNames();
+      if(isDefaultPaint)this._hasDrawnFrame=true;
 
 
       if(Number.isFinite(started)&&this.host.dataset){this.host.dataset.drawTimeMs=(root.performance.now()-started).toFixed(2);this.host.dataset.renderPrimitives=String(this.primitives.length);this.host.dataset.retainedPaths=String(this.pathCacheCount);}
@@ -768,7 +801,7 @@
       const ps=this.primitivePoints(p);let path=null;
       // Retain complex saved vectors; cap both object count and vertices. Camera,
       // layer, theme and highlight changes reuse geometry without caching pixels.
-      if(ps.length>=8&&this.pathCacheCount<4000&&this.pathCachePoints+ps.length<=200000){
+      if(ps.length>=8&&this.pathCacheCount<16000&&this.pathCachePoints+ps.length<=1500000){
         path=new root.Path2D();path.moveTo(ps[0].x,ps[0].y);for(let i=1;i<ps.length;i++)path.lineTo(ps[i].x,ps[i].y);if(p.type==='polygon'||p.type==='pad')path.closePath();this.pathCachePoints+=ps.length;this.pathCacheCount++;
       }
       this.pathCache.set(p,path);return path;

@@ -1139,9 +1139,10 @@ export function mountBoard3D(container, source, options = {}) {
     return originals;
   }
   function drawFrame(){frame=0;if(!active||contextLost)return;controls.update();updateMeasurementGraphics();updateTerminalLabels();
+    const moving=cameraMoving||Boolean(explodeFrame);
     const silkMaps=applySilkscreenDetail();
     let rendered=false;shaderFailure=false;try{
-      if(pipeline){pipeline.composer.render();const graphicsError=graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
+      if(pipeline&&!moving){pipeline.composer.render();const graphicsError=graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
       else {renderer.render(scene,camera);if(shaderFailure)throw Error('Board rendering shader failed.');}
       renderCount++;rendered=true;
     }catch(error){
@@ -1151,7 +1152,7 @@ export function mountBoard3D(container, source, options = {}) {
     }finally{
       for(const [material,map] of silkMaps)material.map=map;
     }
-    if(rendered){drawMeasurementLens();notifyView();}
+    if(rendered){drawMeasurementLens();if(!moving||activeAnchor||options.onViewChange)notifyView();}
   }
   const onContextLost=event=>{event.preventDefault();contextLost=true;cancelAnimationFrame(frame);frame=0;qualitySelect.disabled=true;graphicsNotice('The graphics context was interrupted. The board and selection are retained while the browser recovers.',true);};
   const onContextRestored=()=>{if(!active)return;contextLost=false;cameraMoving=false;qualitySelect.disabled=false;disposePipeline();registerCopperDepthPrecision(renderer,scene);environment?.dispose();environment=createEnvironment();scene.environment=environment?.texture||null;renderer.shadowMap.needsUpdate=true;quality='balanced';qualitySelect.value=quality;host.dataset.quality=quality;applyLighting(lighting,false);graphicsNotice('Graphics restored. Balanced rendering is active; High quality can be selected again.');sizeViewport();invalidate();};
