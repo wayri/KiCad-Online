@@ -52,11 +52,11 @@ The shared viewer engine also powers 3D board inspection and pinned review comme
 
 ![Local comment composer](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.12.85/08-comment-composer.jpg)
 
-## What's New in 0.20.4
+## What's New in 0.20.5
 
-- **Unified Obsidian Dark Workspace:** Clean obsidian/slate/cobalt palette across the viewer, popups, sidebars, BoM, and commenting panels.
-- **60 FPS Pan & Zoom:** Zero-stall gesture rendering for dense multi-layer PCBs.
-- **Universal Top Search & Bus Highlighting:** Search nets, parts, values, variables (`var:`), and properties (`prop:`) with KiCad bus expansion and 1-click group highlighting.
+- **42 MB / 200k+ Primitive Board Optimization:** Batched 2D via/drill/pad rendering and 3D orbit bypass (`2.0×` faster first draw, `4.7×` faster settle, `0.33%` jank at 60 FPS on Berkeley Lab Marble).
+- **Polished PrintView Workspace:** Renamed from Draftsman with unified obsidian dark UI, direct browser Print (`Ctrl+P`), item duplication, and keyboard nudge/undo/delete shortcuts.
+- **Unified Obsidian Dark Workspace & Universal Search:** Search nets, parts, values, variables (`var:`), and properties (`prop:`) with KiCad bus expansion and 1-click group highlighting.
 
 ## Compatibility, Limits & Companion Editions
 
