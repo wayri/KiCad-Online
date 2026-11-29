@@ -8,7 +8,7 @@ KEY FEATURES
 • Universal Search, Buses & Group Highlighting: Search across parts, pins, nets, buses, values, text variables (var:), and properties (prop:). Expand KiCad bus notations (DATA[0..7], SPI{MOSI MISO SCK CS}) and highlight entire buses, subsheets, or component groups in one click.
 • Cross-Probing & Layer Inspection: Linked schematic-to-PCB cross-probing, layer focus and isolation, upright copper net labels, 2D/3D measurement tools, and detached multi-window views.
 • Visual Design Review & Comments: Pin point or area comments with drawing path, revision, and coordinate metadata. Browse and reply to GitHub and GitLab Issues and Discussions directly from the drawing.
-• BoM, Assembly, Gerbers & 3D: Grouped BoM tables with variant/DNP filtering and CSV export, Gerber and drill inspection, mechanical Draftsman drawings, saved ERC/DRC and simulation viewer, and experimental Fast PI DC screening.
+• BoM, Assembly, Gerbers & 3D: Grouped BoM tables with variant/DNP filtering and CSV export, Gerber and drill inspection, saved ERC/DRC and simulation viewer, and experimental Fast PI DC screening.
 
 WHAT'S NEW IN 0.20.4
 • Unified dark obsidian/slate/cobalt UI across the viewer, popups, sidebars, BoM, and commenting workspace.

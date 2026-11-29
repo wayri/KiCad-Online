@@ -41,17 +41,15 @@ Compare **Current** and **Incoming** drawing states side-by-side and choose a re
 
 ![Current and Incoming conflict comparison](https://raw.githubusercontent.com/wayri/kiview-marketplace-assets/634d2135944e9d2601b178864514df8d9aa9243a/visual-merge-conflict.jpg)
 
-## 3D, Review Comments & Draftsman (Shared Viewer)
+## 3D & Review Comments (Shared Viewer)
 
-The shared viewer engine also powers 3D board inspection, pinned review comments, and mechanical Draftsman drawings (shown below in the shared browser viewer using public demo boards).
+The shared viewer engine also powers 3D board inspection and pinned review comments (shown below in the shared browser viewer using public demo boards).
 
 ![KiCad Online shared 3D viewer](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.12.85/04-3d.jpg)
 
 ![Saved local review with severity and state](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.12.85/06-comments.jpg)
 
 ![Local comment composer](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.12.85/08-comment-composer.jpg)
-
-![Mechanical Draftsman document and automatic dimensions](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.12.85/07-draftsman.jpg)
 
 ## What's New in 0.20.4
 

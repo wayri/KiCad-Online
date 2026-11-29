@@ -42,14 +42,14 @@
 - **Universal Search, Buses & Group Highlighting:** Search across components, pins, nets, values, `${VAR}` text variables (`var:`), and properties (`prop:`). Expand KiCad bus notations (`DATA[0..7]`, `SPI{MOSI MISO SCK CS}`) and highlight entire buses, subsheets, or groups in one click.
 - **Cross-Probing, 3D & Layer Control:** Linked schematic-to-PCB cross-probing, layer focus/isolation, upright copper net labels, 3D board inspection (STEP/VRML), and 2D/3D measurements.
 - **Design Review & Visual Git Diffs:** Pin point/area comments with coordinates and revision metadata, browse/reply to GitHub & GitLab Issues/Discussions, compare revisions, and resolve Git conflicts visually in VS Code.
-- **BoM, Gerbers, Draftsman & Saved Analysis:** Grouped BoM tables with variant/DNP tracking and CSV export, Gerber/Excellon viewer, Draftsman mechanical drawings, saved ERC/DRC/EMerge/simulation viewers, and experimental Fast PI DC screening.
+- **BoM, Gerbers & Saved Analysis:** Grouped BoM tables with variant/DNP tracking and CSV export, Gerber/Excellon viewer, saved ERC/DRC/EMerge/simulation viewers, and experimental Fast PI DC screening.
 
 ## Use Cases
 
 - **Hardware Pull Requests & Design Reviews:** Open a KiCad repository on GitHub or GitLab, pin coordinate-bound comments on schematics or PCBs, and reply to Issue/Discussion threads without leaving the browser.
 - **Firmware & Bring-Up Inside VS Code:** Inspect schematics, pinouts, copper net names, and BoMs right beside your C/C++/Rust firmware — and resolve `.kicad_sch`/`.kicad_pcb` Git conflicts visually.
 - **Bus & Subsheet Tracing on Dense Boards:** Search `DATA[0..7]`, `SPI{MOSI MISO SCK CS}`, `${VAR}` variables, or component properties and highlight entire buses or groups in one click at 60 FPS.
-- **Assembly, Manufacturing & Lab Bench:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, generate Draftsman mechanical sheets, and review saved ERC/DRC or EMerge/Fast PI results offline.
+- **Assembly, Manufacturing & Lab Bench:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, and review saved ERC/DRC or EMerge/Fast PI results offline.
 
 ## Performance Benchmarks (`v0.20.4`)
 
@@ -66,7 +66,7 @@ Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an 
 | **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | **KiCad Online `v0.20.4`** (2D+3D+BoM) | **59.88 FPS** | **16.70 ms** | **16.80 ms** | **66.17 ms** | **1.78%** | **45.59 MB** |
 | **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | KiCanvas (`kicanvas.org`, 2D WebGL2) | 59.88 FPS | 16.70 ms | 16.80 ms | 16.90 ms | 0.00% | 38.37 MB |
 
-*Measured live in Microsoft Edge CDP (`1600×960`, DPR 1) on public boards. KiCad Online `v0.20.4` matches KiCanvas's 60 FPS / 16.8 ms p95 gesture responsiveness while also supporting interactive 3D, BoM/assembly, Gerbers, Draftsman, bus/group search, and visual review. Mobile performance varies with device memory and loaded 3D assets.*
+*Measured live in Microsoft Edge CDP (`1600×960`, DPR 1) on public boards. KiCad Online `v0.20.4` matches KiCanvas's 60 FPS / 16.8 ms p95 gesture responsiveness while also supporting interactive 3D, BoM/assembly, Gerbers, bus/group search, and visual review. Mobile performance varies with device memory and loaded 3D assets.*
 
 ## Feature Comparison
 
@@ -80,7 +80,7 @@ Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an 
 | Universal search, bus expansion & group highlight | ✅ | ⚠️ (basic search) | ⚠️ (BoM filter) | ❌ | ✅ |
 | Pinned review comments & Issue/PR threads | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Interactive BoM & assembly tracking | ✅ | ❌ | ✅ | ❌ | ⚠️ (plugin/export) |
-| Gerber / Excellon & Draftsman drawings | ✅ | ❌ | ❌ | ❌ | ✅ (GerbView) |
+| Gerber / Excellon fabrication viewer | ✅ | ❌ | ❌ | ❌ | ✅ (GerbView) |
 | Visual revision / commit comparison | ✅ | ❌ | ❌ | ✅ | ❌ |
 | Native CAD editing & sign-off ERC/DRC | ❌ | ❌ | ❌ | ❌ | ✅ |
 
@@ -92,15 +92,15 @@ Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an 
 | :---: | :---: | :---: |
 | ![PCB layout in Obsidian dark UI](docs/images/0.20.4/pcb-obsidian.png) | ![Schematic viewer with explorer and files](docs/images/0.20.4/schematic-obsidian.png) | ![Comments dock and review composer](docs/images/0.20.4/comments-panel.png) |
 
-| Project Dashboard | 3D Board View | Draftsman Mechanical View |
+| Project Dashboard | 3D Board View | View & Page Setup |
 | :---: | :---: | :---: |
-| ![Project dashboard](docs/images/0.20.4/dashboard.png) | ![3D viewer](docs/images/0.12.85/04-3d.jpg) | ![Draftsman mechanical view](docs/images/0.12.90/draftsman-top-desktop.jpg) |
+| ![Project dashboard](docs/images/0.20.4/dashboard.png) | ![3D viewer](docs/images/0.12.85/04-3d.jpg) | ![View and page setup inspector](docs/images/0.20.4/settings-inspector.png) |
 
 ## Compatibility, Limits & Documentation
 
 - **KiCad coverage:** KiCad **8–10** `.kicad_sch` / `.kicad_pcb` (limited coverage for KiCad 4–7; see [format matrix](docs/KICAD-COMPATIBILITY.md)).
 - **Read-only inspection:** Displays saved ERC/DRC, EMerge (`.egres`, Touchstone `.sNp`), and simulation outputs without running native KiCad engines. Validate sign-off decisions in native tools.
-- **Guides:** [User Guide](USER-GUIDE.md) · [Install](docs/INSTALL.md) · [Comments](docs/COMMENTS.md) · [Draftsman](docs/DRAFTSMAN.md) · [Fast PI](docs/FAST-PI.md) · [VS Code Guide](vscode-extension/GUIDE.md) · [Security](SECURITY.md)
+- **Guides:** [User Guide](USER-GUIDE.md) · [Install](docs/INSTALL.md) · [Comments](docs/COMMENTS.md) · [Fast PI](docs/FAST-PI.md) · [VS Code Guide](vscode-extension/GUIDE.md) · [Security](SECURITY.md)
 
 ## License & Acknowledgements
 
