@@ -52,11 +52,11 @@ The shared viewer engine also powers 3D board inspection and pinned review comme
 
 ![Local comment composer](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.12.85/08-comment-composer.jpg)
 
-## What's New in 0.20.5
+## What's New in 0.20.6
 
+- **Polished GitHub & GitLab Commenting:** Resilient GitHub React/classic issue composers, signed-in GitLab session issue/discussion readback, `Ctrl+Enter` submit, 1-click website composer fallback, and obsidian focus chips.
 - **42 MB / 200k+ Primitive Board Optimization:** Batched 2D via/drill/pad rendering and 3D orbit bypass (`2.0×` faster first draw, `4.7×` faster settle, `0.33%` jank at 60 FPS on Berkeley Lab Marble).
 - **Polished PrintView Workspace:** Renamed from Draftsman with unified obsidian dark UI, direct browser Print (`Ctrl+P`), item duplication, and keyboard nudge/undo/delete shortcuts.
-- **Unified Obsidian Dark Workspace & Universal Search:** Search nets, parts, values, variables (`var:`), and properties (`prop:`) with KiCad bus expansion and 1-click group highlighting.
 
 ## Compatibility, Limits & Companion Editions
 

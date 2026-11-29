@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/wayri/KiCad-Online/releases/tag/v0.20.5"><img alt="Release v0.20.5" src="https://img.shields.io/badge/version-0.20.5-2563eb"></a>
+  <a href="https://github.com/wayri/KiCad-Online/releases/tag/v0.20.6"><img alt="Release v0.20.6" src="https://img.shields.io/badge/version-0.20.6-2563eb"></a>
   <a href="docs/DOWNLOAD-STATS.md"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=downloads&color=2ea44f"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-source--available-slate"></a>
 </p>
@@ -26,14 +26,14 @@
 
 ---
 
-## Install (`v0.20.5`)
+## Install (`v0.20.6`)
 
 | Platform | Install | Notes |
 | --- | --- | --- |
-| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP](https://github.com/wayri/KiCad-Online/releases/tag/v0.20.5) also available |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP](https://github.com/wayri/KiCad-Online/releases/tag/v0.20.6) also available |
 | **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
-| **Android & Safari** | [GitHub Releases (`v0.20.5`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.20.5) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+| **Android & Safari** | [GitHub Releases (`v0.20.6`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.20.6) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
 
 ## Key Capabilities
 
