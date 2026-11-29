@@ -52,9 +52,9 @@
 - **Bus & Subsheet Tracing on Dense Boards:** Search `DATA[0..7]`, `SPI{MOSI MISO SCK CS}`, `${VAR}` variables, or component properties and highlight entire buses or groups in one click at 60 FPS.
 - **Assembly, Manufacturing & PrintView Packages:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, and export revision-pinned PrintView mechanical drawing packages (PDF/SVG/JSON) without modifying source CAD files.
 
-## Performance Benchmarks (`v0.20.4`)
+## Performance Benchmarks (`v0.20.4` vs. KiCanvas)
 
-![KiCad Online v0.20.4 Pan and Zoom Performance Benchmarks](docs/images/0.20.4/benchmark-0.20.4.svg)
+![KiCad Online v0.20.4 vs KiCanvas Pan and Zoom Performance Benchmarks](docs/images/0.20.4/benchmark-0.20.4-kicanvas.svg)
 
 Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an identical 3-second gesture sweep (`1.5s` pan + `1.5s` wheel zoom) using `requestAnimationFrame` deltas:
 
@@ -66,6 +66,7 @@ Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an 
 | **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | KiCad Online (WebGL 1.5× overscan) | 59.88 FPS | 16.70 ms | 156.82 ms | 266.69 ms | 8.41% | 32.23 MB |
 | **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | **KiCad Online `v0.20.4`** (2D+3D+BoM) | **59.88 FPS** | **16.70 ms** | **16.80 ms** | **66.17 ms** | **1.78%** | **45.59 MB** |
 | **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | KiCanvas (`kicanvas.org`, 2D WebGL2) | 59.88 FPS | 16.70 ms | 16.80 ms | 16.90 ms | 0.00% | 38.37 MB |
+| **BerkeleyLab/Marble** (42 MB, 205k prims) | **KiCad Online `v0.20.4`** (batched 2D+3D) | **59.88 FPS** | **16.70 ms** | **16.80 ms** | — | **0.33%** | — |
 
 *Measured live in Microsoft Edge CDP (`1600×960`, DPR 1) on public boards. KiCad Online `v0.20.4` matches KiCanvas's 60 FPS / 16.8 ms p95 gesture responsiveness while also supporting interactive 3D, BoM/assembly, Gerbers, bus/group search, and visual review. Mobile performance varies with device memory and loaded 3D assets.*
 
