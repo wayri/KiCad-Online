@@ -1,30 +1,120 @@
-.draftsman{position:fixed;inset:8px;margin:auto;width:calc(100% - 16px);height:calc(100% - 16px);max-width:none;max-height:none;padding:0;border:1px solid #435569;border-radius:10px;background:#151e28;color:#dce5ed;box-shadow:0 20px 70px #0008;font:12px system-ui;overflow:hidden}.draftsman[open]{display:flex;flex-direction:column}.draftsman::backdrop,.draftsman-save::backdrop{background:#0007}.draftsman-header,.draftsman-toolbar,.draftsman-exports{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 10px;border-bottom:1px solid #354454}.draftsman-header strong{margin-right:auto;font-size:13px}.draftsman button,.draftsman input,.draftsman select{font:inherit;min-height:28px;max-width:100%;padding:4px 7px;border-radius:5px;border:1px solid #435365;background:#202c3a;color:inherit}.draftsman button:hover{background:#31465b}.draftsman button[aria-pressed=true]{border-color:#71bcc4;background:#24464e}.draftsman button:disabled{opacity:.45}.draftsman :focus-visible{outline:2px solid #7ed4dd;outline-offset:2px}.draftsman-toolbar>select:first-child{max-width:230px}.draftsman-body{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:0;flex:1}.draftsman-inspector{padding:10px;overflow:auto;border-right:1px solid #354454}.draftsman-inspector label{display:flex;justify-content:space-between;align-items:center;gap:5px;margin:7px 0;font-size:11px}.draftsman-inspector label>input,.draftsman-inspector label>select{width:112px;min-width:0}.draftsman-inspector label>input[type=checkbox]{width:auto}.draftsman-inspector details{margin-bottom:12px}.draftsman-inspector summary{cursor:pointer;color:#b7cad9;font-weight:600}.draftsman-items{display:grid;gap:5px}.draftsman-items button{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.draftsman-properties{border-top:1px solid #354454;margin-top:12px;padding-top:10px}.draftsman-stage{overflow:auto;background:#364250;padding:18px;display:flex;align-items:flex-start;justify-content:center}.draftsman-stage img{display:block;background:white;box-shadow:0 2px 20px #0005;max-width:100%;height:auto;flex-shrink:0;touch-action:none;user-select:none}.draftsman>footer{border-top:1px solid #354454}.draftsman-status{font-size:11px;color:#a9bfce;margin:5px 10px;min-height:14px}.draftsman-exports{border:0;padding-top:3px}.draftsman-save{max-width:500px;padding:18px;background:#202c3a;color:#dce5ed;border:1px solid #536779;border-radius:8px;font:12px system-ui}.draftsman-save label{display:grid;gap:5px;margin:10px 0}.draftsman-save small{overflow-wrap:anywhere;display:block}.draftsman-save a{color:#8ed0e0;display:block;margin-top:12px}.draftsman-save p{line-height:1.5}.draftsman-save button{margin-right:6px}.draftsman[aria-busy=true] .draftsman-toolbar,.draftsman[aria-busy=true] .draftsman-inspector{pointer-events:none;opacity:.6}@media(max-width:700px){.draftsman{inset:0;width:100%;height:100%;border-radius:0}.draftsman-body{grid-template-columns:145px minmax(0,1fr)}.draftsman-inspector{padding:7px}.draftsman-inspector label{display:grid}.draftsman-inspector label>input,.draftsman-inspector label>select{width:100%}.draftsman-stage{padding:8px;justify-content:flex-start}.draftsman-stage img{min-width:420px;max-width:none}.draftsman-toolbar{gap:4px}.draftsman-header,.draftsman-toolbar,.draftsman-exports{padding:5px}.draftsman button{font-size:11px}.draftsman-toolbar>select:first-child{max-width:140px}}
+/* PrintView — obsidian/slate/cobalt engineering drawing workspace. */
+.draftsman{position:fixed;inset:8px;margin:auto;width:calc(100% - 16px);height:calc(100% - 16px);max-width:none;max-height:none;padding:0;border:1px solid #232a36;border-radius:10px;background:#0d1117;color:#e6edf3;box-shadow:0 24px 72px rgba(0,0,0,.78);font:12px system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}
+.draftsman[open]{display:flex;flex-direction:column}
+.draftsman::backdrop,.draftsman-save::backdrop{background:rgba(4,7,12,.72);backdrop-filter:blur(2px)}
+.draftsman-header,.draftsman-toolbar,.draftsman-exports{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 10px;border-bottom:1px solid #232a36}
+.draftsman-header{background:#090c10}
+.draftsman-header strong{margin-right:auto;font-size:13px;font-weight:600;letter-spacing:.01em;color:#f0f6fc}
+.draftsman button,.draftsman input,.draftsman select{font:inherit;min-height:28px;max-width:100%;padding:4px 8px;border-radius:6px;border:1px solid #2a3240;background:#161b22;color:#e6edf3;transition:background .12s ease,border-color .12s ease}
+.draftsman button{cursor:pointer}
+.draftsman button:hover:not(:disabled){background:#1f2633;border-color:#3b4658}
+.draftsman button[aria-pressed=true]{border-color:#3b82f6;background:#2563eb;color:#ffffff}
+.draftsman button[aria-pressed=true]:hover:not(:disabled){background:#1d4ed8;border-color:#60a5fa}
+.draftsman button:disabled{opacity:.42;cursor:not-allowed}
+.draftsman :focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
+.draftsman-toolbar>select:first-child{max-width:230px}
+.draftsman-body{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:0;flex:1}
+.draftsman-inspector{padding:10px 12px;overflow:auto;background:#131720;border-right:1px solid #232a36}
+.draftsman-inspector label{display:flex;justify-content:space-between;align-items:center;gap:6px;margin:7px 0;font-size:11px;color:#9da7b3}
+.draftsman-inspector label>input,.draftsman-inspector label>select{width:116px;min-width:0;color:#e6edf3}
+.draftsman-inspector label>input[type=checkbox]{width:auto;accent-color:#2563eb}
+.draftsman-inspector details{margin-bottom:12px}
+.draftsman-inspector summary{cursor:pointer;color:#c9d1d9;font-weight:600;padding:2px 0}
+.draftsman-items{display:grid;gap:5px}
+.draftsman-items strong,.draftsman-properties strong{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#8b949e;margin-bottom:4px}
+.draftsman-items button{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.draftsman-properties{border-top:1px solid #232a36;margin-top:12px;padding-top:10px}
+.draftsman-properties-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.draftsman-properties-actions button{flex:1 1 auto}
+.draftsman-stage{overflow:auto;background-color:#0b0e14;background-image:radial-gradient(#1c2230 1px,transparent 1px);background-size:18px 18px;padding:20px;display:flex;align-items:flex-start;justify-content:center}
+.draftsman-stage img{display:block;background:white;box-shadow:0 8px 32px rgba(0,0,0,.6);max-width:100%;height:auto;flex-shrink:0;touch-action:none;user-select:none}
+.draftsman>footer{background:#090c10;border-top:1px solid #232a36}
+.draftsman-status{font-size:11px;color:#9da7b3;margin:6px 10px;min-height:14px}
+.draftsman-exports{border:0;padding-top:3px}
+.draftsman-save{max-width:500px;padding:18px;background:#131720;color:#e6edf3;border:1px solid #2a3240;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.75);font:12px system-ui,-apple-system,Segoe UI,sans-serif}
+.draftsman-save h3{margin:0 0 8px;font-size:15px;color:#f0f6fc}
+.draftsman-save label{display:grid;gap:5px;margin:10px 0;color:#9da7b3}
+.draftsman-save small{overflow-wrap:anywhere;display:block;color:#8b949e}
+.draftsman-save a{color:#60a5fa;display:block;margin-top:12px;text-underline-offset:2px}
+.draftsman-save p{line-height:1.5;color:#c9d1d9}
+.draftsman-save button{margin-right:6px}
+.draftsman[aria-busy=true] .draftsman-toolbar,.draftsman[aria-busy=true] .draftsman-inspector{pointer-events:none;opacity:.55}
+@media(max-width:700px){.draftsman{inset:0;width:100%;height:100%;border-radius:0}.draftsman-body{grid-template-columns:145px minmax(0,1fr)}.draftsman-inspector{padding:7px}.draftsman-inspector label{display:grid}.draftsman-inspector label>input,.draftsman-inspector label>select{width:100%}.draftsman-stage{padding:8px;justify-content:flex-start}.draftsman-stage img{min-width:420px;max-width:none}.draftsman-toolbar{gap:4px}.draftsman-header,.draftsman-toolbar,.draftsman-exports{padding:5px}.draftsman button{font-size:11px}.draftsman-toolbar>select:first-child{max-width:140px}}
 /* Keep documentation chrome compact even under the host viewer's form defaults. */
-.draftsman-header>select,.draftsman-toolbar>select,.draftsman-exports>select{width:auto;flex:0 1 auto;min-width:70px;max-width:240px;margin:0}.draftsman-header{flex-wrap:nowrap;flex-shrink:0}.draftsman-header>strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:70px}.draftsman-header>button{flex-shrink:0}.draftsman-toolbar{flex-wrap:nowrap;overflow-x:auto;flex-shrink:0}.draftsman-toolbar>*{flex-shrink:0}.draftsman-exports{flex-wrap:nowrap;overflow-x:auto}.draftsman-exports>*{flex-shrink:0}.draftsman>footer{flex-shrink:0}.draftsman-status{white-space:normal;line-height:1.35;max-height:30px;overflow:auto}.draftsman-properties-hidden .draftsman-body{grid-template-columns:minmax(0,1fr)}.draftsman-properties-hidden .draftsman-inspector{display:none}@media(max-width:700px){.draftsman-header{flex-wrap:wrap}.draftsman-header>strong{flex:1}.draftsman-header>select{max-width:150px}.draftsman-header button,.draftsman-toolbar button,.draftsman-exports button{height:32px;min-height:32px!important;padding:4px 6px}.draftsman-stage{justify-content:center}.draftsman-stage img{min-width:0;max-width:100%}.draftsman-toolbar>select:first-child{max-width:140px}.draftsman-toolbar>select{max-width:110px}.draftsman-exports{gap:4px}.draftsman-exports>select{max-width:140px}.draftsman-status{font-size:10px;margin:3px 6px}}
-.draftsman-toolbar>select{width:110px!important;min-width:110px!important;flex:0 0 110px!important}.draftsman-toolbar>select:first-child{width:180px!important;min-width:180px!important;flex-basis:180px!important}.draftsman-toolbar>select[aria-label="Board side"]{width:80px!important;min-width:80px!important;flex-basis:80px!important}.draftsman-toolbar>select[aria-label="Sheet zoom"]{width:85px!important;min-width:85px!important;flex-basis:85px!important}.draftsman-exports>select{width:160px!important;min-width:160px!important;flex:0 0 160px!important}@media(max-width:700px){.draftsman-toolbar>select:first-child{width:150px!important;min-width:150px!important;flex-basis:150px!important}.draftsman-exports>select{width:140px!important;min-width:140px!important;flex-basis:140px!important}}
-.draftsman .draftsman-action{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:30px;height:30px;padding:4px 6px}.draftsman .draftsman-action .ui-icon{width:18px;height:18px;flex-basis:18px}.draftsman .draftsman-action .button-label{font-size:10px;line-height:1}.draftsman .draftsman-icon-button{width:30px;min-width:30px;padding:4px}.draftsman .draftsman-header{gap:5px;min-height:36px}.draftsman .draftsman-header>strong{max-width:220px}.draftsman .draftsman-header>select[aria-label="Drawing sheet"]{width:145px;min-width:110px;max-width:180px}.draftsman .draftsman-header>select[aria-label="Sheet template"]{width:100px;min-width:90px;max-width:115px}.draftsman .draftsman-toolbar{gap:5px;min-height:36px}.draftsman .draftsman-exports>select{width:130px!important;min-width:130px!important;flex-basis:130px!important}.draftsman-stage{position:relative}.draftsman-snap-cue{position:absolute;z-index:3;pointer-events:none;width:0;height:0}.draftsman-snap-cue[hidden]{display:none}.draftsman-snap-mark{position:absolute;width:12px;height:12px;border:2px solid #087e83;background:#fff9;transform:translate(-50%,-50%);box-shadow:0 0 0 1px white}.draftsman-snap-mark::before,.draftsman-snap-mark::after{content:"";position:absolute;background:#087e83;left:50%;top:50%;transform:translate(-50%,-50%)}.draftsman-snap-mark::before{width:20px;height:1px}.draftsman-snap-mark::after{width:1px;height:20px}.draftsman-snap-cue[data-kind*="center"] .draftsman-snap-mark{border-radius:50%}.draftsman-snap-cue[data-kind="free"] .draftsman-snap-mark{border-color:#7a8795;background:#fff6}.draftsman-snap-cue small{position:absolute;left:12px;top:12px;padding:3px 6px;border:1px solid #087e83;border-radius:4px;background:#f5ffff;color:#153842;font:11px system-ui;white-space:nowrap;box-shadow:0 1px 5px #0003}@media(max-width:700px){.draftsman .draftsman-header{padding:4px;gap:4px}.draftsman .draftsman-header>strong{max-width:135px;font-size:11px}.draftsman .draftsman-header>select[aria-label="Drawing sheet"]{width:125px;max-width:125px;min-width:100px}.draftsman .draftsman-header>select[aria-label="Sheet template"]{width:94px;min-width:90px}.draftsman .draftsman-toolbar{padding:4px}.draftsman .draftsman-exports{padding:4px;gap:4px}.draftsman .draftsman-action{height:32px!important;min-height:32px!important}.draftsman .draftsman-icon-button{width:32px;min-width:32px}.draftsman .draftsman-exports>select{width:115px!important;min-width:115px!important;flex-basis:115px!important}}
+.draftsman-header>select,.draftsman-toolbar>select,.draftsman-exports>select{width:auto;flex:0 1 auto;min-width:70px;max-width:240px;margin:0}
+.draftsman-header{flex-wrap:nowrap;flex-shrink:0}
+.draftsman-header>strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:70px}
+.draftsman-header>button{flex-shrink:0}
+.draftsman-toolbar{flex-wrap:nowrap;overflow-x:auto;flex-shrink:0}
+.draftsman-toolbar>*{flex-shrink:0}
+.draftsman-exports{flex-wrap:nowrap;overflow-x:auto}
+.draftsman-exports>*{flex-shrink:0}
+.draftsman>footer{flex-shrink:0}
+.draftsman-status{white-space:normal;line-height:1.35;max-height:30px;overflow:auto}
+.draftsman-properties-hidden .draftsman-body{grid-template-columns:minmax(0,1fr)}
+.draftsman-properties-hidden .draftsman-inspector{display:none}
+@media(max-width:700px){.draftsman-header{flex-wrap:wrap}.draftsman-header>strong{flex:1}.draftsman-header>select{max-width:150px}.draftsman-header button,.draftsman-toolbar button,.draftsman-exports button{height:32px;min-height:32px!important;padding:4px 6px}.draftsman-stage{justify-content:center}.draftsman-stage img{min-width:0;max-width:100%}.draftsman-toolbar>select:first-child{max-width:140px}.draftsman-toolbar>select{max-width:110px}.draftsman-exports{gap:4px}.draftsman-exports>select{max-width:140px}.draftsman-status{font-size:10px;margin:3px 6px}}
+.draftsman-toolbar>select{width:110px!important;min-width:110px!important;flex:0 0 110px!important}
+.draftsman-toolbar>select:first-child{width:180px!important;min-width:180px!important;flex-basis:180px!important}
+.draftsman-toolbar>select[aria-label="Board side"]{width:80px!important;min-width:80px!important;flex-basis:80px!important}
+.draftsman-toolbar>select[aria-label="Sheet zoom"]{width:85px!important;min-width:85px!important;flex-basis:85px!important}
+.draftsman-exports>select{width:160px!important;min-width:160px!important;flex:0 0 160px!important}
+@media(max-width:700px){.draftsman-toolbar>select:first-child{width:150px!important;min-width:150px!important;flex-basis:150px!important}.draftsman-exports>select{width:140px!important;min-width:140px!important;flex-basis:140px!important}}
+.draftsman .draftsman-action{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:30px;height:30px;padding:4px 7px}
+.draftsman .draftsman-action .ui-icon{width:16px;height:16px;flex-basis:16px}
+.draftsman .draftsman-action .button-label{font-size:11px;font-weight:500;line-height:1}
+.draftsman .draftsman-icon-button{width:30px;min-width:30px;padding:4px}
+.draftsman .draftsman-header{gap:6px;min-height:38px}
+.draftsman .draftsman-header>strong{max-width:240px}
+.draftsman .draftsman-header>select[aria-label="Drawing sheet"]{width:150px;min-width:110px;max-width:190px}
+.draftsman .draftsman-header>select[aria-label="Sheet template"]{width:104px;min-width:90px;max-width:120px}
+.draftsman .draftsman-toolbar{gap:5px;min-height:38px}
+.draftsman .draftsman-exports>select{width:136px!important;min-width:136px!important;flex-basis:136px!important}
+.draftsman-stage{position:relative}
+.draftsman-snap-cue{position:absolute;z-index:3;pointer-events:none;width:0;height:0}
+.draftsman-snap-cue[hidden]{display:none}
+.draftsman-snap-mark{position:absolute;width:12px;height:12px;border:2px solid #3b82f6;background:rgba(59,130,246,.2);transform:translate(-50%,-50%);box-shadow:0 0 0 1px #ffffff}
+.draftsman-snap-mark::before,.draftsman-snap-mark::after{content:"";position:absolute;background:#3b82f6;left:50%;top:50%;transform:translate(-50%,-50%)}
+.draftsman-snap-mark::before{width:20px;height:1px}
+.draftsman-snap-mark::after{width:1px;height:20px}
+.draftsman-snap-cue[data-kind*="center"] .draftsman-snap-mark{border-radius:50%}
+.draftsman-snap-cue[data-kind="free"] .draftsman-snap-mark{border-color:#8b949e;background:rgba(139,148,158,.15)}
+.draftsman-snap-cue small{position:absolute;left:12px;top:12px;padding:3px 7px;border:1px solid #3b82f6;border-radius:5px;background:#0d1117;color:#e6edf3;font:11px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,.45)}
+@media(max-width:700px){.draftsman .draftsman-header{padding:4px;gap:4px}.draftsman .draftsman-header>strong{max-width:135px;font-size:11px}.draftsman .draftsman-header>select[aria-label="Drawing sheet"]{width:125px;max-width:125px;min-width:100px}.draftsman .draftsman-header>select[aria-label="Sheet template"]{width:94px;min-width:90px}.draftsman .draftsman-toolbar{padding:4px}.draftsman .draftsman-exports{padding:4px;gap:4px}.draftsman .draftsman-action{height:32px!important;min-height:32px!important}.draftsman .draftsman-icon-button{width:32px;min-width:32px}.draftsman .draftsman-exports>select{width:115px!important;min-width:115px!important;flex-basis:115px!important}}
 
 /* Wrap complete tool groups so every action remains reachable without sideways scrolling. */
 .draftsman .draftsman-toolbar{flex-wrap:wrap;overflow:visible;row-gap:6px}
-.draftsman-control-group{display:flex;align-items:center;gap:5px;padding-right:8px;border-right:1px solid #435365;max-width:100%;min-width:0;flex-wrap:wrap}
+.draftsman-control-group{display:flex;align-items:center;gap:5px;padding-right:8px;border-right:1px solid #232a36;max-width:100%;min-width:0;flex-wrap:wrap}
 .draftsman-control-group:last-child{border-right:0;padding-right:0}
 .draftsman .draftsman-control-group>select{width:auto!important;min-width:70px!important;max-width:150px;flex:0 1 auto!important;margin:0}
 .draftsman .draftsman-control-group>select[aria-label="Source drawing"]{max-width:210px;min-width:110px!important}
-.draftsman .draftsman-control-group>select[aria-label="Sheet zoom"]{max-width:90px}
+.draftsman .draftsman-control-group>select[aria-label="Sheet zoom"]{max-width:92px}
 .draftsman .draftsman-control-group>select[aria-label="Mechanical viewpoint"]{max-width:100px}
 @media(max-width:700px){.draftsman .draftsman-toolbar{gap:4px}.draftsman-control-group{gap:4px;padding-right:5px}.draftsman .draftsman-control-group>select[aria-label="Source drawing"]{max-width:135px}.draftsman .draftsman-control-group>select{max-width:110px}.draftsman .draftsman-header>strong{max-width:none;flex-basis:100%}}
 
-.draftsman-download-links{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.draftsman-download-links:empty{display:none}.draftsman-download-links a{color:var(--link,#70b5ff);text-underline-offset:2px}
-.draftsman-tools-disclosure,.draftsman-export-disclosure{flex-shrink:0;margin:0}.draftsman-tools-disclosure>summary,.draftsman-export-disclosure>summary{display:none}.draftsman-body{position:relative;overflow:hidden}.draftsman-stage{min-width:0;min-height:0}.draftsman-stage>[role=img]{max-width:none;min-width:0}
+.draftsman-download-links{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}
+.draftsman-download-links:empty{display:none}
+.draftsman-download-links a{color:#60a5fa;text-underline-offset:2px}
+.draftsman-tools-disclosure,.draftsman-export-disclosure{flex-shrink:0;margin:0}
+.draftsman-tools-disclosure>summary,.draftsman-export-disclosure>summary{display:none}
+.draftsman-body{position:relative;overflow:hidden}
+.draftsman-stage{min-width:0;min-height:0}
+.draftsman-stage>[role=img]{max-width:none;min-width:0}
 @media(max-width:700px),(max-height:500px) and (pointer:coarse){
  .draftsman .draftsman-header{flex-wrap:nowrap;min-height:40px}.draftsman .draftsman-header>strong{flex:1 1 auto;min-width:40px;font-size:11px}.draftsman .draftsman-header>select[aria-label="Drawing sheet"]{width:100px;min-width:70px;max-width:100px}
- .draftsman-tools-disclosure>summary,.draftsman-export-disclosure>summary{display:block;cursor:pointer;padding:8px 12px;font-size:12px;font-weight:600;border-bottom:1px solid #435365;list-style:none}.draftsman-tools-disclosure[open]>summary,.draftsman-export-disclosure[open]>summary{background:#24464e}
- .draftsman-tools-disclosure[open]>.draftsman-toolbar{position:absolute;z-index:8;top:76px;left:4px;right:4px;max-height:55%;overflow:auto;background:#202c3a;border:1px solid #536779;border-radius:8px;padding:10px;box-shadow:0 6px 24px #0008;align-content:start}
- .draftsman .draftsman-body{grid-template-columns:minmax(0,1fr)}.draftsman .draftsman-inspector{position:absolute;z-index:7;bottom:0;left:0;right:0;max-height:65%;background:#202c3a;border-top:1px solid #536779;border-right:0;box-shadow:0 -6px 24px #0008;padding:10px 14px}.draftsman-inspector label{display:flex}.draftsman-inspector label>input,.draftsman-inspector label>select{width:55%}
- .draftsman-export-disclosure[open]>.draftsman-exports{position:absolute;z-index:9;bottom:64px;left:4px;right:4px;max-height:45%;overflow:auto;flex-wrap:wrap;padding:12px;background:#202c3a;border:1px solid #536779;border-radius:8px;box-shadow:0 -6px 24px #0008}.draftsman-export-disclosure[open]>.draftsman-download-links{max-height:60px;overflow:auto;padding:4px 10px}
- .draftsman .draftsman-stage{padding:8px;align-items:center}.draftsman .draftsman-status{font-size:10px;max-height:26px}.draftsman .draftsman-control-group{width:100%;border:0;border-bottom:1px solid #435365;padding:4px 0 8px;gap:6px}.draftsman .draftsman-control-group>select{flex:1 1 auto!important;max-width:100%}.draftsman .draftsman-control-group>select[aria-label="Source drawing"]{max-width:100%;width:100%!important;flex-basis:100%!important}
+ .draftsman-tools-disclosure>summary,.draftsman-export-disclosure>summary{display:block;cursor:pointer;padding:8px 12px;font-size:12px;font-weight:600;border-bottom:1px solid #232a36;list-style:none;color:#e6edf3}.draftsman-tools-disclosure[open]>summary,.draftsman-export-disclosure[open]>summary{background:#2563eb;color:#ffffff}
+ .draftsman-tools-disclosure[open]>.draftsman-toolbar{position:absolute;z-index:8;top:76px;left:4px;right:4px;max-height:55%;overflow:auto;background:#131720;border:1px solid #2a3240;border-radius:8px;padding:10px;box-shadow:0 8px 28px rgba(0,0,0,.65);align-content:start}
+ .draftsman .draftsman-body{grid-template-columns:minmax(0,1fr)}.draftsman .draftsman-inspector{position:absolute;z-index:7;bottom:0;left:0;right:0;max-height:65%;background:#131720;border-top:1px solid #2a3240;border-right:0;box-shadow:0 -8px 28px rgba(0,0,0,.65);padding:10px 14px}.draftsman-inspector label{display:flex}.draftsman-inspector label>input,.draftsman-inspector label>select{width:55%}
+ .draftsman-export-disclosure[open]>.draftsman-exports{position:absolute;z-index:9;bottom:64px;left:4px;right:4px;max-height:45%;overflow:auto;flex-wrap:wrap;padding:12px;background:#131720;border:1px solid #2a3240;border-radius:8px;box-shadow:0 -8px 28px rgba(0,0,0,.65)}.draftsman-export-disclosure[open]>.draftsman-download-links{max-height:60px;overflow:auto;padding:4px 10px}
+ .draftsman .draftsman-stage{padding:8px;align-items:center}.draftsman .draftsman-status{font-size:10px;max-height:26px}.draftsman .draftsman-control-group{width:100%;border:0;border-bottom:1px solid #232a36;padding:4px 0 8px;gap:6px}.draftsman .draftsman-control-group>select{flex:1 1 auto!important;max-width:100%}.draftsman .draftsman-control-group>select[aria-label="Source drawing"]{max-width:100%;width:100%!important;flex-basis:100%!important}
 }
 
 /* Document tools and save/export actions share the top of the workspace. */
-.draftsman-top-controls{display:flex;align-items:flex-start;flex-wrap:wrap;flex-shrink:0;position:relative;border-bottom:1px solid #354454;min-width:0}.draftsman-top-controls>.draftsman-tools-disclosure{flex:1 1 620px;min-width:0}.draftsman-top-controls>.draftsman-export-disclosure{flex:0 1 auto;max-width:100%}.draftsman-top-controls .draftsman-toolbar{border-bottom:0}.draftsman-top-controls .draftsman-exports{padding:7px 10px;flex-wrap:wrap;overflow:visible}.draftsman-top-controls .draftsman-download-links{padding:0 10px 5px}.draftsman-top-controls .draftsman-download-links:empty{padding:0}
+.draftsman-top-controls{display:flex;align-items:flex-start;flex-wrap:wrap;flex-shrink:0;position:relative;background:#131720;border-bottom:1px solid #232a36;min-width:0}
+.draftsman-top-controls>.draftsman-tools-disclosure{flex:1 1 620px;min-width:0}
+.draftsman-top-controls>.draftsman-export-disclosure{flex:0 1 auto;max-width:100%}
+.draftsman-top-controls .draftsman-toolbar{border-bottom:0}
+.draftsman-top-controls .draftsman-exports{padding:7px 10px;flex-wrap:wrap;overflow:visible}
+.draftsman-top-controls .draftsman-download-links{padding:0 10px 5px}
+.draftsman-top-controls .draftsman-download-links:empty{padding:0}
 @media(max-width:700px),(max-height:500px) and (pointer:coarse){.draftsman-top-controls{flex-wrap:nowrap;align-items:stretch}.draftsman-top-controls>.draftsman-tools-disclosure,.draftsman-top-controls>.draftsman-export-disclosure{flex:0 1 auto}.draftsman-top-controls .draftsman-tools-disclosure[open]>.draftsman-toolbar,.draftsman-top-controls .draftsman-export-disclosure[open]>.draftsman-exports{top:100%;bottom:auto;max-height:55vh;overflow:auto}.draftsman-top-controls .draftsman-export-disclosure[open]>.draftsman-download-links{position:relative;max-width:240px}.draftsman-top-controls .draftsman-exports{padding:10px}}

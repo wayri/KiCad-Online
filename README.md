@@ -5,7 +5,7 @@
 <h1 align="center">KiCad Online</h1>
 
 <p align="center">
-  Inspect KiCad schematics, PCB layouts, 3D boards, Gerbers, and Bills of Materials directly in your browser, VS Code, or Android — no KiCad installation or rendering server required.
+  Inspect KiCad schematics, PCB layouts, 3D boards, Gerbers, Bills of Materials, and PrintView mechanical drawing sheets directly in your browser, VS Code, or Android — no KiCad installation or rendering server required.
 </p>
 
 <p align="center">
@@ -43,13 +43,14 @@
 - **Cross-Probing, 3D & Layer Control:** Linked schematic-to-PCB cross-probing, layer focus/isolation, upright copper net labels, 3D board inspection (STEP/VRML), and 2D/3D measurements.
 - **Design Review & Visual Git Diffs:** Pin point/area comments with coordinates and revision metadata, browse/reply to GitHub & GitLab Issues/Discussions, compare revisions, and resolve Git conflicts visually in VS Code.
 - **BoM, Gerbers & Saved Analysis:** Grouped BoM tables with variant/DNP tracking and CSV export, Gerber/Excellon viewer, saved ERC/DRC/EMerge/simulation viewers, and experimental Fast PI DC screening.
+- **PrintView Mechanical Drawing Sheets:** Compose multi-sheet engineering drawings (`A4`/`A3`/`Letter`, Modern or KiCad title block) with orthographic mechanical 3D views (copper hidden), automatic `Edge.Cuts` & geometry-snapped dimensions, callout notes, auto-paginated BoM tables, direct browser print (`Ctrl+P`), and PDF/SVG/JSON/Git-branch export.
 
 ## Use Cases
 
 - **Hardware Pull Requests & Design Reviews:** Open a KiCad repository on GitHub or GitLab, pin coordinate-bound comments on schematics or PCBs, and reply to Issue/Discussion threads without leaving the browser.
 - **Firmware & Bring-Up Inside VS Code:** Inspect schematics, pinouts, copper net names, and BoMs right beside your C/C++/Rust firmware — and resolve `.kicad_sch`/`.kicad_pcb` Git conflicts visually.
 - **Bus & Subsheet Tracing on Dense Boards:** Search `DATA[0..7]`, `SPI{MOSI MISO SCK CS}`, `${VAR}` variables, or component properties and highlight entire buses or groups in one click at 60 FPS.
-- **Assembly, Manufacturing & Lab Bench:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, and review saved ERC/DRC or EMerge/Fast PI results offline.
+- **Assembly, Manufacturing & PrintView Packages:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, and export revision-pinned PrintView mechanical drawing packages (PDF/SVG/JSON) without modifying source CAD files.
 
 ## Performance Benchmarks (`v0.20.4`)
 
@@ -80,6 +81,7 @@ Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an 
 | Universal search, bus expansion & group highlight | ✅ | ⚠️ (basic search) | ⚠️ (BoM filter) | ❌ | ✅ |
 | Pinned review comments & Issue/PR threads | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Interactive BoM & assembly tracking | ✅ | ❌ | ✅ | ❌ | ⚠️ (plugin/export) |
+| PrintView mechanical drawing sheets (PDF/SVG) | ✅ | ❌ | ❌ | ❌ | ⚠️ (plot/plugin) |
 | Gerber / Excellon fabrication viewer | ✅ | ❌ | ❌ | ❌ | ✅ (GerbView) |
 | Visual revision / commit comparison | ✅ | ❌ | ❌ | ✅ | ❌ |
 | Native CAD editing & sign-off ERC/DRC | ❌ | ❌ | ❌ | ❌ | ✅ |

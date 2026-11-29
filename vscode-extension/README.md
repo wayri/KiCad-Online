@@ -10,6 +10,7 @@ Inspect KiCad schematics, PCB layouts, 3D boards, and Bills of Materials directl
 - **Universal Search, Buses & Group Highlighting:** Search across components, pins, nets, values, `${VAR}` text variables (`var:`), and fields (`prop:`). Expand KiCad bus notations (`DATA[0..7]`, `SPI{MOSI MISO SCK CS}`) and highlight entire buses, subsheets, or component groups in one click.
 - **Paired Cross-Probing:** Run **KiCad: Open Paired Schematic and PCB Review** to inspect schematic and PCB side-by-side with linked selection.
 - **BoM & Assembly Review:** Full-width grouped BoM table with sticky headers, variant/DNP highlighting, column customization, CSV export, and testpoint/net inspection.
+- **PrintView Mechanical Drawing Sheets:** Multi-sheet mechanical/assembly drawings (`A4`/`A3`/`Letter`, Modern or KiCad title block) with orthographic views (copper hidden), auto/snapped dimensions, callout notes, auto-paginated BoM tables, direct Print (`Ctrl+P`), and PDF/SVG/JSON export.
 - **Git History & Visual Conflict Resolution:** Browse commit history and pinned read-only snapshots, or run **KiCad: Resolve Git Conflict Visually** to compare **Current** vs **Incoming** visually before saving.
 - **Design Review & Collaboration:** Keep local review notes in `.kicad-review.json` or connect GitHub/GitLab to read, reply to, and publish Issue/Discussion threads with optional screenshots.
 

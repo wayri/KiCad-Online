@@ -327,7 +327,7 @@ test('outer request deadline and page exit cancel pending work without requiring
  view.message({origin:'chrome-extension://test-id',source:frame.contentWindow,data:{type:'kicad-review:view',phase:'ready',file:'board.kicad_pcb',view:{x:0,y:0,zoom:1}}});
  assert.ok(frame.messages.some(({message})=>message.command==='workspace-view'&&message.mode==='3d'));
  tab('Layout').click();await tick();assert.equal(frame.messages.at(-1).message.mode,'layout');
- tab('Draftsman').click();await tick();assert.equal(frame.messages.at(-1).message.mode,'draftsman');
+ tab('PrintView').click();await tick();assert.equal(frame.messages.at(-1).message.mode,'draftsman');
  tab('Simulation').click();await tick();assert.equal(frame.messages.at(-1).message.mode,'simulation');
  });
 

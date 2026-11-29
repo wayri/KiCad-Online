@@ -72,7 +72,7 @@
   host.addEventListener('kicad-review:simulation-view',openSimulation);
 
   const embeddedHeader=context==='pane';
-  for(const [key,label,icon]of [['schematic','Schematic','sheet'],['layout','Layout','board'],['3d','3D','cube'],['draftsman','Draftsman','draftsman'],['simulation','Simulation','analytics']]){
+  for(const [key,label,icon]of [['schematic','Schematic','sheet'],['layout','Layout','board'],['3d','3D','cube'],['draftsman','PrintView','draftsman'],['simulation','Simulation','analytics']]){
    const node=create('button','',label);node.type='button';node.title=label+' view';node.setAttribute('aria-label',label+' view');node.setAttribute('data-icon',icon);viewButtons.set(key,node);viewNavigation.append(node);
    node.onclick=()=>{const mode=doc.getElementById('mode3d'),board=Boolean(mode&&!mode.hidden),in3d=mode?.getAttribute('aria-pressed')==='true';
     if(key==='3d'){if(board&&!in3d&&!mode.disabled)mode.click();return;}
