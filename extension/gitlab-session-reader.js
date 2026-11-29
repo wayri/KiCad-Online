@@ -22,12 +22,19 @@
     else if(/^\/repository\/commits\/[^/]+$/.test(endpoint))allowed=[];
     else if(/^\/repository\/files\/[^/]+\/raw$/.test(endpoint)){if(!pathOK(decodeURIComponent(endpoint.split('/')[3])))throw Error('Unsafe GitLab file path.');allowed=['ref'];}
     else if(/^\/merge_requests\/[1-9][0-9]{0,8}$/.test(endpoint))allowed=[];
-    else throw Error('GitLab session supports repository and merge-request reads only.');
+    else if(endpoint==='/issues')allowed=['state','scope','order_by','sort','per_page','page'];
+    else if(/^\/issues\/[1-9][0-9]{0,8}$/.test(endpoint))allowed=[];
+    else if(/^\/issues\/[1-9][0-9]{0,8}\/discussions$/.test(endpoint))allowed=['per_page','page'];
+    else throw Error('GitLab session supports repository, merge-request and issue reads only.');
     const seen=new Set();
     for(const [key,value] of target.searchParams){
       if(!allowed.includes(key)||seen.has(key)||value.length>500||/[\x00-\x1f\x7f]/.test(value))throw Error('Unsupported GitLab session query.');seen.add(key);
       if(['per_page','page'].includes(key)&&(!/^[1-9][0-9]{0,3}$/.test(value)||Number(value)>(key==='per_page'?100:1000)))throw Error('Invalid GitLab pagination.');
       if(['recursive','straight'].includes(key)&&!['true','false'].includes(value))throw Error('Invalid GitLab query flag.');
+      if(key==='state'&&!['all','opened','closed'].includes(value))throw Error('Invalid GitLab issue state.');
+      if(key==='scope'&&value!=='all')throw Error('Invalid GitLab issue scope.');
+      if(key==='order_by'&&!['updated_at','created_at'].includes(value))throw Error('Invalid GitLab sort field.');
+      if(key==='sort'&&!['asc','desc'].includes(value))throw Error('Invalid GitLab sort direction.');
       if(key==='path'&&value!==''&&!pathOK(value))throw Error('Unsafe GitLab directory.');
       if(['ref','ref_name','from','to'].includes(key)&&(!pathOK(value)||value.length>200))throw Error('Invalid GitLab revision.');
     }

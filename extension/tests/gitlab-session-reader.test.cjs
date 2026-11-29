@@ -11,9 +11,14 @@ test('GitLab session reads use the matching server and full subgroup namespace',
  assert.deepEqual(JSON.parse(atob(result.base64)),{id:sha});assert.equal(init.method,'GET');assert.equal(init.credentials,'same-origin');assert.equal(init.redirect,'error');assert.equal(init.headers,undefined);assert.deepEqual(Object.keys(result).sort(),['base64','link','next']);
 });
 test('session endpoint validation rejects other hosts, projects, mutation endpoints and credential parameters',()=>{
- for(const message of [request('/repository/tree',{host:'https://evil.example.org'}),request('/repository/tree',{repository:'group/sub/other'}),request('/issues'),request('/uploads'),request('/repository/tree?sudo=root'),request('/repository/tree?private_token=secret'),request('/repository/tree?ref=a&ref=b'),request('/repository/tree?path=..%2Fsecret'),request('/repository/files/..%2Fsecret/raw?ref='+sha),request('/repository/tree',{url:host+'/api/v4/projects/group%2Fsub%2Fother/repository/tree'})])assert.throws(()=>validate(message,location));
+ for(const message of [request('/repository/tree',{host:'https://evil.example.org'}),request('/repository/tree',{repository:'group/sub/other'}),request('/uploads'),request('/issues/1/notes'),request('/issues?state=invalid'),request('/issues?scope=created_by_me'),request('/repository/tree?sudo=root'),request('/repository/tree?private_token=secret'),request('/repository/tree?ref=a&ref=b'),request('/repository/tree?path=..%2Fsecret'),request('/repository/files/..%2Fsecret/raw?ref='+sha),request('/repository/tree',{url:host+'/api/v4/projects/group%2Fsub%2Fother/repository/tree'})])assert.throws(()=>validate(message,location));
  assert.throws(()=>validate(request('/repository/tree'),{href:host+'/group/sub/private-evil/-/blob/main/x'}),/tab/);
  assert.throws(()=>validate(request('/repository/tree',{host:host+'/gitlab'}),location),/tab/);
+});
+test('read-only GitLab issue and discussion endpoints are allowed for the matching project tab',()=>{
+ assert.equal(validate(request('/issues?state=all&scope=all&order_by=updated_at&sort=desc&per_page=20&page=1'),location),endpoint+'/issues?state=all&scope=all&order_by=updated_at&sort=desc&per_page=20&page=1');
+ assert.equal(validate(request('/issues/42'),location),endpoint+'/issues/42');
+ assert.equal(validate(request('/issues/42/discussions?per_page=100&page=1'),location),endpoint+'/issues/42/discussions?per_page=100&page=1');
 });
 test('read-only metadata resolves MR forks while file access stays bound to its project tab',()=>{
  assert.equal(validate(request('',{url:host+'/api/v4/projects/42'}),location),host+'/api/v4/projects/42');

@@ -73,16 +73,16 @@ const KiCadCommentFocus = (() => {
       borderRadius: '50%', background: '#ffcc47', boxShadow: '0 0 0 1px #161b24', transform: 'translate(-50%, -50%)'});
     ring.append(center);
     const chip = make('div', 'comment-focus-chip', {position: 'absolute', left: '10px', bottom: '10px', width: 'max-content',
-      maxWidth: 'min(320px, calc(100% - 20px))', boxSizing: 'border-box', display: 'grid', gap: '5px', padding: '7px 9px',
-      border: '1px solid #67758a', borderRadius: '7px', background: '#202735f5', color: '#f2f5fb',
-      boxShadow: '0 2px 12px #0005', font: '12px/1.35 system-ui, sans-serif', pointerEvents: 'none'});
+      maxWidth: 'min(320px, calc(100% - 20px))', boxSizing: 'border-box', display: 'grid', gap: '6px', padding: '8px 10px',
+      border: '1px solid #232a36', borderRadius: '8px', background: '#131720f5', color: '#f0f6fc',
+      boxShadow: '0 8px 24px rgba(0,0,0,.55)', font: '12px/1.35 system-ui, sans-serif', pointerEvents: 'none'});
     const label = make('div', 'comment-focus-label', {minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'});
     label.setAttribute('role', 'status'); label.setAttribute('aria-live', 'polite');
     const controls = make('div', 'comment-focus-controls', {display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px'});
-    const buttonStyle = {pointerEvents: 'auto', minHeight: '36px', boxSizing: 'border-box', border: '1px solid #77869b',
-      borderRadius: '5px', padding: '5px 9px', background: '#303d51', color: '#fff', font: 'inherit', cursor: 'pointer'};
-    const back = make('button', 'comment-focus-return', buttonStyle); back.type = 'button'; back.textContent = 'Back to comments';
-    const close = make('button', 'comment-focus-close', {...buttonStyle, minWidth: '36px'}); close.type = 'button'; close.textContent = '×';
+    const buttonStyle = {pointerEvents: 'auto', minHeight: '32px', boxSizing: 'border-box', border: '1px solid #2a3240',
+      borderRadius: '6px', padding: '4px 10px', background: '#161b22', color: '#e6edf3', font: '600 11.5px/1.2 system-ui, sans-serif', cursor: 'pointer'};
+    const back = make('button', 'comment-focus-return', {...buttonStyle, background: '#2563eb', borderColor: '#3b82f6', color: '#ffffff'}); back.type = 'button'; back.textContent = 'Back to comments';
+    const close = make('button', 'comment-focus-close', {...buttonStyle, minWidth: '32px', padding: '4px 8px'}); close.type = 'button'; close.textContent = '×';
     close.title = 'Hide comment location'; close.setAttribute('aria-label', close.title);
     controls.append(back, close); chip.append(label, controls); overlay.append(ring, chip); host.append(overlay);
 

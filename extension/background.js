@@ -1226,7 +1226,7 @@ async function gitlabAnnotations(scope){
     note.github={provider:'gitlab',url:issueUrl+(isNote?'#note_'+sourceId:''),source:note.threadType==='discussion'?'discussion':'issue',number,state:record.state||'posted',author:record.author?.username||''};
     notes.push(note);
   }};
-  const thread=await KiCadGitLabReviewApi.readThread({...normalized,kind:'issue',number,includeCapabilities:false});
+  const thread=await KiCadGitLabReviewApi.readThread({...normalized,kind:'issue',number,includeCapabilities:false,sessionRead:scope.sessionRead||null});
   if(thread?.number!==number||thread.repository!==normalized.repository||thread.host!==normalized.host||!Number.isSafeInteger(thread.projectId)||thread.projectId<1)throw Error('GitLab review thread identity could not be verified.');
   projectId=thread.projectId;
   add(thread.body,{state:thread.state,author:{username:thread.author}},false);
@@ -1352,16 +1352,16 @@ async function gitlabDispatch(message, sender,signal) {
     case 'comment-policy-status': return auth.commentPolicyStatus(host,repository);
     case 'comment-publish':
     case 'github-publish-comment': return auth.publish({...message,host,destination:message.discussion?'discussion':message.destination});
-    case 'github-thread-read': return auth.readThread({...message,provider:'gitlab',host});
+    case 'github-thread-read': return auth.readThread({...message,provider:'gitlab',host,sessionRead:(url,limit)=>gitlabSessionResponse(host,repository,url,limit,signal)});
     case 'chat-thread-state': return auth.chatThreadState({...message,provider:'gitlab',host});
     case 'chat-message-write': return auth.chatMessageWrite({...message,provider:'gitlab',host});
     case 'work-board-list': return auth.boardList({...message,provider:'gitlab',host});
     case 'work-board-read': return auth.boardRead({...message,provider:'gitlab',host});
     case 'work-board-move': return auth.boardMove({...message,provider:'gitlab',host});
-    case 'chat-thread-list': return auth.chatThreadList({...message,provider:'gitlab',host});
+    case 'chat-thread-list': return auth.chatThreadList({...message,provider:'gitlab',host,sessionRead:(url,limit)=>gitlabSessionResponse(host,repository,url,limit,signal)});
     case 'chat-reaction': throw new Error('Chat reactions are not supported by this provider bridge.');
     case 'comment-remote-list':
-    case 'github-annotations': return gitlabAnnotations({...message,host});
+    case 'github-annotations': return gitlabAnnotations({...message,host,sessionRead:(url,limit)=>gitlabSessionResponse(host,repository,url,limit,signal)});
     case 'open-options': await chrome.runtime.openOptionsPage();return {opened:true};
     default: throw new Error('Unsupported GitLab operation.');
   }

@@ -1844,6 +1844,11 @@
         const knownUnsent=/\b(?:nothing was posted|no (?:comment was sent|issue was created|discussion was created))\b/i.test(explanation);
         commentStatus(explanation+(/\bdraft\b/i.test(explanation)?'':' Your draft is saved.'),true);
         if(knownUnsent&&recoveryNumber===null)action.parentElement?.querySelector('.publication-recovery')?.remove();
+        if(websiteHandoffAvailable&&/\b(?:sign in|signed out|token|account|composer is unavailable|no longer connected)\b/i.test(explanation)&&action.parentElement&&!action.parentElement.querySelector('.publication-fallback')){
+          const bar=make('div');bar.className='publication-fallback inspector-actions';
+          bar.append(button(`Open ${providerName} composer`,()=>{bar.remove();void prepareWebsiteHandoff();}),button('Settings',()=>{request('open-options').catch(()=>{});}));
+          action.parentElement.append(bar);
+        }
         if(!knownUnsent&&provider==='github'&&recoveryMessage&&recoveryNumber===null&&action.parentElement&&!action.parentElement.querySelector('.publication-recovery')){
           const row=make('details');row.className='publication-recovery';const label=make('label','GitHub thread number'),input=make('input');input.type='number';input.min='1';input.step='1';input.setAttribute('aria-label','GitHub thread number for publication recovery');if(recoveryMessage.number)input.value=String(recoveryMessage.number);label.append(input);
           const selected={value:publication?.value||$('commentDestination').value,title:recoveryMessage.title,number:recoveryMessage.number,category:recoveryMessage.categoryId};
@@ -1876,7 +1881,7 @@
         }
         card.append(stateBadge(commentState(note),stateDescription(note)));
         if(note.mentions?.length)card.append(make("small",`Mentions: ${note.mentions.map(login=>"@"+login).join(", ")}`));
-        if(note.github?.createdAt)card.append(make('small',`GitHub posted ${new Date(note.github.createdAt).toLocaleString()}${note.github.updatedAt?` · edited ${new Date(note.github.updatedAt).toLocaleString()}`:''}`));
+        if(note.github?.createdAt)card.append(make('small',`${providerName} posted ${new Date(note.github.createdAt).toLocaleString()}${note.github.updatedAt?` · edited ${new Date(note.github.updatedAt).toLocaleString()}`:''}`));
         const actions=make("div");actions.className="inspector-actions";
         const goTo=button('Go to',()=>{if(!locateChatAnchor(note.anchor,note.text.split(/\r?\n/)[0].slice(0,100)))commentStatus('This saved comment location is unavailable in the current drawing revision.',true);});goTo.className='icon-only comment-goto';goTo.setAttribute('data-icon','locate');goTo.setAttribute('aria-label','Go to comment location');goTo.title='Go to comment location';root.KiCadUIIcons?.decorate?.(goTo);
         card.onclick=event=>{if(event?.defaultPrevented||event?.ctrlKey||event?.metaKey||event?.shiftKey||event?.altKey||event?.button>0||root.getSelection?.()?.toString?.().trim())return;for(let node=event?.target;node&&node!==card;node=node.parentElement)if(['BUTTON','A','INPUT','SELECT','TEXTAREA','SUMMARY','DETAILS'].includes(node.tagName))return;goTo.click();};
@@ -2589,6 +2594,7 @@
     $("editorLoadCategories").onclick=()=>loadDiscussionCategories('editor',true);
     $("editorPreview").onclick=()=>{try{$("editorMarkdown").textContent=KiCadReviewComments.toMarkdown((()=>{const note=editorNote();return collaboration?{...note,anchor:{...note.anchor,repository:collaboration.repository,ref:collaboration.ref,file:collaboration.prefix?collaboration.prefix+'/'+note.anchor.file:note.anchor.file,...(provider==='gitlab'?{provider,host}:{})}}:note;})()).replace(/<!--[\s\S]*?-->/g,"").trim();$("editorMarkdown").hidden=false;}catch(error){commentStatus(error.message,true);}};
     $("saveComment").onclick=()=>saveEditor();$("postComment").onclick=reviewPost;
+    $("commentText")?.addEventListener?.('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.isComposing){event.preventDefault();if(remoteAvailable)reviewPost();else void saveEditor();}});
     const download=(name,text)=>{const link=make("a");link.download=name;link.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);};
     $("exportComments").onclick=()=>{try{engineeringExport("kicad-review-comments.json",KiCadReviewComments.exportComments(notes),'application/json');}catch(error){commentStatus(error.message,true);}};
     $("importComments").onclick=()=>$("commentFile").click();

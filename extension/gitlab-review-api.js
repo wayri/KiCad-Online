@@ -122,7 +122,7 @@ const KiCadGitLabReviewApi = (() => {
     const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}return new TextDecoder().decode(bytes);
   }
   const conversationCache = new Map();
-  async function request(host, path, { method = "GET", body, token, expectedEpoch, allow404 = false, forkResponse = false, conditional = false } = {}) {
+  async function request(host, path, { method = "GET", body, token, expectedEpoch, allow404 = false, forkResponse = false, conditional = false, sessionRead = null } = {}) {
     host = validateHost(host);
     if (typeof path !== "string" || !/^\/(?:api\/v4\/|oauth\/token(?:$|\?))/.test(path) || path.includes("\\") || new URL(host + path).origin !== host) throw fail("Invalid GitLab API destination.", true);
     if (expectedEpoch !== undefined && epoch(host) !== expectedEpoch) throw fail("GitLab account changed or signed out.", true);
@@ -136,6 +136,15 @@ const KiCadGitLabReviewApi = (() => {
         credentials: "omit", redirect: "error", cache: "no-store", signal: controller.signal });
       if (expectedEpoch !== undefined && epoch(host) !== expectedEpoch) throw fail("GitLab account changed or signed out.");
       if(response.status===304&&cached)return JSON.parse(cached.text);
+      if (!response.ok && method === "GET" && !token && typeof sessionRead === "function" && [401, 403, 404].includes(response.status)) {
+        try {
+          const sessionResult = await sessionRead(host + path, 1024 * 1024);
+          if (sessionResult?.bytes) {
+            const parsed = JSON.parse(new TextDecoder().decode(sessionResult.bytes));
+            return forkResponse ? { status: 200, data: parsed } : parsed;
+          }
+        } catch {}
+      }
       if ((allow404 || forkResponse) && response.status === 404) return forkResponse?{status:404,data:null}:null;
       if (!response.ok) {
         if (response.status === 401 && token && expectedEpoch === epoch(host)) await clearToken(host);
@@ -320,11 +329,11 @@ const KiCadGitLabReviewApi = (() => {
   // Issue discussions include ordinary notes and DiscussionNotes omitted by the Notes API.
   const readCapabilityCache=new Map();let capabilityGeneration=0;
   function invalidateReadCapabilities(){capabilityGeneration++;readCapabilityCache.clear();}
-  async function readThread({host,repository,ref,file,kind='issue',number,provider='gitlab',includeCapabilities=false}={}) {
+  async function readThread({host,repository,ref,file,kind='issue',number,provider='gitlab',includeCapabilities=false,sessionRead=null}={}) {
     host=validateHost(host);repository=repositoryPath(repository);
     KiCadReviewComments.normalizeScope({provider,host,repository,ref,file});
     if(provider!=='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(number)||number<1)throw fail('Invalid GitLab thread request.',true);
-    const current=epoch(host),headers=await authorizationHeaders(host),token=headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true};
+    const current=epoch(host),headers=await authorizationHeaders(host),token=headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true,sessionRead};
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
     const warnings=[],comments=[],seen=new Set();let bytes=0,stopped=false;
     const warn=text=>{if(!warnings.includes(text))warnings.push(text);};
@@ -337,9 +346,11 @@ const KiCadGitLabReviewApi = (() => {
       if(bytes>=1024*1024-3)stopped=true;return result;
     };
     const timestamp=value=>typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(value)&&Number.isFinite(Date.parse(value));
-    const project=await request(host,`/api/v4/projects/${encodeURIComponent(repository)}`,options);
+    const encodedRepo=encodeURIComponent(repository);
+    const project=await request(host,`/api/v4/projects/${encodedRepo}`,options);
     if(project?.path_with_namespace!==repository||!Number.isSafeInteger(project.id)||project.id<1)throw fail('GitLab returned another project identity.',true);
-    const endpoint=`/api/v4/projects/${project.id}/issues/${number}`,url=`${host}/${repository}/-/issues/${number}`;
+    const projectPath=!token&&typeof sessionRead==='function'?encodedRepo:project.id;
+    const endpoint=`/api/v4/projects/${projectPath}/issues/${number}`,url=`${host}/${repository}/-/issues/${number}`;
     const record=(value,root=false,replyTo=null,discussionId=null)=>{
       const author=value?.author;
       if(!value||!Number.isSafeInteger(value.id)||value.id<1||!timestamp(value.created_at)||!timestamp(value.updated_at)||author!==null&&!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(author?.username||'')||typeof (root?value.description:value.body)!=='string'&&(root?value.description:value.body)!==null){
@@ -477,14 +488,16 @@ const KiCadGitLabReviewApi = (() => {
     locks.set(key,work);try{return await work;}finally{locks.delete(key);}
   }
   async function chatThreadList(message={}) {
-    const host=validateHost(message.host),repository=repositoryPath(message.repository),{kind,page=1}=message;
+    const host=validateHost(message.host),repository=repositoryPath(message.repository),{kind,page=1,sessionRead=null}=message;
     KiCadReviewComments.normalizeScope({...message,provider:'gitlab',host,repository});
     if(message.provider!==undefined&&message.provider!=='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(page)||page<1||page>5||message.cursor!==undefined&&message.cursor!==null)throw fail('Invalid chat conversation listing.',true);
     if(kind==='discussion')return {threads:[],hasMore:false,supported:false,warnings:['GitLab conversations are listed under Issues.']};
-    const current=epoch(host),headers=await authorizationHeaders(host),options={token:headers.Authorization?.slice(7),expectedEpoch:current,conditional:true};
-    const project=await request(host,`/api/v4/projects/${encodeURIComponent(repository)}`,options);
+    const current=epoch(host),headers=await authorizationHeaders(host),token=headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true,sessionRead};
+    const encodedRepo=encodeURIComponent(repository);
+    const project=await request(host,`/api/v4/projects/${encodedRepo}`,options);
     if(project?.path_with_namespace!==repository||!Number.isSafeInteger(project.id)||project.id<1)throw fail('GitLab returned another project identity.',true);
-    const rows=await request(host,`/api/v4/projects/${project.id}/issues?state=all&scope=all&order_by=updated_at&sort=desc&per_page=20&page=${page}`,options);
+    const projectPath=!token&&typeof sessionRead==='function'?encodedRepo:project.id;
+    const rows=await request(host,`/api/v4/projects/${projectPath}/issues?state=all&scope=all&order_by=updated_at&sort=desc&per_page=20&page=${page}`,options);
     if(!Array.isArray(rows)||rows.length>20)throw fail('GitLab returned an invalid conversation listing.',true);
     const threads=[],warnings=[];
     for(const row of rows){const author=row?.author,updatedAt=row?.updated_at;
