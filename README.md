@@ -57,14 +57,16 @@
 
 Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an identical 3-second gesture sweep (`1.5s` pan + `1.5s` wheel zoom) using `requestAnimationFrame` deltas:
 
-| Board | Build | Median FPS | Median Frame | p95 Frame | p99 Frame | Jank (>33 ms) | JS Heap |
+| Board | Viewer / Build | Median FPS | Median Frame | p95 Frame | p99 Frame | Jank (>33 ms) | JS Heap |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **wayri/KERO** (726 KB PCB) | Baseline (`v0.20.3`) | 30.12 FPS | 33.20 ms | 57.61 ms | — | 51.96% | 105.21 MB |
-| **wayri/KERO** (726 KB PCB) | **`v0.20.4` (current)** | **59.88 FPS** | **16.70 ms** | **16.80 ms** | **24.15 ms** | **1.11%** | **18.29 MB** |
-| **OLIMEX/ESP32-P4-DevKit** (3.17 MB PCB) | WebGL 1.5× overscan | 59.88 FPS | 16.70 ms | 156.82 ms | 266.69 ms | 8.41% | 32.23 MB |
-| **OLIMEX/ESP32-P4-DevKit** (3.17 MB PCB) | **`v0.20.4` (current)** | **59.88 FPS** | **16.70 ms** | **16.80 ms** | **66.17 ms** | **1.78%** | **45.59 MB** |
+| **wayri/KERO** (726 KB PCB) | KiCad Online `v0.20.3` (baseline) | 30.12 FPS | 33.20 ms | 57.61 ms | — | 51.96% | 105.21 MB |
+| **wayri/KERO** (726 KB PCB) | **KiCad Online `v0.20.4`** (2D+3D+BoM) | **59.88 FPS** | **16.70 ms** | **16.80 ms** | **24.15 ms** | **1.11%** | **18.29 MB** |
+| **wayri/KERO** (726 KB PCB) | KiCanvas (`kicanvas.org`, 2D WebGL2) | 59.88 FPS | 16.70 ms | 16.80 ms | 16.80 ms | 0.00% | 9.12 MB |
+| **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | KiCad Online (WebGL 1.5× overscan) | 59.88 FPS | 16.70 ms | 156.82 ms | 266.69 ms | 8.41% | 32.23 MB |
+| **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | **KiCad Online `v0.20.4`** (2D+3D+BoM) | **59.88 FPS** | **16.70 ms** | **16.80 ms** | **66.17 ms** | **1.78%** | **45.59 MB** |
+| **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | KiCanvas (`kicanvas.org`, 2D WebGL2) | 59.88 FPS | 16.70 ms | 16.80 ms | 16.90 ms | 0.00% | 38.37 MB |
 
-*Desktop browser benchmark on public boards; mobile and low-memory device performance varies with board size and loaded 3D assets.*
+*Measured live in Microsoft Edge CDP (`1600×960`, DPR 1) on public boards. KiCad Online `v0.20.4` matches KiCanvas's 60 FPS / 16.8 ms p95 gesture responsiveness while also supporting interactive 3D, BoM/assembly, Gerbers, Draftsman, bus/group search, and visual review. Mobile performance varies with device memory and loaded 3D assets.*
 
 ## Feature Comparison
 
