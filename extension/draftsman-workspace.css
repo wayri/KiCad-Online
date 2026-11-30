@@ -1,42 +1,44 @@
-/* PrintView — obsidian/slate/cobalt engineering drawing workspace. */
-.draftsman{position:fixed;inset:8px;margin:auto;width:calc(100% - 16px);height:calc(100% - 16px);max-width:none;max-height:none;padding:0;border:1px solid #232a36;border-radius:10px;background:#0d1117;color:#e6edf3;box-shadow:0 24px 72px rgba(0,0,0,.78);font:12px system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}
+/* PrintView — obsidian/slate/cobalt & clean light engineering drawing workspace. */
+.draftsman,.draftsman-save{--pv-bg:#0d1117;--pv-header:#090c10;--pv-panel:#131720;--pv-control:#161b22;--pv-hover:#1f2633;--pv-border:#232a36;--pv-border-strong:#2a3240;--pv-text:#e6edf3;--pv-heading:#f0f6fc;--pv-muted:#9da7b3;--pv-accent:#3b82f6;--pv-selected:#2563eb;--pv-selected-ink:#ffffff;--pv-stage:#0b0e14;--pv-dot:#1c2230;color-scheme:dark}
+body[data-ui-theme=light] .draftsman,body[data-ui-theme=light] .draftsman-save{--pv-bg:#f4f5f8;--pv-header:#ffffff;--pv-panel:#f7f8fa;--pv-control:#ffffff;--pv-hover:#eef2f8;--pv-border:#d9dee7;--pv-border-strong:#c4ccd8;--pv-text:#202834;--pv-heading:#111827;--pv-muted:#556274;--pv-accent:#2563eb;--pv-selected:#e6eefb;--pv-selected-ink:#1d3b72;--pv-stage:#dfe4ec;--pv-dot:#bcc5d3;color-scheme:light}
+.draftsman{position:fixed;inset:8px;margin:auto;width:calc(100% - 16px);height:calc(100% - 16px);max-width:none;max-height:none;padding:0;border:1px solid var(--pv-border);border-radius:10px;background:var(--pv-bg);color:var(--pv-text);box-shadow:0 24px 72px rgba(0,0,0,.5);font:12px system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}
 .draftsman[open]{display:flex;flex-direction:column}
-.draftsman::backdrop,.draftsman-save::backdrop{background:rgba(4,7,12,.72);backdrop-filter:blur(2px)}
-.draftsman-header,.draftsman-toolbar,.draftsman-exports{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 10px;border-bottom:1px solid #232a36}
-.draftsman-header{background:#090c10}
-.draftsman-header strong{margin-right:auto;font-size:13px;font-weight:600;letter-spacing:.01em;color:#f0f6fc}
-.draftsman button,.draftsman input,.draftsman select{font:inherit;min-height:28px;max-width:100%;padding:4px 8px;border-radius:6px;border:1px solid #2a3240;background:#161b22;color:#e6edf3;transition:background .12s ease,border-color .12s ease}
-.draftsman button{cursor:pointer}
-.draftsman button:hover:not(:disabled){background:#1f2633;border-color:#3b4658}
-.draftsman button[aria-pressed=true]{border-color:#3b82f6;background:#2563eb;color:#ffffff}
-.draftsman button[aria-pressed=true]:hover:not(:disabled){background:#1d4ed8;border-color:#60a5fa}
-.draftsman button:disabled{opacity:.42;cursor:not-allowed}
-.draftsman :focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
+.draftsman::backdrop,.draftsman-save::backdrop{background:rgba(4,7,12,.6);backdrop-filter:blur(2px)}
+.draftsman-header,.draftsman-toolbar,.draftsman-exports{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 10px;border-bottom:1px solid var(--pv-border)}
+.draftsman-header{background:var(--pv-header)}
+.draftsman-header strong{margin-right:auto;font-size:13px;font-weight:600;letter-spacing:.01em;color:var(--pv-heading)}
+body .draftsman button,body .draftsman input,body .draftsman select{font:inherit;min-height:28px;max-width:100%;padding:4px 8px;border-radius:6px;border:1px solid var(--pv-border-strong);background:var(--pv-control);color:var(--pv-text);transition:background .12s ease,border-color .12s ease}
+body .draftsman button{cursor:pointer}
+body .draftsman button:hover:not(:disabled){background:var(--pv-hover);color:var(--pv-text);border-color:var(--pv-accent)}
+body .draftsman button[aria-pressed=true]{border-color:var(--pv-accent);background:var(--pv-selected);color:var(--pv-selected-ink)}
+body .draftsman button[aria-pressed=true]:hover:not(:disabled){background:var(--pv-selected);color:var(--pv-selected-ink);border-color:var(--pv-accent)}
+body .draftsman button:disabled{opacity:.42;cursor:not-allowed}
+.draftsman :focus-visible{outline:2px solid var(--pv-accent);outline-offset:2px}
 .draftsman-toolbar>select:first-child{max-width:230px}
 .draftsman-body{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:0;flex:1}
-.draftsman-inspector{padding:10px 12px;overflow:auto;background:#131720;border-right:1px solid #232a36}
-.draftsman-inspector label{display:flex;justify-content:space-between;align-items:center;gap:6px;margin:7px 0;font-size:11px;color:#9da7b3}
-.draftsman-inspector label>input,.draftsman-inspector label>select{width:116px;min-width:0;color:#e6edf3}
-.draftsman-inspector label>input[type=checkbox]{width:auto;accent-color:#2563eb}
+.draftsman-inspector{padding:10px 12px;overflow:auto;background:var(--pv-panel);border-right:1px solid var(--pv-border)}
+.draftsman-inspector label{display:flex;justify-content:space-between;align-items:center;gap:6px;margin:7px 0;font-size:11px;color:var(--pv-muted)}
+.draftsman-inspector label>input,.draftsman-inspector label>select{width:116px;min-width:0;color:var(--pv-text)}
+.draftsman-inspector label>input[type=checkbox]{width:auto;accent-color:var(--pv-accent)}
 .draftsman-inspector details{margin-bottom:12px}
-.draftsman-inspector summary{cursor:pointer;color:#c9d1d9;font-weight:600;padding:2px 0}
+.draftsman-inspector summary{cursor:pointer;color:var(--pv-text);font-weight:600;padding:2px 0}
 .draftsman-items{display:grid;gap:5px}
-.draftsman-items strong,.draftsman-properties strong{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#8b949e;margin-bottom:4px}
+.draftsman-items strong,.draftsman-properties strong{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--pv-muted);margin-bottom:4px}
 .draftsman-items button{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.draftsman-properties{border-top:1px solid #232a36;margin-top:12px;padding-top:10px}
+.draftsman-properties{border-top:1px solid var(--pv-border);margin-top:12px;padding-top:10px}
 .draftsman-properties-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .draftsman-properties-actions button{flex:1 1 auto}
-.draftsman-stage{overflow:auto;background-color:#0b0e14;background-image:radial-gradient(#1c2230 1px,transparent 1px);background-size:18px 18px;padding:20px;display:flex;align-items:flex-start;justify-content:center}
-.draftsman-stage img{display:block;background:white;box-shadow:0 8px 32px rgba(0,0,0,.6);max-width:100%;height:auto;flex-shrink:0;touch-action:none;user-select:none}
-.draftsman>footer{background:#090c10;border-top:1px solid #232a36}
-.draftsman-status{font-size:11px;color:#9da7b3;margin:6px 10px;min-height:14px}
+.draftsman-stage{overflow:auto;background-color:var(--pv-stage);background-image:radial-gradient(var(--pv-dot) 1px,transparent 1px);background-size:18px 18px;padding:20px;display:flex;align-items:flex-start;justify-content:center}
+.draftsman-stage img{display:block;background:white;box-shadow:0 8px 32px rgba(0,0,0,.35);max-width:100%;height:auto;flex-shrink:0;touch-action:none;user-select:none}
+.draftsman>footer{background:var(--pv-header);border-top:1px solid var(--pv-border)}
+.draftsman-status{font-size:11px;color:var(--pv-muted);margin:6px 10px;min-height:14px}
 .draftsman-exports{border:0;padding-top:3px}
-.draftsman-save{max-width:500px;padding:18px;background:#131720;color:#e6edf3;border:1px solid #2a3240;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.75);font:12px system-ui,-apple-system,Segoe UI,sans-serif}
-.draftsman-save h3{margin:0 0 8px;font-size:15px;color:#f0f6fc}
-.draftsman-save label{display:grid;gap:5px;margin:10px 0;color:#9da7b3}
-.draftsman-save small{overflow-wrap:anywhere;display:block;color:#8b949e}
-.draftsman-save a{color:#60a5fa;display:block;margin-top:12px;text-underline-offset:2px}
-.draftsman-save p{line-height:1.5;color:#c9d1d9}
+.draftsman-save{max-width:500px;padding:18px;background:var(--pv-panel);color:var(--pv-text);border:1px solid var(--pv-border-strong);border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.5);font:12px system-ui,-apple-system,Segoe UI,sans-serif}
+.draftsman-save h3{margin:0 0 8px;font-size:15px;color:var(--pv-heading)}
+.draftsman-save label{display:grid;gap:5px;margin:10px 0;color:var(--pv-muted)}
+.draftsman-save small{overflow-wrap:anywhere;display:block;color:var(--pv-muted)}
+.draftsman-save a{color:var(--pv-accent);display:block;margin-top:12px;text-underline-offset:2px}
+.draftsman-save p{line-height:1.5;color:var(--pv-text)}
 .draftsman-save button{margin-right:6px}
 .draftsman[aria-busy=true] .draftsman-toolbar,.draftsman[aria-busy=true] .draftsman-inspector{pointer-events:none;opacity:.55}
 @media(max-width:700px){.draftsman{inset:0;width:100%;height:100%;border-radius:0}.draftsman-body{grid-template-columns:145px minmax(0,1fr)}.draftsman-inspector{padding:7px}.draftsman-inspector label{display:grid}.draftsman-inspector label>input,.draftsman-inspector label>select{width:100%}.draftsman-stage{padding:8px;justify-content:flex-start}.draftsman-stage img{min-width:420px;max-width:none}.draftsman-toolbar{gap:4px}.draftsman-header,.draftsman-toolbar,.draftsman-exports{padding:5px}.draftsman button{font-size:11px}.draftsman-toolbar>select:first-child{max-width:140px}}
@@ -84,7 +86,7 @@
 
 /* Wrap complete tool groups so every action remains reachable without sideways scrolling. */
 .draftsman .draftsman-toolbar{flex-wrap:wrap;overflow:visible;row-gap:6px}
-.draftsman-control-group{display:flex;align-items:center;gap:5px;padding-right:8px;border-right:1px solid #232a36;max-width:100%;min-width:0;flex-wrap:wrap}
+.draftsman-control-group{display:flex;align-items:center;gap:5px;padding-right:8px;border-right:1px solid var(--pv-border);max-width:100%;min-width:0;flex-wrap:wrap}
 .draftsman-control-group:last-child{border-right:0;padding-right:0}
 .draftsman .draftsman-control-group>select{width:auto!important;min-width:70px!important;max-width:150px;flex:0 1 auto!important;margin:0}
 .draftsman .draftsman-control-group>select[aria-label="Source drawing"]{max-width:210px;min-width:110px!important}
@@ -110,7 +112,7 @@
 }
 
 /* Document tools and save/export actions share the top of the workspace. */
-.draftsman-top-controls{display:flex;align-items:flex-start;flex-wrap:wrap;flex-shrink:0;position:relative;background:#131720;border-bottom:1px solid #232a36;min-width:0}
+.draftsman-top-controls{display:flex;align-items:flex-start;flex-wrap:wrap;flex-shrink:0;position:relative;background:var(--pv-panel);border-bottom:1px solid var(--pv-border);min-width:0}
 .draftsman-top-controls>.draftsman-tools-disclosure{flex:1 1 620px;min-width:0}
 .draftsman-top-controls>.draftsman-export-disclosure{flex:0 1 auto;max-width:100%}
 .draftsman-top-controls .draftsman-toolbar{border-bottom:0}

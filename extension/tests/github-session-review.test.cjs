@@ -197,3 +197,24 @@ test('repository website mentions read only the homepage contributor section and
  assert.equal(reads,1);await assert.rejects(lookup('a'.repeat(65)),/query/);
  location.href='https://github.com/other/repo';await assert.rejects(lookup('bob'),/matching GitHub repository/);
 });
+
+test('website session discovers organization members and read-only GitHub Projects without API calls',async()=>{
+ const repository='org-owner/private-board',location={href:'https://github.com/org-owner/private-board'},document={querySelector:()=>null,querySelectorAll:()=>[]};
+ const client=api.create({document,location,parseHTML:html=>{
+  if(html.includes('org-people'))return{querySelector:()=>null,querySelectorAll:sel=>sel.includes('script')?[]:[{getAttribute:()=>'/LeadEng'},{getAttribute:()=>'/PowerReviewer'}]};
+  if(html.includes('repo-projects'))return{querySelector:()=>null,querySelectorAll:sel=>sel.includes('script')?[]:[{getAttribute:()=>'/orgs/org-owner/projects/7',textContent:'Hardware Bringup'},{getAttribute:()=>'/orgs/other-org/projects/9',textContent:'Foreign'}]};
+  return{querySelector:sel=>sel==='h1'?{textContent:'Hardware Bringup'}:null,querySelectorAll:sel=>sel.includes('script')?[{textContent:JSON.stringify({dataType:'SINGLE_SELECT',name:'Status',options:[{id:'todo',name:'Todo'}],items:[{id:'i1',assignees:[{login:'LeadEng'}],memexProjectColumnValues:[{value:{id:'todo'}}],content:{title:'Check buck inductor',url:'https://github.com/org-owner/private-board/issues/14'}}]})}]:[]};
+ },fetch:async url=>{
+  if(url==='https://github.com/orgs/org-owner/people')return new Response('org-people',{headers:{'Content-Type':'text/html'}});
+  if(url==='https://github.com/org-owner/private-board/projects')return new Response('repo-projects',{headers:{'Content-Type':'text/html'}});
+  if(url==='https://github.com/orgs/org-owner/projects/7')return new Response('project-board',{headers:{'Content-Type':'text/html'}});
+  throw Error('Unexpected fetch: '+url);
+ }});
+ const orgMentions=await client.dispatch({action:'mentions',repository,source:'organization',query:'lead'});
+ assert.deepEqual(orgMentions.users.map(u=>u.login),['LeadEng']);
+ const projects=await client.dispatch({action:'projects-list',repository});
+ assert.deepEqual(projects.boards,[{id:'web:orgs/org-owner/projects/7',number:7,title:'Hardware Bringup',url:'https://github.com/orgs/org-owner/projects/7'}]);
+ await assert.rejects(client.dispatch({action:'projects-read',repository,boardId:'web:orgs/other-org/projects/9'}),/Invalid website project board/);
+ const board=await client.dispatch({action:'projects-read',repository,boardId:'web:orgs/org-owner/projects/7'});
+ assert.equal(board.readOnly,true);assert.equal(board.items.length,1);assert.equal(board.items[0].number,14);assert.deepEqual(board.items[0].assignees,['LeadEng']);
+});

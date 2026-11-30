@@ -2486,3 +2486,39 @@ test('BoM companion previews the component owning a hovered pad and clears on le
  assert.equal(view.canvas.bomPreview,null);
  view.workspace.dispose();
 });
+
+test('browser-session-first transport uses zero API by default, toggles to Token API on demand, and tracks people & sent issues',async()=>{
+ const calls=[],chat=captureChat();let notes=[];
+ const view=workspaceRuntime(async m=>{
+  calls.push(m);
+  if(m.type==='github-auth-status')return{configured:true};
+  if(m.type==='comment-list')return notes;
+  if(m.type==='comment-save'){notes=[m.comment];return m.comment;}
+  if(m.type==='github-publish-comment')return{remoteRef:{kind:'issue',repository:'wayri/fixture',number:88,url:'https://github.com/wayri/fixture/issues/88',publishedAt:'2026-11-30T00:00:00Z'}};
+  if(m.type==='chat-thread-list')return{threads:[{kind:'issue',number:14,title:'Power rail check',state:'open',author:'alice',updatedAt:'2026-11-29T10:00:00Z'},{kind:'issue',number:15,title:'Clock jitter',state:'open',author:'bob',updatedAt:'2026-11-29T11:00:00Z'}],hasMore:false};
+  return[];
+ },{chatPanel:chat.panel});
+ view.load();
+ assert.equal(view.get('commentTransportMode').textContent,'Session');
+ view.get('showComments').click();await new Promise(setImmediate);
+ assert.equal(calls.find(m=>m.type==='chat-thread-list').reviewTransport,'website-session');
+ assert.equal(calls.find(m=>m.type==='chat-thread-list').autoApiFallback,true);
+ // Track & filter by person
+ view.get('togglePeopleTracker').click();
+ assert.equal(view.get('commentPeopleTracker').hidden,false);
+ view.get('trackPersonInput').value='@alice';view.get('trackPersonAdd').click();
+ const aliceChip=descendants(view.get('commentPeopleTracker')).find(n=>n.tagName==='BUTTON'&&n.textContent.includes('@alice'));
+ assert.ok(aliceChip);aliceChip.click();
+ const visibleRows=descendants(view.get('commentThreadReader')).filter(n=>n.className==='chat-conversation');
+ assert.equal(visibleRows.length,1);assert.match(visibleRows[0].textContent,/Power rail check/);
+ aliceChip.click(); // clear person filter
+ // Send comment -> immediately appears in Issues list
+ view.get('newComment').click();view.get('commentText').value='Verify LDO thermal pad';await sendComment(view);
+ const updatedRows=descendants(view.get('commentThreadReader')).filter(n=>n.className==='chat-conversation');
+ assert.ok(updatedRows.some(r=>r.textContent.includes('#88')&&r.textContent.includes('Verify LDO thermal pad')));
+ // Explicit 1-click switch to Token API
+ await view.get('commentTransportMode').click();
+ assert.equal(view.get('commentTransportMode').textContent,'Token API');
+ assert.equal(calls.filter(m=>m.type==='chat-thread-list').at(-1).reviewTransport,'api');
+ view.workspace.dispose();
+});

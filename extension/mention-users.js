@@ -19,7 +19,7 @@ const KiCadMentionUsers = (() => {
     const query = message.query === undefined ? '' : message.query;
     if (typeof query !== 'string' || query.length > 64 || /[\x00-\x1f\x7f]/.test(query)) throw new Error('Invalid mention query.');
     const source = message.source || 'repository';
-    if (!['repository', 'users'].includes(source)) throw new Error('Invalid mention source.');
+    if (!['repository', 'organization', 'users'].includes(source)) throw new Error('Invalid mention source.');
     const normalized = query.trim().replace(/^@/, '');
     if (source === 'users' && (normalized.length < 2 || !/^[A-Za-z0-9_.-]+$/.test(normalized))) throw new Error('Type at least two username characters to search accounts.');
     return { provider, repository, host, query: normalized, source };
@@ -33,6 +33,7 @@ const KiCadMentionUsers = (() => {
       try {
         await checkConnection();
         const response = await fetcher(url, { headers, credentials: 'omit', redirect: 'error', cache: 'no-store', signal: controller.signal });
+        if (response.status === 204) { await checkConnection(); return { value: [], more: false }; }
         if (!response.ok) throw new Error(`Mention lookup returned HTTP ${response.status}. Check repository access and account permissions.`);
         if (Number(response.headers.get('content-length')) > LIMIT || !response.body?.getReader) throw new Error('Mention response exceeds its limit or has no readable body.');
         const reader = response.body.getReader(), chunks = []; let length = 0;
@@ -84,9 +85,23 @@ const KiCadMentionUsers = (() => {
           // Confirm access to the selected repository before offering external users.
           await read(project, { ...headers, Accept: 'application/vnd.github+json' }, checkConnection);
           await list('https://api.github.com/search/users?' + new URLSearchParams({ q: query + ' in:login', per_page: '30', page: '1' }), 'User');
+        } else if (source === 'organization') {
+          await read(project, { ...headers, Accept: 'application/vnd.github+json' }, checkConnection);
+          const owner = repository.split('/')[0];
+          if (!githubLogin.test(owner)) throw new Error('Invalid organization owner.');
+          await list('https://api.github.com/orgs/' + encodeURIComponent(owner) + '/members?per_page=100&page=1', 'Organization member');
         } else {
-          await list(project + '/contributors?per_page=100&page=1&anon=false', 'Contributor');
+          let contributorError = null;
+          try { await list(project + '/contributors?per_page=100&page=1&anon=false', 'Contributor', false); }
+          catch (error) { if (!/^Mention lookup returned HTTP (403|404)\b/.test(error.message || '')) throw error; contributorError = error; }
           await list(project + '/assignees?per_page=100&page=1', 'Assignable user', true);
+          if (!users.size) {
+            const owner = repository.split('/')[0];
+            if (githubLogin.test(owner)) {
+              try { await list('https://api.github.com/orgs/' + encodeURIComponent(owner) + '/members?per_page=100&page=1', 'Organization member', false); }
+              catch (orgError) { if (!/^Mention lookup returned HTTP (403|404)\b/.test(orgError.message || '')) throw orgError; if (contributorError) throw contributorError; }
+            } else if (contributorError) throw contributorError;
+          }
         }
       } else {
         const project = host + '/api/v4/projects/' + encodeURIComponent(repository);

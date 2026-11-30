@@ -29,6 +29,11 @@
    }
    break;
   }
+  for(const link of doc.querySelectorAll('a[data-hovercard-type="user"]')){
+   const profile=link.getAttribute('href'),login=profile?.startsWith('/')?profile.slice(1):null;
+   if(LOGIN.test(login||'')&&!users.has(login.toLowerCase()))users.set(login.toLowerCase(),{login,roles:['Participant'],url:'https://github.com/'+login});
+   if(users.size>=64)break;
+  }
   return [...users.values()];
  }
  function login(doc){const value=doc.querySelector('meta[name="user-login"]')?.getAttribute('content');return LOGIN.test(value||'')?value:null;}
@@ -182,12 +187,13 @@
    }
    throw problem('GitHub has not confirmed image upload. The draft is kept in its repository tab; no comment was posted.');
   }
-  async function page(repository,path){
-   scope(repository,location);const url='https://github.com/'+repository+path;
+  async function pageUrl(repository,url,feature='Issues'){
+   scope(repository,location);const parsed=new URL(url);
+   if(parsed.origin!=='https://github.com'||parsed.username||parsed.password)throw problem('Invalid GitHub website URL.');
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
    try{
     const response=await fetcher(url,{credentials:'same-origin',redirect:'error',cache:'no-store',headers:{Accept:'text/html'},signal:controller.signal});
-    if(response.status===404){if(path==='')throw problem('GitHub could not open this repository homepage.');const feature=path.startsWith('/discussions')?'Discussions':'Issues';throw problem('GitHub returned HTTP 404 for '+feature+' in this repository. Check that '+feature+' is enabled and available to the signed-in account in the matching browser session. Nothing was posted; your draft is kept.');}
+    if(response.status===404){if(parsed.pathname.toLowerCase()==='/'+repository.toLowerCase())throw problem('GitHub could not open this repository homepage.');throw problem('GitHub returned HTTP 404 for '+feature+' in this repository. Check that '+feature+' is enabled and available to the signed-in account in the matching browser session. Nothing was posted; your draft is kept.');}
     if(!response.ok||response.url&&response.url!==url||!/text\/html/i.test(response.headers.get('content-type')||''))throw problem('GitHub website review access is unavailable. Open the repository tab and complete its sign-in or SSO.');
     if(Number(response.headers.get('content-length'))>8*1024*1024)throw problem('GitHub review page exceeds its size budget.');
     const reader=response.body.getReader(),chunks=[];let size=0;
@@ -196,21 +202,90 @@
     scope(repository,location);return parseHTML(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
    }finally{clearTimeout(timer);}
   }
+  function page(repository,path){return pageUrl(repository,'https://github.com/'+repository+path,path.startsWith('/discussions')?'Discussions':path.startsWith('/projects')?'Projects':'Issues');}
+  function extractUsersFromDoc(doc,role='Member'){
+   const users=new Map();
+   for(const link of [...(doc.querySelectorAll?.('a[data-hovercard-type="user"],a[id^="member-"],li.member-list-item a[href]')||[])].slice(0,300)){
+    const href=link.getAttribute?.('href'),loginName=href?.startsWith('/')&&!href.slice(1).includes('/')?href.slice(1):null;
+    if(LOGIN.test(loginName||'')&&!users.has(loginName.toLowerCase()))users.set(loginName.toLowerCase(),{login:loginName,roles:[role],url:'https://github.com/'+loginName});
+    if(users.size>=64)break;
+   }
+   for(const item of objects(doc)){
+    const loginName=typeof item.login==='string'?item.login:item.user?.login;
+    if(LOGIN.test(loginName||'')&&!users.has(loginName.toLowerCase()))users.set(loginName.toLowerCase(),{login:loginName,roles:[role],url:'https://github.com/'+loginName});
+    if(users.size>=64)break;
+   }
+   return [...users.values()];
+  }
+  function extractProjectBoards(doc,owner,boards){
+   const ownerLow=owner.toLowerCase(),matchUrl=raw=>{try{const u=new URL(raw,'https://github.com'),m=u.pathname.match(/^\/(orgs|users)\/([A-Za-z0-9-]+)\/projects\/([1-9][0-9]*)(?:\/|$)/i);return u.origin==='https://github.com'&&!u.username&&!u.password&&m&&m[2].toLowerCase()===ownerLow?{kind:m[1].toLowerCase(),owner:m[2],num:Number(m[3]),url:'https://github.com/'+m[1].toLowerCase()+'/'+m[2]+'/projects/'+m[3]}:null;}catch{return null;}};
+   for(const item of objects(doc)){
+    const info=typeof item.url==='string'?matchUrl(item.url):typeof item.path==='string'?matchUrl(item.path):null;
+    if(info&&typeof item.title==='string'&&item.title.trim()){const id='web:'+info.kind+'/'+info.owner+'/projects/'+info.num;if(!boards.has(id))boards.set(id,{id,number:info.num,title:item.title.trim().slice(0,200),url:info.url});}
+   }
+   for(const link of [...(doc.querySelectorAll?.('a[href*="/projects/"]')||[])].slice(0,400)){
+    const info=matchUrl(link.getAttribute?.('href')||''),title=String(link.textContent||'').replace(/\s+/g,' ').trim();
+    if(info&&title&&!/^(?:Projects?|View all|New project)$/i.test(title)){const id='web:'+info.kind+'/'+info.owner+'/projects/'+info.num;if(!boards.has(id))boards.set(id,{id,number:info.num,title:title.slice(0,200),url:info.url});}
+   }
+  }
   async function dispatch(message){
    const {repository,action,number}=message,kind=message.kind||'issue';scope(repository,location);if(!['issue','discussion'].includes(kind))throw problem('Unsupported website conversation type.');const currentComposer=initialPrepare=>composer(document,{repository,number,kind},initialPrepare);
    const creating=['prepare-create','verify-create','commit-create'].includes(action);
    const snapshot=(doc)=>kind==='discussion'?discussionData(doc,repository,number):threadData(doc,repository,number);
-   if(!['inspect','read','prepare','verify','commit','list','categories','mentions','prepare-create','verify-create','commit-create','update-prepared','lease-inspect'].includes(action)||!['list','categories','mentions','lease-inspect'].includes(action)&&!creating&&action!=='update-prepared'&&!integer(number))throw problem('Unsupported website review operation.');
+   if(!['inspect','read','prepare','verify','commit','list','categories','mentions','projects-list','projects-read','prepare-create','verify-create','commit-create','update-prepared','lease-inspect'].includes(action)||!['list','categories','mentions','projects-list','projects-read','lease-inspect'].includes(action)&&!creating&&action!=='update-prepared'&&!integer(number))throw problem('Unsupported website review operation.');
    if(action==='lease-inspect')return {safeToNavigate:leaseSafe(document,location)};
+   if(action==='projects-list'){
+    const owner=repository.split('/')[0],boards=new Map();
+    try{extractProjectBoards(await page(repository,'/projects'),owner,boards);}catch{}
+    if(!boards.size){try{extractProjectBoards(await pageUrl(repository,'https://github.com/orgs/'+encodeURIComponent(owner)+'/projects','Organization projects'),owner,boards);}catch{}}
+    return {boards:[...boards.values()].slice(0,50),transport:'website-session',warnings:[boards.size?'Loaded through signed-in Browser Session (0 GitHub API calls).':'No linked Projects found on this repository page. Connect a Token with project scope if Projects are private to organization GraphQL.']};
+   }
+   if(action==='projects-read'){
+    const owner=repository.split('/')[0],m=typeof message.boardId==='string'?message.boardId.match(/^web:(orgs|users)\/([A-Za-z0-9-]+)\/projects\/([1-9][0-9]*)$/):null;
+    if(!m||m[2].toLowerCase()!==owner.toLowerCase())throw problem('Invalid website project board identifier.');
+    const url='https://github.com/'+m[1]+'/'+m[2]+'/projects/'+m[3],doc=await pageUrl(repository,url,'Project board');
+    const pageTitle=String(doc.querySelector?.('h1')?.textContent||doc.querySelector?.('title')?.textContent||'Project #'+m[3]).replace(/\s*·.*$/,'').trim().slice(0,200);
+    const columns=new Map(),items=[],seenItems=new Set();
+    for(const obj of objects(doc)){
+     if((obj.dataType==='SINGLE_SELECT'||obj.name==='Status')&&Array.isArray(obj.options)){
+      for(const opt of obj.options){if(opt?.id&&typeof opt.name==='string'&&columns.size<40)columns.set(String(opt.id),{id:String(opt.id),title:opt.name.slice(0,120)});}
+     }
+     const content=obj.content||obj.memexProjectColumnValues&&obj;
+     const rawUrl=typeof content?.url==='string'?content.url:typeof obj.url==='string'?obj.url:'';
+     const issueMatch=rawUrl.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(issues|pull|discussions)\/([1-9][0-9]*)$/);
+     if(issueMatch&&typeof (content?.title||obj.title)==='string'&&!seenItems.has(rawUrl)&&items.length<200){
+      seenItems.add(rawUrl);
+      const assignees=Array.isArray(obj.assignees)?obj.assignees.map(u=>typeof u==='string'?u:u?.login).filter(authorLogin):[];
+      const colVal=Array.isArray(obj.memexProjectColumnValues)?obj.memexProjectColumnValues.find(v=>v?.value?.id&&columns.has(String(v.value.id))):null;
+      items.push({id:String(obj.id||rawUrl),kind:issueMatch[2]==='pull'?'pull-request':issueMatch[2]==='discussions'?'discussion':'issue',repository:issueMatch[1],number:Number(issueMatch[3]),title:String(content?.title||obj.title).slice(0,300),url:rawUrl,columnId:colVal?String(colVal.value.id):'',assignees});
+     }
+    }
+    for(const link of [...(doc.querySelectorAll?.('a[href]')||[])].slice(0,500)){
+     const rawUrl=(()=>{try{return new URL(link.getAttribute('href')||'','https://github.com').href;}catch{return '';}})();
+     const issueMatch=rawUrl.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(issues|pull|discussions)\/([1-9][0-9]*)$/);
+     const text=String(link.textContent||'').replace(/\s+/g,' ').trim();
+     if(issueMatch&&text&&!/^#?\d+$/.test(text)&&!seenItems.has(rawUrl)&&items.length<200){
+      seenItems.add(rawUrl);items.push({id:rawUrl,kind:issueMatch[2]==='pull'?'pull-request':issueMatch[2]==='discussions'?'discussion':'issue',repository:issueMatch[1],number:Number(issueMatch[3]),title:text.slice(0,300),url:rawUrl,columnId:'',assignees:[]});
+     }
+    }
+    return {id:message.boardId,title:pageTitle,url,columns:[...columns.values()],items,readOnly:true,transport:'website-session',warnings:['Read-only Browser Session view (0 GitHub API calls). Open board on GitHub or connect a Token with project scope to move or add items.']};
+   }
    if(action==='mentions'){
-    const query=message.query??'';
+    const query=message.query??'',source=message.source||'repository';
     if(typeof query!=='string'||query.length>64||/[\x00-\x1f\x7f]/.test(query))throw problem('Invalid contributor query.');
     const account=login(document),identity=repository.toLowerCase();
+    if(source==='organization'){
+     const owner=repository.split('/')[0];let orgUsers=[];
+     try{orgUsers=extractUsersFromDoc(await pageUrl(repository,'https://github.com/orgs/'+encodeURIComponent(owner)+'/people','Organization members'),'Organization member');}catch{}
+     if(!orgUsers.length){try{orgUsers=extractUsersFromDoc(await page(repository,'/issues?q=is%3Aissue'),'Issue participant');}catch{}}
+     scope(repository,location);const term=query.trim().replace(/^@/,'').toLowerCase();
+     return {users:orgUsers.filter(user=>user.login.toLowerCase().includes(term)).slice(0,25),warnings:[orgUsers.length?'Suggestions include organization members and participants from your browser session (0 API calls).':'Organization member list is hidden or empty for this session.']};
+    }
     let entry=contributorPages.get(document);
     if(!entry||entry.repository!==identity||entry.account!==account||entry.expires<Date.now()){
      const atRoot=new URL(location.href).pathname.replace(/\/$/,'').toLowerCase()==='/'+identity;
      const load=atRoot?Promise.resolve(document):page(repository,'');
-     entry={repository:identity,account,expires:Date.now()+30000,users:load.then(doc=>contributorUsers(doc,repository))};
+     entry={repository:identity,account,expires:Date.now()+30000,users:load.then(doc=>{const found=contributorUsers(doc,repository);return found.length?found:contributorUsers(document,repository);})};
      contributorPages.set(document,entry);
     }
     let users;try{users=await entry.users;}catch(error){if(contributorPages.get(document)===entry)contributorPages.delete(document);throw error;}

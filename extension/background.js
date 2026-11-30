@@ -207,8 +207,13 @@ function githubReadError(response) {
     const when = retry ? ` Retry after ${retry} seconds.` : Number.isFinite(reset) && reset > 0 ? ` Retry after ${new Date(reset * 1000).toISOString()}.` : ' Wait before retrying.';
     return new Error('GitHub API rate limit reached.' + when + ' Connect your GitHub account in extension settings for authenticated reads.');
   }
+  const ssoHeader = response.headers.get('x-github-sso') || '';
+  const ssoMatch = /url=([^\s;]+)/i.exec(ssoHeader);
+  if (ssoMatch && (response.status === 401 || response.status === 403)) {
+    return new Error(`GitHub organization SAML SSO authorization is required (HTTP ${response.status}). Authorize your token at ${ssoMatch[1]} or use Browser Session mode with your signed-in repository tab open.`);
+  }
   if (response.status === 401) return new Error('GitHub authentication failed (HTTP 401). Reconnect your account in extension settings.');
-  if (response.status === 403) return new Error('GitHub denied this request (HTTP 403). Check repository access and your account permissions in extension settings.');
+  if (response.status === 403) return new Error('GitHub denied this request (HTTP 403). Check repository access and account permissions, or for private organization repositories with OAuth App restrictions configure a Fine-Grained Token (Contents: Read, Issues: Read & Write) in Settings or switch to Browser Session mode.');
   return new Error(`GitHub returned HTTP ${response.status}.`);
 }
 
@@ -1559,18 +1564,82 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
      const params=new URLSearchParams({repository:message.repository});if(Number.isSafeInteger(message.number)&&message.number>0)params.set('number',String(message.number));
      return chrome.tabs.create({url:chrome.runtime.getURL('session-reviews.html')+'?'+params});
     }
+    if(message.type==='connect-repository-session'){
+     if(!viewerSender(sender))throw Error('Only extension viewers can connect a repository website session.');
+     const provider=message.provider==='gitlab'?'gitlab':'github';
+     const host=provider==='gitlab'?(message.host||'https://gitlab.com'):'https://github.com';
+     if(provider==='gitlab'&&(!globalThis.KiCadGitLabHosts||!await KiCadGitLabHosts.allowed(host)))throw Error('Configure and grant access to this GitLab host first.');
+     const repository=message.repository;
+     const validRepo=provider==='gitlab'?globalThis.KiCadGitLabProvider?.forHost(host)?.validRepository(repository):validRepository(repository);
+     if(!validRepo)throw Error('Invalid repository for website session connection.');
+     const viewerUrl=new URL(sender.url);
+     if(viewerUrl.searchParams.get('repository')!==repository||(viewerUrl.searchParams.get('provider')||'github')!==provider)throw Error('Repository session request does not match this viewer.');
+     const matchTab=tab=>{
+      if(!tab?.url||!Number.isInteger(tab.id))return false;
+      try{const page=new URL(tab.url);if(page.origin!==host||page.username||page.password)return false;
+       const low=page.pathname.toLowerCase(),target='/'+repository.toLowerCase();
+       return low===target||low.startsWith(target+'/');
+      }catch{return false;}
+     };
+     let chosen=null;
+     for(const item of await repositorySessions().candidates(provider,host,repository)){
+      if(item?.url&&matchTab(item)){chosen=item;break;}
+      if(Number.isInteger(item?.id)&&chrome.tabs?.get){try{const live=await chrome.tabs.get(item.id);if(matchTab(live)){chosen=live;break;}}catch{}}
+     }
+     if(!chosen&&chrome.tabs?.query){
+      try{for(const tab of await chrome.tabs.query({url:[host+'/*']}))if(matchTab(tab)){chosen=tab;break;}}catch{}
+     }
+     if(!chosen&&message.openTab===true&&chrome.tabs?.create){
+      const created=await chrome.tabs.create({url:host+'/'+repository,active:true});
+      for(let i=0;i<60;i++){
+       try{const live=chrome.tabs.get?await chrome.tabs.get(created.id):created;if(matchTab(live)&&live.status!=='loading'){chosen=live;break;}if(matchTab(live))chosen=live;}catch{break;}
+       await new Promise(resolve=>setTimeout(resolve,100));
+      }
+     }
+     if(!chosen)throw Error(`No open ${provider==='gitlab'?'GitLab':'GitHub'} tab found for ${repository}. Open ${host}/${repository} (complete SSO if prompted), then click Reconnect.`);
+     const canonicalTab={...chosen,url:host+'/'+repository+(new URL(chosen.url).pathname.slice(repository.length+1))};
+     await repositorySessions().remember(canonicalTab,{provider,host,repository},false);
+     await repositorySessions().recover(chosen.id,provider,host,repository);
+     return {connected:true,provider,host,repository,tabId:chosen.id};
+    }
     if(message.provider==='gitlab'){const host=message.host||'https://gitlab.com';if(senderOrigin?.startsWith('https://')&&senderOrigin!==host)throw new Error('GitLab host does not match the sender.');return gitlabDispatch(message,sender);}
     if(message.comment?.anchor?.provider==='gitlab')throw new Error('GitLab annotations must use the GitLab provider.');
-    const websiteTypes=new Set(['github-thread-read','chat-thread-list','chat-message-write','chat-thread-state','comment-mention-users','github-annotations','comment-policy-status','github-publish-comment','github-recover-publication','github-discussion-categories']),reviewRepository=message.pullRepository||message.repository||message.scope?.repository||message.comment?.anchor?.repository;
-    const reviewIntentKey=JSON.stringify([sender.tab?.id??sender.url,reviewRepository]),hasReviewBinding=websiteTypes.has(message.type)&&validRepository(reviewRepository)&&(await repositorySessions().candidates('github','https://github.com',reviewRepository)).some(tab=>tab.bound),websiteReviewIntent=message.reviewTransport==='website-session'||message.reviewTransport!=='api'&&(hasReviewBinding||websiteReviewIntents.has(reviewIntentKey));
+    const websiteTypes=new Set(['github-thread-read','chat-thread-list','chat-message-write','chat-thread-state','comment-mention-users','github-annotations','comment-policy-status','github-publish-comment','github-recover-publication','github-discussion-categories','work-board-list','work-board-read']),reviewRepository=message.pullRepository||message.repository||message.scope?.repository||message.comment?.anchor?.repository;
+    const reviewIntentKey=JSON.stringify([sender.tab?.id??sender.url,reviewRepository]);
+    let hasReviewBinding=websiteTypes.has(message.type)&&validRepository(reviewRepository)&&(await repositorySessions().candidates('github','https://github.com',reviewRepository)).some(tab=>tab.bound);
+    if(!hasReviewBinding&&message.autoApiFallback===true&&websiteTypes.has(message.type)&&validRepository(reviewRepository)&&viewerSender(sender)&&new URL(sender.url).searchParams.get('repository')===reviewRepository){
+      for(const candidate of await repositorySessions().candidates('github','https://github.com',reviewRepository)){
+        const live=candidate?.url?candidate:(Number.isInteger(candidate?.id)&&chrome.tabs?.get?await chrome.tabs.get(candidate.id).catch(()=>null):null);
+        if(!live?.url||!Number.isInteger(live.id))continue;
+        try{const u=new URL(live.url),low=u.pathname.toLowerCase(),prefix='/'+reviewRepository.toLowerCase();
+          if(u.origin==='https://github.com'&&!u.username&&!u.password&&(low===prefix||low.startsWith(prefix+'/'))){
+            await repositorySessions().remember({...live,url:'https://github.com/'+reviewRepository+u.pathname.slice(reviewRepository.length+1)},{provider:'github',host:'https://github.com',repository:reviewRepository},false);
+            await repositorySessions().recover(live.id,'github','https://github.com',reviewRepository);
+            hasReviewBinding=true;break;
+          }
+        }catch{}
+      }
+    }
+    const tokenIsConfigured=(await KiCadGitHubReviewApi.tokenStatus().catch(()=>({configured:false}))).configured===true;
+    const canAutoFallbackToApi=message.autoApiFallback===true&&!hasReviewBinding&&tokenIsConfigured;
+    const preferApiForBoards=(message.type==='work-board-list'||message.type==='work-board-read')&&tokenIsConfigured&&!String(message.boardId||'').startsWith('web:');
+    const websiteReviewIntent=!preferApiForBoards&&!canAutoFallbackToApi&&(message.reviewTransport==='website-session'||message.reviewTransport!=='api'&&(hasReviewBinding||websiteReviewIntents.has(reviewIntentKey)));
     if(websiteTypes.has(message.type)&&websiteReviewIntent){
       if(!viewerSender(sender)||!validRepository(reviewRepository))throw Error('Website reviews require a repository viewer.');
       const repository=reviewRepository;
       if(new URL(sender.url).searchParams.get('repository')!==repository)throw Error('Website review repository does not match this viewer.');
       if(message.type==='comment-mention-users'){
        if(!hasReviewBinding)return {users:[],warnings:['Reconnect the repository tab for contributor suggestions.']};
-       if(message.source&&message.source!=='repository')return {users:[],warnings:['Website suggestions cover the repository contributor list.']};
-       return websiteReviewCall({repository,action:'mentions',query:message.query??''});
+       if(message.source&&!['repository','organization'].includes(message.source))return {users:[],warnings:['Website suggestions cover repository contributors and organization members.']};
+       return websiteReviewCall({repository,action:'mentions',query:message.query??'',source:message.source||'repository'});
+      }
+      if(message.type==='work-board-list'){
+       if(!hasReviewBinding)throw Error('Open this repository on GitHub (or configure a Token with project scope in Settings) to view GitHub Projects.');
+       return websiteReviewCall({repository,action:'projects-list'});
+      }
+      if(message.type==='work-board-read'){
+       if(!hasReviewBinding)throw Error('Open this repository on GitHub to view this Project board.');
+       return websiteReviewCall({repository,action:'projects-read',boardId:message.boardId});
       }
       if(message.type==='chat-thread-state')throw Error('Open the conversation on GitHub to change its state with your website account.');
       if(!hasReviewBinding)throw Error('The repository website session is no longer connected. Reopen this repository and invoke the extension; no API account was used.');
@@ -1631,6 +1700,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const repository = await githubJson(`https://api.github.com/repos/${message.repository}`);
         if (typeof user.login !== 'string' || !validRepository(repository.full_name)) throw new Error('GitHub returned an unexpected account or repository response.');
         return { login: user.login, repository: repository.full_name, private: Boolean(repository.private),
+          organization: repository.owner?.type === 'Organization', issuesEnabled: repository.has_issues !== false,
           defaultBranch: repository.default_branch, readable: repository.permissions?.pull !== false };
       }
       case "github-auth-set":
@@ -1666,8 +1736,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'work-board-list':
       case 'work-board-read':
       case 'work-board-move':
+      case 'work-board-add': {
         if (!viewerSender(sender)) throw new Error('Only extension viewers can access work boards.');
-        return KiCadGitHubReviewApi[{'work-board-list':'boardList','work-board-read':'boardRead','work-board-move':'boardMove'}[message.type]](message);
+        if (message.type === 'work-board-read' && String(message.boardId || '').startsWith('web:')) {
+          if (!hasReviewBinding || new URL(sender.url).searchParams.get('repository') !== reviewRepository) throw new Error('Open this repository on GitHub to view this Project board.');
+          return websiteReviewCall({ repository: reviewRepository, action: 'projects-read', boardId: message.boardId });
+        }
+        try {
+          const res = await KiCadGitHubReviewApi[{'work-board-list':'boardList','work-board-read':'boardRead','work-board-move':'boardMove','work-board-add':'boardAdd'}[message.type]](message);
+          if (message.type === 'work-board-list' && !res?.boards?.length && hasReviewBinding && new URL(sender.url).searchParams.get('repository') === reviewRepository) {
+            const webRes = await websiteReviewCall({ repository: reviewRepository, action: 'projects-list' }).catch(() => null);
+            if (webRes?.boards?.length) return webRes;
+          }
+          return res;
+        } catch (err) {
+          if (message.type === 'work-board-list' && hasReviewBinding && new URL(sender.url).searchParams.get('repository') === reviewRepository) {
+            return websiteReviewCall({ repository: reviewRepository, action: 'projects-list' });
+          }
+          throw err;
+        }
+      }
       case 'chat-thread-list':
         if (!viewerSender(sender)) throw new Error('Only extension viewers can list chat conversations.');
         return KiCadGitHubReviewApi.chatThreadList(message);

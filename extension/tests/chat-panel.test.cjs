@@ -445,3 +445,16 @@ test('saving all drafts keeps each cleared conversation source snapshot for the 
  const h=harness();h.api.render(thread(1));h.type('First draft');h.api.render(thread(2));h.type('Second draft');await h.api.saveDraft(true);
  h.api.render(thread(1));h.type('New draft in one');await h.api.saveDraft();assert.equal(h.savedText.at(-1).thread.number,1);assert.equal(h.savedText.at(-1).scope.file,'board.kicad_pcb');
 });
+test('nested replies group beneath their parent comment with parent author reference and OP badge',()=>{
+ const h=harness();
+ h.api.render(thread(1,{comments:[
+  {id:'12',author:'reviewer',body:'Check **U3**',createdAt:'2026-10-27T04:10:00.000Z',updatedAt:'2026-10-27T04:10:00.000Z',canReply:true,canEdit:false},
+  {id:'15',author:'lead',body:'Check **J1** connector',createdAt:'2026-10-27T04:20:00.000Z',updatedAt:'2026-10-27T04:20:00.000Z',canReply:true,canEdit:false},
+  {id:'18',author:'designer',body:'U3 decoupling updated',replyTo:'12',createdAt:'2026-10-27T04:30:00.000Z',updatedAt:'2026-10-27T04:30:00.000Z',canReply:true,canEdit:false}
+ ]}));
+ const articles=walk(h.find('chat-messages')).filter(n=>n.tagName==='ARTICLE');
+ assert.deepEqual(articles.map(a=>a.messageKey),['root:1','message:12','message:18','message:15']);
+ assert.match(articles[0].textContent,/Issue OP/);
+ assert.match(articles[2].textContent,/↳ @reviewer/);
+ h.api.dispose();
+});

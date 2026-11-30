@@ -78,3 +78,16 @@ test('signed-out stale response is rejected before returning private membership'
 test('repository mention reads reuse bounded account-isolated responses while locally filtering each prefix',async()=>{
  let time=0,token='first';const h=harness(url=>url.includes('/contributors')?[{login:'alice'},{login:'alex'},{login:'bob'}]:[],{now:()=>time,authorizationHeaders:async()=>({Authorization:'Bearer '+token})});assert.equal((await h.service.lookup({...github,query:'al'})).users.length,2);assert.equal((await h.service.lookup({...github,query:'ali'})).users.length,1);assert.equal(h.calls.length,2);time=30001;await h.service.lookup({...github,query:'al'});assert.equal(h.calls.length,4);token='second';await h.service.lookup({...github,query:'al'});assert.equal(h.calls.length,6);
 });
+test('empty 204 private org repositories fall back to organization members without JSON crash',async()=>{
+ const service=require('../mention-users.js').create({
+  authorizationHeaders:async()=>({Authorization:'Bearer pat'}),
+  fetcher:async url=>{
+   if(url.includes('/contributors'))return{ok:true,status:204,headers:{get:()=>null}};
+   if(url.includes('/assignees'))return{ok:true,status:200,headers:{get:()=>null},body:{getReader(){let sent=false;return{async read(){if(sent)return{done:true};sent=true;return{done:false,value:new TextEncoder().encode('[]')};},releaseLock(){}};}}};
+   if(url.includes('/orgs/owner/members'))return{ok:true,status:200,headers:{get:()=>null},body:{getReader(){let sent=false;return{async read(){if(sent)return{done:true};sent=true;return{done:false,value:new TextEncoder().encode(JSON.stringify([{login:'org-lead',name:'Org Lead'}]))};},releaseLock(){}};}}};
+   throw Error('unexpected '+url);
+  }
+ });
+ const result=await service.lookup(github);
+ assert.equal(result.users.length,1);assert.equal(result.users[0].login,'org-lead');assert.deepEqual(result.users[0].roles,['Organization member']);
+});

@@ -19,6 +19,12 @@ const KiCadGitHubReviewApi = (() => {
     value.split("/").every((part) => part !== "." && part !== "..");
   const validId = (value) => typeof value === "string" && /^[A-Za-z0-9_+\/=.-]{1,200}$/.test(value);
   const fail = (message, definitive = false) => Object.assign(new Error(message), { definitive });
+  function ssoError(response, fallback) {
+    const sso = response?.headers?.get?.("x-github-sso") || "";
+    const match = sso.match(/url=(https:\/\/github\.com\/orgs\/[A-Za-z0-9_.-]+\/sso\?[^\s;,"']+)/);
+    if (match) return Object.assign(fail(`Organization SAML SSO authorization is required for this token. Authorize SSO at ${match[1]} — or switch to Browser Session mode / use an org-approved Fine-Grained PAT.`, true), { ssoUrl: match[1] });
+    return fail(fallback, true);
+  }
 
   // Chrome keys survive background sleeps in the isolated offscreen worker.
   // Unsupported browsers retain the in-memory background-key fallback.
@@ -322,8 +328,8 @@ const KiCadGitHubReviewApi = (() => {
     } finally { clearTimeout(timeout); }
     if (forkOptions && response.status === 404) return {status:404,data:null};
     if (!response.ok) {
-      if (response.status === 401 || response.status === 403) throw fail("GitHub denied access. Check the token and repository permissions.", true);
-      if (response.status === 404) throw fail("GitHub repository or thread was not found, or token access is missing.", true);
+      if (response.status === 401 || response.status === 403) throw ssoError(response, "GitHub denied access (HTTP " + response.status + "). For private organization repositories that restrict OAuth apps, use Browser Session mode or a Fine-Grained PAT (Contents: Read + Issues: Read & Write).");
+      if (response.status === 404) throw ssoError(response, "GitHub repository or thread was not found, or private/organization token access is missing.");
       if (response.status === 422 || response.status === 410 || response.status === 400) throw fail("GitHub rejected this issue or discussion request.", true);
       if (response.status === 429) throw fail("GitHub rate limited this request; inspect the thread before retrying.");
       throw fail(`GitHub returned HTTP ${response.status}; inspect the thread before retrying.`);
@@ -404,8 +410,8 @@ const KiCadGitHubReviewApi = (() => {
         credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal });
       await session.check();
       if(response.status===304&&cached)return JSON.parse(cached.text);
-      if (response.status === 429 || response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') throw fail("GitHub API rate limit reached. Wait before refreshing review comments.", true);
-      if (!response.ok) throw fail(`GitHub review readback returned HTTP ${response.status}. Check repository and account access.`, true);
+      if (response.status === 429 || response.status === 403 && response.headers?.get?.('x-ratelimit-remaining') === '0') throw fail("GitHub API rate limit reached. Wait before refreshing review comments.", true);
+      if (!response.ok) throw ssoError(response, `GitHub review readback returned HTTP ${response.status}. Check repository, SAML SSO, or organization token access.`);
       if (Number(response.headers.get("content-length")) > 4 * 1024 * 1024) throw fail("GitHub review response exceeds the 4 MiB limit.", true);
       if (!response.body?.getReader) throw fail("GitHub review response cannot be read safely.", true);
       const reader = response.body.getReader(), chunks = []; let length = 0;
@@ -425,7 +431,7 @@ const KiCadGitHubReviewApi = (() => {
       await session.check();
       if (Array.isArray(result?.errors) && result.errors.length) throw fail("GitHub denied or could not complete Discussion readback.", true);
       const etag=response.headers.get('etag');
-      if(body===undefined&&typeof etag==='string'&&etag.length<=1024&&bytes.length<=262144){readbackCache.delete(cacheKey);readbackCache.set(cacheKey,{etag,text});if(readbackCache.size>16)readbackCache.delete(readbackCache.keys().next().value);}
+      if(body===undefined&&typeof etag==='string'&&etag.length<=1024&&bytes.length<=1048576){readbackCache.delete(cacheKey);readbackCache.set(cacheKey,{etag,text});if(readbackCache.size>64)readbackCache.delete(readbackCache.keys().next().value);}
       return result;
     } catch (error) {
       if (error.definitive) throw error;
@@ -673,9 +679,10 @@ const KiCadGitHubReviewApi = (() => {
   }
   async function boardList(message={}) {
     const {repository}=boardScope(message),session=await readbackSession(),[owner,name]=repoParts(repository),cursor=message.cursor||null;
-    const result=await readbackJson(API+'/graphql',session,{query:'query($owner:String!,$name:String!,$cursor:String){repository(owner:$owner,name:$name){projectsV2(first:20,after:$cursor){nodes{id title number url closed} pageInfo{hasNextPage endCursor}}}}',variables:{owner,name,cursor}});
-    const connection=result.data?.repository?.projectsV2,paging=boardConnection(connection,20,cursor),boards=[];
-    for(const row of connection.nodes){if(!validId(row?.id)||typeof row.title!=='string'||!NUMBER(row.number))throw fail('GitHub returned invalid project identity.',true);if(!row.closed)boards.push({id:row.id,title:row.title.slice(0,1024),url:boardUrl(row.url)});}
+    const result=await readbackJson(API+'/graphql',session,{query:'query($owner:String!,$name:String!,$cursor:String){repository(owner:$owner,name:$name){projectsV2(first:20,after:$cursor){nodes{id title number url closed} pageInfo{hasNextPage endCursor}}} repositoryOwner(login:$owner){... on Organization{projectsV2(first:20){nodes{id title number url closed}}} ... on User{projectsV2(first:20){nodes{id title number url closed}}}}}',variables:{owner,name,cursor}});
+    const connection=result.data?.repository?.projectsV2,paging=boardConnection(connection,20,cursor),boards=[],seen=new Set();
+    const ownerNodes=cursor?[]:(result.data?.repositoryOwner?.projectsV2?.nodes||[]);
+    for(const row of [...connection.nodes,...(Array.isArray(ownerNodes)?ownerNodes.slice(0,20):[])]){if(!validId(row?.id)||typeof row.title!=='string'||!NUMBER(row.number))throw fail('GitHub returned invalid project identity.',true);if(!row.closed&&!seen.has(row.id)){seen.add(row.id);boards.push({id:row.id,title:row.title.slice(0,1024),url:boardUrl(row.url)});}}
     await session.check();return {boards,...paging};
   }
   function boardUrl(value) {
@@ -721,6 +728,21 @@ const KiCadGitHubReviewApi = (() => {
     const confirmed=result.data?.data?.[clearing?'clearProjectV2ItemFieldValue':'updateProjectV2ItemFieldValue']?.projectV2Item;
     if(confirmed?.id!==message.itemId)throw fail('GitHub did not confirm the project move. Refresh before retrying.');
     return{updated:true,itemId:message.itemId,columnId:message.optionId};
+  }
+  async function boardAdd(message={}) {
+    await globalThis.KiCadManagedPolicy?.assertWrites();const {repository}=boardScope(message),[owner,name]=repoParts(repository),issueNumber=Number(message.issueNumber);
+    if(!validId(message.boardId)||!NUMBER(issueNumber))throw fail('Choose a GitHub project and positive Issue number.',true);
+    const policy=await commentPolicyStatus(repository);if(!policy.allowed)throw fail(policy.reason||'Repository policy does not allow project updates.',true);
+    const session=await readbackSession();
+    const lookup=await readbackJson(API+'/graphql',session,{query:'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){id number title}}}',variables:{owner,name,number:issueNumber}});
+    const issue=lookup.data?.repository?.issue;if(!validId(issue?.id)||issue.number!==issueNumber)throw fail('GitHub Issue #'+issueNumber+' was not found in '+repository+'.',true);
+    await session.check();
+    const added=await request('/graphql',session.token,{query:'mutation($input:AddProjectV2ItemByIdInput!){addProjectV2ItemById(input:$input){item{id}}}',variables:{input:{projectId:message.boardId,contentId:issue.id}}},session.epoch,undefined,{stateChange:true});
+    const itemId=added.data?.data?.addProjectV2ItemById?.item?.id;if(!validId(itemId))throw fail('GitHub did not confirm adding Issue #'+issueNumber+' to the project.');
+    if(typeof message.optionId==='string'&&message.optionId&&validId(message.fieldId)){
+      await request('/graphql',session.token,{query:'mutation($input:UpdateProjectV2ItemFieldValueInput!){updateProjectV2ItemFieldValue(input:$input){projectV2Item{id}}}',variables:{input:{projectId:message.boardId,itemId,fieldId:message.fieldId,value:{singleSelectOptionId:message.optionId}}}},session.epoch,undefined,{stateChange:true});
+    }
+    return{added:true,itemId,issueNumber};
   }
 
   async function createPullReader(repository, number) {
@@ -869,7 +891,7 @@ const KiCadGitHubReviewApi = (() => {
         "X-GitHub-Api-Version": "2022-11-28", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal });
       if (response.status === 404) return null;
-      if (response.status !== 200) throw fail("GitHub could not verify the repository comment policy.", true);
+      if (response.status !== 200) throw ssoError(response, "GitHub could not verify the repository comment policy.");
       if (Number(response.headers.get("content-length")) > maxBytes) throw fail("GitHub policy response is too large.", true);
       const text = await response.text();
       if (new TextEncoder().encode(text).length > maxBytes) throw fail("GitHub policy response is too large.", true);
@@ -1246,7 +1268,7 @@ const KiCadGitHubReviewApi = (() => {
       throw error;
     }
   }
-  return { boardList, boardRead, boardMove, forkRevision, tokenStatus, setToken, clearToken, resetAuth, authorizationHeaders, deviceStatus, startDevice, pollDevice, cancelDevice,
+  return { boardList, boardRead, boardMove, boardAdd, forkRevision, tokenStatus, setToken, clearToken, resetAuth, authorizationHeaders, deviceStatus, startDevice, pollDevice, cancelDevice,
     commentPolicyStatus, validatePolicy, websitePolicyDecision, categories, publish, recoverPublication, publishArgs, validRepository, createAnnotationReader, createPullReader, readDiscussionAnnotations, readThread, chatThreadState, chatMessageWrite, chatThreadList };
 })();
 

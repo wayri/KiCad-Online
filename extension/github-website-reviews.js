@@ -92,7 +92,7 @@
      originalUrl=tab.url;context={tabId:tab.id,owned,originalUrl,repository:message.repository,number:message.number,kind,category:message.category,newIssue,title:message.title,body:message.body};tab=await api.tabs.update(tab.id,{url:destination,active:false});
     }
     {
-     for(let i=0;i<100;i++){const current=await api.tabs.get(tab.id);if(current.status==='complete'){tab=current;break;}await delay(100);}
+     for(let i=0;i<150;i++){const current=await api.tabs.get(tab.id);if(current.status==='complete'&&matching(current,message.repository,message.number,newIssue,kind,message.category)){tab=current;break;}if(current.status==='complete'&&i>=30){tab=current;break;}await delay(100);}
      if(tab.status!=='complete'||!matching(tab,message.repository,message.number,newIssue,kind,message.category)){leased.delete(tab.id);throw Error('GitHub requires sign-in, SSO or another action in the review helper. No comment was sent.');}
      await sessions.remember(tab,{provider:'github',host,repository:message.repository});
     }

@@ -62,7 +62,7 @@ body[data-ui-theme=light] #commentAnchor,body[data-ui-theme=light] #commentStatu
 
 .navigator-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.sheet-row{border-left:1px solid var(--line);margin:3px 0}.sheet-row>.object-row{width:100%;display:flex;flex-direction:column;align-items:flex-start}.sheet-row>button:not(.object-row){font-size:10px;margin:0 8px 8px}.saved-setting{margin:5px 0 5px 10px;font:11px/1.5 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap}.saved-setting summary{cursor:pointer}.search-help summary{font-size:11px;cursor:pointer;color:var(--muted)}
 
-body .object-row.selected{background:var(--selected);color:var(--text);border:1px solid var(--accent)}.sheet-row>.object-row small{color:var(--muted)}
+body .object-row.selected{background:var(--selected);color:var(--selected-ink,var(--text));border:1px solid var(--accent)}.sheet-row>.object-row small{color:var(--muted)}
 
 .note.unread{border-top-color:var(--accent)}.note time{display:inline;font-size:10px;color:var(--muted)}.comment-read-badge{display:inline-block;font-size:9px;border:1px solid var(--accent);color:var(--accent);border-radius:3px;padding:1px 4px}#commentPolicyStatus{font-size:11px;line-height:1.5;color:var(--muted)}
 
@@ -569,11 +569,15 @@ body .review-control-popover{
 .universal-search-popup{width:min(440px,calc(100vw - 8px));max-height:min(420px,68vh);border-radius:10px;box-shadow:0 14px 36px #0009}
 .universal-search-actions{display:flex;gap:6px;margin:0 0 8px}
 .universal-search-actions button{flex:1;min-height:30px;font-size:11px;font-weight:600}
-#universalHighlightGroup{background:var(--selected);color:var(--selected-ink,#ffffff);border-color:var(--accent)}
+#universalHighlightGroup{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
 #universalSearchAll{margin-top:0}
 .search-result-head{display:flex;align-items:center;gap:6px;width:100%}
 .search-kind-badge{font-size:9px;font-weight:700;letter-spacing:.04em;padding:1px 6px;border-radius:999px;background:rgba(59,130,246,0.14);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);flex:none}
 .search-kind-badge.kind-net{background:rgba(34,197,94,0.14);color:#4ade80;border-color:rgba(34,197,94,0.35)}
 .search-kind-badge.kind-bus{background:rgba(245,158,11,0.14);color:#fbbf24;border-color:rgba(245,158,11,0.35)}
 .search-kind-badge.kind-variable{background:rgba(168,85,247,0.16);color:#c084fc;border-color:rgba(168,85,247,0.35)}
+body[data-ui-theme=light] .search-kind-badge{background:rgba(37,99,235,0.12);color:#1d4ed8;border-color:rgba(37,99,235,0.3)}
+body[data-ui-theme=light] .search-kind-badge.kind-net{background:rgba(22,163,74,0.12);color:#15803d;border-color:rgba(22,163,74,0.3)}
+body[data-ui-theme=light] .search-kind-badge.kind-bus{background:rgba(217,119,6,0.12);color:#b45309;border-color:rgba(217,119,6,0.32)}
+body[data-ui-theme=light] .search-kind-badge.kind-variable{background:rgba(126,34,206,0.12);color:#7e22ce;border-color:rgba(126,34,206,0.3)}
 .search-snippet{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px!important;opacity:.9}

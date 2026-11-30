@@ -231,8 +231,13 @@ document.getElementById('testRepositoryAccess').addEventListener('click', async 
     }
     status.textContent = 'Checking GitHub account and repository access…';
     const result = await request('github-access-test', { repository });
-    status.textContent = result.readable ? `Verified as @${result.login}: ${result.private ? 'private' : 'public'} repository ${result.repository} is readable. Refresh its KiCad preview.` :
-      `GitHub recognizes @${result.login}, but repository read access was not granted.`;
+    if (result.readable) {
+      const orgBadge = result.organization ? ' organization' : '';
+      const policyNote = result.commentAllowed === false && result.commentReason ? ` Note for commenting: ${result.commentReason}` : ' Refresh its KiCad preview.';
+      status.textContent = `Verified as @${result.login}: ${result.private ? 'private' : 'public'}${orgBadge} repository ${result.repository} is readable.${policyNote}`;
+    } else {
+      status.textContent = `GitHub recognizes @${result.login}, but repository read access was not granted.`;
+    }
     await refresh();
   } catch (error) { status.textContent = error.message; await refresh().catch(() => {}); }
   finally { button.disabled = demoPage; }

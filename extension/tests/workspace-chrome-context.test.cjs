@@ -20,3 +20,11 @@ test('BoM context takes precedence over embedded headers and skips unrelated chr
  assert.equal(controlContext({location:{search:''}}),'standalone');
  assert.equal(controlContext({KiCadVSCodeContext:{search:'?headerViews=1'}}),'pane');
 });
+test('light and VS Code workspace chrome preserve readable selected ink and header surface',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const chromeCss=fs.readFileSync(path.join(__dirname,'..','workspace-chrome.css'),'utf8');
+ assert.match(chromeCss,/body\[data-workspace-chrome\]\[data-ui-theme=light\]\{[^}]*--selected-ink:#1d3b72/);
+ assert.match(chromeCss,/body\[data-workspace-chrome\]:is\(\[data-ui-theme=light\],\[data-editor-host=vscode\]\)\s+#frameControls\{background:var\(--panel\)\}/);
+ const printViewCss=fs.readFileSync(path.join(__dirname,'..','draftsman-workspace.css'),'utf8');
+ assert.match(printViewCss,/body\[data-ui-theme=light\]\s+\.draftsman/);
+});

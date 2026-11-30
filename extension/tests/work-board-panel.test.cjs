@@ -6,12 +6,12 @@ class Element{
  set textContent(v){this.text=String(v);this.children=[];}get textContent(){return this.text+this.children.map(n=>n.textContent).join(' ');}
 }
 const walk=n=>[n,...n.children.flatMap(walk)];
-function harness({provider='github',handler,onOpenThread=()=>{}}={}){
+function harness({provider='github',handler,onOpenThread=()=>{},onPeople}={}){
  const container=new Element('div'),document={createElement:tag=>new Element(tag)},calls=[];let scope={provider,repository:'owner/repo',ref:'a'.repeat(40),file:'board.kicad_pcb',...(provider==='gitlab'?{host:'https://gitlab.example.org'}:{})};
  const data={id:'board1',title:'Hardware',url:provider==='github'?'https://github.com/orgs/owner/projects/1':'https://gitlab.example.org/owner/repo/-/boards/1',fieldId:'status',columns:[{id:'todo',title:'Todo'},{id:'done',title:'Done'}],items:[{id:'item1',title:'Inspect U3',kind:'issue',number:12,repository:'owner/repo',columnId:'todo',assignees:['alice','bob']}]};
  if(provider==='gitlab'){data.id=7;data.columns=[{id:21,title:'Todo'},{id:22,title:'Done'},{id:'open',title:'Open'},{id:'closed',title:'Closed'}];data.items[0].id=12;data.items[0].columnId=21;}
  const request=async(type,payload)=>{calls.push({type,payload});if(provider==='gitlab'&&type!=='work-board-list'){assert.ok(Number.isSafeInteger(payload.boardId)&&payload.boardId>0);if(type==='work-board-move'){assert.ok(Number.isSafeInteger(payload.itemId)&&payload.itemId>0);for(const value of [payload.listId,payload.fromListId])assert.ok(['open','closed'].includes(value)||Number.isSafeInteger(value)&&value>0);}}if(handler)return handler(type,payload,data);if(type==='work-board-list')return{boards:[{id:data.id,title:data.title,url:data.url}]};if(type==='work-board-move'){data.items[0].columnId=payload.optionId??payload.listId;return{updated:true};}return data;};
- const api=mount({document,container,request,getScope:()=>scope,onOpenThread});return{api,calls,data,container,find:cls=>walk(container).find(n=>n.className===cls),all:cls=>walk(container).filter(n=>n.className===cls),setScope:value=>{scope={...scope,...value};}};
+ const api=mount({document,container,request,getScope:()=>scope,onOpenThread,onPeople});return{api,calls,data,container,find:cls=>walk(container).find(n=>n.className===cls),all:cls=>walk(container).filter(n=>n.className===cls),setScope:value=>{scope={...scope,...value};}};
 }
 test('loads provider columns, opens issue context, and status selection only writes on Apply',async()=>{
  let opened;const h=harness({onOpenThread:v=>{opened=v;}});await h.api.ready;
@@ -56,4 +56,27 @@ test('stale scopes cannot render, open tasks or submit changes; disposal discard
  let finish;const h=harness({handler:async(type,payload,data)=>type==='work-board-list'?{boards:[{id:data.id,title:'Board'}]}:new Promise(resolve=>{finish=()=>resolve(data);})});await new Promise(setImmediate);h.setScope({repository:'other/repo'});finish();await h.api.ready;assert.equal(h.all('work-board-card').length,0);
  const ready=harness();await ready.api.ready;const target=ready.find('work-board-target'),apply=ready.find('work-board-apply');target.value='done';target.onchange();ready.setScope({ref:'b'.repeat(40)});await apply.onclick();assert.equal(ready.calls.filter(c=>c.type==='work-board-move').length,0);
  ready.api.dispose();assert.equal(ready.container.children.length,0);assert.equal(await ready.api.refresh(),false);
+});
+test('GitHub board adds repository issues with optional initial column and reports observed assignees',async()=>{
+ const observed=[];const h=harness({handler:async(type,payload,data)=>{
+  if(type==='work-board-list')return{boards:[{id:data.id,title:data.title,url:data.url}]};
+  if(type==='work-board-add'){data.items.push({id:'item2',title:'Added issue',kind:'issue',number:payload.number,repository:'owner/repo',columnId:payload.optionId||'todo',assignees:['dana']});return{added:true,itemId:'item2'};}
+  return data;
+ }});
+ await h.api.ready;assert.equal(h.find('work-board-add-bar').hidden,false);
+ h.find('work-board-add-number').value='29';h.find('work-board-add-column').value='done';
+ await h.find('work-board-add-submit').onclick();
+ const added=h.calls.find(c=>c.type==='work-board-add');assert.ok(added);assert.equal(added.payload.boardId,'board1');assert.equal(added.payload.number,29);assert.equal(added.payload.fieldId,'status');assert.equal(added.payload.optionId,'done');assert.equal(added.payload.confirmed,true);
+ assert.equal(h.all('work-board-card').length,2);assert.match(h.find('work-board-status').textContent,/Added Issue #29/);
+ const gl=harness({provider:'gitlab'});await gl.api.ready;assert.equal(gl.find('work-board-add-bar').hidden,true);void observed;
+});
+
+test('read-only browser-session boards display items, harvest assignees and hide mutation controls',async()=>{
+ const seenPeople=[];
+ const h=harness({onPeople:list=>seenPeople.push(...list),handler:async(type,_payload,data)=>type==='work-board-list'?{boards:[{id:'web:orgs/owner/projects/3',title:data.title,url:data.url}]}:{...data,id:'web:orgs/owner/projects/3',readOnly:true}});
+ await h.api.ready;
+ assert.equal(h.find('work-board-add-bar').hidden,true);
+ assert.equal(h.all('work-board-apply').length,0);
+ assert.equal(h.all('work-board-card').length,1);
+ assert.ok(seenPeople.some(p=>p.login==='alice'));
 });

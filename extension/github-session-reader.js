@@ -58,7 +58,11 @@
   // hydration JSON. Read only that named table and its exact repository links.
   function documentObjects(doc,href){
     const objects=[...(doc?.querySelectorAll('script[type="application/json"]')||[])].map(n=>{try{return JSON.parse(n.textContent);}catch{return null;}});
-    const account=doc?.querySelector('meta[name="user-login"]')?.getAttribute?.('content');
+    let account=doc?.querySelector('meta[name="user-login"]')?.getAttribute?.('content');
+    if(!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(account||'')){
+      const embedded=[...new Set(objects.flatMap(v=>[v?.payload?.current_user?.login,v?.appPayload?.current_user?.login,v?.currentUser?.login]).filter(v=>/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(v||'')))];
+      if(embedded.length===1)account=embedded[0];
+    }
     if(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(account||''))objects.push({githubWebsiteAccount:account});
     // A route shell without a tree is not directory data. GitHub can retain
     // these shells beside a fully server-rendered file table.

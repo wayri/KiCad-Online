@@ -1,7 +1,8 @@
 /* A quiet, drawing-first desktop shell shared by web and VS Code. */
 body[data-workspace-chrome]{--surface:#0d1117;--panel:#131720;--raised:#161b22;--control:#0d1117;--line:#232a36;--text:#f0f6fc;--muted:#8b949e;--accent:#3b82f6;--selected:#2563eb;--selected-ink:#ffffff;--hover:#1f2633;--kiview-font:var(--vscode-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font:12px/1.5 var(--kiview-font);color:var(--text);background:var(--surface);color-scheme:dark}
-body[data-workspace-chrome][data-ui-theme=light]{--surface:#f4f5f8;--panel:#fff;--raised:#edf0f5;--control:#fafbfc;--line:#d9dee7;--text:#252c38;--muted:#616d80;--accent:#336ac2;--selected:#e6eefb;--hover:#eef2f8;color-scheme:light}
-body[data-workspace-chrome][data-editor-host=vscode]{--surface:var(--vscode-editor-background,#17191f);--panel:var(--vscode-sideBar-background,#1e2128);--raised:var(--vscode-toolbar-hoverBackground,#292d36);--control:var(--vscode-input-background,#171a21);--line:var(--vscode-panel-border,#343944);--text:var(--vscode-foreground,#e6e9ef);--muted:var(--vscode-descriptionForeground,#9ca5b5);--accent:var(--vscode-focusBorder,#91b9ff);--selected:var(--vscode-list-inactiveSelectionBackground,#293c59);--hover:var(--vscode-list-hoverBackground,#2a303b)}
+body[data-workspace-chrome][data-ui-theme=light]{--surface:#f4f5f8;--panel:#fff;--raised:#edf0f5;--control:#fafbfc;--line:#d9dee7;--text:#252c38;--muted:#616d80;--accent:#336ac2;--selected:#e6eefb;--selected-ink:#1d3b72;--hover:#eef2f8;color-scheme:light}
+body[data-workspace-chrome][data-editor-host=vscode]{--surface:var(--vscode-editor-background,#17191f);--panel:var(--vscode-sideBar-background,#1e2128);--raised:var(--vscode-toolbar-hoverBackground,#292d36);--control:var(--vscode-input-background,#171a21);--line:var(--vscode-panel-border,#343944);--text:var(--vscode-foreground,#e6e9ef);--muted:var(--vscode-descriptionForeground,#9ca5b5);--accent:var(--vscode-focusBorder,#91b9ff);--selected:var(--vscode-list-inactiveSelectionBackground,#293c59);--selected-ink:var(--vscode-foreground,#e6e9ef);--hover:var(--vscode-list-hoverBackground,#2a303b)}
+body[data-workspace-chrome][data-editor-host=vscode][data-ui-theme=light]:not(.vscode-dark):not(.vscode-high-contrast){--surface:var(--vscode-editor-background,#f4f5f8);--panel:var(--vscode-sideBar-background,#fff);--raised:var(--vscode-toolbar-hoverBackground,#edf0f5);--control:var(--vscode-input-background,#fafbfc);--line:var(--vscode-panel-border,#d9dee7);--text:var(--vscode-foreground,#252c38);--muted:var(--vscode-descriptionForeground,#616d80);--accent:var(--vscode-focusBorder,#336ac2);--selected:var(--vscode-list-inactiveSelectionBackground,#e6eefb);--selected-ink:var(--vscode-foreground,#1d3b72);--hover:var(--vscode-list-hoverBackground,#eef2f8)}
 body[data-workspace-chrome].vscode-light{color-scheme:light}
 body[data-workspace-chrome] :is(button,input,select,textarea){font-family:inherit;border-radius:6px}
 body[data-workspace-chrome] :is(input,select,textarea){background:var(--control);color:var(--text);border-color:var(--line)}
@@ -11,6 +12,7 @@ body[data-workspace-chrome] button:not(:disabled):hover{background:var(--hover);
 body[data-workspace-chrome] button:is([aria-pressed=true],[aria-selected=true]){background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
 body[data-workspace-chrome] :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 body[data-workspace-chrome] #frameControls{min-height:40px;padding:4px 8px;gap:6px;background:#090c10;border-color:var(--line)}
+body[data-workspace-chrome]:is([data-ui-theme=light],[data-editor-host=vscode]) #frameControls{background:var(--panel)}
 body[data-workspace-chrome] #frameControls .universal-search{flex:0 1 240px;min-width:120px;max-width:260px}
 body[data-workspace-chrome] #universalSearch{min-height:30px;height:30px;font-size:12px;border-radius:6px}
 body[data-workspace-chrome] #selectionMode{width:120px;min-width:100px;flex:0 0 120px;height:30px;min-height:30px;font-size:11px;padding:4px 8px}
@@ -33,7 +35,7 @@ body[data-workspace-chrome] #designNavigator .navigator-tabs{display:grid;grid-t
 body[data-workspace-chrome] #designNavigator .navigator-tabs button{min-width:0;max-width:100%;overflow:hidden;gap:4px;padding:5px 3px}
 body[data-workspace-chrome] #designNavigator .navigator-tabs .ui-icon{width:15px;height:15px;flex-basis:15px}
 body[data-workspace-chrome] .navigator-tabs button{border:0;border-radius:5px;min-height:30px;padding:5px;font-size:11px;color:var(--muted)}
-body[data-workspace-chrome] .navigator-tabs button[aria-selected=true]{background:var(--selected);color:var(--text)}
+body[data-workspace-chrome] .navigator-tabs button[aria-selected=true]{background:var(--selected);color:var(--selected-ink,var(--text))}
 body[data-workspace-chrome] .navigator-pane{padding:10px;gap:8px}
 body[data-workspace-chrome] .selection-heading h2{font-size:18px;letter-spacing:-.02em}
 body[data-workspace-chrome] .selection-heading>span{background:var(--raised);border:0;color:var(--accent);width:32px;height:32px;flex-basis:32px}
@@ -60,7 +62,7 @@ body[data-workspace-chrome] .workspace-tools-menu .ui-icon{width:18px;height:18p
 body[data-workspace-chrome] #reviewHeader{min-height:36px;background:var(--panel);border-color:var(--line);padding:3px 8px;gap:8px}
 body[data-workspace-chrome] #workspaceTabs{padding:0;border:0;background:transparent;gap:2px}
 body[data-workspace-chrome] #workspaceTabs button{min-height:28px;font-size:12px;padding:4px 10px;color:var(--muted);border-radius:5px}
-body[data-workspace-chrome] #workspaceTabs button.active{background:var(--selected);color:var(--text);box-shadow:none}
+body[data-workspace-chrome] #workspaceTabs button.active{background:var(--selected);color:var(--selected-ink,var(--text));box-shadow:none}
 body[data-workspace-chrome] #projectTools{border-color:var(--line);padding-left:8px}
 body[data-workspace-chrome] #projectTools>button{color:var(--muted)}
 body[data-workspace-chrome].project-app .project-header{min-height:40px;padding:4px 12px;background:var(--panel);border-color:var(--line)}
@@ -110,7 +112,7 @@ body[data-workspace-chrome] #reviewWorkspace.docked-sidebars #drawingTools{z-ind
  body[data-workspace-chrome].phone-sidebars-visible #reviewWorkspace>.sidebar-dock.right{right:var(--tool-strip-width,40px)}
 }
 
-.workspace-view-navigation{display:flex;align-items:center;gap:2px;overflow-x:auto;max-width:100%;flex:0 1 auto;padding:2px;border:1px solid #52657566;border-radius:6px}.workspace-view-navigation button{display:inline-flex;gap:4px;align-items:center;white-space:nowrap;min-height:27px;padding:4px 6px;font-size:10px}.workspace-view-navigation button svg{width:16px;height:16px}.workspace-view-navigation button[aria-pressed=true]{background:#28544e;color:#c6fff0;border-color:#65cdb7}@media(max-width:700px){.workspace-view-navigation{order:5;flex:1 1 100%}}
+.workspace-view-navigation{display:flex;align-items:center;gap:2px;overflow-x:auto;max-width:100%;flex:0 1 auto;padding:2px;border:1px solid var(--line,#52657566);border-radius:6px}.workspace-view-navigation button{display:inline-flex;gap:4px;align-items:center;white-space:nowrap;min-height:27px;padding:4px 6px;font-size:10px}.workspace-view-navigation button svg{width:16px;height:16px}.workspace-view-navigation button[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}@media(max-width:700px){.workspace-view-navigation{order:5;flex:1 1 100%}}
 
 
 .workspace-detach-menu{position:relative;flex:none;font:10px system-ui}.workspace-detach-menu>summary{list-style:none;cursor:pointer;padding:6px;border:1px solid #58718077;border-radius:5px;white-space:nowrap}.workspace-detach-menu>summary::after{content:' \2197'}.workspace-detach-menu>div{position:absolute;z-index:1900;right:0;top:100%;min-width:210px;display:grid;gap:5px;padding:9px;border:1px solid #587180;border-radius:7px;background:var(--panel,#192530);color:var(--text,#e4edf7);box-shadow:0 6px 24px #0006}.workspace-detach-menu:not([open])>div{display:none}.workspace-detach-menu button{font:11px system-ui;min-height:29px;text-align:left}.workspace-detach-menu label{display:flex;gap:4px;align-items:center;font-size:11px}.workspace-detach-menu small{color:var(--muted,#9eb0bd);line-height:1.4}.workspace-view-dragging{opacity:.5}

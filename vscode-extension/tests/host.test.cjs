@@ -464,7 +464,11 @@ test("drawing preferences persist across reopening while keys and values stay dr
   assert.equal((await send(h,s,4,{type:"storage-set",values:{[s.preferencesKey]:{...value,drawingTheme:"custom"}}})).ok,false);
   assert.equal((await send(h,s,5,{type:"storage-set",values:{[s.preferencesKey]:{...value,showNetNames:"yes"}}})).ok,false);
   assert.equal((await send(h,s,6,{type:"storage-set",values:{[s.preferencesKey]:{...value,acceleration:"fast"}}})).ok,false);
-  assert.deepEqual(plain(h.state.get(`${s.storageKey}:preferences`)),value);assert.ok(!h.entries.has(sidecarUri(h)));
+  assert.equal((await send(h,s,7,{type:"storage-set",values:{[s.preferencesKey]:{...value,showTerminalNumbers:"yes"}}})).ok,false);
+  assert.equal((await send(h,s,8,{type:"storage-set",values:{[s.preferencesKey]:{...value,showPinOneMarkers:1}}})).ok,false);
+  const fullValue={...value,showTerminalNumbers:false,showPinOneMarkers:true};
+  assert.equal((await send(h,s,9,{type:"storage-set",values:{[s.preferencesKey]:fullValue}})).ok,true);
+  assert.deepEqual(plain(h.state.get(`${s.storageKey}:preferences`)),fullValue);assert.ok(!h.entries.has(sidecarUri(h)));
 });
 
 

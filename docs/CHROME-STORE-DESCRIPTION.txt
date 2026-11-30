@@ -11,10 +11,10 @@ KEY FEATURES
 • BoM, Assembly, Gerbers & 3D: Grouped BoM tables with variant/DNP filtering and CSV export, Gerber and drill inspection, saved ERC/DRC and simulation viewer, and experimental Fast PI DC screening.
 • PrintView Drawing Sheets: Build multi-sheet mechanical/assembly drawings (Modern or KiCad title block) with copper-hidden orthographic views, auto/snapped dimensions, notes, paginated BoM tables, direct Print (Ctrl+P), and PDF/SVG/JSON export.
 
-WHAT'S NEW IN 0.20.6
-• Polished GitHub and GitLab commenting: resilient GitHub React/classic issue composers, signed-in GitLab session issue/discussion readback without a PAT, Ctrl+Enter submit, and 1-click website composer fallback.
-• 42 MB / 200k+ primitive board optimization: batched 2D via/drill/pad rendering and 3D orbit bypass (2.0x faster first draw, 4.7x faster settle, 0.33% jank at 60 FPS on Berkeley Lab Marble).
-• Polished PrintView mechanical drawing workspace (renamed from Draftsman) with obsidian dark styling, direct browser Print (Ctrl+P), item duplication, and keyboard nudge/undo/delete shortcuts.
+WHAT'S NEW IN 0.20.7
+• Zero-API private & SAML SSO organization commenting: browser-session-first Issues/Discussions sync, ETag 304 caching, nested reply threads, unread tracking, GitHub Projects v2 boards (+ Add issue), and People Tracker (@author/@mention filtering & org member lookup).
+• Fixed light-theme and VS Code Light UI contrast across headers, selected pills, linked BoM tables, universal search badges, and PrintView.
+• 42 MB / 200k+ primitive board optimization (60 FPS on Berkeley Lab Marble) and PrintView mechanical drawing sheets.
 
 PRIVACY & LIMITS
 • Files are processed locally in your browser; explicit GitHub/GitLab actions only transfer the data needed for that action.
