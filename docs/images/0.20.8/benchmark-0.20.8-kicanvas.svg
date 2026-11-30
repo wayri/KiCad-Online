@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-label="KiCad Online v0.20.8 WebGL2 vs KiCanvas Pan, Zoom, Memory and Cross-Selection Benchmarks">
+  <defs>
+    <style>
+      .bg { fill: #181a1d; }
+      .card { fill: #202327; stroke: #363b42; stroke-width: 1; }
+      .title { font: 600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #eaedf1; }
+      .subtitle { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #9da5b0; }
+      .panel-title { font: 600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #eaedf1; }
+      .group-lbl { font: 700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #79d7c0; letter-spacing: 0.4px; }
+      .label { font: 500 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #d0d6de; }
+      .sublabel { font: 400 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #9da5b0; }
+      .val { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #eaedf1; }
+      .val-good { font: 700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #79d7c0; }
+      .val-kc { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a7b1bd; }
+      .axis { stroke: #363b42; stroke-width: 1; }
+      .target { stroke: #79d7c0; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .target-txt { font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #79d7c0; }
+      .bar-old { fill: #4f5660; rx: 4; }
+      .bar-old-warn { fill: #8c6a43; rx: 4; }
+      .bar-new { fill: #469b86; rx: 4; }
+      .bar-new-em { fill: #469b86; rx: 4; }
+      .bar-kc { fill: #6b7480; rx: 4; }
+      .footer { font: 400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #88919c; }
+    </style>
+  </defs>
+
+  <rect class="bg" width="960" height="540" rx="12"/>
+  <text x="24" y="32" class="title">KiCad Online v0.20.8 (WebGL2 SDF + O(1) Select) vs. KiCanvas</text>
+  <text x="24" y="52" class="subtitle">Same 3-second pan + wheel-zoom sweep · Microsoft Edge CDP (1600×960, DPR 1) · Lower is better</text>
+
+  <!-- Left Panel: p95 Frame Time & GPU Draw (ms) -->
+  <rect class="card" x="24" y="68" width="446" height="428" rx="8"/>
+  <text x="42" y="92" class="panel-title">p95 Frame Time &amp; GPU Draw</text>
+  <text x="452" y="92" text-anchor="end" class="target-txt">120 Hz capable · 0.5–3 ms draw</text>
+
+  <line class="axis" x1="178" y1="104" x2="178" y2="446"/>
+  <line class="axis" x1="254" y1="104" x2="254" y2="446" stroke-opacity="0.35"/>
+  <line class="axis" x1="331" y1="104" x2="331" y2="446" stroke-opacity="0.35"/>
+  <line class="axis" x1="407" y1="104" x2="407" y2="446" stroke-opacity="0.35"/>
+  <line class="target" x1="204" y1="104" x2="204" y2="446"/>
+
+  <!-- Group 1: wayri/KERO -->
+  <text x="42" y="118" class="group-lbl">wayri/KERO (726 KB · 3,983 prims · 0.16s load)</text>
+
+  <text x="42" y="141" class="label">v0.20.3 baseline</text>
+  <rect class="bar-old" x="178" y="128" width="88" height="18"/>
+  <text x="274" y="141" class="val">57.61 ms</text>
+
+  <text x="42" y="167" class="label">v0.20.8 WebGL2</text>
+  <rect class="bar-new" x="178" y="154" width="26" height="18"/>
+  <text x="212" y="167" class="val-good">16.80 ms (8.6 ms @120Hz · 0.7 ms draw)</text>
+
+  <text x="42" y="193" class="label">KiCanvas WebGL2</text>
+  <rect class="bar-kc" x="178" y="180" width="26" height="18"/>
+  <text x="212" y="193" class="val-kc">17.20 ms (60 FPS)</text>
+
+  <!-- Group 2: OLIMEX/ESP32-P4-DevKit -->
+  <text x="42" y="232" class="group-lbl">OLIMEX/ESP32-P4-DevKit (3.17 MB · 11,697 prims · 0.33s load)</text>
+
+  <text x="42" y="255" class="label">WebGL 1.5× overscan</text>
+  <rect class="bar-old-warn" x="178" y="242" width="240" height="18"/>
+  <text x="412" y="255" class="val" text-anchor="end">156.82 ms</text>
+
+  <text x="42" y="281" class="label">v0.20.8 WebGL2</text>
+  <rect class="bar-new" x="178" y="268" width="26" height="18"/>
+  <text x="212" y="281" class="val-good">16.80 ms (17.0 ms p99 · 2.2 ms draw)</text>
+
+  <text x="42" y="307" class="label">KiCanvas WebGL2</text>
+  <rect class="bar-kc" x="178" y="294" width="26" height="18"/>
+  <text x="212" y="307" class="val-kc">16.80 ms (16.9 ms p99)</text>
+
+  <!-- Group 3: BerkeleyLab/Marble -->
+  <text x="42" y="346" class="group-lbl">BerkeleyLab/Marble (42 MB · 205,702 prims · 2.08s local load)</text>
+
+  <text x="42" y="369" class="label">Unbatched baseline</text>
+  <rect class="bar-old" x="178" y="356" width="102" height="18"/>
+  <text x="288" y="369" class="val">66.60 ms</text>
+
+  <text x="42" y="395" class="label">v0.20.8 (8.2s remote)</text>
+  <rect class="bar-new" x="178" y="382" width="26" height="18"/>
+  <text x="212" y="395" class="val-good">16.80 ms (1.9 ms GPU draw · 119 FPS @120Hz)</text>
+
+  <text x="42" y="421" class="label">KiCanvas (12.4s remote)</text>
+  <rect class="bar-kc" x="178" y="408" width="26" height="18"/>
+  <text x="212" y="421" class="val-kc">17.00 ms (60 FPS)</text>
+
+  <text x="178" y="468" class="sublabel" text-anchor="middle">0</text>
+  <text x="254" y="468" class="sublabel" text-anchor="middle">50</text>
+  <text x="331" y="468" class="sublabel" text-anchor="middle">100</text>
+  <text x="407" y="468" class="sublabel" text-anchor="middle">150 ms</text>
+
+  <!-- Right Panel: Jank (>33 ms), JS Heap & Cross-Select -->
+  <rect class="card" x="490" y="68" width="446" height="428" rx="8"/>
+  <text x="508" y="92" class="panel-title">Jank (&gt;33 ms), JS Heap &amp; Cross-Select</text>
+  <text x="918" y="92" text-anchor="end" class="target-txt">O(1) GPU mask select</text>
+
+  <line class="axis" x1="644" y1="104" x2="644" y2="446"/>
+  <line class="axis" x1="731" y1="104" x2="731" y2="446" stroke-opacity="0.35"/>
+  <line class="axis" x1="817" y1="104" x2="817" y2="446" stroke-opacity="0.35"/>
+  <line class="axis" x1="904" y1="104" x2="904" y2="446" stroke-opacity="0.35"/>
+
+  <text x="508" y="118" class="group-lbl">wayri/KERO (726 KB PCB)</text>
+
+  <text x="508" y="141" class="label">v0.20.3 · 105.2 MB</text>
+  <rect class="bar-old-warn" x="644" y="128" width="225" height="18"/>
+  <text x="875" y="141" class="val">51.96%</text>
+
+  <text x="508" y="167" class="label">v0.20.8 · 10.8 MB</text>
+  <rect class="bar-new-em" x="644" y="154" width="3" height="18"/>
+  <text x="655" y="167" class="val-good">0.00% · 0.27 ms select</text>
+
+  <text x="508" y="193" class="label">KiCanvas · 9.1 MB</text>
+  <rect class="bar-kc" x="644" y="180" width="3" height="18"/>
+  <text x="655" y="193" class="val-kc">0.00% (2D only)</text>
+
+  <text x="508" y="232" class="group-lbl">OLIMEX/ESP32-P4-DevKit (3.17 MB PCB)</text>
+
+  <text x="508" y="255" class="label">Overscan · 32.2 MB</text>
+  <rect class="bar-old" x="644" y="242" width="36" height="18"/>
+  <text x="688" y="255" class="val">8.41%</text>
+
+  <text x="508" y="281" class="label">v0.20.8 · 21.5 MB</text>
+  <rect class="bar-new-em" x="644" y="268" width="3" height="18"/>
+  <text x="655" y="281" class="val-good">0.56% (0% @120Hz) · 1.7 ms sel</text>
+
+  <text x="508" y="307" class="label">KiCanvas · 38.4 MB</text>
+  <rect class="bar-kc" x="644" y="294" width="3" height="18"/>
+  <text x="655" y="307" class="val-kc">0.00% (1.8× more heap)</text>
+
+  <text x="508" y="346" class="group-lbl">BerkeleyLab/Marble (42 MB · 205k primitives)</text>
+
+  <text x="508" y="369" class="label">Unbatched baseline</text>
+  <rect class="bar-old-warn" x="644" y="356" width="97" height="18"/>
+  <text x="749" y="369" class="val">22.27%</text>
+
+  <text x="508" y="395" class="label">v0.20.8 · 211.5 MB</text>
+  <rect class="bar-new-em" x="644" y="382" width="7" height="18"/>
+  <text x="659" y="395" class="val-good">1.69% · 5.1 ms select (-52 MB)</text>
+
+  <text x="508" y="421" class="label">KiCanvas · 152.4 MB</text>
+  <rect class="bar-kc" x="644" y="408" width="3" height="18"/>
+  <text x="655" y="421" class="val-kc">0.00% (2D only, no 3D/BoM)</text>
+
+  <text x="644" y="468" class="sublabel" text-anchor="middle">0%</text>
+  <text x="731" y="468" class="sublabel" text-anchor="middle">20%</text>
+  <text x="817" y="468" class="sublabel" text-anchor="middle">40%</text>
+  <text x="904" y="468" class="sublabel" text-anchor="middle">60%</text>
+
+  <text x="24" y="520" class="footer">Measured live in Edge CDP (Nov 2026) · 42 MB Marble local load: 2.08s (8.23s remote vs 12.42s KiCanvas) · Full 3D, 1,006-part BoM, PrintView &amp; review</text>
+</svg>

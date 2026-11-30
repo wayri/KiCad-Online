@@ -1,5 +1,5 @@
 /* Shared density contract. Drawing geometry and document prose keep their own styles. */
-:root{--ui-control-height:30px;--ui-header-height:36px;--ui-space:6px;--ui-caption:11px;--ui-radius:5px}
+:root{--ui-control-height:calc(30px * var(--ui-scale,1));--ui-header-height:calc(36px * var(--ui-scale,1));--ui-space:6px;--ui-caption:calc(11px * var(--ui-scale,1));--ui-radius:5px}
 body .net-quick-view :is(button,select){min-height:var(--ui-control-height);border-radius:var(--ui-radius)}
 body .net-quick-view header button{width:var(--ui-control-height);height:var(--ui-control-height)}
 @media(pointer:coarse){body .net-quick-view :is(button,select){min-height:44px}body .net-quick-view header button{width:44px;height:44px}}
@@ -72,14 +72,14 @@ body:has(#signinAvailability){font-size:14px;max-width:48rem;margin:16px auto;pa
 /* Desktop drawing navigation is one slim row, never a stack of wrapped bands. */
 @media(min-width:840px) and (pointer:fine){
  body[data-workspace-chrome] #workspaceTabs{min-width:0;flex-wrap:nowrap;scrollbar-width:none}
- body[data-workspace-chrome] #frameControls{min-height:32px;padding:2px 5px;gap:4px}
+ body[data-workspace-chrome] #frameControls{min-height:calc(34px * var(--ui-scale,1));padding:2px 5px;gap:4px}
  body[data-workspace-chrome] #frameControls :is(#focusView,.workspace-view-options),
- body[data-workspace-chrome] #frameControls .tool-group button:has(.ui-icon){width:30px;min-width:30px;height:30px;min-height:30px;padding:6px}
- body[data-workspace-chrome] #frameControls :is(#universalSearch,#selectionMode,#sheetSelect){height:30px;min-height:30px}
+ body[data-workspace-chrome] #frameControls .tool-group button:has(.ui-icon){width:calc(28px * var(--ui-scale,1));min-width:calc(28px * var(--ui-scale,1));height:calc(26px * var(--ui-scale,1));min-height:calc(26px * var(--ui-scale,1));padding:4px}
+ body[data-workspace-chrome] #frameControls :is(#universalSearch,#selectionMode,#sheetSelect){height:calc(30px * var(--ui-scale,1));min-height:calc(30px * var(--ui-scale,1))}
 }
 
 .quick-variant{display:inline-flex;align-items:center;gap:5px;font-size:11px;white-space:nowrap}.quick-variant select{width:145px;min-height:28px;padding:3px 6px}.commit-history-list{list-style:none;margin:8px 0;padding:0;max-height:320px;overflow:auto}.commit-history-list li{display:flex;flex-direction:column;gap:4px;padding:8px 2px;border-bottom:1px solid var(--line,#42515c)}.commit-history-list small{color:var(--muted,#91a6b6);overflow-wrap:anywhere}.commit-history-list li>div{display:flex;gap:5px}.revision-picker-panel{max-height:85vh;overflow:auto}
-.project-file-tree-row.net-occurrence{border-left:3px solid var(--accent,#59d6bf);background:var(--selected,#234644);font-weight:650}
+.project-file-tree-row.net-occurrence{border-left:3px solid var(--accent,#79d7c0);background:var(--selected,#283634);color:var(--selected-ink,#eaedf1);font-weight:650}
 
 /* Native metadata first, compact review conversation surfaces. */
 .kicad-field-table{width:100%;border-collapse:collapse;font-size:12px;margin:4px 0 12px;table-layout:fixed}.kicad-field-table th,.kicad-field-table td{text-align:left;vertical-align:top;padding:5px 6px;border-bottom:1px solid var(--line,#ccd3da);overflow-wrap:anywhere}.kicad-field-table th{width:34%;font-weight:550}.kicad-field-table thead{background:var(--raised,#dde6ee)}
@@ -89,8 +89,8 @@ body:has(#signinAvailability){font-size:14px;max-width:48rem;margin:16px auto;pa
 .kicad-field-table td:has(>.field-comment-action),.bom-manager td:has(>.field-comment-action),.bom-group td:has(>.field-comment-action){position:relative;padding-inline-end:32px;min-height:28px}
 .kicad-field-table .field-comment-action,.bom-manager .field-comment-action,.bom-group .field-comment-action{position:absolute;inset-inline-end:3px;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;min-width:24px;width:24px;min-height:24px;height:24px;padding:5px;margin:0;border:1px solid transparent;border-radius:5px;background:transparent;box-shadow:none;color:var(--muted,#7b8899);opacity:1;float:none}
 .field-comment-action svg{width:13px;height:13px;flex:none}
-.field-comment-action:hover{color:var(--text,#e6e9ef);background:var(--raised,#292d36);border-color:var(--line,#42515c)}
-.field-comment-action:focus-visible{color:var(--text,#e6e9ef);outline:2px solid var(--accent,#59d6bf);outline-offset:1px}
+.field-comment-action:hover{color:var(--text,#eaedf1);background:var(--raised,#282c31);border-color:var(--line,#363b42)}
+.field-comment-action:focus-visible{color:var(--text,#eaedf1);outline:2px solid var(--accent,#79d7c0);outline-offset:1px}
 @media(pointer:coarse){
  .kicad-field-table td:has(>.field-comment-action),.bom-manager td:has(>.field-comment-action),.bom-group td:has(>.field-comment-action){padding-inline-end:44px;padding-block:12px}
  .kicad-field-table .field-comment-action,.bom-manager .field-comment-action,.bom-group .field-comment-action{width:36px;min-width:36px;height:36px;min-height:36px}
@@ -105,5 +105,6 @@ body #pairChooser{position:fixed;left:8px;top:42px;right:auto;width:max-content;
 body #pairChooser :is(select,input){min-width:0;max-width:100%;box-sizing:border-box;flex:1 1 160px}
 body #pairChooser #closePairChooser{flex:none;min-width:26px;min-height:26px;padding:3px 7px}
 /* Vertical dock captions must size along their writing direction rather than clip. */
-body .sidebar-dock{overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
-body .sidebar-dock .dock-tab{box-sizing:border-box;height:max-content;min-height:70px;max-height:none;line-height:14px;white-space:nowrap;text-overflow:clip;overflow:visible;padding:8px 2px;flex:0 0 auto}
+body .sidebar-dock{overflow-y:auto;overflow-x:hidden;scrollbar-width:none;width:calc(32px * var(--ui-scale,1));flex-basis:calc(32px * var(--ui-scale,1))}
+body .sidebar-dock .dock-tab{box-sizing:border-box;width:calc(32px * var(--ui-scale,1));min-width:calc(32px * var(--ui-scale,1));height:max-content;min-height:calc(70px * var(--ui-scale,1));max-height:none;font-size:calc(11px * var(--ui-scale,1));line-height:14px;white-space:nowrap;text-overflow:clip;overflow:visible;padding:8px 2px;flex:0 0 auto}
+body .sidebar-dock .dock-tab>.ui-icon{width:calc(14px * var(--ui-scale,1));height:calc(14px * var(--ui-scale,1));flex-basis:calc(14px * var(--ui-scale,1))}

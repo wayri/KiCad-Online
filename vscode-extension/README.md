@@ -52,11 +52,11 @@ The shared viewer engine also powers 3D board inspection and pinned review comme
 
 ![Local comment composer](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.12.85/08-comment-composer.jpg)
 
-## What's New in 0.20.7
+## What's New in 0.20.8
 
-- **Zero-API Private & Org Commenting, Threads, Projects & People Tracker:** Browser-session-first Issues/Discussions sync, ETag `304` caching, nested reply threads, unread tracking, GitHub Projects v2 (`+ Add issue`), and People Tracker (`@author` / `@mention` filtering & org member discovery).
-- **Light & VS Code Theme Fixes:** Fixed light-theme and VS Code Light contrast across headers, selected pills, linked BoM tables, search badges, PrintView, and drawing preference validation.
-- **42 MB / 200k+ Primitive Board Optimization & PrintView:** Batched 2D via/drill/pad rendering + 3D orbit bypass (`59.88 FPS`, `16.80 ms` p95, `8.23 s` load vs `12.42 s` KiCanvas on 42 MB Berkeley Lab Marble) and PrintView mechanical drawing sheets.
+- **Instanced Analytic-SDF + Stencil WebGL2 2D Engine & `O(1)` Cross-Selection:** Hardware-accelerated WebGL2 rendering (`60–120 FPS`, `0.5–3 ms` GPU draw, `0.00%` jank on KERO, `21.45 MB` JS heap vs `38.37 MB` KiCanvas on ESP32-P4, `2.08 s` local load on 42 MB / 205k-primitive Marble) and `0.27–5.10 ms` `O(1)` GPU-masked cross-probing.
+- **Scoped `✨ Highlight change` Comment Deltas:** 1-click before/after geometry diff, movement/rotation callout pill, and 3D focus on resolved or cross-revision review comments.
+- **Major UI & Chrome Overhaul:** Balanced toolbars, unified single `42px` icon rail, `420px` slide-over View & Page Setup drawer, upgraded Comments catalog & composer, custom thin scrollbars, and full Dark / Light / VS Code theme parity.
 
 ## Compatibility, Limits & Companion Editions
 

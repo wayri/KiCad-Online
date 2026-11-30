@@ -270,3 +270,28 @@ if (projectViewerMode && projectViewerModeStatus) {
     });
   }
 }
+
+const uiScaleSelect = document.getElementById('uiScale');
+const uiScaleStatus = document.getElementById('uiScaleStatus');
+const validUiScale = value => ['0.9', '1', '1.1', '1.25'].includes(String(value ?? '')) ? String(value) : '1';
+function applyOptionsScale(value) {
+  const scale = validUiScale(value);
+  document.documentElement?.style?.setProperty?.('--ui-scale', scale);
+  document.body?.style?.setProperty?.('--ui-scale', scale);
+  if (uiScaleSelect) uiScaleSelect.value = scale;
+  return scale;
+}
+try {
+  const savedTheme = typeof localStorage !== 'undefined' ? JSON.parse(localStorage.getItem('kicad:workspace-theme:v1') || 'null') : null;
+  if (savedTheme?.uiScale) applyOptionsScale(savedTheme.uiScale);
+} catch {}
+if (uiScaleSelect) {
+  uiScaleSelect.addEventListener('change', () => {
+    const scale = applyOptionsScale(uiScaleSelect.value);
+    try {
+      const prev = (typeof localStorage !== 'undefined' ? JSON.parse(localStorage.getItem('kicad:workspace-theme:v1') || 'null') : null) || {};
+      if (typeof localStorage !== 'undefined') localStorage.setItem('kicad:workspace-theme:v1', JSON.stringify({ ...prev, uiScale: scale }));
+    } catch {}
+    if (uiScaleStatus) uiScaleStatus.textContent = `Interface scale set to ${Math.round(Number(scale) * 100)}%.`;
+  });
+}

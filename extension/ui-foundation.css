@@ -1,28 +1,42 @@
 /* Pocket KiView chrome. Canvas colours remain owned by each renderer. */
-:root{--kiview-font:system-ui,-apple-system,"Segoe UI",sans-serif;--kiview-control-radius:6px;--kiview-panel-radius:8px;--kiview-space:8px}
-body.kiview-tool{color-scheme:light;--surface:#eceef0;--panel:#f7f8f9;--raised:#fff;--control:#fff;--line:#bcc2ca;--text:#17212b;--muted:#52606c;--accent:#006cc4;--selected:#dbeaf8;--selected-ink:#17212b;--hover:#e3e9ef;--bg:var(--surface);--ink:var(--text);background:var(--surface);color:var(--text);font:14px/1.5 var(--kiview-font)}
-body.kiview-tool.dark,body.kiview-tool[data-ui-theme=dark],body.android-home{color-scheme:dark;--surface:#0d1117;--panel:#131720;--raised:#161b22;--control:#0d1117;--line:#232a36;--text:#f0f6fc;--muted:#8b949e;--accent:#3b82f6;--selected:#2563eb;--selected-ink:#ffffff;--hover:#1f2633}
-body.kiview-tool[data-ui-theme=light],body.android-home[data-ui-theme=light]{color-scheme:light;--surface:#eceef0;--panel:#f7f8f9;--raised:#fff;--control:#fff;--line:#bcc2ca;--text:#17212b;--muted:#52606c;--accent:#006cc4;--selected:#dbeaf8;--selected-ink:#17212b;--hover:#e3e9ef}
-@media(prefers-color-scheme:dark){body.kiview-pdf:not([data-ui-theme]),body.gerber-tool:not([data-ui-theme]){color-scheme:dark;--surface:#0d1117;--panel:#131720;--raised:#161b22;--control:#0d1117;--line:#232a36;--text:#f0f6fc;--muted:#8b949e;--accent:#3b82f6;--selected:#2563eb;--selected-ink:#ffffff;--hover:#1f2633}}
-@media(prefers-color-scheme:light){body.android-home:not([data-ui-theme=dark]){color-scheme:light;--surface:#eceef0;--panel:#f7f8f9;--raised:#fff;--control:#fff;--line:#bcc2ca;--text:#17212b;--muted:#52606c;--accent:#006cc4;--selected:#dbeaf8;--selected-ink:#17212b;--hover:#e3e9ef}}
+:root{--ui-scale:1;--kiview-font:system-ui,-apple-system,"Segoe UI",sans-serif;--kiview-control-radius:6px;--kiview-panel-radius:8px;--kiview-space:8px}
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted,#9da5b0) 38%,transparent) transparent}
+*::-webkit-scrollbar{width:6px;height:6px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--muted,#9da5b0) 36%,transparent);border-radius:999px}
+*::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--muted,#9da5b0) 58%,transparent)}
+*::-webkit-scrollbar-corner{background:transparent}
+body.kiview-tool,[data-theme="light"] body.kiview-tool{color-scheme:light;--surface:#f4f5f7;--panel:#ffffff;--raised:#eceff3;--control:#ffffff;--line:#d4dae2;--text:#1b222c;--muted:#5a6573;--accent:#2a7b68;--selected:#e3f0ec;--selected-ink:#163a31;--hover:#e3e7ed;--bg:var(--surface);--ink:var(--text);background:var(--surface);color:var(--text);font:calc(14px * var(--ui-scale,1))/1.5 var(--kiview-font)}
+body.kiview-tool.dark,body.kiview-tool[data-ui-theme=dark],body.kiview-tool[data-theme=dark],body.android-home{color-scheme:dark;--surface:#181a1d;--panel:#202327;--raised:#282c31;--control:#17191c;--line:#363b42;--text:#eaedf1;--muted:#9da5b0;--accent:#79d7c0;--selected:#283634;--selected-ink:#eaedf1;--hover:#2e3339}
+body.kiview-tool[data-ui-theme=light],body.kiview-tool[data-theme=light],body.android-home[data-ui-theme=light],body.android-home[data-theme=light]{color-scheme:light;--surface:#f4f5f7;--panel:#ffffff;--raised:#eceff3;--control:#ffffff;--line:#d4dae2;--text:#1b222c;--muted:#5a6573;--accent:#2a7b68;--selected:#e3f0ec;--selected-ink:#163a31;--hover:#e3e7ed}
+@media(prefers-color-scheme:dark){body.kiview-pdf:not([data-ui-theme]):not([data-theme]),body.gerber-tool:not([data-ui-theme]):not([data-theme]){color-scheme:dark;--surface:#181a1d;--panel:#202327;--raised:#282c31;--control:#17191c;--line:#363b42;--text:#eaedf1;--muted:#9da5b0;--accent:#79d7c0;--selected:#283634;--selected-ink:#eaedf1;--hover:#2e3339}}
+@media(prefers-color-scheme:light){body.android-home:not([data-ui-theme=dark]):not([data-theme=dark]){color-scheme:light;--surface:#f4f5f7;--panel:#ffffff;--raised:#eceff3;--control:#ffffff;--line:#d4dae2;--text:#1b222c;--muted:#5a6573;--accent:#2a7b68;--selected:#e3f0ec;--selected-ink:#163a31;--hover:#e3e7ed}}
 body.android-home{--android-surface:var(--surface);--android-container:var(--panel);--android-high:var(--raised);--android-text:var(--text);--android-muted:var(--muted);--android-primary:var(--accent);--android-on-primary:var(--surface);--android-outline:var(--line);font-family:var(--kiview-font)}
 body[data-viewer]{font-family:var(--kiview-font)}
 /* Icon-bearing fields reserve a separate grid cell; input padding cannot move
    placeholder or entered text beneath the symbol at any control height. */
-body[data-viewer] .search-field{display:grid;grid-template-columns:20px minmax(0,1fr);column-gap:8px;align-items:center;min-width:0;padding-inline:12px;border:1px solid var(--line);border-radius:var(--kiview-control-radius);background:var(--surface)}
+body[data-viewer] .search-field{display:grid;grid-template-columns:20px minmax(0,1fr);column-gap:8px;align-items:center;min-width:0;padding-inline:12px;border:1px solid var(--line);border-radius:var(--kiview-control-radius);background:var(--control,var(--surface));transition:border-color .12s ease}
 body[data-viewer] .search-field>span{position:static;inset:auto;display:flex;align-items:center;justify-content:center;width:20px;min-width:0;pointer-events:none}
 body[data-viewer] .search-field>span .ui-icon{width:20px;height:20px;flex:0 0 20px}
 body[data-viewer] .search-field>input{width:100%;min-width:0;max-width:100%;padding-inline:0!important;border:0;background:transparent;box-shadow:none}
 body[data-viewer] .search-field:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 body[data-viewer] .search-field>input:focus-visible{outline:none}
-:is(body.kiview-tool,body.android-home,body[data-viewer]) :is(button,input,select,textarea){font-family:var(--kiview-font);border-radius:var(--kiview-control-radius)}
-:is(body.kiview-tool,body.android-home,body[data-viewer]) :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+:is(body.kiview-tool,body.android-home,body[data-viewer]) :is(button,input,select,textarea){font-family:var(--kiview-font);border-radius:var(--kiview-control-radius);transition:background-color .12s ease,border-color .12s ease,color .12s ease,box-shadow .12s ease}
+:is(body.kiview-tool,body.android-home,body[data-viewer]) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea):hover:not(:disabled){border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+:is(body.kiview-tool,body.android-home,body[data-viewer]) :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid transparent;border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 28%,transparent)}
+:is(body.kiview-tool,body.android-home,body[data-viewer]) select{appearance:none;-webkit-appearance:none;padding-right:26px!important;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%239da5b0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center;background-size:12px 12px}
+:is(body.kiview-tool[data-ui-theme=light],body.kiview-tool[data-theme=light],body[data-viewer][data-ui-theme=light],[data-theme=light] body.kiview-tool,[data-theme=light] body[data-viewer]) select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%235a6573' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+:is(body.kiview-tool,body.android-home,body[data-viewer]) :is(output,.scale-readout,.coordinate-readout,.list-count,.mode-badge,.ref-badge,.summary-chip,.review-state-badge){font-variant-numeric:tabular-nums}
+:is(body.kiview-tool,body.android-home,body[data-viewer]) button{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:500}
 :is(body.kiview-tool,body.android-home,body[data-viewer]) button:not(:disabled):hover{border-color:var(--accent)}
-:is(body.kiview-tool,body.android-home,body[data-viewer]) button:is([aria-pressed=true],[aria-selected=true]){background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
+:is(body.kiview-tool,body.android-home,body[data-viewer]) button:not(:disabled):active{transform:translateY(0.5px)}
+:is(body.kiview-tool,body.android-home,body[data-viewer]) button:is([aria-pressed=true],[aria-selected=true]){background:var(--selected);color:var(--selected-ink,var(--text));border-color:color-mix(in srgb,var(--accent) 48%,var(--line))}
 body.kiview-tool :is(button,input,select,textarea){background:var(--control);color:var(--text);border:1px solid var(--line)}
-body.kiview-tool button:not(:disabled):hover{background:var(--hover)}
+body.kiview-tool :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea){border-radius:8px}
+body.kiview-tool button:not(:disabled):hover{background:var(--hover);color:var(--text)}
 body.kiview-tool button:disabled{opacity:.45;cursor:default}
-body.kiview-tool button.primary{background:var(--accent);color:var(--surface);font-weight:650}
+body.kiview-tool button.primary{background:var(--selected);border-color:color-mix(in srgb,var(--accent) 48%,var(--line));color:var(--selected-ink,var(--text));font-weight:600}
+body.kiview-tool button.primary:not(:disabled):hover{background:color-mix(in srgb,var(--accent) 18%,var(--selected));border-color:var(--accent);color:var(--selected-ink,var(--text))}
 body.kiview-tool :is(header,nav,aside,dialog,pre){background:var(--panel);color:var(--text);border-color:var(--line)}
 body.kiview-tool :is(dialog,.table-scroll,article,details){border-radius:var(--kiview-panel-radius)}
 body.kiview-tool :is(small,.meta,#status){color:var(--muted)}
@@ -38,21 +52,21 @@ body.kiview-pdf #viewport{background:var(--surface)}
 }
 
 /* Icons describe actions; target size is independent of artwork size. */
-:is(body.kiview-tool,body.android-home,body[data-viewer]) .ui-icon{width:20px;height:20px;flex:0 0 20px;display:block}
-:is(body.kiview-tool,body.android-home,body[data-viewer]) button.icon-only{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:0;width:40px;min-width:40px;height:40px;padding:0;flex-shrink:0;line-height:1}
+:is(body.kiview-tool,body.android-home,body[data-viewer]) .ui-icon{width:calc(20px * var(--ui-scale,1));height:calc(20px * var(--ui-scale,1));flex:0 0 calc(20px * var(--ui-scale,1));display:block}
+:is(body.kiview-tool,body.android-home,body[data-viewer]) button.icon-only{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:0;width:calc(40px * var(--ui-scale,1));min-width:calc(40px * var(--ui-scale,1));height:calc(40px * var(--ui-scale,1));padding:0;flex-shrink:0;line-height:1}
 body.kiview-tool>header{gap:8px;padding:10px 12px;align-items:center}
 body.kiview-tool>header>div{min-width:0;flex:1}
-body.kiview-tool>header strong{font-size:16px;line-height:1.3}
-body.kiview-tool>header small{font-size:12px;line-height:1.35;margin-top:3px}
-body.kiview-tool>header :is(button,select,.file-action){box-sizing:border-box;min-height:40px;font-size:13px;line-height:1.35}
+body.kiview-tool>header strong{font-size:calc(16px * var(--ui-scale,1));line-height:1.3}
+body.kiview-tool>header small{font-size:calc(12px * var(--ui-scale,1));line-height:1.35;margin-top:3px}
+body.kiview-tool>header :is(button,select,.file-action){box-sizing:border-box;min-height:calc(40px * var(--ui-scale,1));font-size:calc(13px * var(--ui-scale,1));line-height:1.35}
 body.kiview-tool>header .file-action{flex-shrink:0}
-body[data-viewer] #frameControls button{min-height:36px;font-size:12px}
-body[data-viewer] #frameControls .ui-icon{width:18px;height:18px;flex-basis:18px}
-body[data-viewer] #frameControls .tool-group button.icon-only{width:36px;min-width:36px;height:36px}
-body[data-viewer] #drawingTools{width:44px;flex-basis:44px;padding:6px 4px}
-body[data-viewer] #drawingTools button{width:36px;min-width:36px;min-height:36px;height:36px;padding:0}
-body[data-viewer] #reviewWorkspace{--tool-strip-width:44px}
-body[data-viewer] .viewer-settings{right:56px}
+body[data-viewer] #frameControls button{min-height:calc(32px * var(--ui-scale,1));font-size:calc(12px * var(--ui-scale,1))}
+body[data-viewer] #frameControls .ui-icon{width:calc(17px * var(--ui-scale,1));height:calc(17px * var(--ui-scale,1));flex-basis:calc(17px * var(--ui-scale,1))}
+body[data-viewer] #frameControls .tool-group button.icon-only{width:calc(30px * var(--ui-scale,1));min-width:calc(30px * var(--ui-scale,1));height:calc(30px * var(--ui-scale,1))}
+body[data-viewer] #drawingTools{width:calc(42px * var(--ui-scale,1));flex-basis:calc(42px * var(--ui-scale,1));padding:6px 4px}
+body[data-viewer] #drawingTools button{width:calc(32px * var(--ui-scale,1));min-width:calc(32px * var(--ui-scale,1));min-height:calc(32px * var(--ui-scale,1));height:calc(32px * var(--ui-scale,1));padding:0}
+body[data-viewer] #reviewWorkspace{--tool-strip-width:calc(42px * var(--ui-scale,1))}
+body[data-viewer] .viewer-settings{right:calc(54px * var(--ui-scale,1))}
 body.bom-tool .part-detail,body.bom-tool .part-badge,body.bom-tool .part-progress{font-size:12px;line-height:1.4}
 @media(max-width:720px),(pointer:coarse){
  :is(body.kiview-tool,body.android-home,body[data-viewer]) button.icon-only{width:44px;height:44px;min-width:44px!important;padding:0}
@@ -81,7 +95,7 @@ body[data-viewer] #viewerSettings>label{max-width:880px;margin-top:0;margin-bott
 body[data-viewer] #viewerSettings>.settings-grid{max-width:880px;margin-top:0;margin-bottom:0;gap:10px 16px}
 body[data-viewer] #viewerSettings>label.check{display:flex;align-items:center;gap:8px;min-height:32px}
 body[data-viewer] #viewerSettings .check input{width:18px;min-width:18px;height:18px;min-height:18px;margin:0;flex:none}
-body[data-viewer] #viewerSettings :is(select,input:not([type=checkbox])){font-size:13px;min-height:36px;padding:6px 10px}
+body[data-viewer] #viewerSettings :is(select,input:not([type=checkbox])){font-size:12px;min-height:34px;padding:5px 10px;border-radius:8px}
 body[data-viewer] #viewerSettings .review-page-settings{max-width:880px;margin-top:4px}
 body[data-viewer] .property-searchbar{border-bottom:1px solid var(--line);margin-bottom:8px}
 body[data-viewer] .property-group dd{line-height:1.5;overflow-wrap:anywhere;user-select:text}

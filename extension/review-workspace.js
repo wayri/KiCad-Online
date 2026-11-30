@@ -514,7 +514,7 @@
     const commentsSidebar=make("aside");commentsSidebar.id="commentsSidebar";commentsSidebar.className="review-sidebar";commentsSidebar.hidden=true;commentsSidebar.setAttribute("aria-label","Drawing comments");
     const propertiesSidebar=$("designInspector");propertiesSidebar.className="review-sidebar";propertiesSidebar.setAttribute("aria-label","Selection properties");
     const heading=(title,close)=>{const header=make("div");header.className="sidebar-heading";header.append(make("h2",title),close);return header;};
-    const closeComments=button("Close",()=>hideSidebar("comments"));closeComments.id="closeComments";closeComments.className="quiet-button";closeComments.setAttribute("aria-label","Collapse comments sidebar");
+    const closeComments=button("Close",()=>hideSidebar("comments"));closeComments.id="closeComments";closeComments.className="icon-only quiet-button";closeComments.setAttribute("aria-label","Collapse comments sidebar");
     $("closeInspector").setAttribute("aria-label","Collapse properties sidebar");
     $("propertiesPane").hidden=false;
     const legacyControls=make("div");legacyControls.hidden=true;legacyControls.append($("showProperties"),$("showComments"),$("showGitHub"));
@@ -707,20 +707,24 @@
     function navigateComments(route,push=true){threadTicket++;threadLoad.disabled=false;if(push)commentNavigation.push(route);syncCommentNavigation();commentSettings.hidden=true;if(route.page==='thread')return readThread(route.kind,route.number,{history:false});loadedThread=null;renderThread();setCommentCategory(route.category,false);if(catalogKind.value!==route.category){conversationLoaded=false;conversationItems=[];conversationPage=1;conversationHasMore=false;}catalogKind.value=route.category;renderConversations();inspector('comments',route.page==='compose'?'add':'view');annotationSync?.visibilityChanged();if(route.page==='compose'){if(!editor)editComment();}else if(remoteAvailable&&!conversationLoaded&&!browseConversations.disabled)void loadConversations(false);}
     function setCommentsFloating(value){commentsFloating=!!value;commentsSidebar.classList.toggle('floating-comments',commentsFloating);commentFloat.textContent=commentsFloating?'Dock':'Float';commentFloat.setAttribute('aria-label',commentsFloating?'Dock comments panel':'Float comments panel');commentHeading.title=commentsFloating?'Drag to move comments':'';cancelAutoHide('comments');if(commentsFloating){commentsSidebar.style.width='min(480px,calc(100vw - 24px))';commentsSidebar.style.height='min(680px,calc(100vh - 120px))';commentFloatPosition.x=Math.max(8,Math.min(commentFloatPosition.x,root.innerWidth-300));commentFloatPosition.y=Math.max(8,Math.min(commentFloatPosition.y,root.innerHeight-160));commentsSidebar.style.setProperty('--comment-float-x',commentFloatPosition.x+'px');commentsSidebar.style.setProperty('--comment-float-y',commentFloatPosition.y+'px');sidebarState.comments=true;}layoutSidebars();}
     commentHeading.addEventListener('pointerdown',event=>{if(!commentsFloating||event.target.closest?.('button,input,select,textarea,a')||event.button!==0)return;event.preventDefault();const x=event.clientX,y=event.clientY,start={...commentFloatPosition};commentHeading.setPointerCapture?.(event.pointerId);const move=ev=>{commentFloatPosition={x:Math.max(8,Math.min(start.x+ev.clientX-x,root.innerWidth-Math.min(300,commentsSidebar.clientWidth||300))),y:Math.max(8,Math.min(start.y+ev.clientY-y,root.innerHeight-80))};commentsSidebar.style.setProperty('--comment-float-x',commentFloatPosition.x+'px');commentsSidebar.style.setProperty('--comment-float-y',commentFloatPosition.y+'px');};const end=()=>{commentHeading.removeEventListener('pointermove',move);commentHeading.removeEventListener('pointerup',end);commentHeading.removeEventListener('pointercancel',end);};commentHeading.addEventListener('pointermove',move);commentHeading.addEventListener('pointerup',end);commentHeading.addEventListener('pointercancel',end);});syncCommentNavigation();
-    const conversationCatalog=make('section');conversationCatalog.className='chat-catalog';
+    const conversationCatalog=make('section');conversationCatalog.id='commentConversationCatalog';conversationCatalog.className='chat-catalog';
     $('commentsPane').classList.toggle('conversation-ui',remoteAvailable);commentSettings.append(storageGroup,collaborationGroup);
     const conversationSearch=make('input');conversationSearch.type='search';conversationSearch.placeholder='Find a conversation';conversationSearch.setAttribute('aria-label','Find a conversation');
     const conversationRows=make('div');conversationRows.className='chat-conversation-list';
     let conversationItems=[],conversationPage=1,conversationCursor=null,conversationHasMore=false,conversationTicket=0,conversationLoaded=false;
     const browseConversations=button('Refresh conversations',()=>{catalogMore.open=false;return loadConversations(false);}),moreConversations=button('Load more',()=>loadConversations(true));moreConversations.hidden=true;
-    const catalogKind=make('select');catalogKind.id='commentConversationKind';catalogKind.setAttribute('aria-label','Conversation category');catalogKind.hidden=true;for(const [value,label]of (provider==='gitlab'?[['issue','Issues']]:[['all','All'],['issue','Issues'],['discussion','Discussions']])){const option=make('option',label);option.value=value;catalogKind.append(option);}catalogKind.value=provider==='gitlab'?'issue':'all';
-    const newConversation=button('+',()=>{catalogMore.open=false;commentNavigation.push({page:'compose',category:catalogKind.value});syncCommentNavigation();editComment();const kind=catalogKind.value==='discussion'?'discussion':'issue';$('editorThreadType').value=kind;$('editorThreadType').onchange();editorDestinationChanged();});newConversation.className='chat-new-conversation';newConversation.id='newConversation';newConversation.title='New comment';newConversation.setAttribute('aria-label','New comment');
+    const catalogKind=make('select');catalogKind.id='commentConversationKind';catalogKind.setAttribute('aria-label','Conversation category');catalogKind.hidden=false;for(const [value,label]of (provider==='gitlab'?[['issue','Issues']]:[['all','All'],['issue','Issues'],['discussion','Discussions']])){const option=make('option',label);option.value=value;catalogKind.append(option);}catalogKind.value=provider==='gitlab'?'issue':'all';
+    const newConversation=button('+ New',()=>{catalogMore.open=false;commentNavigation.push({page:'compose',category:catalogKind.value});syncCommentNavigation();editComment();const kind=catalogKind.value==='discussion'?'discussion':'issue';$('editorThreadType').value=kind;$('editorThreadType').onchange();editorDestinationChanged();});newConversation.className='chat-new-conversation';newConversation.id='newConversation';newConversation.title='New comment';newConversation.setAttribute('aria-label','New comment');
     const catalogMore=make('details');catalogMore.className='chat-catalog-more';const catalogSummary=make('summary','⋯');catalogSummary.setAttribute('aria-label','Conversation list options');const catalogMenu=make('div');catalogMenu.className='chat-catalog-menu';catalogMenu.append(conversationSearch,browseConversations,button('Comment settings',()=>{catalogMore.open=false;commentGear.click();}));catalogMore.append(catalogSummary,catalogMenu);
     if(remoteAvailable&&provider==='github'&&!root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime&&!root.KiCadLocalRuntime){const sessionReviews=button('Browser-session conversation',()=>{catalogMore.open=false;return request('open-website-reviews',{repository:options.pullRepository||repository,number:loadedThread?.kind==='issue'?loadedThread.number:null}).catch(error=>{threadStatus.textContent=error.message;showThreadNotice('Couldn’t open browser reviews.');});});sessionReviews.id='openWebsiteReviews';catalogMenu.append(sessionReviews);}
     const catalogActions=make('div');catalogActions.className='chat-catalog-actions';const catalogState=make('select');catalogState.id='commentConversationState';catalogState.setAttribute('aria-label','Filter comment state');for(const [value,label]of [['all','All states'],['open','Open'],['closed','Closed'],['skipped','Skipped reviews']]){const option=make('option',label);option.value=value;catalogState.append(option);}catalogState.value='all';
-    catalogState.onchange=()=>{$('stateFilter').value=catalogState.value;unreadCursor=-1;renderConversations();renderComments();draw();};catalogActions.append(catalogKind,catalogState,newConversation,catalogMore);
+    const statePills=make('div');statePills.className='chat-catalog-state-pills';statePills.setAttribute('role','group');statePills.setAttribute('aria-label','Filter conversation state');
+    const statePillMap=new Map();
+    const syncStatePills=(value=$('stateFilter').value||'all')=>{const normalized=['resolved','wont-fix'].includes(value)?'closed':value;for(const [key,btn]of statePillMap)btn.setAttribute('aria-pressed',String(key===normalized));};
+    for(const [value,label]of [['all','All'],['open','Open'],['closed','Resolved']]){const pill=button(label,()=>{catalogState.value=value;$('stateFilter').value=value;syncStatePills(value);unreadCursor=-1;renderConversations();renderComments();draw();});pill.className='chat-catalog-state-pill';pill.setAttribute('aria-pressed',String(value==='all'));statePillMap.set(value,pill);statePills.append(pill);}
+    catalogState.onchange=()=>{$('stateFilter').value=catalogState.value;syncStatePills(catalogState.value);unreadCursor=-1;renderConversations();renderComments();draw();};catalogActions.append(statePills,catalogKind,catalogState,newConversation,catalogMore);
     conversationCatalog.append(catalogActions,conversationRows,moreConversations);threadReader.insertBefore(conversationCatalog,threadControls);
-    const manualThread=make('details');manualThread.className='chat-open-number';manualThread.append(make('summary','Open by number'),threadControls);catalogMenu.append(manualThread);
+    const manualThread=make('details');manualThread.className='chat-open-number';manualThread.append(make('summary','# Jump to issue'),threadControls);catalogMenu.append(manualThread);
     const commentDiagnostics=collapsible('Diagnostics',[threadStatus],false,'comment-diagnostics');commentDiagnostics.id='commentDiagnostics';commentSettings.append(commentDiagnostics);
     const threadNotice=make('div');threadNotice.id='commentLoadNotice';threadNotice.className='comment-load-notice';threadNotice.hidden=true;threadNotice.setAttribute('role','status');const threadNoticeText=make('span');
     const reconnectTabButton=button('Reconnect tab',async()=>{reconnectTabButton.disabled=true;try{await request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true});showThreadNotice('');if(loadedThread)await readThread(loadedThread.kind,loadedThread.number,{refresh:true,history:false});else{await loadConversations(false);annotationSync?.refresh();}}catch(err){threadStatus.textContent=err.message;showThreadNotice('Couldn’t reconnect session.',err.message);}finally{reconnectTabButton.disabled=false;}});reconnectTabButton.hidden=true;
@@ -814,7 +818,7 @@
     const commentMenuKey=event=>{if(event.key!=='Escape'||!catalogMore.open)return;event.preventDefault();event.stopPropagation();catalogMore.open=false;catalogSummary.focus();};
     root.addEventListener?.('pointerdown',closeCommentMenus,true);root.addEventListener?.('keydown',commentMenuKey,true);resizeCleanups.push(()=>{root.removeEventListener?.('pointerdown',closeCommentMenus,true);root.removeEventListener?.('keydown',commentMenuKey,true);});
     function renderConversations(){
-      catalogState.className='comment-choice state-'+catalogState.value;$('stateFilter').className='comment-choice state-'+$('stateFilter').value;conversationRows.replaceChildren();
+      catalogState.className='comment-choice state-'+catalogState.value;$('stateFilter').className='comment-choice state-'+$('stateFilter').value;syncStatePills($('stateFilter').value||'all');conversationRows.replaceChildren();
       const query=conversationSearch.value.trim().toLowerCase(),notesAll=allNotes();
       const pinsByThread=new Map(),peopleByThread=new Map();
       for(const n of notesAll){
@@ -893,6 +897,93 @@
       if(scene){const p=scene.projectAnchor?.(a.position?{position:a.position,side:a.side}:a.uuid?{uuid:a.uuid}:{reference:a.reference});const rect=$('drawingHost').getBoundingClientRect();return p?hostPoint(p):null;}
       return screen(a.position);
     },onReturn:()=>{locatedComment=null;commentFocus?.hide();inspector('comments','view');}});
+    const deltaSourceCache=new Map();
+    const commentDelta=root.KiCadCommentChangeDelta?.mountDeltaController?.({
+      document,host:$('drawingHost'),overlay:$('reviewOverlay'),
+      getProjectPoint:()=>at=>commentProject(at),
+      onFocusBounds:box=>{
+        if(!box)return;
+        const center={x:box.x+box.w/2,y:box.y+box.h/2};
+        if(scene){scene.focusPosition?.(center,{bounds:box});return;}
+        const canvas=getCanvas();if(!canvas?.viewport?.camera)return;
+        canvas.resize?.();const margin=Math.max(pcb?1.5:3,Math.max(box.w,box.h)*.35);
+        const framed={x:box.x-margin,y:box.y-margin,w:Math.max(box.w,1)+margin*2,h:Math.max(box.h,1)+margin*2};
+        if(canvas.fitBounds)canvas.fitBounds(framed);else canvas.viewport.camera.bbox=framed;
+        canvas.draw?.();
+      },
+      on3DDelta:delta=>{
+        if(!scene)return;
+        if(!delta){updateHighlights();return;}
+        const sel={references:delta.afterReferences||[],uuids:delta.afterUuids||[],netCodes:[],netNames:delta.afterNetNames||[]};
+        if(scene.setSelectionPresentation)scene.setSelectionPresentation(sel,{color:'accent',dim:true});
+        else{scene.setSelectionDim?.(true);scene.setSelection?.(sel);}
+      },
+      onRedraw:()=>draw()
+    })||null;
+    async function fetchRevisionFileSource(targetFile,targetRef){
+      const currentMatch=(targetRef===ref||!targetRef)&&files.find(f=>f.path===targetFile);
+      if(typeof currentMatch?.content==='string')return currentMatch.content;
+      const cacheKey=JSON.stringify([repository,targetRef,targetFile]);
+      if(deltaSourceCache.has(cacheKey))return deltaSourceCache.get(cacheKey);
+      const res=await request('project-file',{...scope(targetFile),repository,ref:targetRef,file:targetFile});
+      if(typeof res?.content!=='string')throw Error('Saved source at revision '+targetRef+' is unavailable.');
+      if(deltaSourceCache.size>=8)deltaSourceCache.delete(deltaSourceCache.keys().next().value);
+      deltaSourceCache.set(cacheKey,res.content);
+      return res.content;
+    }
+    async function highlightCommentChange(note){
+      if(!root.KiCadCommentChangeDelta||!commentDelta)throw Error('Change highlighting is unavailable.');
+      const a=KiCadReviewComments.normalizeAnchor(note.anchor);
+      if(/\.kicad_pcb$/i.test(a.file)!==pcb)throw Error('Open '+a.file+' in its matching '+(pcb?'schematic':'PCB')+' viewer to highlight changes.');
+      if(!files.some(f=>f.path===a.file))throw Error('Comment file '+a.file+' is not in the loaded project.');
+      for(const name of Object.keys(sidebarState))if(narrowPanels.matches||!pinnedSidebars.has(name))hideSidebar(name);
+      if(a.file!==currentFile())openSheet(a.file);
+      commentStatus('Loading revision '+String(a.ref).slice(0,8)+' for scoped diff…');
+      const [beforeSource,afterSource]=await Promise.all([
+        fetchRevisionFileSource(a.file,a.ref),
+        fetchRevisionFileSource(a.file,ref)
+      ]);
+      const delta=root.KiCadCommentChangeDelta.computeScopedDelta({
+        note,beforeSource,afterSource,afterDesign:getCanvas()?.design,filePath:a.file,
+        designDiff:root.KiCadDesignDiff,pcbRenderer:root.KiCadPCBRenderer,schematicRenderer:root.KiCadSchematicRenderer
+      });
+      commentDelta.show(delta,{currentRef:ref});
+      commentStatus(delta.summary);
+      return delta;
+    }
+    const primitiveIndexByArray=new WeakMap(),netMapByModel=new WeakMap();
+    function getPrimitiveUuidIndex(primitives){
+      if(!Array.isArray(primitives)||!primitives.length)return null;
+      let idx=primitiveIndexByArray.get(primitives);
+      if(idx&&idx.length===primitives.length)return idx.map;
+      const map=new Map();
+      const push=(k,p)=>{if(!k)return;let arr=map.get(k);if(!arr){arr=[];map.set(k,arr);}arr.push(p);};
+      for(const p of primitives){
+        if(p.uuid)push(p.uuid,p);
+        if(p.ownerUuid&&p.ownerUuid!==p.uuid)push(p.ownerUuid,p);
+        if(p.pinUuid&&p.pinUuid!==p.uuid&&p.pinUuid!==p.ownerUuid)push(p.pinUuid,p);
+      }
+      primitiveIndexByArray.set(primitives,{length:primitives.length,map});
+      return map;
+    }
+    function primitivesForUuids(primitives,ids){
+      const map=getPrimitiveUuidIndex(primitives);if(!map)return [];
+      const seen=new Set(),out=[];
+      for(const id of ids)for(const p of map.get(id)||[])if(!seen.has(p)){seen.add(p);out.push(p);}
+      return out;
+    }
+    function netForPrimitive(modelObj,path,primitive){
+      if(!modelObj?.nets||!primitive)return null;
+      let byPath=netMapByModel.get(modelObj);
+      if(!byPath){byPath=new Map();netMapByModel.set(modelObj,byPath);}
+      let wm=byPath.get(path);
+      if(!wm){
+        wm=new WeakMap();
+        for(const n of modelObj.nets)if(n.path===path)for(const p of n.primitives||[])if(p&&typeof p==='object'&&!wm.has(p))wm.set(p,n);
+        byPath.set(path,wm);
+      }
+      return wm.get(primitive)||null;
+    }
     function locateChatAnchor(value,label='Comment location'){
       let a;try{a=KiCadReviewComments.normalizeAnchor(value);}catch{return false;}
       const target=scope(a.file);
@@ -927,7 +1018,7 @@
       onAddToProject:provider!=='gitlab'&&root.KiCadWorkBoardPanel?async targetThread=>{if(!targetThread?.number||!boardRegion)return;navigateComments({page:'catalog',category:commentCategory});boardRegion.hidden=false;projectsToggleButton.setAttribute('aria-pressed','true');const panel=ensureWorkBoard();await panel?.ready;panel?.prefillIssue?.(targetThread.number);await panel?.addIssue?.(targetThread.number);}:undefined,
       workspaceProvider:collaboration?.provider==='gitlab'?providerContext:undefined,
       createAnnotation:(text,{id,severity,state,capture})=>{if(repository!=='local/workspace'&&options.pullRepository&&options.pullRepository!==repository)throw Error('This conversation is in the base repository while the drawing is from a fork. Send text here, or attach context in the source repository.');return KiCadReviewComments.validateComment({id,createdAt:new Date().toISOString(),text,severity,state,threadType:loadedThread?.kind||'issue',anchor:anchor(),...(capture?{capture}:{})});},
-      onLocate:locateChatAnchor,onRead:(kind,number,{refresh=false}={})=>readThread(kind,number,{refresh,history:!refresh}),onSaveDraft:saveChatDraft,
+      onLocate:locateChatAnchor,onHighlightChange:root.KiCadCommentChangeDelta?highlightCommentChange:undefined,onRead:(kind,number,{refresh=false}={})=>readThread(kind,number,{refresh,history:!refresh}),onSaveDraft:saveChatDraft,
       confirmThreadState,
       onThreadState:activeReviewTransport==='website-session'?undefined:apiThreadStateHandler,
       onSaveTextDraft:({text,thread,id,scope:snapshot})=>{if(text.length>4000)throw Error('Local review notes hold 4,000 characters. Shorten or copy this message before leaving; your chat draft is still here.');const source=scope(snapshot.file);if(snapshot.ref!==source.ref||snapshot.repository!==source.repository&&snapshot.repository!==options.pullRepository)throw Error('Return to the source project before saving this draft.');return saveChatDraft({id,createdAt:new Date().toISOString(),text,threadType:thread.kind,severity:'info',state:'open',tags:['chat-draft',provider+'-'+thread.kind+'-'+thread.number],anchor:{...source,kind:'drawing'}});},
@@ -1158,7 +1249,7 @@
         propertySection("Component classes",{"Saved names":selected.savedComponentClasses?.join(", "),"From rule areas":classNames("component"),
           "Scope":classEvidence.length?"Placement and pin anchors within this sheet.":undefined});
       }
-      if(terminalName){const primitive=terminal.primitives.find(p=>['pad','pin'].includes(p.kind))||terminal.primitives[0],position=primitive?.padCenter||primitive?.start,net=netModel.nets.find(n=>n.path===selected.path&&terminal.primitives.some(p=>n.primitives.includes(p)));
+      if(terminalName){const primitive=terminal.primitives.find(p=>['pad','pin'].includes(p.kind))||terminal.primitives[0],position=primitive?.padCenter||primitive?.start,net=terminal.primitives.map(p=>netForPrimitive(netModel,selected.path,p)).find(Boolean)||null;
         propertySection(pcb?'Selected pad':'Selected pin',{'Selection':terminalName,'Component':terminalReference,'Number':String(terminal.pinNumber),'Name':primitive?.pinName||'','Net':primitive?.netName||net&&netDisplayName(net)||'','Layer':primitive?.layer||'',...(position?{'X position':position.x.toFixed(3)+' mm','Y position':position.y.toFixed(3)+' mm'}:{})});}
 
       if(selected.kind==='zone'){const stats=boardAnalytics();const zone=stats?.zones?.find(z=>z.uuid&&z.uuid===selected.uuid);if(zone)propertySection('Saved zone analytics',{'Outline polygon area sum':zone.outlineAreaMm2.toFixed(3)+' mm²','Saved fill polygon area sum':zone.fillAreaMm2.toFixed(3)+' mm²','Saved fill layers':zone.layers.join(', ')||'None','Method':stats.limits});}
@@ -1188,8 +1279,13 @@
         const search=make('input');search.type='search';search.placeholder='Filter saved settings';search.setAttribute('aria-label','Filter saved KiCad settings');const tree=make('div');section.append(search,tree);
         const atom=value=>value&&typeof value==='object'?value.quoted!==undefined?JSON.stringify(value.quoted):value.omitted!==undefined?'['+value.omitted+' settings omitted]':'':String(value);
         const render=()=>{tree.replaceChildren();let count=0;const query=search.value.toLowerCase();
-          const add=(form,parent,matched=false)=>{if(!Array.isArray(form)||count++>12000)return;const children=form.filter(Array.isArray),summary=form.filter(v=>!Array.isArray(v)).map(atom).join(' ');if(query&&!matched&&!JSON.stringify(form).toLowerCase().includes(query))return;const ownMatch=matched||summary.toLowerCase().includes(query);
-            const node=make(children.length?'details':'p');node.className='saved-setting';if(children.length){node.open=Boolean(query);node.append(make('summary',summary));for(const child of children)add(child,node,ownMatch);}else node.textContent=summary;parent.append(node);};
+          const add=(form,parent,matched=false,depth=0)=>{if(!Array.isArray(form)||count++>12000)return;const children=form.filter(Array.isArray),summary=form.filter(v=>!Array.isArray(v)).map(atom).join(' ');if(query&&!matched&&!JSON.stringify(form).toLowerCase().includes(query))return;const ownMatch=matched||summary.toLowerCase().includes(query);
+            const node=make(children.length?'details':'p');node.className='saved-setting';
+            if(children.length){
+              node.open=Boolean(query);node.append(make('summary',summary));
+              if(query||depth<1){for(const child of children)add(child,node,ownMatch,depth+1);}
+              else{let hydrated=false;node.ontoggle=()=>{if(!hydrated&&node.open){hydrated=true;for(const child of children)add(child,node,ownMatch,depth+1);}};}
+            }else node.textContent=summary;parent.append(node);};
           add(selected.saved.tree,tree);if(selected.saved.library){tree.append(make('h4','Embedded symbol definition'));add(selected.saved.library.tree,tree);}
           if(selected.saved.truncated||selected.saved.library?.truncated||count>12000)tree.append(make('p','Saved settings exceed the inspection limit; consult the source file for the remaining settings.'));
         };search.oninput=render;render();$("propertyList").append(section);
@@ -1243,7 +1339,7 @@
       }
       if(position&&[position.x,position.y].every(Number.isFinite)){focus(position);return true;}return false;
     }
-    function focusNet(net){if(scene){if(!focusSceneGeometry(net.primitives,net.members?.find(member=>member.position)?.position))$('selectionStatus').textContent=`${netDisplayName(net)} · no saved geometry to locate`;return;}const layers=net.primitives.filter(p=>!p.hole&&!p.hidden&&p.layer?.endsWith('.Cu')).map(p=>p.layer),side=layers.length&&layers.every(l=>l.startsWith('B.'))?'back':layers.length&&layers.every(l=>l.startsWith('F.'))?'front':undefined;if(!focusDrawingGeometry(net.primitives,net.members?.find(member=>member.position)?.position,side))$('selectionStatus').textContent=`${netDisplayName(net)} · no saved geometry to locate`;}
+    function focusNet(net,redraw=true){if(scene){if(!focusSceneGeometry(net.primitives,net.members?.find(member=>member.position)?.position))$('selectionStatus').textContent=`${netDisplayName(net)} · no saved geometry to locate`;return;}const layers=net.primitives.filter(p=>!p.hole&&!p.hidden&&p.layer?.endsWith('.Cu')).map(p=>p.layer),side=layers.length&&layers.every(l=>l.startsWith('B.'))?'back':layers.length&&layers.every(l=>l.startsWith('F.'))?'front':undefined;if(!focusDrawingGeometry(net.primitives,net.members?.find(member=>member.position)?.position,side,redraw))$('selectionStatus').textContent=`${netDisplayName(net)} · no saved geometry to locate`;}
     function netHighlightSources(){
       const sources=new Map(pinnedNets);
       if(selectedNet&&selectedNet!==followedNet)sources.set(selectedNet.id,selectedNet);
@@ -1342,8 +1438,8 @@
       }
       const dnp=dnpHighlight?objects.filter(o=>o.path===path&&['symbol','footprint'].includes(o.kind)&&o.populated===false):[];
       const testpoints=testpointHighlight?testpointsForPath(path).slice(0,200):[];
-      const currentPart=!selectedPin&&selected?.path===path&&['symbol','footprint','pad'].includes(selected.kind)?[selected.kind==='pad'?objects.find(o=>o.path===path&&o.id===selected.parentId)||selected:selected]:[];const parts=[...new Map([...highlightObjects.filter(o=>o.path===path),...currentPart,...dnp,...testpoints].map(o=>[o.id,o])).values()],ids=new Set(parts.map(o=>o.uuid).filter(Boolean)),primitives=ids.size?(canvas?.primitives||[]).filter(p=>ids.has(p.uuid)||ids.has(p.ownerUuid)||ids.has(p.pinUuid)):[];
-      if(selected?.path===path&&!['symbol','footprint','pad'].includes(selected.kind)&&selected.uuid)primitives.push(...(canvas?.primitives||[]).filter(p=>(p.pinUuid||p.uuid)===selected.uuid));
+      const currentPart=!selectedPin&&selected?.path===path&&['symbol','footprint','pad'].includes(selected.kind)?[selected.kind==='pad'?objects.find(o=>o.path===path&&o.id===selected.parentId)||selected:selected]:[];const parts=[...new Map([...highlightObjects.filter(o=>o.path===path),...currentPart,...dnp,...testpoints].map(o=>[o.id,o])).values()],ids=new Set(parts.map(o=>o.uuid).filter(Boolean)),primitives=ids.size?primitivesForUuids(canvas?.primitives||[],ids):[];
+      if(selected?.path===path&&!['symbol','footprint','pad'].includes(selected.kind)&&selected.uuid)for(const p of primitivesForUuids(canvas?.primitives||[],[selected.uuid]))if((p.pinUuid||p.uuid)===selected.uuid&&!primitives.includes(p))primitives.push(p);
       const terminals=selectedPin?.path===path?selectedPin.primitives:[];
       const groups=[...nets,...(primitives.length?[{primitives}]:[]),...(terminals.length?[{primitives:terminals}]:[])],mode=highlightMode();
       if(scene?.setSelection){const picked=[...parts,...(!selectedPin&&selected?.path===path?[selected]:[])];const selection={references:[...new Set(picked.map(o=>o.reference).filter(Boolean))],uuids:[...new Set([...picked.map(o=>o.uuid),...(selectedPin?.sceneId?[selectedPin.sceneId]:terminals.map(p=>p.uuid))].filter(Boolean))],netCodes:nets.map(n=>n.code).filter(n=>Number.isSafeInteger(n)||typeof n==='string'&&/^[0-9]+$/.test(n)),netNames:nets.map(n=>n.name)};
@@ -1535,17 +1631,19 @@
       const message={kind:'pin',path:object.path,reference:object.reference,pinNumber:String(pinNumber),ownerUuid:object.uuid,...(tstampPath?{tstampPath}:{}),...(identity?.rootUuid?{rootUuid:identity.rootUuid}:{}),...(identity?.unitPaths?{unitPaths:identity.unitPaths}:{}),...(primitives[0].uuid?{uuid:primitives[0].uuid}:{}),...(object.kind==='footprint'&&root.KiCadPairedReview?.symbolUuid(object)?{symbolUuid:root.KiCadPairedReview.symbolUuid(object)}:{})};
       if(!root.KiCadPairedReview?.validSelection(message))return false;
       selectedPin={...message,primitives,sceneId};selected=object;selectedNet=null;highlightObjects=[];pinnedNets.clear();pinnedClasses.clear();nativePick=null;
-      const canvas=getCanvas();if(canvas)canvas.selected=null;updateHighlights();properties();
-      showSimulation(netModel.nets.find(net=>net.path===object.path&&primitives.some(p=>net.primitives.includes(p)))||null);$('selectionStatus').textContent=object.reference+' · '+(pcb?'pad ':'pin ')+pinNumber;if(!root.KiCadAndroidRuntime)inspector('properties');
-      const position=primitives[0].padCenter||primitives[0].start||object.position;if(move){if(scene)focusSceneGeometry(primitives,position,undefined,partBoardSide(object));else focusDrawingGeometry(primitives,position,partBoardSide(object));}if(emit)publishSelection(message);getCanvas()?.draw();return true;
+      const canvas=getCanvas();if(canvas)canvas.selected=null;
+      const position=primitives[0].padCenter||primitives[0].start||object.position;if(move){if(scene)focusSceneGeometry(primitives,position,undefined,partBoardSide(object));else focusDrawingGeometry(primitives,position,partBoardSide(object),false);}
+      updateHighlights();properties();
+      showSimulation(primitives.map(p=>netForPrimitive(netModel,object.path,p)).find(Boolean)||null);$('selectionStatus').textContent=object.reference+' · '+(pcb?'pad ':'pin ')+pinNumber;if(!root.KiCadAndroidRuntime)inspector('properties');
+      if(emit)publishSelection(message);if(scene)draw();return true;
     }
-    function chooseTerminal(choice,move=false){const {object,pinNumber,primitive}=choice,primitives=(getCanvas()?.design?.primitives||[]).filter(p=>!p.hidden&&!p.hole&&['pad','pin'].includes(p.kind)&&(p.ownerUuid||p.uuid)===object.uuid&&String(p.pinNumber??p.name??'')===String(pinNumber));return selectTerminal(object,pinNumber,primitives.length?primitives:[primitive],move);}
+    function chooseTerminal(choice,move=false){const {object,pinNumber,primitive}=choice,primitives=primitivesForUuids(getCanvas()?.design?.primitives||[],[object.uuid]).filter(p=>!p.hidden&&!p.hole&&['pad','pin'].includes(p.kind)&&(p.ownerUuid||p.uuid)===object.uuid&&String(p.pinNumber??p.name??'')===String(pinNumber));return selectTerminal(object,pinNumber,primitives.length?primitives:[primitive],move);}
     function select3DTerminal(object,pinNumber,record){
       if(object?.parentId)object=objects.find(o=>o.id===object.parentId&&o.path===currentFile());
       if(!object)return false;
       const savedPadId=record.uuid&&record.uuid!==object.uuid?record.uuid:null;
       const at=record.at;
-      const matches=(getCanvas()?.design?.primitives||[]).filter(p=>!p.hidden&&!p.hole&&p.kind==='pad'&&(p.ownerUuid||p.uuid)===object.uuid&&String(p.pinNumber??p.name??'')===String(pinNumber)&&
+      const matches=primitivesForUuids(getCanvas()?.design?.primitives||[],[object.uuid]).filter(p=>!p.hidden&&!p.hole&&p.kind==='pad'&&(p.ownerUuid||p.uuid)===object.uuid&&String(p.pinNumber??p.name??'')===String(pinNumber)&&
         (savedPadId?p.uuid===savedPadId:!Array.isArray(at)||Math.hypot((p.padCenter?.x??Infinity)-at[0],(p.padCenter?.y??Infinity)-at[1])<1e-5));
       if(!matches.length&&Array.isArray(at)&&!savedPadId)return false;
       return selectTerminal(object,pinNumber,matches.length?matches:[record],false,true,savedPadId||record.id||null);
@@ -1561,7 +1659,9 @@
       }
       if(net&&multi){if(selectedNet&&selectedNet!==followedNet&&!pinnedNets.has(selectedNet.id)&&pinnedNets.size<200)pinnedNets.set(selectedNet.id,selectedNet);if(toggle&&pinnedNets.has(net.id)){pinnedNets.delete(net.id);selectedNet=null;}else{if(pinnedNets.size>=200){notice('At most 200 networks can be highlighted.');return;}pinnedNets.set(net.id,net);selectedNet=net;}}
       else{pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=net;}
-      followedNet=null;selected=null;nativePick=null;connectionCursor=-1;activeConnection=null;updateHighlights();$('selectionStatus').textContent=selectedNet?`${netDisplayName(selectedNet)} · ${selectedNet.kind==='pcb'?'PCB net':'sheet network'}`:'Net highlight cleared';properties();renderNets();renderObjects();if(selectedNet){if(inspect)inspector('properties');if(move)focusNet(selectedNet);if(!multi)publishSelection(root.KiCadPairedReview.netSelection(selectedNet,objects,{instancePath:options.getSheetInstance?.(selectedNet.path)}));}if(multi)emitHighlightGroup();showSimulation(selectedNet);
+      followedNet=null;selected=null;nativePick=null;connectionCursor=-1;activeConnection=null;
+      if(selectedNet&&move)focusNet(selectedNet,false);
+      updateHighlights();$('selectionStatus').textContent=selectedNet?`${netDisplayName(selectedNet)} · ${selectedNet.kind==='pcb'?'PCB net':'sheet network'}`:'Net highlight cleared';properties();renderNets();renderObjects();if(selectedNet){if(inspect)inspector('properties');if(!multi)publishSelection(root.KiCadPairedReview.netSelection(selectedNet,objects,{instancePath:options.getSheetInstance?.(selectedNet.path)}));}if(multi)emitHighlightGroup();showSimulation(selectedNet);
     }
     let netColorsEnabled=false,netColorCache=null,netColorTicket=0,netColorDisposed=false,netColorSnapshot=ref;
     const netColorKey=JSON.stringify(['net-class-colors',provider,host,repository,rootFile]);
@@ -1628,7 +1728,7 @@
       if (object.path !== currentFile()) {
         openSheet(object.path, object.position);return;
       }
-      if (scene) {if (!fromScene&&!scene.setSelection&&object.reference)scene.selectReference?.(object.reference);if(move){const geometry=(getCanvas()?.primitives||getCanvas()?.design?.primitives||[]).filter(p=>object.uuid&&(p.uuid===object.uuid||p.ownerUuid===object.uuid));focusSceneGeometry(geometry,object.position,object.reference,partBoardSide(object));}}
+      if (scene) {if (!fromScene&&!scene.setSelection&&object.reference)scene.selectReference?.(object.reference);if(move){const geometry=object.uuid?primitivesForUuids(getCanvas()?.primitives||getCanvas()?.design?.primitives||[],[object.uuid]):[];focusSceneGeometry(geometry,object.position,object.reference,partBoardSide(object));}}
       else {
         const canvas = getCanvas();
         if (native && object.position && canvas?.layers?.query_point) {
@@ -1636,7 +1736,7 @@
           if (hit?.bbox) {programmaticPick=true;try{canvas.select(hit.bbox,{draw:false});}finally{programmaticPick=false;}}
         }
         if (move && object.position) {
-          const geometry=(canvas?.primitives||canvas?.design?.primitives||[]).filter(p=>p.uuid===object.uuid||p.ownerUuid===object.uuid);focusDrawingGeometry(geometry,object.position,partBoardSide(object),false);
+          const geometry=object.uuid?primitivesForUuids(canvas?.primitives||canvas?.design?.primitives||[],[object.uuid]):[];focusDrawingGeometry(geometry,object.position,partBoardSide(object),false);
         }
       }
       updateHighlights();if(scene)draw();
@@ -1655,7 +1755,7 @@
       if(!root.KiCadPairedReview?.validSelection(selection))return false;
       if(selection.kind==='object'){
         if(selection.path!==currentFile())return false;
-        const geometry=(getCanvas()?.primitives||[]).filter(p=>(p.pinUuid||p.uuid)===selection.uuid&&!p.hidden&&!p.hole&&!p.frame);if(!geometry.length)return false;
+        const geometry=primitivesForUuids(getCanvas()?.primitives||[],[selection.uuid]).filter(p=>(p.pinUuid||p.uuid)===selection.uuid&&!p.hidden&&!p.hole&&!p.frame);if(!geometry.length)return false;
         const primitive=geometry[0],object=(primitive.kind==='sheet-pin'?null:resolveObject(objects,selection.path,{uuid:selection.uuid}))||{id:'geometry:'+selection.uuid,path:selection.path,uuid:selection.uuid,kind:primitive.kind||primitive.type,label:primitive.kind||primitive.type,properties:{Layer:primitive.layer||''},position:primitive.padCenter||primitive.start||primitive.points?.[0]||null};
         selectObject(object,true,false,Boolean(scene),false,true);return true;
       }
@@ -1676,7 +1776,7 @@
       const path=selection.path;if(path!==currentFile()&&model.sheets.some(s=>s.path===path))openSheet(path);refreshNets();
       if(selection.kind==='net'){const match=net(selection);if(!match){notice('Saved net is missing or ambiguous in this drawing.');return false;}selectNet(match,true,false,false);return true;}
       const object=part(selection);if(!object){notice('Saved component is missing or ambiguous in this drawing.');return false;}
-      if(selection.kind==='pin'){const primitives=(getCanvas()?.primitives||[]).filter(p=>!p.hidden&&!p.hole&&(p.ownerUuid||p.uuid)===object.uuid&&['pad','pin'].includes(p.kind)&&String(p.pinNumber??p.name??'')===String(selection.pinNumber));return selectTerminal(object,selection.pinNumber,primitives,true,false);}
+      if(selection.kind==='pin'){const primitives=primitivesForUuids(getCanvas()?.primitives||[],[object.uuid]).filter(p=>!p.hidden&&!p.hole&&(p.ownerUuid||p.uuid)===object.uuid&&['pad','pin'].includes(p.kind)&&String(p.pinNumber??p.name??'')===String(selection.pinNumber));return selectTerminal(object,selection.pinNumber,primitives,true,false);}
       pinnedNets.clear();pinnedClasses.clear();highlightObjects=[object];selectObject(object,true,true,false,true);return true;
     }
     function highlightRelated(selection){return withCrossSelection(()=>highlightRelatedState(selection));}
@@ -2051,6 +2151,13 @@
         card.onclick=event=>{if(event?.defaultPrevented||event?.ctrlKey||event?.metaKey||event?.shiftKey||event?.altKey||event?.button>0||root.getSelection?.()?.toString?.().trim())return;for(let node=event?.target;node&&node!==card;node=node.parentElement)if(['BUTTON','A','INPUT','SELECT','TEXTAREA','SUMMARY','DETAILS'].includes(node.tagName))return;goTo.click();};
         actions.append(goTo,
           button(unread?"Mark read":"Mark unread",()=>markRead(note,unread)));
+        const noteEffectiveState=commentState(note);
+        if(root.KiCadCommentChangeDelta?.canHighlightChange?.({...note,effectiveState:noteEffectiveState},scope())){
+          const deltaBtn=button('Highlight change',()=>{void highlightCommentChange({...note,effectiveState:noteEffectiveState}).catch(err=>commentStatus(err?.message||'Could not highlight change.',true));});
+          deltaBtn.className='comment-highlight-change';
+          deltaBtn.title='Highlight design changes in this commented area/target since '+String(note.anchor?.ref||'').slice(0,8);
+          actions.append(deltaBtn);
+        }
         if(note.github){actions.append(safetyActions(note.github.author,note.github.url));const link=make("a",`Open ${providerName} thread`);link.href=note.github.url;link.target="_blank";link.rel="noopener noreferrer";actions.append(link);if(remoteAvailable)actions.append(button('View thread',()=>readThread(note.github.source.startsWith('discussion')?'discussion':'issue',note.github.number)));
           if(remoteAvailable)actions.append(button('Reply',async()=>{
             if(provider==='gitlab'&&note.github.url.includes('#')){
@@ -2074,7 +2181,7 @@
         if(!note.github){if(note.tags?.length)card.append(make("small",`Tags: ${note.tags.join(", ")}`));for(const ref of note.remoteRefs||[]){const link=make("a",`${ref.kind} #${ref.number}`);link.href=ref.url;link.target="_blank";link.rel="noopener noreferrer";card.append(link);if(remoteAvailable)card.append(button('View thread',()=>readThread(ref.kind==='discussion'?'discussion':'issue',ref.number)));}}
         if(note.capture){const image=make('img');image.src=note.capture.dataUrl;image.alt='Captured drawing area for this annotation';card.append(image);const download=make('a','Download screenshot');download.href=note.capture.dataUrl;download.download=`kicad-review-${note.id}.png`;actions.append(download);}
         else for(const attachment of note.attachments||[]){const image=make('img');image.src=attachment.url;image.alt='Published drawing screenshot';image.loading='lazy';image.referrerPolicy='no-referrer';card.append(image);}
-        const more=make('details'),toggle=make('summary','⋯'),moreBody=make('div');more.className='note-more-actions';more.open=openNoteMenus.has(note.id);toggle.setAttribute('aria-label','More comment actions');more.append(toggle,moreBody);const details=make('details'),noteDetails=make('div');noteDetails.className='note-metadata';details.append(make('summary','Details'),noteDetails);for(const item of [...card.children])if(['SMALL','STRONG'].includes(item.tagName))noteDetails.append(item);if(noteDetails.children.length)moreBody.append(details);for(const action of [...actions.children])if(!['Go to','View thread','Reply','Edit'].includes(action.textContent))moreBody.append(action);actions.append(more);card.append(actions);$("commentList").append(card);
+        const more=make('details'),toggle=make('summary','⋯'),moreBody=make('div');more.className='note-more-actions';more.open=openNoteMenus.has(note.id);toggle.setAttribute('aria-label','More comment actions');more.append(toggle,moreBody);const details=make('details'),noteDetails=make('div');noteDetails.className='note-metadata';details.append(make('summary','Details'),noteDetails);for(const item of [...card.children])if(['SMALL','STRONG'].includes(item.tagName))noteDetails.append(item);if(noteDetails.children.length)moreBody.append(details);for(const action of [...actions.children])if(!['Go to','Highlight change','View thread','Reply','Edit'].includes(action.textContent))moreBody.append(action);actions.append(more);card.append(actions);$("commentList").append(card);
       }
       if(!shown.length)$("commentList").append(make("p","No annotations match these filters."));
       if(Number.isFinite(noteScroll))noteList.scrollTop=noteScroll;
@@ -2141,7 +2248,7 @@
       fastPISession?.draw();
       if(locatedComment?.file!==currentFile()){locatedComment=null;commentFocus?.hide();}else commentFocus?.refresh();
       const overlay = $("reviewOverlay"), pins = $("commentPins"); overlay.replaceChildren(); pins.replaceChildren();
-      if(scene){const rect=$('drawingHost').getBoundingClientRect?.();if(rect){const project=(position,side,clip=true)=>{const p=scene.projectAnchor?.({position,side,clip});return p?hostPoint(p):null;};if(commentMarkersVisible)for(const note of drawingNotes().slice(0,64))if(note.anchor.area)drawCommentArea(note.anchor.area,severityColors[note.severity||'info'],p=>project(p,note.anchor.side,false),note.id);drawCommentPins(note=>{const anchor=note.anchor,position=root.KiCadCommentFocus.anchorPosition(anchor);if(position)return project(position,anchor.side);const p=scene.projectAnchor?.(anchor.uuid?{uuid:anchor.uuid}:anchor.reference?{reference:anchor.reference}:{});return p?hostPoint(p):null;});}return;}
+      if(scene){const rect=$('drawingHost').getBoundingClientRect?.();if(rect){const project=(position,side,clip=true)=>{const p=scene.projectAnchor?.({position,side,clip});return p?hostPoint(p):null;};if(commentMarkersVisible)for(const note of drawingNotes().slice(0,64))if(note.anchor.area)drawCommentArea(note.anchor.area,severityColors[note.severity||'info'],p=>project(p,note.anchor.side,false),note.id);if(commentDelta?.isActive?.())commentDelta.renderOverlay(at=>project(at,undefined,false));drawCommentPins(note=>{const anchor=note.anchor,position=root.KiCadCommentFocus.anchorPosition(anchor);if(position)return project(position,anchor.side);const p=scene.projectAnchor?.(anchor.uuid?{uuid:anchor.uuid}:anchor.reference?{reference:anchor.reference}:{});return p?hostPoint(p):null;});}return;}
       const active = currentFile() || rootFile;if(!pcb)sheetVisits.visit(active);refreshNets();applyNetColors();
       const variableContext=JSON.stringify([active,options.getSheetInstance?.(active)]);
       if(variableContext!==lastVariableContext){lastVariableContext=variableContext;variableResolvers.clear();properties();if(!pcb)updateSheetNavigation();if(variableDialog?.open)variableDialog.close();}
@@ -2202,6 +2309,7 @@
       if(areaStart&&areaEnd){try{areaRect(KiCadReviewTools.area(areaStart,areaEnd),'#218bd0');}catch{}}
 
       if(activeConnection?.position){const p=screen(activeConnection.position);if(p)overlay.append(svg('circle',{cx:p.x,cy:p.y,r:12,fill:'none',stroke:'#39bce5','stroke-width':3}),svg('path',{d:`M ${p.x-18} ${p.y} h 36 M ${p.x} ${p.y-18} v 36`,stroke:'#39bce5','stroke-width':1}));}
+      if(commentDelta?.isActive?.())commentDelta.renderOverlay(screen);
       navigation?.draw(overlay,pins,screen,svg);
       drawCommentPins(note=>{const position=root.KiCadCommentFocus.anchorPosition(note.anchor);return position?screen(position):null;});
     }
@@ -2401,7 +2509,7 @@
       attach?.dispose();
       canvas.touchNetPick=event=>touchNetPick(canvas,event);canvas.dismissTouchPicker=dismissTouchPicker;
       let measureTouch=null,suppressTouchClickUntil=0,touchAborted=false;const measurementTouches=new Set();const lens=root.KiCadTouchCanvas?.magnifier?.(canvas);
-      const selection = (event) => {if(programmaticPick)return;event.preventDefault?.();nativePick=event.detail?.item;if(navigatorTab==="nets"){const primitive=canvas.selected,net=netModel.nets.find(n=>n.path===currentFile()&&n.primitives.includes(primitive));if(net){selectNet(net);return;}}const object=resolveObject(objects,currentFile(),nativePick);if(object&&($("multiHighlight").checked||event.detail?.multi))selectSearchObject(object,true,undefined,false);else selectObject(object);};
+      const selection = (event) => {if(programmaticPick)return;event.preventDefault?.();nativePick=event.detail?.item;if(navigatorTab==="nets"){const primitive=canvas.selected,net=netForPrimitive(netModel,currentFile(),primitive);if(net){selectNet(net);return;}}const object=resolveObject(objects,currentFile(),nativePick);if(object&&($("multiHighlight").checked||event.detail?.multi))selectSearchObject(object,true,undefined,false);else selectObject(object);};
       const pick = (event) => {
         if(Date.now()<suppressTouchClickUntil){event.preventDefault();event.stopImmediatePropagation();return;}
         if(ignoreClick){ignoreClick=false;event.preventDefault();event.stopImmediatePropagation();return;}
@@ -3196,7 +3304,7 @@
       hoverBomPart,
       comment3D(record){let object=resolveObject(objects,rootFile,record);const pinNumber=record?.pinNumber??(record?.type==='Pad'?record.name:null);if(object&&pinNumber!=null){const position=object.position;if(object.parentId)object=objects.find(o=>o.id===object.parentId&&o.path===rootFile);if(object)editComment(null,anchor(position,{...object,kind:'pad',reference:object.reference+'.'+pinNumber,uuid:record.uuid||object.uuid}));return;}if(object){editComment(null,anchor(object.position,object));return;}const net=savedNetFor3D(netModel.nets,rootFile,record);if(net){editComment(null,KiCadReviewComments.normalizeAnchor({...anchor(null,{path:rootFile,kind:'drawing'}),kind:'net',netName:net.name}));return;}notice("This 3D object has no unambiguous saved anchor; switch to 2D to place a comment.");},
       setScene(next){attach?.hideMagnifier?.();scene=next;fastPISession?.viewportChanged?.();applyObjectVisibility();if(simulationNet)showSimulation(simulationNet);scene?.setSelectionMode?.($('selectionMode').value||'all');$("measureButton").setAttribute("aria-pressed","false");$("highlightControls").hidden=Boolean(scene&&!scene.setSelection);$("highlightDnp").disabled=Boolean(scene);$("measureButton").disabled=Boolean(scene&&!scene.setMeasurementMode);for(const id of ["navLayers","pointComment","areaComment","drawCommentArea"])$(id).disabled=Boolean(scene);$("navNets").disabled=Boolean(scene&&!scene.setSelection);if(scene&&!["parts","files","bom"].includes(navigatorTab))navigate("parts");if(scene){setCommentMode(null);measureMode=false;measurePoints=[];getCanvas()?.canvas.classList?.toggle("ruler-mode",false);measurePreview=rulerSnap=boardMeasure=null;$("rulerControls").hidden=true;$("measureButton").setAttribute("aria-pressed","false");$("measurementStatus").textContent="";scene.setPopulation(objects.filter((item)=>item.kind==="footprint").map((item)=>({reference:item.reference,populated:item.populated})));}updateHighlights();draw();},
-      dispose(){pinFunctionsDialog?.remove();variableDialog?.remove();variableButton?.remove();variableResolvers.clear();navigationHelp?.dispose();fastPISession?.dispose();draftsmanSession?.dispose();reviewStatesDisposed=true;reviewThreadStates.clear();commentFocus?.dispose();projectFilesDisposed=true;objectVisibilityDisposed=true;root.removeEventListener?.('kicad-review:analysis-net-focus',analysisNetFocus);simulationTicket++;simulationView?.dispose();chatPanel?.dispose();conversationTicket++;if(root.KiCadChatDraft===chatDraftFacade){if(previousChatDraft)root.KiCadChatDraft=previousChatDraft;else delete root.KiCadChatDraft;}root.removeEventListener?.('pointerdown',outsideTouchPicker,true);dismissTouchPicker();netColorDisposed=true;netColorTicket++;threadTicket++;releasePastePreview();pasteGeneration++;mentionDisposed=true;mentionGeneration++;clearTimeout(mentionTimer);loadId++;remoteLoad++;netBuilder?.clear();reviewToolsObserver?.disconnect();sidebarObserver?.disconnect();root.removeEventListener?.('resize',layoutSidebars);root.removeEventListener?.('resize',ruleResize);ruleWindowObserver?.disconnect();for(const cleanup of resizeCleanups)cleanup();root.removeEventListener?.('keydown',reviewKeydown);narrowPanels.removeEventListener?.("change",keepDrawingVisible);navigation?.dispose();attach?.dispose();}}
+      dispose(){pinFunctionsDialog?.remove();variableDialog?.remove();variableButton?.remove();variableResolvers.clear();navigationHelp?.dispose();fastPISession?.dispose();draftsmanSession?.dispose();reviewStatesDisposed=true;reviewThreadStates.clear();commentFocus?.dispose();commentDelta?.dispose();deltaSourceCache.clear();projectFilesDisposed=true;objectVisibilityDisposed=true;root.removeEventListener?.('kicad-review:analysis-net-focus',analysisNetFocus);simulationTicket++;simulationView?.dispose();chatPanel?.dispose();conversationTicket++;if(root.KiCadChatDraft===chatDraftFacade){if(previousChatDraft)root.KiCadChatDraft=previousChatDraft;else delete root.KiCadChatDraft;}root.removeEventListener?.('pointerdown',outsideTouchPicker,true);dismissTouchPicker();netColorDisposed=true;netColorTicket++;threadTicket++;releasePastePreview();pasteGeneration++;mentionDisposed=true;mentionGeneration++;clearTimeout(mentionTimer);loadId++;remoteLoad++;netBuilder?.clear();reviewToolsObserver?.disconnect();sidebarObserver?.disconnect();root.removeEventListener?.('resize',layoutSidebars);root.removeEventListener?.('resize',ruleResize);ruleWindowObserver?.disconnect();for(const cleanup of resizeCleanups)cleanup();root.removeEventListener?.('keydown',reviewKeydown);narrowPanels.removeEventListener?.("change",keepDrawingVisible);navigation?.dispose();attach?.dispose();}}
   }
   function measurementCandidates(canvas,at,pixels=8,constrain=false){
     const radius=Math.max(4,Math.min(32,pixels))/Math.max(.001,canvas.viewport.camera.zoom),all=canvas.design?.primitives||canvas.primitives||[];

@@ -86,3 +86,16 @@ test('comment navigation shares the standard back, forward and home glyphs',()=>
  const{document,start}=host();for(const[id,label]of [['commentBack','‹'],['commentForward','›'],['commentHome','Home']]){const button=document.createElement('button');button.id=id;button.textContent=label;button.setAttribute('aria-label',id);document.body.append(button);}start();
  assert.deepEqual(document.body.children.map(button=>button.dataset.icon),['back','forward','home']);for(const button of document.body.children)assert.equal(button.getAttribute('aria-label'),button.id);
 });
+
+test('all icons and brand silhouettes render monochrome using currentColor',()=>{
+ const{api}=host();
+ for(const brand of ['github','gitlab']){
+  const svg=api.icon(brand);
+  assert.ok(svg.children.length>=1);
+  for(const path of svg.children)assert.equal(path.getAttribute('fill'),'currentColor');
+ }
+ const strokeIcon=api.icon('search');
+ assert.equal(strokeIcon.children[0].getAttribute('fill'),'none');
+ assert.equal(strokeIcon.children[0].getAttribute('stroke'),'currentColor');
+ assert.equal(strokeIcon.children[0].getAttribute('stroke-width'),'1.75');
+});

@@ -234,7 +234,7 @@
   function annotationState(note){const linked={...note,github:{provider:options.provider||'github',state:thread?.state,url:thread?.url,number:thread?.number,source:thread?.kind}};return options.reviewState?.(linked)||comments.effectiveState(linked);}
   function matchesMessageState(row){if(!filters.state||filters.state==='all')return true;const notes=contentApi.content(row.body||'',{comments}).annotations;return notes.length?notes.some(note=>comments.stateMatches(filters.state,annotationState(note),note.state)):comments.stateMatches(filters.state,comments.issueState(thread?.state)||'open');}
   let lastMessageRender=null;
-  function drawMessages(){if(!thread)return;const recordsForState=[thread,...(thread.comments||[])],signature=JSON.stringify([key,scopeIdentity(),thread.state,thread.capabilities?.reply,thread.capabilities?.edit,thread.capabilities?.replyMode,recordsForState.map(row=>[row.id,row.author,row.body,row.url,row.createdAt,row.updatedAt,row.replyTo,row.canReply,row.canEdit,row.awaitingReadback]),filters,find.value,[...highlightAuthors],recordsForState.map(row=>!!options.isBlocked?.(row.author)),recordsForState.map(row=>contentApi.content(row.body||'',{comments}).annotations.map(annotationState))]);if(signature===lastMessageRender)return;lastMessageRender=signature;
+  function drawMessages(){if(!thread)return;const recordsForState=[thread,...(thread.comments||[])],signature=JSON.stringify([key,scopeIdentity(),thread.state,thread.capabilities?.reply,thread.capabilities?.edit,thread.capabilities?.replyMode,recordsForState.map(row=>[row.id,row.author,row.body,row.url,row.createdAt,row.updatedAt,row.replyTo,row.canReply,row.canEdit,row.awaitingReadback]),filters,find.value,[...highlightAuthors],recordsForState.map(row=>!!options.isBlocked?.(row.author)),recordsForState.map(row=>contentApi.content(row.body||'',{comments}).annotations.map(annotationState)),typeof options.onHighlightChange==='function']);if(signature===lastMessageRender)return;lastMessageRender=signature;
    const expanded=new Set(),focused=new Map();for(const menu of messageMenus){if(menu.open)expanded.add(menu.messageKey);if(menu.contains(d.activeElement))focused.set(menu.messageKey,d.activeElement.className||'');}
    const focusedPerson=participants.contains(d.activeElement)?d.activeElement.textContent:null;
    const scroll=list.scrollTop||0,nearBottom=(list.scrollHeight||0)-scroll-(list.clientHeight||0)<80,listTop=list.getBoundingClientRect?.().top;
@@ -269,6 +269,18 @@
      for(const anchor of extracted.anchors){
       if(typeof options.onLocate==='function'){const locate=button('↗',()=>locateAnchor(anchor),'chat-locate chat-message-goto'),label='Go to '+(anchor.reference||anchor.netName||anchor.kind||'drawing context')+' · '+anchor.file;locate.title=label;locate.setAttribute('aria-label',label);byline.append(locate);}
       try{const source=comments.normalizeScope(anchor),path=source.file.split('/').map(encodeURIComponent).join('/'),ref=source.ref.split('/').map(encodeURIComponent).join('/'),url=source.provider==='gitlab'?source.host+'/'+source.repository+'/-/blob/'+ref+'/'+path:'https://github.com/'+source.repository+'/blob/'+ref+'/'+path,link=make('a','chat-source-link','Saved source · '+anchor.file);link.href=url;link.target='_blank';link.rel='noopener noreferrer';sourceActions.push(link);}catch{}
+     }
+     if(typeof options.onHighlightChange==='function'){
+      const scopeNow=options.getScope?.()||{};
+      for(const note of extracted.annotations){
+       const stateValue=annotationState(note);
+       if(['resolved','closed'].includes(stateValue)||(note.anchor?.ref&&scopeNow.ref&&note.anchor.ref!==scopeNow.ref)){
+        const highlight=button('Highlight change',ev=>{ev?.stopPropagation?.();try{Promise.resolve(options.onHighlightChange({...note,effectiveState:stateValue})).catch(err=>message(err?.message||'Could not highlight change.',true));}catch(err){message(err?.message||'Could not highlight change.',true);}},'chat-highlight-change');
+        highlight.title='Highlight changes in drawing since this comment';
+        highlight.setAttribute('aria-label','Highlight change for '+(note.anchor?.reference||note.anchor?.netName||note.anchor?.kind||'drawing context'));
+        byline.append(highlight);
+       }
+      }
      }
      if(extracted.anchors.length&&typeof options.onLocate==='function'){
       article.className+=' chat-message-anchored';article.onclick=event=>{

@@ -1,10 +1,10 @@
 .history-workspace-dialog {
-  --ht-bg:#f6f8fc;
-  --ht-card:#fff;
-  --ht-text:#17243a;
-  --ht-muted:#586981;
-  --ht-border:#dce3ee;
-  --ht-accent:#2563eb;
+  --ht-bg:#f4f5f7;
+  --ht-card:#ffffff;
+  --ht-text:#1b222c;
+  --ht-muted:#5a6573;
+  --ht-border:#d4dae2;
+  --ht-accent:#2a7b68;
   color-scheme:light;
   width:min(78rem,calc(100vw - 24px));
   height:min(55rem,calc(100dvh - 24px));
@@ -18,15 +18,15 @@
   overflow:hidden;
   box-shadow:0 12px 40px #0004;
   text-align:left;
-  font:13px/1.4 system-ui,sans-serif;
+  font:calc(13px * var(--ui-scale,1))/1.4 system-ui,sans-serif;
 }
 .history-workspace-dialog[data-theme=dark] {
-  --ht-bg:#111722;
-  --ht-card:#192331;
-  --ht-text:#e5edf8;
-  --ht-muted:#a9bbd0;
-  --ht-border:#344458;
-  --ht-accent:#85b5ff;
+  --ht-bg:#181a1d;
+  --ht-card:#202327;
+  --ht-text:#eaedf1;
+  --ht-muted:#9da5b0;
+  --ht-border:#363b42;
+  --ht-accent:#79d7c0;
   color-scheme:dark;
 }
 .history-workspace-dialog [hidden],

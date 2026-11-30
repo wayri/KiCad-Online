@@ -1,41 +1,53 @@
 /* A quiet, drawing-first desktop shell shared by web and VS Code. */
-body[data-workspace-chrome]{--surface:#0d1117;--panel:#131720;--raised:#161b22;--control:#0d1117;--line:#232a36;--text:#f0f6fc;--muted:#8b949e;--accent:#3b82f6;--selected:#2563eb;--selected-ink:#ffffff;--hover:#1f2633;--kiview-font:var(--vscode-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font:12px/1.5 var(--kiview-font);color:var(--text);background:var(--surface);color-scheme:dark}
-body[data-workspace-chrome][data-ui-theme=light]{--surface:#f4f5f8;--panel:#fff;--raised:#edf0f5;--control:#fafbfc;--line:#d9dee7;--text:#252c38;--muted:#616d80;--accent:#336ac2;--selected:#e6eefb;--selected-ink:#1d3b72;--hover:#eef2f8;color-scheme:light}
-body[data-workspace-chrome][data-editor-host=vscode]{--surface:var(--vscode-editor-background,#17191f);--panel:var(--vscode-sideBar-background,#1e2128);--raised:var(--vscode-toolbar-hoverBackground,#292d36);--control:var(--vscode-input-background,#171a21);--line:var(--vscode-panel-border,#343944);--text:var(--vscode-foreground,#e6e9ef);--muted:var(--vscode-descriptionForeground,#9ca5b5);--accent:var(--vscode-focusBorder,#91b9ff);--selected:var(--vscode-list-inactiveSelectionBackground,#293c59);--selected-ink:var(--vscode-foreground,#e6e9ef);--hover:var(--vscode-list-hoverBackground,#2a303b)}
-body[data-workspace-chrome][data-editor-host=vscode][data-ui-theme=light]:not(.vscode-dark):not(.vscode-high-contrast){--surface:var(--vscode-editor-background,#f4f5f8);--panel:var(--vscode-sideBar-background,#fff);--raised:var(--vscode-toolbar-hoverBackground,#edf0f5);--control:var(--vscode-input-background,#fafbfc);--line:var(--vscode-panel-border,#d9dee7);--text:var(--vscode-foreground,#252c38);--muted:var(--vscode-descriptionForeground,#616d80);--accent:var(--vscode-focusBorder,#336ac2);--selected:var(--vscode-list-inactiveSelectionBackground,#e6eefb);--selected-ink:var(--vscode-foreground,#1d3b72);--hover:var(--vscode-list-hoverBackground,#eef2f8)}
+body[data-workspace-chrome]{--ui-scale:1;--surface:#181a1d;--panel:#202327;--raised:#282c31;--control:#17191c;--line:#363b42;--text:#eaedf1;--muted:#9da5b0;--accent:#79d7c0;--selected:#283634;--selected-ink:#eaedf1;--hover:#2e3339;--kiview-font:var(--vscode-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font:calc(12px * var(--ui-scale,1))/1.5 var(--kiview-font);color:var(--text);background:var(--surface);color-scheme:dark}
+body[data-workspace-chrome][data-ui-theme=light]{--surface:#f4f5f7;--panel:#ffffff;--raised:#eceff3;--control:#ffffff;--line:#d4dae2;--text:#1b222c;--muted:#5a6573;--accent:#2a7b68;--selected:#e3f0ec;--selected-ink:#163a31;--hover:#e3e7ed;color-scheme:light}
+body[data-workspace-chrome][data-theme=light]{--surface:#f4f5f7;--panel:#ffffff;--raised:#eceff3;--control:#ffffff;--line:#d4dae2;--text:#1b222c;--muted:#5a6573;--accent:#2a7b68;--selected:#e3f0ec;--selected-ink:#163a31;--hover:#e3e7ed;color-scheme:light}
+body[data-workspace-chrome][data-editor-host=vscode]{--surface:var(--vscode-editor-background,#181a1d);--panel:var(--vscode-sideBar-background,#202327);--raised:var(--vscode-toolbar-hoverBackground,#282c31);--control:var(--vscode-input-background,#17191c);--line:var(--vscode-panel-border,#363b42);--text:var(--vscode-foreground,#eaedf1);--muted:var(--vscode-descriptionForeground,#9da5b0);--accent:var(--vscode-focusBorder,#79d7c0);--selected:var(--vscode-list-inactiveSelectionBackground,#283634);--selected-ink:var(--vscode-foreground,#eaedf1);--hover:var(--vscode-list-hoverBackground,#2e3339)}
+body[data-workspace-chrome][data-editor-host=vscode][data-ui-theme=light]:not(.vscode-dark):not(.vscode-high-contrast){--surface:var(--vscode-editor-background,#f4f5f7);--panel:var(--vscode-sideBar-background,#ffffff);--raised:var(--vscode-toolbar-hoverBackground,#eceff3);--control:var(--vscode-input-background,#ffffff);--line:var(--vscode-panel-border,#d4dae2);--text:var(--vscode-foreground,#1b222c);--muted:var(--vscode-descriptionForeground,#5a6573);--accent:var(--vscode-focusBorder,#2a7b68);--selected:var(--vscode-list-inactiveSelectionBackground,#e3f0ec);--selected-ink:var(--vscode-foreground,#163a31);--hover:var(--vscode-list-hoverBackground,#e3e7ed)}
 body[data-workspace-chrome].vscode-light{color-scheme:light}
-body[data-workspace-chrome] :is(button,input,select,textarea){font-family:inherit;border-radius:6px}
-body[data-workspace-chrome] :is(input,select,textarea){background:var(--control);color:var(--text);border-color:var(--line)}
+body[data-workspace-chrome] :is(button,input,select,textarea){font-family:inherit;border-radius:6px;transition:background-color .12s ease,color .12s ease,border-color .12s ease,box-shadow .12s ease}
+body[data-workspace-chrome] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea){background:var(--control);color:var(--text);border:1px solid var(--line)}
+body[data-workspace-chrome] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea):hover:not(:disabled){border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+body[data-workspace-chrome] select{appearance:none;-webkit-appearance:none;padding-right:26px!important;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%239da5b0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center;background-size:12px 12px}
+body[data-workspace-chrome]:is([data-ui-theme=light],[data-theme=light]) select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%235a6573' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
 body[data-workspace-chrome] input::placeholder{color:var(--muted);opacity:.85}
-body[data-workspace-chrome] button{font-weight:500}
+body[data-workspace-chrome] button{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:500}
+body[data-workspace-chrome] button .ui-icon{flex:none}
 body[data-workspace-chrome] button:not(:disabled):hover{background:var(--hover);color:var(--text);border-color:var(--line)}
-body[data-workspace-chrome] button:is([aria-pressed=true],[aria-selected=true]){background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
-body[data-workspace-chrome] :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-body[data-workspace-chrome] #frameControls{min-height:40px;padding:4px 8px;gap:6px;background:#090c10;border-color:var(--line)}
+body[data-workspace-chrome] button:not(:disabled):active{transform:translateY(0.5px)}
+body[data-workspace-chrome] button:disabled{opacity:.45;cursor:default}
+body[data-workspace-chrome] button:is([aria-pressed=true],[aria-selected=true]){background:var(--selected);color:var(--selected-ink,var(--text));border-color:color-mix(in srgb,var(--accent) 48%,var(--line))}
+body[data-workspace-chrome] :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid transparent;border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 28%,transparent)}
+body[data-workspace-chrome] :is(#viewScale,.scale-readout,#cursorCoords,.coordinate-readout,.list-count,#objectCount,#netCount,#sheetCount,#ruleCount,#bomCount,.mode-badge,.ref-badge,.summary-chip,.review-state-badge){font-variant-numeric:tabular-nums}
+body[data-workspace-chrome] #frameControls{min-height:calc(40px * var(--ui-scale,1));padding:4px 8px;gap:6px;background:var(--panel);border-color:var(--line)}
 body[data-workspace-chrome]:is([data-ui-theme=light],[data-editor-host=vscode]) #frameControls{background:var(--panel)}
-body[data-workspace-chrome] #frameControls .universal-search{flex:0 1 240px;min-width:120px;max-width:260px}
-body[data-workspace-chrome] #universalSearch{min-height:30px;height:30px;font-size:12px;border-radius:6px}
-body[data-workspace-chrome] #selectionMode{width:120px;min-width:100px;flex:0 0 120px;height:30px;min-height:30px;font-size:11px;padding:4px 8px}
-body[data-workspace-chrome] #frameControls .frame-actions{width:auto;gap:5px;flex:0 0 auto}
-body[data-workspace-chrome] #frameControls .tool-group{padding-right:6px;gap:2px;border-color:var(--line)}
-body[data-workspace-chrome] #frameControls .tool-group button:has(.ui-icon){width:30px;min-width:30px;height:30px;min-height:30px;border:0;background:transparent;padding:6px}
-body[data-workspace-chrome] #frameControls :is(#focusView,#terminalNumbersButton,.workspace-view-options){height:30px;min-height:30px;width:30px;min-width:30px;padding:6px;flex:0 0 30px;border-color:transparent;background:transparent}
+body[data-workspace-chrome] #frameControls .universal-search{position:relative;flex:0 1 clamp(180px,calc(22vw * var(--ui-scale,1)),320px);min-width:130px;max-width:320px}
+body[data-workspace-chrome] #frameControls .universal-search::after{content:'/';position:absolute;right:8px;top:50%;transform:translateY(-50%);font:600 calc(10px * var(--ui-scale,1))/1.2 var(--kiview-font,system-ui);padding:1px 5px;border-radius:4px;border:1px solid var(--line);background:var(--raised);color:var(--muted);pointer-events:none;opacity:.85}
+body[data-workspace-chrome] #frameControls .universal-search:is(:focus-within,:has(input:not(:placeholder-shown)))::after{opacity:0}
+body[data-workspace-chrome] #universalSearch{min-height:calc(30px * var(--ui-scale,1));height:calc(30px * var(--ui-scale,1));font-size:calc(12px * var(--ui-scale,1));border-radius:6px;padding-inline-end:calc(26px * var(--ui-scale,1))}
+body[data-workspace-chrome] #selectionMode{width:calc(120px * var(--ui-scale,1));min-width:100px;flex:0 0 calc(120px * var(--ui-scale,1));height:calc(30px * var(--ui-scale,1));min-height:calc(30px * var(--ui-scale,1));font-size:calc(11px * var(--ui-scale,1));padding:4px 8px}
+body[data-workspace-chrome] #frameControls .frame-actions{width:auto;gap:6px;flex:0 0 auto}
+body[data-workspace-chrome] #frameControls .tool-group{padding:2px;gap:2px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}
+body[data-workspace-chrome] #frameControls .tool-group button{border-radius:6px}
+body[data-workspace-chrome] #frameControls .tool-group button:has(.ui-icon){width:calc(28px * var(--ui-scale,1));min-width:calc(28px * var(--ui-scale,1));height:calc(26px * var(--ui-scale,1));min-height:calc(26px * var(--ui-scale,1));border:1px solid transparent;background:transparent;padding:4px}
+body[data-workspace-chrome] #frameControls :is(#focusView,#terminalNumbersButton,#toggleCommentMarkers,.workspace-view-options){height:calc(30px * var(--ui-scale,1));min-height:calc(30px * var(--ui-scale,1));width:calc(30px * var(--ui-scale,1));min-width:calc(30px * var(--ui-scale,1));padding:6px;flex:0 0 calc(30px * var(--ui-scale,1));border:1px solid transparent;background:transparent}
 body[data-workspace-chrome] #frameControls .workspace-view-options{margin-left:auto}
 body[data-workspace-chrome] #frameControls .workspace-view-options .button-label{display:none}
-body[data-workspace-chrome] #frameControls .ui-icon{width:18px;height:18px;flex-basis:18px}
-body[data-workspace-chrome] .top-sheet-navigation #sheetSelect{width:150px;min-height:30px;height:30px;border-color:transparent;background:var(--raised)}
-body[data-workspace-chrome] #drawingTools{width:40px;flex-basis:40px;padding:5px 3px;gap:3px;background:var(--panel);border-color:var(--line)}
-body[data-workspace-chrome] #drawingTools button{width:32px;min-width:32px;height:32px;min-height:32px;border:0;border-radius:6px}
-body[data-workspace-chrome] #reviewWorkspace{--tool-strip-width:40px}
-body[data-workspace-chrome] :is(.review-sidebar,#designNavigator,#designInspector,#commentsSidebar){background:var(--panel);border-color:var(--line);box-shadow:0 8px 32px #0002}
-body[data-workspace-chrome] :is(.sidebar-heading,.panel-heading){padding:7px 10px;gap:6px;min-height:36px;border-color:var(--line)}
-body[data-workspace-chrome] :is(.sidebar-heading,.panel-heading) h2{font-size:12px;font-weight:600;letter-spacing:0}
-body[data-workspace-chrome] :is(.sidebar-heading,.panel-heading) button{min-height:26px;height:26px;min-width:26px;width:26px;padding:5px;border:0;background:transparent}
-body[data-workspace-chrome] #designNavigator .navigator-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:3px 8px 6px;gap:3px;border-color:var(--line);overflow:visible}
-body[data-workspace-chrome] #designNavigator .navigator-tabs button{min-width:0;max-width:100%;overflow:hidden;gap:4px;padding:5px 3px}
+body[data-workspace-chrome] #frameControls .ui-icon{width:calc(17px * var(--ui-scale,1));height:calc(17px * var(--ui-scale,1));flex-basis:calc(17px * var(--ui-scale,1))}
+body[data-workspace-chrome] .top-sheet-navigation #sheetSelect{width:calc(150px * var(--ui-scale,1));min-height:calc(30px * var(--ui-scale,1));height:calc(30px * var(--ui-scale,1));border:1px solid var(--line);background:var(--raised)}
+body[data-workspace-chrome] #drawingTools{width:calc(42px * var(--ui-scale,1));flex-basis:calc(42px * var(--ui-scale,1));padding:5px 4px;gap:4px;background:var(--panel);border-color:var(--line)}
+body[data-workspace-chrome] #drawingTools button{width:calc(32px * var(--ui-scale,1));min-width:calc(32px * var(--ui-scale,1));height:calc(32px * var(--ui-scale,1));min-height:calc(32px * var(--ui-scale,1));border:1px solid transparent;border-radius:6px}
+body[data-workspace-chrome] #drawingTools button:is([aria-pressed=true],[aria-expanded=true]){background:var(--selected);color:var(--selected-ink,var(--text));border-color:color-mix(in srgb,var(--accent) 48%,var(--line))}
+body[data-workspace-chrome] #reviewWorkspace{--tool-strip-width:calc(42px * var(--ui-scale,1))}
+body[data-workspace-chrome] :is(.review-sidebar,#designNavigator,#designInspector,#commentsSidebar){background:var(--panel);border-color:var(--line);box-shadow:0 8px 32px #0002;max-width:min(440px,calc(100vw - 56px))}
+body[data-workspace-chrome] :is(.sidebar-heading,.panel-heading){padding:7px 10px;gap:6px;min-height:calc(36px * var(--ui-scale,1));border-color:var(--line)}
+body[data-workspace-chrome] :is(.sidebar-heading,.panel-heading) h2{font-size:calc(12px * var(--ui-scale,1));font-weight:600;letter-spacing:0}
+body[data-workspace-chrome] :is(.sidebar-heading,.panel-heading) button{min-height:calc(28px * var(--ui-scale,1));height:calc(28px * var(--ui-scale,1));min-width:calc(28px * var(--ui-scale,1));width:calc(28px * var(--ui-scale,1));padding:0;border:1px solid transparent;background:transparent;border-radius:6px}
+body[data-workspace-chrome] #designNavigator .navigator-tabs{display:flex;flex-wrap:wrap;padding:4px 8px 6px;gap:3px;border-color:var(--line);overflow:visible}
+body[data-workspace-chrome] #designNavigator .navigator-tabs button{flex:1 1 auto;min-width:0;max-width:100%;overflow:hidden;gap:4px;padding:4px 6px;white-space:nowrap}
 body[data-workspace-chrome] #designNavigator .navigator-tabs .ui-icon{width:15px;height:15px;flex-basis:15px}
-body[data-workspace-chrome] .navigator-tabs button{border:0;border-radius:5px;min-height:30px;padding:5px;font-size:11px;color:var(--muted)}
-body[data-workspace-chrome] .navigator-tabs button[aria-selected=true]{background:var(--selected);color:var(--selected-ink,var(--text))}
+body[data-workspace-chrome] .navigator-tabs button{border:1px solid transparent;border-radius:6px;min-height:28px;padding:4px;font-size:11px;color:var(--muted)}
+body[data-workspace-chrome] .navigator-tabs button[aria-selected=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
 body[data-workspace-chrome] .navigator-pane{padding:10px;gap:8px}
 body[data-workspace-chrome] .selection-heading h2{font-size:18px;letter-spacing:-.02em}
 body[data-workspace-chrome] .selection-heading>span{background:var(--raised);border:0;color:var(--accent);width:32px;height:32px;flex-basis:32px}
@@ -43,8 +55,8 @@ body[data-workspace-chrome] .property-group{margin:14px 0}
 body[data-workspace-chrome] .property-group h3{font-size:11px;text-transform:none;letter-spacing:0;color:var(--text);font-weight:600}
 body[data-workspace-chrome] .property-group dl{gap:8px 12px;font-size:12px}
 body[data-workspace-chrome] .property-group dt{color:var(--muted)}
-body[data-workspace-chrome] :is(.object-row,.net-member-list button){border-radius:5px;background:transparent}
-body[data-workspace-chrome] .object-row.selected{background:var(--selected);border-color:transparent}
+body[data-workspace-chrome] :is(.object-row,.net-member-list button){border-radius:6px;background:transparent}
+body[data-workspace-chrome] .object-row.selected{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
 body[data-workspace-chrome] .review-footer{background:var(--panel);border-color:var(--line);color:var(--muted);min-height:22px;font-size:10px}
 body[data-workspace-chrome] :is(.review-control-popover,.universal-search-popup,#objectMenu,.workspace-tools-menu){background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:9px;box-shadow:0 12px 36px #0004}
 body[data-workspace-chrome] .review-control-popover{left:auto;right:10px;width:min(420px,calc(100% - 16px));padding:0 14px 10px}
@@ -60,11 +72,13 @@ body[data-workspace-chrome] .workspace-tools-menu button{display:flex;justify-co
 body[data-workspace-chrome] .workspace-tools-menu .button-label{display:inline!important;position:static;clip-path:none;width:auto;height:auto;overflow:visible;font-size:12px;white-space:normal}
 body[data-workspace-chrome] .workspace-tools-menu .ui-icon{width:18px;height:18px;flex:0 0 18px;color:var(--muted)}
 body[data-workspace-chrome] #reviewHeader{min-height:36px;background:var(--panel);border-color:var(--line);padding:3px 8px;gap:8px}
-body[data-workspace-chrome] #workspaceTabs{padding:0;border:0;background:transparent;gap:2px}
-body[data-workspace-chrome] #workspaceTabs button{min-height:28px;font-size:12px;padding:4px 10px;color:var(--muted);border-radius:5px}
-body[data-workspace-chrome] #workspaceTabs button.active{background:var(--selected);color:var(--selected-ink,var(--text));box-shadow:none}
+body[data-workspace-chrome] #workspaceTabs{padding:2px;border:1px solid var(--line);border-radius:7px;background:var(--surface);gap:2px}
+body[data-workspace-chrome] #workspaceTabs button{min-height:28px;font-size:12px;padding:4px 10px;color:var(--muted);border:1px solid transparent;border-radius:6px}
+body[data-workspace-chrome] #workspaceTabs button.active{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent);box-shadow:none}
 body[data-workspace-chrome] #projectTools{border-color:var(--line);padding-left:8px}
-body[data-workspace-chrome] #projectTools>button{color:var(--muted)}
+body[data-workspace-chrome] #projectTools>button{color:var(--muted);border:1px solid transparent}
+body[data-workspace-chrome] #projectTools>button:hover:not(:disabled){color:var(--text);background:var(--hover);border-color:var(--line)}
+body[data-workspace-chrome] #projectTools>button[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
 body[data-workspace-chrome].project-app .project-header{min-height:40px;padding:4px 12px;background:var(--panel);border-color:var(--line)}
 body[data-workspace-chrome].project-app .project-header strong{font-size:12px}
 body[data-workspace-chrome].project-app #projectRevision{display:none}
@@ -74,14 +88,14 @@ body[data-workspace-chrome].project-app .project-tree h2{font-size:11px;color:va
 body[data-workspace-chrome].project-app .project-active{padding:10px 16px;gap:8px}
 body[data-workspace-chrome].project-app .project-file-heading h2{font-size:15px;letter-spacing:-.02em}
 body[data-workspace-chrome].project-app .project-tabs{padding:2px 12px 5px;background:var(--surface);border-color:var(--line);gap:3px}
-body[data-workspace-chrome].project-app .project-tabs button.icon-caption{min-height:30px;flex-direction:row;font-size:11px;padding:5px 8px;border:0;border-radius:5px;gap:5px}
+body[data-workspace-chrome].project-app .project-tabs button.icon-caption{min-height:30px;flex-direction:row;font-size:11px;padding:5px 8px;border:1px solid transparent;border-radius:6px;gap:6px}
 body[data-workspace-chrome].project-app .project-tabs .ui-icon{width:16px;height:16px;flex-basis:16px}
-body[data-workspace-chrome].project-app .project-tabs button[aria-pressed=true]{background:var(--selected);box-shadow:none}
+body[data-workspace-chrome].project-app .project-tabs button[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent);box-shadow:none}
 body[data-workspace-chrome].project-app .project-panel{padding:16px}
 body[data-workspace-chrome].project-app .settings-card{border-radius:8px;border-color:var(--line);background:var(--panel);padding:0 16px 12px}
 body[data-workspace-chrome].project-app .settings-categories{background:transparent;border:0;padding:0;gap:3px}
-body[data-workspace-chrome].project-app .settings-categories button{font-size:12px;padding:7px 10px;border-radius:5px;min-height:32px}
-body[data-workspace-chrome].project-app .settings-categories button[aria-pressed=true]{background:var(--selected);border:0}
+body[data-workspace-chrome].project-app .settings-categories button{font-size:12px;padding:7px 10px;border:1px solid transparent;border-radius:6px;min-height:32px}
+body[data-workspace-chrome].project-app .settings-categories button[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
 body[data-workspace-chrome].project-app .setting-field{min-height:38px;border-color:var(--line)}
 @media(max-width:900px){body[data-workspace-chrome] #frameControls .universal-search{flex-basis:170px;min-width:120px}body[data-workspace-chrome] #selectionMode{width:104px;min-width:104px;flex-basis:104px}body[data-workspace-chrome].project-app .project-tabs button.icon-caption{padding:5px 7px}}
 @media(pointer:coarse){body[data-workspace-chrome] #frameControls button,body[data-workspace-chrome] #drawingTools button,body[data-workspace-chrome] .workspace-tools-menu button{min-height:44px;height:44px;min-width:44px}body[data-workspace-chrome] #drawingTools{width:52px;flex-basis:52px}body[data-workspace-chrome] #reviewWorkspace{--tool-strip-width:52px}}
@@ -89,9 +103,9 @@ body[data-workspace-chrome].project-app .setting-field{min-height:38px;border-co
 body[data-workspace-chrome].vscode-high-contrast,body[data-workspace-chrome].vscode-high-contrast-light{--line:var(--vscode-contrastBorder);--accent:var(--vscode-focusBorder)}
 
 /* Put mode and context first; occasional inspection actions stay in More. */
-body[data-workspace-chrome] #frameControls .workspace-mode-switch{width:auto;min-width:54px;display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto;min-height:30px;height:30px;padding:4px 9px;font-size:11px;border:1px solid var(--line);background:transparent}
+body[data-workspace-chrome] #frameControls .workspace-mode-switch{width:auto;min-width:54px;display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:0 0 auto;min-height:30px;height:30px;padding:4px 9px;font-size:11px;border:1px solid var(--line);background:transparent}
 body[data-workspace-chrome] #frameControls .workspace-mode-switch[hidden]{display:none}
-body[data-workspace-chrome] #frameControls .workspace-mode-switch[aria-pressed=true]{background:var(--selected);border-color:var(--accent)}
+body[data-workspace-chrome] #frameControls .workspace-mode-switch[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
 body[data-workspace-chrome]:has(#mode3d[aria-pressed=true]) #frameControls .tool-group:has(#fitDrawing){display:none}
 body[data-workspace-chrome] .workspace-tools-menu .workspace-quick-tools{grid-template-columns:repeat(4,minmax(0,1fr))}
 body[data-workspace-chrome] .workspace-tools-menu .compatibility-button{margin-top:5px;border-top:1px solid var(--line);padding-top:8px;color:var(--muted);font-size:11px}
@@ -107,15 +121,15 @@ body[data-workspace-chrome]:has(#mode3d[aria-pressed=true]) #drawingTools>:is(#g
 /* The docked tool rail must stay above, and outside, the phone canvas. */
 body[data-workspace-chrome] #reviewWorkspace.docked-sidebars #drawingTools{z-index:11}
 @media(max-width:599px),(max-width:839px) and (max-height:500px){
- body[data-workspace-chrome]:not(.drawing-focused):not(.phone-sidebars-visible) #reviewWorkspace.docked-sidebars{padding-right:var(--tool-strip-width,40px)!important}
- body[data-workspace-chrome].phone-sidebars-visible:not(.drawing-focused) #reviewWorkspace.docked-sidebars{padding-right:calc(44px + var(--tool-strip-width,40px))!important}
- body[data-workspace-chrome].phone-sidebars-visible #reviewWorkspace>.sidebar-dock.right{right:var(--tool-strip-width,40px)}
+ body[data-workspace-chrome]:not(.drawing-focused):not(.phone-sidebars-visible) #reviewWorkspace.docked-sidebars{padding-right:var(--tool-strip-width,42px)!important}
+ body[data-workspace-chrome].phone-sidebars-visible:not(.drawing-focused) #reviewWorkspace.docked-sidebars{padding-right:calc(44px + var(--tool-strip-width,42px))!important}
+ body[data-workspace-chrome].phone-sidebars-visible #reviewWorkspace>.sidebar-dock.right{right:var(--tool-strip-width,42px)}
 }
 
-.workspace-view-navigation{display:flex;align-items:center;gap:2px;overflow-x:auto;max-width:100%;flex:0 1 auto;padding:2px;border:1px solid var(--line,#52657566);border-radius:6px}.workspace-view-navigation button{display:inline-flex;gap:4px;align-items:center;white-space:nowrap;min-height:27px;padding:4px 6px;font-size:10px}.workspace-view-navigation button svg{width:16px;height:16px}.workspace-view-navigation button[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}@media(max-width:700px){.workspace-view-navigation{order:5;flex:1 1 100%}}
+.workspace-view-navigation{display:flex;align-items:center;gap:2px;overflow-x:auto;scrollbar-width:none;max-width:100%;flex:0 1 auto;padding:2px;background:var(--surface);border:1px solid var(--line);border-radius:6px}.workspace-view-navigation::-webkit-scrollbar,body[data-workspace-chrome] #workspaceTabs::-webkit-scrollbar{display:none}.workspace-view-navigation button{display:inline-flex;gap:6px;align-items:center;white-space:nowrap;min-height:28px;padding:4px 8px;font-size:11px;font-weight:500;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--muted)}.workspace-view-navigation button svg{width:16px;height:16px;flex:none}.workspace-view-navigation button[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}@media(max-width:700px){.workspace-view-navigation{order:5;flex:1 1 100%}}
 
 
-.workspace-detach-menu{position:relative;flex:none;font:10px system-ui}.workspace-detach-menu>summary{list-style:none;cursor:pointer;padding:6px;border:1px solid #58718077;border-radius:5px;white-space:nowrap}.workspace-detach-menu>summary::after{content:' \2197'}.workspace-detach-menu>div{position:absolute;z-index:1900;right:0;top:100%;min-width:210px;display:grid;gap:5px;padding:9px;border:1px solid #587180;border-radius:7px;background:var(--panel,#192530);color:var(--text,#e4edf7);box-shadow:0 6px 24px #0006}.workspace-detach-menu:not([open])>div{display:none}.workspace-detach-menu button{font:11px system-ui;min-height:29px;text-align:left}.workspace-detach-menu label{display:flex;gap:4px;align-items:center;font-size:11px}.workspace-detach-menu small{color:var(--muted,#9eb0bd);line-height:1.4}.workspace-view-dragging{opacity:.5}
+.workspace-detach-menu{position:relative;flex:none;font:11px var(--kiview-font,system-ui)}.workspace-detach-menu>summary{list-style:none;cursor:pointer;padding:5px 8px;min-height:28px;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:6px;white-space:nowrap;color:var(--text);transition:background-color .12s ease,border-color .12s ease}.workspace-detach-menu>summary:hover{background:var(--hover);border-color:var(--accent)}.workspace-detach-menu>summary::after{content:' \2197';color:var(--muted)}.workspace-detach-menu>div{position:absolute;z-index:1900;right:0;top:100%;min-width:210px;display:grid;gap:5px;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);box-shadow:0 8px 26px #0006}.workspace-detach-menu:not([open])>div{display:none}.workspace-detach-menu button{font:11px var(--kiview-font,system-ui);min-height:30px;text-align:left;justify-content:flex-start}.workspace-detach-menu label{display:flex;gap:6px;align-items:center;font-size:11px}.workspace-detach-menu small{color:var(--muted);line-height:1.4}.workspace-view-dragging{opacity:.5}
 
 /* Centered workspace switcher with a stable, project-wide search anchor. */
 body[data-workspace-chrome] #reviewHeader{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,320px) minmax(0,1fr);align-items:center;gap:10px;padding:3px 10px}
@@ -133,12 +147,14 @@ body[data-workspace-chrome] #reviewHeader #sourceLink{margin-left:auto;flex:none
 .workspace-search-coverage{font-size:11px;color:var(--muted,#9ca5b5);padding:5px 6px}
 .workspace-search-coverage[hidden]{display:none}
 .workspace-search-coverage summary{cursor:pointer}
-.workspace-search-result{display:flex;align-items:center;gap:4px;border-radius:5px}
-.workspace-search-result[aria-selected=true],.workspace-search-result:focus-within{background:var(--selected,#293c59)}
+.workspace-search-result{display:flex;align-items:center;gap:4px;border-radius:6px}
+.workspace-search-result[aria-selected=true],.workspace-search-result:focus-within{background:var(--selected);color:var(--selected-ink,var(--text))}
+.workspace-search-result[aria-selected=true] small,.workspace-search-result:focus-within small{color:var(--selected-ink,var(--muted));opacity:.85}
 .workspace-project-search-popup .workspace-search-open{flex:1;min-width:0;display:flex;align-items:flex-start;flex-direction:column;gap:2px;text-align:left;border:0;background:transparent;color:inherit;padding:7px 8px;white-space:normal}
 .workspace-search-open strong{font-size:12px;font-weight:600;overflow-wrap:anywhere}.workspace-search-open small{font-size:11px;color:var(--muted,#9ca5b5);overflow-wrap:anywhere}
 .workspace-project-search-popup .workspace-search-3d{flex:none;font-size:11px;padding:4px 7px;margin-right:6px;min-height:30px}
 .workspace-search-holder{flex:0 1 320px;min-width:160px;max-width:400px;margin-inline:auto}
+.workspace-search-holder:empty{display:none}
 @media(max-width:1599px){body[data-workspace-chrome] #reviewHeader #sourceLink{display:none}}
 @media(max-width:699px){
   .workspace-search-holder{min-width:120px;flex-basis:200px}
@@ -153,58 +169,73 @@ body[data-workspace-chrome] #drawingTools .button-label{display:none}
 @media(pointer:coarse){body[data-workspace-chrome] #drawingTools button{padding:13px}}
 
 @media(pointer:fine){
- body[data-workspace-chrome] #frameControls :is(#focusView,#terminalNumbersButton,.workspace-view-options,.workspace-mode-switch){width:28px;min-width:28px;flex:0 0 28px;height:28px;min-height:28px;padding:5px}
- body[data-workspace-chrome] #frameControls #netQuickViews{height:28px;min-height:28px;padding:4px 8px;font-size:11px}
+ body[data-workspace-chrome] #frameControls :is(#focusView,#terminalNumbersButton,#toggleCommentMarkers,.workspace-view-options){width:calc(28px * var(--ui-scale,1));min-width:calc(28px * var(--ui-scale,1));flex:0 0 calc(28px * var(--ui-scale,1));height:calc(28px * var(--ui-scale,1));min-height:calc(28px * var(--ui-scale,1));padding:5px}
+ body[data-workspace-chrome] #frameControls .workspace-mode-switch{width:auto;min-width:calc(52px * var(--ui-scale,1));flex:0 0 auto;height:calc(28px * var(--ui-scale,1));min-height:calc(28px * var(--ui-scale,1));padding:4px 9px}
+ body[data-workspace-chrome] #frameControls #netQuickViews{height:calc(28px * var(--ui-scale,1));min-height:calc(28px * var(--ui-scale,1));padding:4px 8px;font-size:calc(11px * var(--ui-scale,1))}
 }
 
-/* Each split/detached drawing owns its ribbon width; keep every action reachable. */
-body[data-workspace-chrome] #frameControls{flex-wrap:wrap!important;overflow:visible;max-width:100%;align-content:flex-start}
+/* Each split/detached drawing owns its ribbon width; desktop keeps a single row. */
+body[data-workspace-chrome] #frameControls{flex-wrap:wrap;overflow:visible;max-width:100%;align-content:flex-start}
 body[data-workspace-chrome] #frameControls .frame-actions{width:auto;max-width:100%;min-width:0;flex:0 1 auto;flex-wrap:wrap;overflow:visible;justify-content:flex-start}
-body[data-workspace-chrome] #frameControls .tool-group{min-width:0;max-width:100%;flex-wrap:wrap}
+body[data-workspace-chrome] #frameControls .tool-group{min-width:0;max-width:100%;flex-wrap:nowrap;flex-shrink:0}
 body[data-workspace-chrome] #frameControls .top-sheet-navigation{min-width:0;max-width:100%;flex:0 1 auto}
 body[data-workspace-chrome] #frameControls .top-sheet-navigation #sheetLabel{min-width:0;flex:1 1 90px}
-body[data-workspace-chrome] #frameControls .top-sheet-navigation #sheetSelect{width:100%;min-width:0;max-width:170px}
+body[data-workspace-chrome] #frameControls .top-sheet-navigation #sheetSelect{width:100%;min-width:0;max-width:160px}
 body[data-workspace-chrome] #frameControls .quick-variant{min-width:0;max-width:100%;flex:0 1 auto}
 body[data-workspace-chrome] #frameControls .quick-variant #variantSelect{min-width:0;max-width:100%;flex:1 1 100px}
+@media(min-width:840px) and (pointer:fine){
+ body[data-workspace-chrome]:not([data-bom-companion=true]) #frameControls{flex-wrap:nowrap!important;overflow-x:auto;overflow-y:visible;scrollbar-width:none;align-items:center}
+ body[data-workspace-chrome]:not([data-bom-companion=true]) #frameControls::-webkit-scrollbar{display:none}
+ body[data-workspace-chrome]:not([data-bom-companion=true]) #frameControls .frame-actions{flex-wrap:nowrap;flex:0 0 auto}
+ body[data-workspace-chrome] #frameControls .universal-search{flex:0 1 clamp(140px,16vw,240px);min-width:120px}
+ body[data-workspace-chrome] #frameControls .workspace-search-holder:empty{display:none}
+ body[data-workspace-chrome] #frameControls .workspace-search-holder{flex:0 1 clamp(150px,18vw,260px);min-width:120px;margin-inline:0}
+}
 
 /* Review header actions contain readable labels, unlike icon-only ribbons. */
 body[data-workspace-chrome] #commentsSidebar>.sidebar-heading{display:flex;flex-wrap:nowrap;gap:6px;min-width:0}
 body[data-workspace-chrome] #commentsSidebar>.sidebar-heading h2{flex:1 1 auto;min-width:0;margin:0}
-body[data-workspace-chrome] #commentsSidebar>.sidebar-heading button{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto;width:auto;min-width:32px;min-height:32px;height:auto;padding:6px 8px;white-space:nowrap;line-height:1.2}
+body[data-workspace-chrome] #commentsSidebar>.sidebar-heading button{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto;width:auto;min-width:28px;min-height:28px;height:28px;padding:0 8px;white-space:nowrap;line-height:1.2}
 body[data-workspace-chrome] #commentsSidebar>.sidebar-heading button .ui-icon{flex:none;width:16px;height:16px}
 body[data-workspace-chrome] #commentsSidebar>.sidebar-heading button .button-label{position:static;display:inline;width:auto;overflow:visible;white-space:nowrap}
-body[data-workspace-chrome] #commentsSidebar>.sidebar-heading #closeComments{width:32px;padding:6px}
+body[data-workspace-chrome] #commentsSidebar>.sidebar-heading button.icon-only,
+body[data-workspace-chrome] #commentsSidebar>.sidebar-heading #closeComments{width:28px;min-width:28px;height:28px;min-height:28px;padding:0}
+body[data-workspace-chrome] #commentsSidebar>.sidebar-heading button.icon-only:has(.ui-icon) .button-label,
 body[data-workspace-chrome] #commentsSidebar>.sidebar-heading #closeComments:has(.ui-icon) .button-label{display:none}
 @media(pointer:coarse){body[data-workspace-chrome] #commentsSidebar>.sidebar-heading button{min-height:44px;min-width:44px}}
 
 /* Primary navigation is stable; secondary tools live in the More menu. */
 body[data-workspace-chrome] #reviewHeader{
-  --header-control:32px;
-  display:grid;grid-template-columns:minmax(0,1fr) clamp(180px,24vw,380px) auto;
-  align-items:center;gap:8px;padding:4px 8px;min-height:40px;
+  --header-control:calc(32px * var(--ui-scale,1));
+  display:grid;grid-template-columns:minmax(0,1fr) clamp(240px,28vw,400px) minmax(0,1fr);
+  align-items:center;gap:10px;padding:4px 10px;min-height:calc(42px * var(--ui-scale,1));
 }
-body[data-workspace-chrome] #workspaceTabs{flex:0 1 auto;overflow-x:auto}
-.workspace-nav-cluster{justify-content:center}
+body[data-workspace-chrome] #workspaceTabs{flex:0 1 auto;overflow-x:auto;border-radius:8px;padding:2px}
+.workspace-nav-cluster{justify-content:flex-start;gap:8px}
 .workspace-action-cluster{justify-content:flex-end}
 body[data-workspace-chrome] #reviewHeader #projectTools{justify-content:flex-end}
 body[data-workspace-chrome] #workspaceTabs button,body[data-workspace-chrome] #projectTools>button,#workspaceHelpers>summary{
   box-sizing:border-box;height:var(--header-control);min-height:var(--header-control);
-  padding:0 9px;font:500 12px/1.2 var(--kiview-font,system-ui);
+  padding:0 9px;font:500 calc(12px * var(--ui-scale,1))/1.2 var(--kiview-font,system-ui);
+  border:1px solid transparent;border-radius:6px;
   display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;
+  transition:background-color .12s ease,color .12s ease,border-color .12s ease;
 }
 body[data-workspace-chrome] #reviewHeader button[hidden]{display:none}
 body[data-workspace-chrome] #workspaceTabs button span{font-size:inherit}
 body[data-workspace-chrome] #workspaceTabs .ui-icon,body[data-workspace-chrome] #projectTools>.icon-only .ui-icon{
-  display:block;width:16px;height:16px;flex:0 0 16px;margin:0;
+  display:block;width:calc(16px * var(--ui-scale,1));height:calc(16px * var(--ui-scale,1));flex:0 0 calc(16px * var(--ui-scale,1));margin:0;
 }
 body[data-workspace-chrome] #sourceLink,body[data-workspace-chrome] #projectTools>.revision-picker{display:none}
 #workspaceSearchHost{min-width:0;width:100%}
-#workspaceSearchHost .workspace-project-search>input{height:var(--header-control);min-height:var(--header-control);font:inherit;font-size:12px}
-.workspace-project-search>.ui-icon{position:absolute;left:9px;top:50%;transform:translateY(-50%);width:15px;height:15px;color:var(--muted);pointer-events:none}
-.workspace-project-search>.ui-icon+input{padding-inline-start:30px}
-#workspaceHelpers{position:relative;order:8}#workspaceHelpers>summary{cursor:pointer;border-radius:6px;list-style:none}#workspaceHelpers>summary::-webkit-details-marker{display:none}
-#workspaceHelpers[open]>summary{background:var(--selected,#293c59)}
-#workspaceHelpers>div{position:absolute;right:0;top:calc(100% + 6px);z-index:1500;width:240px;max-height:calc(100dvh - 60px);overflow:auto;display:grid;gap:3px;padding:6px;background:var(--panel,#1e2128);border:1px solid var(--line,#343944);border-radius:8px;box-shadow:0 10px 30px #0005}
+#workspaceSearchHost .workspace-project-search>input{height:var(--header-control);min-height:var(--header-control);font:inherit;font-size:calc(12px * var(--ui-scale,1));padding-inline-end:calc(56px * var(--ui-scale,1));border-radius:8px}
+.workspace-project-search::after{content:'Ctrl+K';position:absolute;right:8px;top:50%;transform:translateY(-50%);font:600 calc(10px * var(--ui-scale,1))/1.2 var(--kiview-font,system-ui);padding:2px 5px;border-radius:4px;border:1px solid var(--line);background:var(--raised);color:var(--muted);pointer-events:none;opacity:.85}
+.workspace-project-search:is(:focus-within,:has(input:not(:placeholder-shown)))::after{opacity:0}
+.workspace-project-search>.ui-icon{position:absolute;left:calc(9px * var(--ui-scale,1));top:50%;transform:translateY(-50%);width:calc(15px * var(--ui-scale,1));height:calc(15px * var(--ui-scale,1));color:var(--muted);pointer-events:none}
+.workspace-project-search>.ui-icon+input{padding-inline-start:calc(30px * var(--ui-scale,1))}
+#workspaceHelpers{position:relative;order:8}#workspaceHelpers>summary{cursor:pointer;border-radius:6px;list-style:none;color:var(--muted)}#workspaceHelpers>summary::-webkit-details-marker{display:none}#workspaceHelpers>summary:hover{background:var(--hover);color:var(--text);border-color:var(--line)}
+#workspaceHelpers[open]>summary{color:var(--selected-ink,var(--text));border-color:var(--accent);background:var(--selected)}
+#workspaceHelpers>div{position:absolute;right:0;top:calc(100% + 6px);z-index:1500;width:240px;max-height:calc(100dvh - 60px);overflow:auto;display:grid;gap:3px;padding:6px;background:var(--panel,#202327);border:1px solid var(--line,#363b42);border-radius:8px;box-shadow:0 10px 30px #0005}
 #workspaceHelpers button,#workspaceHelpers summary{font:500 12px/1.4 var(--kiview-font,system-ui)}
 #workspaceHelpers>div>button{display:flex;align-items:center;gap:8px;min-height:34px;width:100%;text-align:left;background:transparent;border:0}
 #workspaceHelpers .split-options>span{position:static;width:100%;box-shadow:none}
@@ -215,22 +246,28 @@ body[data-workspace-chrome] #sourceLink,body[data-workspace-chrome] #projectTool
 .navigation-help-dialog>header h2{min-width:0;overflow-wrap:anywhere}
 .navigation-help-dialog>header button{flex:none}
 @media(max-width:420px){.navigation-help-dialog dl{grid-template-columns:minmax(0,1fr)}.navigation-help-dialog dd{margin-bottom:8px}}
-body[data-workspace-chrome] #frameControls button{height:30px;min-height:30px;padding:5px 7px;font-size:12px}
-body[data-workspace-chrome] #frameControls button.icon-only{width:30px;min-width:30px;padding:6px}
+body[data-workspace-chrome] #frameControls button{height:calc(28px * var(--ui-scale,1));min-height:calc(28px * var(--ui-scale,1));padding:4px 7px;font-size:calc(12px * var(--ui-scale,1))}
+body[data-workspace-chrome] #frameControls button.icon-only{width:calc(28px * var(--ui-scale,1));min-width:calc(28px * var(--ui-scale,1));padding:4px}
 #frameControls>#navigationHelpButton{margin-left:auto;order:90}
-.navigation-help-dialog{position:fixed;inset:48px 12px auto auto;margin:0;width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 64px);padding:0;overflow:auto;box-sizing:border-box;color:var(--text,#e6e9ef);background:var(--panel,#1e2128);border:1px solid var(--line,#343944);border-radius:12px;box-shadow:0 16px 48px #0005;font:13px/1.5 system-ui}
+#frameControls .workspace-view-options+#navigationHelpButton{margin-left:0}
+.navigation-help-dialog{position:fixed;inset:48px 12px auto auto;margin:0;width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 64px);padding:0;overflow:auto;box-sizing:border-box;color:var(--text,#eaedf1);background:var(--panel,#202327);border:1px solid var(--line,#363b42);border-radius:12px;box-shadow:0 16px 48px #0005;font:13px/1.5 system-ui}
 .navigation-help-dialog::backdrop{background:#0002}
-.navigation-help-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;padding:12px 16px;background:var(--panel,#1e2128);border-bottom:1px solid var(--line,#343944);z-index:1}
+.navigation-help-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;padding:12px 16px;background:var(--panel,#202327);border-bottom:1px solid var(--line,#363b42);z-index:1}
 .navigation-help-dialog h2{font-size:15px;margin:0}
 .navigation-help-dialog>header button{width:30px;height:30px;min-height:30px;padding:5px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer}
 .navigation-help-dialog .shortcut-help{padding:4px 16px 12px;margin:0;border:0;font-size:12px}
 .navigation-help-dialog .shortcut-help>summary{display:none}
-.navigation-help-dialog section{margin:12px 0 16px}.navigation-help-dialog h3{font-size:12px;margin:0 0 8px;color:var(--muted,#9ca5b5)}
+.navigation-help-dialog section{margin:12px 0 16px}.navigation-help-dialog h3{font-size:12px;margin:0 0 8px;color:var(--muted,#9da5b0)}
 .navigation-help-dialog dl{display:grid;grid-template-columns:minmax(110px,.85fr) minmax(0,1.5fr);gap:7px 12px;margin:0;align-items:baseline}
 .navigation-help-dialog dt,.navigation-help-dialog dd{margin:0;overflow-wrap:anywhere}
-.navigation-help-dialog kbd{display:inline-block;font:11px/1.5 system-ui;border:1px solid var(--line,#343944);border-radius:4px;padding:1px 5px;background:var(--raised,#292d36)}
-.navigation-help-dialog .help-note{font-size:11px;line-height:1.5;color:var(--muted,#9ca5b5);border-top:1px solid var(--line,#343944);padding-top:10px;margin-bottom:0}
-@media(max-width:1099px){
+.navigation-help-dialog kbd{display:inline-block;font:11px/1.5 system-ui;border:1px solid var(--line,#363b42);border-radius:4px;padding:1px 5px;background:var(--raised,#282c31)}
+.navigation-help-dialog .help-note{font-size:11px;line-height:1.5;color:var(--muted,#9da5b0);border-top:1px solid var(--line,#363b42);padding-top:10px;margin-bottom:0}
+@media(min-width:760px) and (max-width:1099px){
+  body[data-workspace-chrome] #reviewHeader{grid-template-columns:minmax(0,1fr) minmax(130px,200px) auto;gap:6px;padding:4px 8px}
+  .workspace-project-search::after{display:none}
+  #workspaceSearchHost .workspace-project-search>input{padding-inline-end:8px}
+}
+@media(max-width:759px){
   body[data-workspace-chrome] #reviewHeader{grid-template-columns:minmax(0,1fr) auto}
   .workspace-action-cluster{grid-column:2;grid-row:1}
   #workspaceSearchHost{grid-column:1/-1;width:100%;justify-self:stretch}
@@ -247,18 +284,18 @@ body[data-workspace-chrome] #frameControls button.icon-only{width:30px;min-width
   body[data-workspace-chrome] #reviewHeader{--header-control:44px}
   body[data-workspace-chrome] #projectTools>#navigationHelpButton{width:44px;min-width:44px;flex-basis:44px}
 }
-body[data-workspace-chrome] #frameControls .top-sheet-navigation button{height:30px;min-height:30px;min-width:30px;padding:5px}
+body[data-workspace-chrome] #frameControls .top-sheet-navigation button{height:calc(30px * var(--ui-scale,1));min-height:calc(30px * var(--ui-scale,1));min-width:calc(30px * var(--ui-scale,1));padding:5px}
 /* Selection stays close to the drawing, with advanced settings out of the way. */
-.workspace-highlight-bar{position:relative;order:100;flex:1 0 100%;box-sizing:border-box;display:flex;align-items:center;flex-wrap:wrap;gap:var(--ui-space,6px);min-width:0;max-width:100%;padding:4px 0;border-top:1px solid var(--line,#455765);color:var(--text,#e3e9ef);font:12px/1.3 var(--kiview-font,system-ui)}
+.workspace-highlight-bar{position:relative;order:100;flex:1 0 100%;box-sizing:border-box;display:flex;align-items:center;flex-wrap:wrap;gap:var(--ui-space,6px);min-width:0;max-width:100%;padding:4px 0;border-top:1px solid var(--line);color:var(--text);font:12px/1.3 var(--kiview-font,system-ui)}
 .workspace-highlight-bar[hidden]{display:none}
 .workspace-highlight-bar>strong{font-size:11px;font-weight:600;flex:none}
 .workspace-highlight-chips{display:flex;flex-wrap:wrap;flex:1 1 140px;gap:4px;min-width:0}
-.workspace-highlight-chip{--highlight-chip-color:var(--highlight-chip-dark,var(--accent));flex:0 1 auto;min-width:0;max-width:min(260px,100%);overflow-wrap:anywhere;white-space:normal;line-height:1.4;padding:3px 7px;border-radius:var(--ui-radius,5px);color:var(--highlight-chip-color,var(--text));background:color-mix(in srgb,var(--highlight-chip-color,var(--accent,#68c7e8)) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--highlight-chip-color,var(--accent,#68c7e8)) 55%,transparent)}
-.workspace-highlight-bar>button{flex:none;min-height:var(--ui-control-height,30px);padding:4px 7px;border-radius:var(--ui-radius,5px);font:inherit;white-space:nowrap}
+.workspace-highlight-chip{--highlight-chip-color:var(--highlight-chip-dark,var(--accent));flex:0 1 auto;min-width:0;max-width:min(260px,100%);overflow-wrap:anywhere;white-space:normal;line-height:1.4;padding:3px 7px;border-radius:var(--ui-radius,6px);color:var(--highlight-chip-color,var(--text));background:color-mix(in srgb,var(--highlight-chip-color,var(--accent)) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--highlight-chip-color,var(--accent)) 55%,transparent)}
+.workspace-highlight-bar>button{flex:none;min-height:var(--ui-control-height,28px);padding:4px 8px;border-radius:var(--ui-radius,6px);font:inherit;white-space:nowrap}
 @media(max-width:600px){.workspace-highlight-bar{gap:4px}.workspace-highlight-bar>strong{font-size:var(--ui-caption,11px)}}
 @media(pointer:coarse){.workspace-highlight-bar>button{min-height:44px;min-width:44px}}
 
-body[data-ui-theme=light] .workspace-highlight-chip{--highlight-chip-color:var(--highlight-chip-light,var(--accent))}
+body[data-ui-theme=light] .workspace-highlight-chip,[data-theme=light] .workspace-highlight-chip{--highlight-chip-color:var(--highlight-chip-light,var(--accent))}
 
 /* Host-owned actions remain wired for commands, but have one visible entry point. */
 body[data-workspace-chrome] [data-context-hidden=true]{display:none!important}
@@ -299,3 +336,15 @@ body[data-workspace-chrome] :is(.workspace-tools-menu,#workspaceHelpers>div,#obj
 @media(pointer:coarse){
   body[data-workspace-chrome] .workspace-tools-menu button,#workspaceHelpers>div :is(button,summary){min-height:44px}
 }
+@media(min-width:600px){
+  body[data-workspace-chrome]:not(.phone-sidebars-visible) #reviewWorkspace.docked-sidebars{padding-left:var(--pinned-left-width,0px);padding-right:calc(var(--tool-strip-width,calc(42px * var(--ui-scale,1))) + var(--pinned-right-width,0px))}
+  body[data-workspace-chrome]:not(.phone-sidebars-visible) #reviewWorkspace>.sidebar-dock.left{top:8px;left:8px;bottom:auto;width:auto;height:auto;padding:0;border:0;background:transparent;z-index:12}
+  body[data-workspace-chrome]:not(.phone-sidebars-visible) #reviewWorkspace:has(#designNavigator:not([hidden]))>.sidebar-dock.left{display:none}
+  body[data-workspace-chrome]:not(.phone-sidebars-visible) #reviewWorkspace>.sidebar-dock.left .dock-tab{width:calc(34px * var(--ui-scale,1));min-width:calc(34px * var(--ui-scale,1));height:calc(34px * var(--ui-scale,1));min-height:calc(34px * var(--ui-scale,1));background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 12px #0004}
+  body[data-workspace-chrome]:not(.phone-sidebars-visible) #reviewWorkspace>.sidebar-dock.right{top:0;right:0;bottom:auto;width:var(--tool-strip-width,calc(42px * var(--ui-scale,1)));padding:6px 4px;gap:4px;border:0;border-left:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--panel);z-index:12}
+  body[data-workspace-chrome]:not(.phone-sidebars-visible) #reviewWorkspace>.sidebar-dock.right .dock-tab{width:calc(32px * var(--ui-scale,1));min-width:calc(32px * var(--ui-scale,1));height:calc(32px * var(--ui-scale,1));min-height:calc(32px * var(--ui-scale,1));padding:0;border-radius:6px;writing-mode:horizontal-tb!important}
+  body[data-workspace-chrome]:not(.phone-sidebars-visible) #reviewWorkspace>.sidebar-dock.right .dock-tab[aria-expanded=true]{box-shadow:inset -3px 0 0 var(--accent)}
+  body[data-workspace-chrome]:not(.phone-sidebars-visible) #reviewWorkspace.docked-sidebars #drawingTools{top:calc(84px * var(--ui-scale,1));right:0;bottom:0;width:var(--tool-strip-width,calc(42px * var(--ui-scale,1)));flex-basis:var(--tool-strip-width,calc(42px * var(--ui-scale,1)));border-left:1px solid var(--line);z-index:11}
+}
+body[data-workspace-chrome] .sidebar-dock .dock-tab>.ui-icon{display:block;width:calc(16px * var(--ui-scale,1));height:calc(16px * var(--ui-scale,1));flex:none}
+body[data-workspace-chrome] .sidebar-dock .dock-tab :is(.sr-only,.button-label,.mobile-sidebar-label){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}

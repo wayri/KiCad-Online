@@ -57,12 +57,13 @@
 
     const preferenceKey=JSON.stringify(['kicad-review-preferences',...(provider==='gitlab'?['gitlab',providerContext.host]:[]),repository,rootFile]);
 
-    let preferences={uiTheme:pcb?'dark':'light',drawingTheme:pcb?'dark':'light',rulerUnits:'mm',acceleration:'auto'};
+    const validScale=v=>['0.9','1','1.1','1.25'].includes(String(v??''))?String(v):'1';
+    let preferences={uiTheme:pcb?'dark':'light',drawingTheme:pcb?'dark':'light',rulerUnits:'mm',acceleration:'auto',uiScale:'1'};
 
-    try{const stored=await loadWait(chrome.storage?.local?.get(preferenceKey)),value=stored?.[preferenceKey];if(value&&['dark','light'].includes(value.uiTheme)&&['dark','light'].includes(value.drawingTheme)&&['mm','mil'].includes(value.rulerUnits))preferences=value;}catch{}
+    try{const stored=await loadWait(chrome.storage?.local?.get(preferenceKey)),value=stored?.[preferenceKey];if(value&&['dark','light'].includes(value.uiTheme)&&['dark','light'].includes(value.drawingTheme)&&['mm','mil'].includes(value.rulerUnits))preferences={...value,uiScale:validScale(value.uiScale)};if(!value?.uiScale)try{const ws=JSON.parse(globalThis.localStorage?.getItem('kicad:workspace-theme:v1')||'null');if(ws?.uiScale)preferences.uiScale=validScale(ws.uiScale);}catch{}}catch{}
 
     if(loadController?.signal.aborted)throw loadController.signal.reason;
-    dark=preferences.drawingTheme==='dark';document.body.dataset.uiTheme=preferences.uiTheme;
+    dark=preferences.drawingTheme==='dark';document.body.dataset.uiTheme=preferences.uiTheme;document.documentElement?.style?.setProperty?.('--ui-scale',validScale(preferences.uiScale));document.body?.style?.setProperty?.('--ui-scale',validScale(preferences.uiScale));
 
     // buildProject enforces source/file/project limits before the geometry parser runs.
 
@@ -636,14 +637,14 @@
 
     $('themeButton').title='Toggle interface and drawing theme; T toggles the drawing only';$('themeButton').setAttribute('aria-pressed',String(dark));
 
-    const savePreferences=()=>chrome.storage?.local?.set({[preferenceKey]:preferences}).catch(error=>{$('pageSetupStatus').textContent=error.message;});
+    const savePreferences=()=>{try{const prev=JSON.parse(globalThis.localStorage?.getItem('kicad:workspace-theme:v1')||'null')||{};globalThis.localStorage?.setItem('kicad:workspace-theme:v1',JSON.stringify({...prev,uiScale:validScale(preferences.uiScale)}));}catch{}return chrome.storage?.local?.set({[preferenceKey]:preferences}).catch(error=>{$('pageSetupStatus').textContent=error.message;});};
 
     const terminalNumberButton=document.createElement('button');terminalNumberButton.id='terminalNumbersButton';terminalNumberButton.type='button';terminalNumberButton.className='icon-only';terminalNumberButton.setAttribute('data-icon','pin');terminalNumberButton.setAttribute('aria-label','Pin / pad numbers');terminalNumberButton.textContent='Numbers';terminalNumberButton.title=pcb?'Toggle pad numbers / BGA ball identifiers; 3D labels are annotations visible through component bodies. Zoom in for readable labels.':'Toggle saved visible schematic pin numbers';$('frameControls').append(terminalNumberButton);globalThis.KiCadUIIcons?.decorate?.(terminalNumberButton);
     const toggleNumbers=()=>{preferences.showTerminalNumbers=canvas.showTerminalNumbers===false;applyTheme();savePreferences();};terminalNumberButton.onclick=toggleNumbers;
     $('showTerminalNumbers').onchange=()=>{preferences.showTerminalNumbers=$('showTerminalNumbers').checked;applyTheme();savePreferences();};
     $('netNamesSetting').hidden=!pcb;$('showNetNames').onchange=()=>{preferences.showNetNames=$('showNetNames').checked;applyTheme();savePreferences();};
     let lastThemeNotice=null;
-    function publishThemeState(notify=true){const state={uiTheme:preferences.uiTheme,drawingTheme:preferences.drawingTheme},signature=JSON.stringify(state);if(signature===lastThemeNotice)return;lastThemeNotice=signature;if(notify&&parent!==globalThis)parent.postMessage({type:'kicad-review:theme',repository,ref,file:requestedFile,...state},ownOrigin);}
+    function publishThemeState(notify=true){const state={uiTheme:preferences.uiTheme,drawingTheme:preferences.drawingTheme,uiScale:validScale(preferences.uiScale)},signature=JSON.stringify(state);if(signature===lastThemeNotice)return;lastThemeNotice=signature;if(notify&&parent!==globalThis)parent.postMessage({type:'kicad-review:theme',repository,ref,file:requestedFile,...state},ownOrigin);}
     function syncPinOnePreference(){
       canvas.showPinOneMarkers=preferences.showPinOneMarkers!==false;
       if(floatingPinOne)floatingPinOne.checked=canvas.showPinOneMarkers;
@@ -655,11 +656,11 @@
       syncPinOnePreference();savePreferences();
       if(!scene)canvas.draw();
     }
-    const applyTheme=(notify=true)=>{syncPinOnePreference();canvas.showTerminalNumbers=preferences.showTerminalNumbers!==false;$('showTerminalNumbers').checked=canvas.showTerminalNumbers;terminalNumberButton.setAttribute('aria-pressed',String(canvas.showTerminalNumbers));canvas.showNetNames=preferences.showNetNames===true;$('showNetNames').checked=canvas.showNetNames;dark=preferences.drawingTheme==='dark';canvas.dark=dark;canvas.acceleration=preferences.acceleration==='off'?'off':'auto';scene?.setTheme(dark);if(probeMaster&&probeMaster!==scene)probeMaster.setTheme?.(dark);sheetOverview?.setTheme?.(dark);scene?.setTerminalLabels?.(canvas.showNetNames);scene?.setTerminalNumbers?.(canvas.showTerminalNumbers);sheetOverview?.setTerminalNumbers?.(canvas.showTerminalNumbers);workspace?.syncTerminalVisibility?.();document.body.dataset.uiTheme=preferences.uiTheme;document.body.dataset.drawingTheme=preferences.drawingTheme;$('uiTheme').value=preferences.uiTheme;$('drawingTheme').value=preferences.drawingTheme;$('rulerUnits').value=preferences.rulerUnits;if($('acceleration'))$('acceleration').value=canvas.acceleration;$('themeButton').setAttribute('aria-pressed',String(dark));if($('displayPreset'))$('displayPreset').value=preferences.uiTheme==='light'&&preferences.drawingTheme===(pcb?'dark':'light')?'kicad':preferences.uiTheme===preferences.drawingTheme?preferences.uiTheme:'custom';if(!scene)canvas.draw();publishThemeState(notify);};
+    const applyTheme=(notify=true)=>{syncPinOnePreference();canvas.showTerminalNumbers=preferences.showTerminalNumbers!==false;$('showTerminalNumbers').checked=canvas.showTerminalNumbers;terminalNumberButton.setAttribute('aria-pressed',String(canvas.showTerminalNumbers));canvas.showNetNames=preferences.showNetNames===true;$('showNetNames').checked=canvas.showNetNames;dark=preferences.drawingTheme==='dark';canvas.dark=dark;canvas.acceleration=preferences.acceleration==='off'?'off':'auto';scene?.setTheme(dark);if(probeMaster&&probeMaster!==scene)probeMaster.setTheme?.(dark);sheetOverview?.setTheme?.(dark);scene?.setTerminalLabels?.(canvas.showNetNames);scene?.setTerminalNumbers?.(canvas.showTerminalNumbers);sheetOverview?.setTerminalNumbers?.(canvas.showTerminalNumbers);workspace?.syncTerminalVisibility?.();const scale=validScale(preferences.uiScale);preferences.uiScale=scale;document.documentElement?.style?.setProperty?.('--ui-scale',scale);document.body?.style?.setProperty?.('--ui-scale',scale);document.body.dataset.uiTheme=preferences.uiTheme;document.body.dataset.drawingTheme=preferences.drawingTheme;$('uiTheme').value=preferences.uiTheme;$('drawingTheme').value=preferences.drawingTheme;$('rulerUnits').value=preferences.rulerUnits;if($('uiScale'))$('uiScale').value=scale;if($('acceleration'))$('acceleration').value=canvas.acceleration;$('themeButton').setAttribute('aria-pressed',String(dark));if($('displayPreset'))$('displayPreset').value=preferences.uiTheme==='light'&&preferences.drawingTheme===(pcb?'dark':'light')?'kicad':preferences.uiTheme===preferences.drawingTheme?preferences.uiTheme:'custom';if(!scene)canvas.draw();publishThemeState(notify);};
 
     $('themeButton').onclick=()=>{preferences.uiTheme=preferences.drawingTheme=dark?'light':'dark';applyTheme();savePreferences();windowLink?.publishTheme?.(preferences.drawingTheme);};
 
-    for(const [id,key] of [['uiTheme','uiTheme'],['drawingTheme','drawingTheme'],['rulerUnits','rulerUnits']])$(id).onchange=()=>{preferences[key]=$(id).value;applyTheme();savePreferences();};applyTheme(false);
+    for(const [id,key] of [['uiTheme','uiTheme'],['drawingTheme','drawingTheme'],['rulerUnits','rulerUnits'],['uiScale','uiScale']])if($(id))$(id).onchange=()=>{preferences[key]=$(id).value;applyTheme();savePreferences();};applyTheme(false);
     if($('acceleration'))$('acceleration').onchange=()=>{preferences.acceleration=$('acceleration').value;applyTheme();savePreferences();};
 
     if($('displayPreset'))$('displayPreset').onchange=()=>{const preset=$('displayPreset').value;if(preset==='custom')return;preferences.uiTheme=preset==='dark'?'dark':'light';preferences.drawingTheme=preset==='kicad'?(pcb?'dark':'light'):preset;applyTheme();savePreferences();};
@@ -737,10 +738,11 @@
       const msg=event.data;
       if(msg.command==='set-theme'){
         const uiTheme=msg.uiTheme??msg.theme,drawingTheme=msg.drawingTheme??msg.theme;if(!['light','dark'].includes(uiTheme)||!['light','dark'].includes(drawingTheme))return;
+        const nextScale=msg.uiScale!==undefined?validScale(msg.uiScale):preferences.uiScale;
         // Parent state is an assignment, never a new theme intent. Echoing it
         // through both parent messages and detached links makes opposite startup
         // preferences chase one another indefinitely.
-        if(preferences.uiTheme!==uiTheme||preferences.drawingTheme!==drawingTheme){preferences.uiTheme=uiTheme;preferences.drawingTheme=drawingTheme;applyTheme(false);savePreferences();}
+        if(preferences.uiTheme!==uiTheme||preferences.drawingTheme!==drawingTheme||preferences.uiScale!==nextScale){preferences.uiTheme=uiTheme;preferences.drawingTheme=drawingTheme;preferences.uiScale=nextScale;applyTheme(false);savePreferences();}
         if(msg.syncDetached===true&&uiTheme===drawingTheme)windowLink?.publishTheme?.(drawingTheme);return;
       }
       if(msg.command==='assembly-variant'){if(msg.repository!==repository||msg.ref!==ref||msg.file!==requestedFile)return;try{workspace.applyAssemblyVariant?.({variant:msg.variant,config:msg.config});}catch(error){label('reviewNotice',error.message);$('reviewNotice').hidden=false;}return;}

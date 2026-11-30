@@ -16,14 +16,22 @@
   const toolbar = $("toolbar"), comparison = $("comparison");
   const frames = new Map(), views = new Map();
   let workspaceTheme=null,themeControl=null;
+  const validScale=v=>['0.9','1','1.1','1.25'].includes(String(v??''))?String(v):'1';
+  let workspaceScale='1';
+  function applyUiScale(value){
+    workspaceScale=validScale(value);
+    document.documentElement?.style?.setProperty?.('--ui-scale',workspaceScale);
+    document.body?.style?.setProperty?.('--ui-scale',workspaceScale);
+  }
   function applyWorkspaceTheme(value,broadcast=true,persist=true){
+    if(value?.uiScale!==undefined)applyUiScale(value.uiScale);
     if(!value||!['light','dark'].includes(value.uiTheme)||!['light','dark'].includes(value.drawingTheme))return;
-    workspaceTheme={uiTheme:value.uiTheme,drawingTheme:value.drawingTheme};if(document.body?.dataset){document.body.dataset.uiTheme=value.uiTheme;document.body.dataset.drawingTheme=value.drawingTheme;}
+    workspaceTheme={uiTheme:value.uiTheme,drawingTheme:value.drawingTheme,uiScale:workspaceScale};if(document.body?.dataset){document.body.dataset.uiTheme=value.uiTheme;document.body.dataset.drawingTheme=value.drawingTheme;}
     $('historyWorkspace')?.querySelector?.('.history-workspace-dialog')?.setAttribute('data-theme',value.uiTheme);themeControl?.setAttribute('aria-pressed',String(value.drawingTheme==='dark'));
     if(persist)try{globalThis.localStorage?.setItem('kicad:workspace-theme:v1',JSON.stringify(workspaceTheme));}catch{}
     if(broadcast)for(const [side,frame]of frames)frame.contentWindow?.postMessage({type:'kicad-review:command',command:'set-theme',theme:value.drawingTheme,...workspaceTheme,syncDetached:side==='head'},origin());
   }
-  try{const saved=JSON.parse(globalThis.localStorage?.getItem('kicad:workspace-theme:v1')||'null');if(saved)applyWorkspaceTheme(saved,false);}catch{}
+  try{const saved=JSON.parse(globalThis.localStorage?.getItem('kicad:workspace-theme:v1')||'null');if(saved?.uiScale)applyUiScale(saved.uiScale);if(saved)applyWorkspaceTheme(saved,false);}catch{}
   const initialTheme=params.get('uiTheme');
   if(initialTheme==='light'||initialTheme==='dark')applyWorkspaceTheme({uiTheme:initialTheme,drawingTheme:workspaceTheme?.drawingTheme||initialTheme},false,false);
   const pendingSelections=new Map();
@@ -374,8 +382,9 @@
     const side = [...frames].find(([, frame]) => frame.contentWindow === event.source)?.[0];
     if (!side) return;
     views.set(side, { file: event.data.file, view: event.data.view,ref:/^[a-f0-9]{40}$/i.test(event.data.ref||'')?event.data.ref:views.get(side)?.ref });
-    if(event.data.phase==='ready'&&!workspaceTheme&&side==='head'&&['light','dark'].includes(event.data.uiTheme)&&['light','dark'].includes(event.data.drawingTheme))applyWorkspaceTheme(event.data,false);
+    if(event.data.phase==='ready'&&!workspaceTheme&&side==='head'&&['light','dark'].includes(event.data.uiTheme)&&['light','dark'].includes(event.data.drawingTheme))applyWorkspaceTheme({uiTheme:event.data.uiTheme,drawingTheme:event.data.drawingTheme,uiScale:workspaceScale!=='1'?workspaceScale:event.data.uiScale},false);
     if(event.data.phase==='ready'&&workspaceTheme)event.source.postMessage({type:'kicad-review:command',command:'set-theme',theme:workspaceTheme.drawingTheme,...workspaceTheme},origin());
+    else if(event.data.phase==='ready'&&workspaceScale!=='1')event.source.postMessage({type:'kicad-review:command',command:'set-theme',theme:event.data.drawingTheme||'dark',uiTheme:event.data.uiTheme||'dark',drawingTheme:event.data.drawingTheme||'dark',uiScale:workspaceScale},origin());
     if(event.data.phase==='ready'){dispatchWorkspaceView();dispatchSearchResult();if(side!=='base'&&bomAssembly)event.source.postMessage({type:'kicad-review:command',command:'assembly-variant',repository:request.headRepository,ref:request.head,file:new URL(frames.get(side).src).searchParams.get('file'),...bomAssembly},origin());if(side==='bom'){if(bomMode==='3d')event.source.postMessage({type:'kicad-review:command',command:'workspace-view',mode:'3d'},origin());if(bomSelection)event.source.postMessage({type:'kicad-review:command',command:'highlight-related',selection:bomSelection},origin());}}
     if(event.data.phase==='ready'&&pendingSelections.has(side)){
       const selection=pendingSelections.get(side);pendingSelections.delete(side);
@@ -389,7 +398,8 @@
     if(event.data?.type==='kicad-review:theme'){
       const message=event.data,source=new URL(frames.get(side).src);if(message.repository!==source.searchParams.get('repository')||message.ref!==source.searchParams.get('ref')&&message.ref!==views.get(side)?.ref||message.file!==source.searchParams.get('file')||!['light','dark'].includes(message.uiTheme)||!['light','dark'].includes(message.drawingTheme))return;
       if(workspaceTheme&&!views.has(side)&&side!=='project'||!workspaceTheme&&side!=='head'&&side!=='project')return;
-      if(workspaceTheme?.uiTheme===message.uiTheme&&workspaceTheme?.drawingTheme===message.drawingTheme)return;applyWorkspaceTheme(message);return;
+      const nextScale=message.uiScale!==undefined?validScale(message.uiScale):workspaceScale;
+      if(workspaceTheme?.uiTheme===message.uiTheme&&workspaceTheme?.drawingTheme===message.drawingTheme&&workspaceScale===nextScale)return;applyWorkspaceTheme({...message,uiScale:nextScale});return;
     }
     if(event.data?.type==='kicad-review:bom-hover'){
       const selection=event.data.selection;

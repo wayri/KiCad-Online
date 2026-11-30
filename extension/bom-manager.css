@@ -19,8 +19,8 @@
 .bom-management-dialog :is(button,input,select,textarea){border-color:var(--line,#bcc2ca);border-radius:6px;background:var(--control,var(--surface,#fff));min-height:36px}
 .bom-management-dialog button:hover:not(:disabled){background:var(--hover,#e3e9ef)}
 .bom-management-dialog :is(button,input,select,textarea,summary):focus-visible{outline:2px solid var(--accent,#006cc4);outline-offset:3px}
-.bom-management-dialog .primary{background:var(--accent,#006cc4);color:var(--panel,#fff);border-color:var(--accent,#006cc4);font-weight:650}
-.bom-management-dialog .primary:hover:not(:disabled){background:var(--accent,#006cc4);filter:brightness(.94)}
+.bom-management-dialog .primary{background:var(--selected,#283634);color:var(--selected-ink,var(--text,#eaedf1));border-color:color-mix(in srgb,var(--accent,#79d7c0) 48%,var(--line,#363b42));font-weight:650}
+.bom-management-dialog .primary:hover:not(:disabled){background:var(--hover,#2e3339);border-color:var(--accent,#79d7c0);filter:none}
 .bom-management-dialog .bom-manager-controls{gap:10px;margin:14px 0;align-items:end}
 .bom-management-dialog label{font-size:12px;gap:5px;color:var(--muted,#52606c);font-weight:600}
 .bom-management-dialog label :is(input,select,textarea){font-size:14px;color:var(--text,#17212b)}

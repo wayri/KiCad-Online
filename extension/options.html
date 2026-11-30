@@ -5,26 +5,87 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KiCad Online settings</title>
   <style>
-    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-    body { max-width: 46rem; margin: 2.5rem auto; padding: 0 1.25rem; }
+    :root {
+      color-scheme: dark;
+      --ui-scale: 1;
+      --surface: #181a1d;
+      --panel: #202327;
+      --raised: #282c31;
+      --control: #17191c;
+      --line: #363b42;
+      --text: #eaedf1;
+      --muted: #9da5b0;
+      --accent: #79d7c0;
+      --selected: #283634;
+      --selected-ink: #eaedf1;
+      --hover: #2e3339;
+      font: calc(15px * var(--ui-scale, 1))/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) {
+        color-scheme: light;
+        --surface: #f4f5f7;
+        --panel: #ffffff;
+        --raised: #eceff3;
+        --control: #ffffff;
+        --line: #d4dae2;
+        --text: #1b222c;
+        --muted: #5a6573;
+        --accent: #2a7b68;
+        --selected: #e3f0ec;
+        --selected-ink: #163a31;
+        --hover: #e3e7ed;
+      }
+    }
+    [data-theme="light"], body[data-ui-theme="light"] {
+      color-scheme: light;
+      --surface: #f4f5f7;
+      --panel: #ffffff;
+      --raised: #eceff3;
+      --control: #ffffff;
+      --line: #d4dae2;
+      --text: #1b222c;
+      --muted: #5a6573;
+      --accent: #2a7b68;
+      --selected: #e3f0ec;
+      --selected-ink: #163a31;
+      --hover: #e3e7ed;
+    }
+    * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 38%, transparent) transparent; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 36%, transparent); border-radius: 999px; }
+    *::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 58%, transparent); }
+    *::-webkit-scrollbar-corner { background: transparent; }
+    body { max-width: 46rem; margin: 2.5rem auto; padding: 0 1.25rem; background: var(--surface); color: var(--text); }
+    a { color: var(--accent); text-underline-offset: 2px; }
     h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; }
-    section { border: 1px solid #8886; border-radius: .6rem; padding: 1.2rem; margin: 1.3rem 0; }
+    section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1.2rem; margin: 1.3rem 0; }
     label { display: block; font-weight: 600; margin: 1rem 0 .35rem; }
-    input:not([type="checkbox"]):not([type="radio"]), select { box-sizing: border-box; width: 100%; font: inherit; padding: .55rem; }
+    input:not([type="checkbox"]):not([type="radio"]), select { box-sizing: border-box; width: 100%; min-height: 36px; font: inherit; padding: .5rem .65rem; background: var(--control); color: var(--text); border: 1px solid var(--line); border-radius: 8px; transition: border-color .12s ease, box-shadow .12s ease; }
+    input:not([type="checkbox"]):not([type="radio"]):hover:not(:disabled), select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+    select { appearance: none; -webkit-appearance: none; padding-right: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%239da5b0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 12px 12px; }
+    @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%235a6573' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); } }
+    [data-theme="light"] select, body[data-ui-theme="light"] select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%235a6573' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
     body label.check-option { display:flex; align-items:center; gap:.5rem; margin:.75rem 0; font-weight:500; }
-    body .check-option input[type="checkbox"] { width:16px; height:16px; flex:0 0 16px; margin:0; padding:0; }
+    body .check-option input[type="checkbox"] { width:16px; height:16px; flex:0 0 16px; margin:0; padding:0; accent-color: var(--accent); }
     body .github-account-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin:1rem 0 .4rem; }
-    body .github-account-tools button { display:inline-flex; align-items:center; justify-content:center; gap:.35rem; width:auto; min-height:34px; margin:0; padding:.4rem .7rem; border:1px solid #8886; border-radius:.35rem; font-size:.875rem; line-height:1.3; }
+    body .github-account-tools button { display:inline-flex; align-items:center; justify-content:center; gap:6px; width:auto; min-height:34px; margin:0; padding:.4rem .8rem; border:1px solid var(--line); border-radius:6px; font-size:.875rem; line-height:1.3; }
     body .github-account-tools button[hidden] { display:none; }
     @media(max-width:600px){body .github-account-tools button{min-height:40px}body label.check-option{min-height:36px}}
-    button { display:inline-flex; align-items:center; justify-content:center; gap:.4rem; box-sizing:border-box; min-height:34px; max-width:100%; font:500 14px/1.35 system-ui,sans-serif; padding:6px 10px; margin:.5rem .4rem .25rem 0; border:1px solid #8886; border-radius:6px; color:CanvasText; background:Canvas; cursor:pointer; white-space:normal; overflow-wrap:anywhere; }
-    button:hover:not(:disabled) { border-color:currentColor; }
-    button:focus-visible { outline:2px solid Highlight; outline-offset:2px; }
-    body .github-account-tools button { font:500 14px/1.35 system-ui,sans-serif; border-radius:6px; }
-    #connectGitHub { background: #238636; border: 1px solid #238636; color: white; border-radius: .35rem; font-weight: 600; }
-    #connectGitHub[data-connected="true"] { background: #b42318; border-color: #b42318; }
-    details { margin-top: 1.2rem; border-top: 1px solid #8886; padding-top: 1rem; } summary { cursor: pointer; font-weight: 600; }
-    #deviceCode { font: bold 1.6rem/1.5 monospace; letter-spacing: .12em; } #signinAvailability { font-size: .9rem; }
+    button { display:inline-flex; align-items:center; justify-content:center; gap:6px; box-sizing:border-box; min-height:32px; max-width:100%; font:500 14px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; padding:6px 12px; margin:.5rem .4rem .25rem 0; border:1px solid var(--line); border-radius:6px; color:var(--text); background:var(--raised); cursor:pointer; white-space:normal; overflow-wrap:anywhere; transition:background-color .12s ease,border-color .12s ease,color .12s ease,box-shadow .12s ease; }
+    button:hover:not(:disabled) { background:var(--hover); border-color:var(--accent); color:var(--text); }
+    button:active:not(:disabled) { transform:translateY(0.5px); }
+    button:disabled { opacity:.45; cursor:default; }
+    button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible { outline:2px solid transparent; border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 28%,transparent); }
+    body .github-account-tools button { font:500 14px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; border-radius:6px; }
+    #connectGitHub { background: var(--selected); border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--line)); color: var(--selected-ink); border-radius: 6px; font-weight: 600; }
+    #connectGitHub:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 18%, var(--selected)); border-color: var(--accent); color: var(--selected-ink); }
+    #connectGitHub[data-connected="true"] { background: #b91c1c; border-color: #dc2626; color: #ffffff; }
+    #connectGitHub[data-connected="true"]:hover:not(:disabled) { background: #991b1b; border-color: #ef4444; color: #ffffff; }
+    details { margin-top: 1.2rem; border-top: 1px solid var(--line); padding-top: 1rem; } summary { cursor: pointer; font-weight: 600; }
+    code { background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: .9em; }
+    #deviceCode { font: bold 1.6rem/1.5 monospace; letter-spacing: .12em; } #signinAvailability { font-size: .9rem; color: var(--muted); }
     #tokenStatus { min-height: 1.5em; } p { max-width: 65ch; }
   </style>
 <link rel="stylesheet" href="section-pages.css"><link rel="stylesheet" href="phone-polish.css"><link rel="stylesheet" href="compact-surfaces.css"></head>
@@ -37,6 +98,9 @@
     <select id="projectViewerMode" aria-describedby="projectViewerModeHelp"><option value="tab">Open a separate viewer tab (default)</option><option value="inline">Open a viewer inside the repository page</option></select>
     <p id="projectViewerModeHelp">Both choices start only when you click the icon. In-page viewing preserves the repository page and provides Close and Open in tab controls. Keep the signed-in repository tab open for private files.</p>
     <p id="projectViewerModeStatus" role="status"></p>
+    <label for="uiScale">Interface scale</label>
+    <select id="uiScale"><option value="0.9">Compact (90%)</option><option value="1" selected>Default (100%)</option><option value="1.1">Comfortable (110%)</option><option value="1.25">Large (125%)</option></select>
+    <p id="uiScaleStatus" role="status"></p>
   </section>
   <section aria-label="Administrator controls"><h2>Administrator controls</h2><p id="managedPolicyStatus" role="status">Checking enforced policy…</p><p>Administrators can disable extension network access or provider writes. Local imported drawings and draft notes remain available. Browser-wide network restrictions must be configured separately.</p></section>
   <section>

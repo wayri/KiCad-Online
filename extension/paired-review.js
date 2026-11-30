@@ -7,17 +7,29 @@
  const MAX_GROUP_ITEMS=200,MAX_GROUP_TERMINALS=192,MAX_GROUP_EVIDENCE_TEXT=65536,MAX_GROUP_BYTES=232*1024;
  const bounded=(v,n)=>typeof v==='string'&&v.length>0&&v.length<=n&&!/[\x00-\x1f\x7f]/.test(v);
  const nativePath=value=>typeof value==='string'&&value.length<=2000&&value.startsWith('/')&&value.split('/').slice(1).every(p=>p&&p!=='.'&&p!=='..'&&!/[\\:\x00-\x1f\x7f]/.test(p))&&value.split('/').length<=65;
+ const symbolUuidCache=new WeakMap(),tstampPathCache=new WeakMap(),symbolPathsCache=new WeakMap();
  function tstampPath(object){
-  if(object?.association){const value=object.association.path;return nativePath(value)?value:null;}
-  const value=text(object?.saved?.tree?.find?.(v=>Array.isArray(v)&&v[0]==='path')?.[1]);return nativePath(value)?value:null;
+  if(!object||typeof object!=='object')return null;
+  if(tstampPathCache.has(object))return tstampPathCache.get(object);
+  let result=null;
+  if(object.association){const value=object.association.path;result=nativePath(value)?value:null;}
+  else{const value=text(object.saved?.tree?.find?.(v=>Array.isArray(v)&&v[0]==='path')?.[1]);result=nativePath(value)?value:null;}
+  tstampPathCache.set(object,result);
+  return result;
  }
  function symbolPaths(object){
-  if(object?.association){const a=object.association;if(!a.complete)return [];return a.instances.filter(p=>nativePath(p.prefix)&&object.uuid&&typeof p.reference==='string').map(p=>({path:p.prefix+'/'+object.uuid,reference:p.reference}));}
-  const instances=object?.saved?.tree?.find?.(v=>Array.isArray(v)&&v[0]==='instances'),result=[];
-  for(const project of instances||[])if(Array.isArray(project)&&project[0]==='project')for(const path of project)if(Array.isArray(path)&&path[0]==='path'){
-   const prefix=text(path[1]),reference=text(path.find(v=>Array.isArray(v)&&v[0]==='reference')?.[1]);
-   if(nativePath(prefix)&&object.uuid)result.push({path:prefix+'/'+object.uuid,reference});
+  if(!object||typeof object!=='object')return [];
+  if(symbolPathsCache.has(object))return symbolPathsCache.get(object);
+  let result=[];
+  if(object.association){const a=object.association;if(a.complete)result=a.instances.filter(p=>nativePath(p.prefix)&&object.uuid&&typeof p.reference==='string').map(p=>({path:p.prefix+'/'+object.uuid,reference:p.reference}));}
+  else{
+   const instances=object.saved?.tree?.find?.(v=>Array.isArray(v)&&v[0]==='instances');
+   for(const project of instances||[])if(Array.isArray(project)&&project[0]==='project')for(const path of project)if(Array.isArray(path)&&path[0]==='path'){
+    const prefix=text(path[1]),reference=text(path.find(v=>Array.isArray(v)&&v[0]==='reference')?.[1]);
+    if(nativePath(prefix)&&object.uuid)result.push({path:prefix+'/'+object.uuid,reference});
+   }
   }
+  symbolPathsCache.set(object,result);
   return result;
  }
  function rootId(object){const id=object?.association?.rootUuid;return typeof id==='string'&&id.length>0&&id.length<=200&&!/[\\/:\x00-\x1f\x7f]/.test(id)?id:null;}
@@ -97,10 +109,63 @@
   return selection;
  }
  function symbolUuid(object){
-  if(object?.association)return tstampPath(object)?.split('/').at(-1)||null;
-  const form=object?.saved?.tree;if(!Array.isArray(form))return null;
-  const path=form.find(v=>Array.isArray(v)&&v[0]==='path');
-  const value=text(path?.[1]);return typeof value==='string'&&value.length<=2000?value.split('/').filter(Boolean).at(-1)||null:null;
+  if(!object||typeof object!=='object')return null;
+  if(symbolUuidCache.has(object))return symbolUuidCache.get(object);
+  let result=null;
+  if(object.association)result=tstampPath(object)?.split('/').at(-1)||null;
+  else{
+   const form=object.saved?.tree;
+   if(Array.isArray(form)){
+    const path=form.find(v=>Array.isArray(v)&&v[0]==='path');
+    const value=text(path?.[1]);result=typeof value==='string'&&value.length<=2000?value.split('/').filter(Boolean).at(-1)||null:null;
+   }
+  }
+  symbolUuidCache.set(object,result);
+  return result;
+ }
+ const objectIndexes=new WeakMap(),netIndexes=new WeakMap();
+ function getObjectIndex(objects){
+  let idx=objectIndexes.get(objects);
+  if(idx&&idx.length===objects.length)return idx;
+  const footprints=[],symbols=[],byUuid=new Map(),bySymbolUuid=new Map(),byRefFootprint=new Map(),byRefSymbol=new Map(),sheetParents=new Map(),incompleteFootprints=[],incompleteSymbols=[];
+  const push=(map,k,v)=>{if(!k)return;let arr=map.get(k);if(!arr){arr=[];map.set(k,arr);}arr.push(v);};
+  for(const o of objects){
+   if(o.kind==='footprint'){
+    footprints.push(o);push(byUuid,o.uuid,o);push(bySymbolUuid,symbolUuid(o),o);push(byRefFootprint,o.reference,o);
+    if(o.association?.complete===false)incompleteFootprints.push(o);
+   }else if(o.kind==='symbol'){
+    symbols.push(o);push(byUuid,o.uuid,o);push(byRefSymbol,o.reference,o);
+    if(o.association?.complete===false)incompleteSymbols.push(o);
+   }else if(o.kind==='sheet'){
+    const target=sheetTarget(o);if(target)push(sheetParents,target,o);
+   }
+  }
+  idx={length:objects.length,footprints,symbols,byUuid,bySymbolUuid,byRefFootprint,byRefSymbol,sheetParents,incompleteFootprints,incompleteSymbols,reusedCache:new Map(),prefixCache:new Map()};
+  objectIndexes.set(objects,idx);
+  return idx;
+ }
+ function getNetIndex(nets){
+  let idx=netIndexes.get(nets);
+  if(idx&&idx.length===nets.length)return idx;
+  const pcb=[],schematic=[],pcbByName=new Map(),schByName=new Map(),pcbByPad=new Map(),schByPin=new Map(),schByRefPin=new Map();
+  const push=(map,k,v)=>{if(!k)return;let arr=map.get(k);if(!arr){arr=[];map.set(k,arr);}if(arr[arr.length-1]!==v)arr.push(v);};
+  for(const n of nets){
+   const isPcb=n.kind==='pcb';
+   (isPcb?pcb:schematic).push(n);
+   const nameMap=isPcb?pcbByName:schByName;
+   push(nameMap,n.name,n);
+   if(Array.isArray(n.names))for(const nm of n.names)push(nameMap,nm,n);
+   for(const m of n.members||[]){
+    if(isPcb&&m.kind==='pad'&&m.reference)push(pcbByPad,n.path+'\0'+m.reference+'\0'+String(m.pad),n);
+    else if(!isPcb&&m.kind==='pin'){
+     if(m.uuid)push(schByPin,n.path+'\0'+m.uuid+'\0'+String(m.pin),n);
+     if(m.reference)push(schByRefPin,m.reference+'\0'+String(m.pin),n);
+    }
+   }
+  }
+  idx={length:nets.length,pcb,schematic,pcbByName,schByName,pcbByPad,schByPin,schByRefPin};
+  netIndexes.set(nets,idx);
+  return idx;
  }
  function validSelection(value){
   if(value?.kind==='group'){
@@ -187,17 +252,30 @@
  const identityConflict=error=>({error,identityConflict:true});
  function relatedPart(objects,selection){
   if(!validSelection(selection)||selection.kind!=='part')return {error:'Invalid cross-highlight selection.'};
-  const board=/\.kicad_sch$/i.test(selection.path),kind=board?'footprint':'symbol';
-  const parts=objects.filter(o=>o.kind===kind);
-  if(parts.some(o=>o.association?.complete===false&&(o.uuid===selection.symbolUuid||o.reference===selection.reference)))return identityConflict('Saved component association exceeds its identity budget; select the target explicitly.');
+  const board=/\.kicad_sch$/i.test(selection.path),idx=getObjectIndex(objects);
+  const parts=board?idx.footprints:idx.symbols;
+  const incomplete=board?idx.incompleteFootprints:idx.incompleteSymbols;
+  if(incomplete.some(o=>o.uuid===selection.symbolUuid||o.reference===selection.reference))return identityConflict('Saved component association exceeds its identity budget; select the target explicitly.');
   const sourceId=board?selection.uuid:selection.symbolUuid;
-  let linked=sourceId?parts.filter(o=>(board?symbolUuid(o):o.uuid)===sourceId):[];
+  let linked=sourceId?((board?idx.bySymbolUuid.get(sourceId):idx.byUuid.get(sourceId))||[]).filter(o=>o.kind===(board?'footprint':'symbol')):[];
   if(selection.tstampPath){
    const unitPaths=selection.unitPaths||[],unitIds=new Set(unitPaths.map(path=>path.split('/').at(-1)));
-   const hasRelatedPart=linked.length||parts.some(o=>o.reference===selection.reference||board&&unitIds.has(symbolUuid(o)));
-   linked=parts.filter(o=>board?matchesBoardPath(tstampPath(o),selection,unitPaths):o.uuid===selection.tstampPath.split('/').at(-1)&&(symbolPaths(o).some(p=>sameInstancePath(p.path,selection.tstampPath,rootId(o)))||!symbolPaths(o).length&&!reusedSheet(o.path,objects)&&(!rootId(o)||selection.tstampPath==='/'+o.uuid||selection.tstampPath==='/'+rootId(o)+'/'+o.uuid)));
+   const byRef=(board?idx.byRefFootprint:idx.byRefSymbol).get(selection.reference)||[];
+   let hasUnitMatch=false;
+   if(board&&!linked.length&&!byRef.length)for(const uid of unitIds)if(idx.bySymbolUuid.has(uid)){hasUnitMatch=true;break;}
+   const hasRelatedPart=linked.length||byRef.length||hasUnitMatch;
+   if(board){
+    const candidates=new Set([...linked,...byRef]);
+    for(const uid of unitIds)for(const o of idx.bySymbolUuid.get(uid)||[])candidates.add(o);
+    if(!candidates.size)for(const o of parts)if(matchesBoardPath(tstampPath(o),selection,unitPaths))candidates.add(o);
+    linked=[...candidates].filter(o=>matchesBoardPath(tstampPath(o),selection,unitPaths));
+   }else{
+    const leafUuid=selection.tstampPath.split('/').at(-1);
+    const candidates=(idx.byUuid.get(leafUuid)||[]).filter(o=>o.kind==='symbol');
+    linked=candidates.filter(o=>symbolPaths(o).some(p=>sameInstancePath(p.path,selection.tstampPath,rootId(o)))||!symbolPaths(o).length&&!reusedSheet(o.path,objects)&&(!rootId(o)||selection.tstampPath==='/'+o.uuid||selection.tstampPath==='/'+rootId(o)+'/'+o.uuid));
+   }
    if(!board&&linked.some(o=>symbolPaths(o).length>1&&selection.tstampPath.split('/').length===2))return identityConflict('Multiple saved instances match this source identity. Select the target sheet explicitly.');
-   if(!board&&linked.length===1){const placements=symbolPaths(linked[0]).filter(p=>sameInstancePath(p.path,selection.tstampPath,rootId(linked[0])));if(placements.length>1||placements[0]?.reference&&placements[0].reference!==linked[0].reference)return identityConflict('This saved sheet instance has a different reference. Select the target sheet explicitly.');}
+   if(!board&&linked.length===1){const placements=symbolPaths(linked[0]).filter(p=>sameInstancePath(p.path,selection.tstampPath,rootId(linked[0])));if(placements.length>1||placements[0]?.reference&&placements[0]?.reference!==linked[0].reference)return identityConflict('This saved sheet instance has a different reference. Select the target sheet explicitly.');}
    if(!linked.length){
     const error='Saved schematic instance does not match this drawing; select the target sheet explicitly.';
     return hasRelatedPart?identityConflict(error):{error};
@@ -205,7 +283,7 @@
   }else if(!board&&linked.length===1&&(symbolPaths(linked[0]).length>1||reusedSheet(linked[0].path,objects)))return identityConflict('Multiple saved instances match this source identity. Select the target sheet explicitly.');
   if(linked.length===1)return {object:linked[0]};
   if(linked.length>1)return identityConflict('Multiple saved instances match this source identity. Select the target sheet explicitly.');
-  const refs=parts.filter(o=>o.reference===selection.reference);
+  const refs=(board?idx.byRefFootprint:idx.byRefSymbol).get(selection.reference)||[];
   if(refs.length>1)return identityConflict('Reference is ambiguous across units or sheets. Select the target explicitly.');
   if(!refs.length)return {error:'No matching part in this drawing.'};
   if(!board&&(symbolPaths(refs[0]).length>1||reusedSheet(refs[0].path,objects)))return identityConflict('Reference is ambiguous across saved sheet instances. Select the target explicitly.');
@@ -250,22 +328,28 @@
   return parts.join('/');
  }
  function reusedSheet(path,objects){
-  const seen=new Set();let current=path;
-  while(!seen.has(current)&&seen.size<32){seen.add(current);const parents=objects.filter(o=>o.kind==='sheet'&&sheetTarget(o)===current);if(parents.length>1)return true;if(!parents.length)return false;current=parents[0].path;}
-  return true;
+  const idx=getObjectIndex(objects);
+  if(idx.reusedCache.has(path))return idx.reusedCache.get(path);
+  const seen=new Set();let current=path,result=true;
+  while(!seen.has(current)&&seen.size<32){seen.add(current);const parents=idx.sheetParents.get(current)||[];if(parents.length>1){result=true;break;}if(!parents.length){result=false;break;}current=parents[0].path;}
+  idx.reusedCache.set(path,result);
+  return result;
  }
  // Only a single saved hierarchy instance can provide a safe local-net prefix.
  function sheetPrefix(path,objects){
-  const seen=new Set();let current=path,prefix=[];
+  const idx=getObjectIndex(objects);
+  if(idx.prefixCache.has(path))return idx.prefixCache.get(path);
+  const seen=new Set();let current=path,prefix=[],result=null;
   while(!seen.has(current)&&seen.size<32){
-   seen.add(current);const parents=objects.filter(o=>o.kind==='sheet'&&sheetTarget(o)===current);
-   if(!parents.length)return '/'+(prefix.length?prefix.join('/')+'/':'');
-   if(parents.length!==1)return null;
+   seen.add(current);const parents=idx.sheetParents.get(current)||[];
+   if(!parents.length){result='/'+(prefix.length?prefix.join('/')+'/':'');break;}
+   if(parents.length!==1)break;
    const parent=parents[0],name=parent.properties?.Sheetname??parent.properties?.['Sheet name'];
-   if(typeof name!=='string'||!name||/[\/\x00-\x1f]/.test(name))return null;
+   if(typeof name!=='string'||!name||/[\/\x00-\x1f]/.test(name))break;
    prefix.unshift(name);current=parent.path;
   }
-  return null;
+  idx.prefixCache.set(path,result);
+  return result;
  }
  function qualifiedNetName(net,objects){
   if(net?.kind==='pcb')return net.name;
@@ -310,10 +394,17 @@
  }
  function relatedNet(nets,objects,selection,currentPath){
   if(!validSelection(selection)||selection.kind!=='net')return {error:'Invalid cross-highlight network.'};
-  const board=/\.kicad_sch$/i.test(selection.path),targets=nets.filter(n=>board?n.kind==='pcb':n.kind==='schematic');
-  const names=n=>[n.name,...(Array.isArray(n.names)?n.names:[])];
-  const exact=targets.filter(n=>names(n).includes(selection.netName));
-  const qualified=targets.filter(n=>board?names(n).includes(selection.qualifiedNetName):names(n).some(name=>{const prefix=sheetPrefix(n.path,objects);return prefix&&prefix+name===selection.netName;}));
+  const board=/\.kicad_sch$/i.test(selection.path),nIdx=getNetIndex(nets);
+  const targets=board?nIdx.pcb:nIdx.schematic;
+  const nameMap=board?nIdx.pcbByName:nIdx.schByName;
+  const exact=nameMap.get(selection.netName)||[];
+  let qualified=[];
+  if(board){
+   if(selection.qualifiedNetName)qualified=nameMap.get(selection.qualifiedNetName)||[];
+  }else if(selection.netName?.startsWith('/')){
+   const names=n=>[n.name,...(Array.isArray(n.names)?n.names:[])];
+   qualified=targets.filter(n=>{const prefix=sheetPrefix(n.path,objects);return prefix&&selection.netName.startsWith(prefix)&&names(n).some(name=>prefix+name===selection.netName);});
+  }
   // Qualified saved hierarchy wins over same-named local labels elsewhere.
   let matches=board?[...new Set([...qualified,...exact])]:qualified.length?qualified:exact;
   if(!qualified.length&&currentPath){const local=matches.filter(n=>n.path===currentPath);if(local.length===1)matches=local;}
@@ -322,34 +413,47 @@
   if(selection.terminals){
    // A board net may span several sheets. Check named matches against terminals
    // on the same sheet before treating another occurrence as a disagreement.
-   const mapped=matchTerminalNet(targets,objects,selection.path,selection.terminals,named?.path);
+   const mapped=matchTerminalNet(targets,objects,selection.path,selection.terminals,named?.path,nIdx);
    if(!named)return mapped;
    if(mapped.identityConflict||mapped.net&&mapped.net!==named)return {error:'Saved network name and terminals disagree in the paired drawing.'};
   }
   return named?{net:named}:{error:'No matching saved net in the paired drawing.'};
  }
  // Match terminal numbers only after resolving the corresponding saved part.
- function matchTerminalNet(targets,objects,path,terminals,namedPath){
+ function matchTerminalNet(targets,objects,path,terminals,namedPath,nIdx=null){
   const board=/\.kicad_sch$/i.test(path),kind=board?'footprint':'symbol';
-  const parts=objects.filter(o=>o.kind==='sheet'||o.kind===kind&&(!board||!namedPath||o.path===namedPath));
+  const scoped=!board&&namedPath?objects.filter(o=>o.kind==='sheet'||o.kind===kind&&o.path===namedPath):objects;
+  const oIdx=getObjectIndex(scoped);
   const partRefs=new Map();
-  if(board)for(const part of parts)if(part.kind===kind){
-   const ref=JSON.stringify([part.path,part.reference]);
+  if(board)for(const part of oIdx.footprints){
+   if(namedPath&&part.path!==namedPath)continue;
+   const ref=part.path+'\0'+part.reference;
    partRefs.set(ref,(partRefs.get(ref)||0)+1);
   }
   let candidates=null,conflict=false;
   for(const terminal of terminals){
-   const match=relatedPart(parts,terminalPart(terminal,path)),target=match.object;
-   if(!target){
-    if(match.identityConflict&&(!namedPath||board||parts.some(o=>o.path===namedPath&&(o.uuid===terminal.symbolUuid||o.reference===terminal.reference))))conflict=true;
+   const match=relatedPart(scoped,terminalPart(terminal,path)),target=match.object;
+   if(!target||(board&&namedPath&&target.path!==namedPath)){
+    if(match.identityConflict&&(!namedPath||board||(oIdx.byUuid.get(terminal.symbolUuid)||[]).some(o=>o.path===namedPath)||((board?oIdx.byRefFootprint:oIdx.byRefSymbol).get(terminal.reference)||[]).some(o=>o.path===namedPath)))conflict=true;
     continue;
    }
-   if(board&&partRefs.get(JSON.stringify([target.path,target.reference]))!==1){conflict=true;continue;}
+   if(board&&partRefs.get(target.path+'\0'+target.reference)!==1){conflict=true;continue;}
    const units=board?[]:packageSiblings(target,objects,terminal.tstampPath);
-   const matches=targets.filter(n=>(!namedPath||n.path===namedPath)&&n.members?.some(m=>board?
-    n.path===target.path&&m.kind==='pad'&&m.reference===target.reference&&String(m.pad)===terminal.pinNumber:
-    m.kind==='pin'&&String(m.pin)===terminal.pinNumber&&
-     (n.path===target.path&&m.uuid===target.uuid||units.some(u=>u.object.path===n.path&&u.object.uuid===m.uuid))));
+   let matches;
+   if(nIdx){
+    if(board){
+     matches=(nIdx.pcbByPad.get(target.path+'\0'+target.reference+'\0'+terminal.pinNumber)||[]).filter(n=>!namedPath||n.path===namedPath);
+    }else{
+     const set=new Set(nIdx.schByPin.get(target.path+'\0'+target.uuid+'\0'+terminal.pinNumber)||[]);
+     for(const u of units)for(const n of nIdx.schByPin.get(u.object.path+'\0'+u.object.uuid+'\0'+terminal.pinNumber)||[])set.add(n);
+     matches=[...set].filter(n=>!namedPath||n.path===namedPath);
+    }
+   }else{
+    matches=targets.filter(n=>(!namedPath||n.path===namedPath)&&n.members?.some(m=>board?
+     n.path===target.path&&m.kind==='pad'&&m.reference===target.reference&&String(m.pad)===terminal.pinNumber:
+     m.kind==='pin'&&String(m.pin)===terminal.pinNumber&&
+      (n.path===target.path&&m.uuid===target.uuid||units.some(u=>u.object.path===n.path&&u.object.uuid===m.uuid))));
+   }
    if(!matches.length)continue;
    candidates=candidates===null?matches:candidates.filter(n=>matches.includes(n));
    if(!candidates.length)return identityConflict('Saved terminals disagree about the related net.');

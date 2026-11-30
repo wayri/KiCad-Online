@@ -1,0 +1,68 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+require('../owned-canvas.js');
+
+const { WebGL2Scene, parseRGBA } = globalThis.KiCadWebGL2;
+
+function createMockWebGL2() {
+  const texSub = [];
+  const gl = {
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+    ARRAY_BUFFER: 5, STATIC_DRAW: 6, DYNAMIC_DRAW: 7, FLOAT: 8,
+    UNSIGNED_BYTE: 9, UNSIGNED_SHORT: 10, TEXTURE_2D: 11, TEXTURE0: 12,
+    TEXTURE_MIN_FILTER: 13, TEXTURE_MAG_FILTER: 14, TEXTURE_WRAP_S: 15, TEXTURE_WRAP_T: 16,
+    NEAREST: 17, CLAMP_TO_EDGE: 18, UNPACK_ALIGNMENT: 19, R8: 20, RED: 21,
+    COLOR_BUFFER_BIT: 22, STENCIL_BUFFER_BIT: 23, STENCIL_TEST: 24, BLEND: 25,
+    SRC_ALPHA: 26, ONE_MINUS_SRC_ALPHA: 27, ONE: 1, FRONT: 28, BACK: 29,
+    ALWAYS: 30, NOTEQUAL: 31, KEEP: 32, ZERO: 0, INCR_WRAP: 33, DECR_WRAP: 34,
+    TRIANGLE_STRIP: 35, TRIANGLES: 36,
+    createShader: () => ({}), shaderSource() {}, compileShader() {},
+    getShaderParameter: () => true, getShaderInfoLog: () => '', deleteShader() {},
+    createProgram: () => ({}), attachShader() {}, linkProgram() {},
+    getProgramParameter: () => true, getProgramInfoLog: () => '', deleteProgram() {},
+    getUniformLocation: (_p, name) => ({ name }),
+    createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, deleteBuffer() {},
+    createVertexArray: () => ({}), bindVertexArray() {}, deleteVertexArray() {},
+    enableVertexAttribArray() {}, vertexAttribPointer() {}, vertexAttribIPointer() {}, vertexAttribDivisor() {},
+    createTexture: () => ({}), bindTexture() {}, texParameteri() {}, activeTexture() {}, pixelStorei() {}, texImage2D() {},
+    texSubImage2D: (_t, _l, _x, y, w, h, _f, _ty, src, offset) => texSub.push({ y, w, h, bytes: Array.from(src.slice(offset, offset + 6)) }),
+    deleteTexture() {}, isContextLost: () => false,
+    viewport() {}, disable() {}, enable() {}, colorMask() {}, clearColor() {}, clearStencil() {}, clear() {},
+    blendFuncSeparate() {}, useProgram() {}, uniform4f() {}, uniform3f() {}, uniform2f() {}, uniform1f() {},
+    uniform1i() {}, uniform1ui() {}, uniform4fv() {}, stencilFunc() {}, stencilOpSeparate() {}, stencilOp() {},
+    drawArraysInstanced() {}, drawArrays() {},
+  };
+  return { gl, texSub };
+}
+
+test('KiCadWebGL2 compiles instanced SDF geometry and updates selection masks in O(K)', () => {
+  assert.deepEqual(parseRGBA('#2563eb', 1), [37, 99, 235, 255]);
+  const { gl, texSub } = createMockWebGL2();
+  const canvas = {
+    style: {}, width: 0, height: 0, setAttribute() {}, addEventListener() {}, removeEventListener() {},
+    getContext: type => (type === 'webgl2' ? gl : null), remove() {},
+  };
+  const host = { firstChild: null, style: {}, ownerDocument: { createElement: () => canvas }, insertBefore() {}, append() {} };
+  const scene = new WebGL2Scene(host, () => {});
+  const seg = { type: 'line', kind: 'track', layer: 'F.Cu', points: [{ x: 0, y: 0 }, { x: 8, y: 0 }], width: 0.2, color: '#c83434' };
+  const pad = { type: 'pad', kind: 'pad', layer: 'F.Cu', padCenter: { x: 8, y: 0 }, padWidth: 1.2, padHeight: 1.2, padShape: 'oval', padAngle: 0, fill: true };
+  const hole = { type: 'circle', kind: 'drill', layer: 'F.Cu', x: 8, y: 0, r: 0.3, fill: true, hole: true };
+  const vp = {
+    pcb: true, dark: true, paperVisible: false, showPinOneMarkers: true,
+    primitives: [seg, pad, hole],
+    visibleLayers: new Set(['F.Cu']),
+    netPrimitives: new Set([seg, pad]),
+    netHighlight: { primitives: [seg, pad] },
+    highlightMode: 'dim',
+    selectionColor: 'accent',
+    background: () => '#0d1117', paperColor: () => '#131720',
+    viewport: { camera: { center: { x: 4, y: 0 }, zoom: 12, width: 800, height: 600, flipped: false, rotationCos: 1, rotationSin: 0, bbox: { x: -20, y: -20, w: 50, h: 50 } } },
+  };
+  assert.equal(scene.render(vp, { layerColors: null, pinOneColor: '#c477ff', schematicColor: c => c, objectCategory: () => 'tracks', points: p => p.points || [] }, false, 1), true);
+  assert.equal(scene.segCount, 1);
+  assert.equal(scene.shapeCount, 1);
+  assert.equal(scene.drillCount, 1);
+  assert.equal(texSub.length, 1);
+  assert.deepEqual(texSub[0].bytes.slice(0, 3), [255, 255, 0]);
+  scene.dispose();
+});

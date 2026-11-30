@@ -30,3 +30,16 @@ test('confirmation and file-picker dialogs are not included in page routing',()=
 });
 
 test('linked BoM panels are excluded from full-page isolation',()=>{assert.ok(selector.includes('dialog.bom-manager:not([data-cross-select-panel])'));});
+
+test('viewerSettings slide-over drawer leaves desktop canvas interactive while keeping narrow viewports isolated',()=>{
+ const sibling={inert:false,contains:()=>false};
+ const f=fixture();f.host.innerWidth=1200;
+ const settings=f.page('SECTION');settings.id='viewerSettings';settings.contains=()=>false;
+ f.doc.body={children:[sibling,settings],classList:{contains:()=>false}};
+ const api=install(f.doc,f.host);
+ settings.hidden=false;api.scan();
+ assert.equal(sibling.inert,false,'desktop viewerSettings drawer must not inert the workspace');
+ api.back();
+ f.host.innerWidth=500;settings.hidden=false;api.scan();
+ assert.equal(sibling.inert,true,'narrow viewport keeps viewerSettings isolated');
+});

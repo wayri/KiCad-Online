@@ -559,3 +559,17 @@ test('M toggles the compact minimap and a quick second M toggles maximized mode'
  view.key('m');view.hide();await settle();
  assert.equal(mini.classList.contains('maximized'),true);
 });
+
+test('UI scale control updates preference, reports theme state, and ignores redundant parent echoes',async()=>{
+ const v=await revision();
+ assert.equal(v.get('uiScale').value,'1');
+ v.get('uiScale').value='1.25';
+ v.get('uiScale').onchange();
+ const last=v.reports.findLast(r=>r.data.type==='kicad-review:theme');
+ assert.equal(last.data.uiScale,'1.25');
+ const count=v.reports.filter(r=>r.data.type==='kicad-review:theme').length;
+ v.message({type:'kicad-review:command',command:'set-theme',uiTheme:'light',drawingTheme:'light',uiScale:'0.9'});
+ assert.equal(v.get('uiScale').value,'0.9');
+ assert.equal(v.reports.filter(r=>r.data.type==='kicad-review:theme').length,count);
+ v.hide();
+});

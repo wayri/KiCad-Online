@@ -21,4 +21,14 @@ test('offline deployment leaves local reopening and history controls usable whil
  const failed=fixture({failure:true});await tick();assert.match(failed.get('dashboardStatus').textContent,/Storage is unavailable/);assert.equal(failed.get('clearHistory').disabled,false,'explicit clear can recover invalid metadata');
 });
 
-test('landing page has one local-file action and passive capability/version badges',()=>{const html=fs.readFileSync(path.join(__dirname,'../dashboard.html'),'utf8');assert.equal((html.match(/href="local-viewer.html"/g)||[]).length,1);assert.match(html,/class="capability-badges"/);assert.match(html,/class="version-badge" data-product-version/);});
+test('landing page has one local-file action and passive capability/version badges',()=>{const html=fs.readFileSync(path.join(__dirname,'../dashboard.html'),'utf8');assert.equal((html.match(/href="local-viewer.html"/g)||[]).length,1);assert.match(html,/class="capability-badges"/);assert.match(html,/class="version-badge" data-product-version/);assert.match(html,/id="projectFilterPills"/);assert.match(html,/id="dashboardTheme"/);const css=fs.readFileSync(path.join(__dirname,'../dashboard.css'),'utf8');assert.equal(/url\(\s*['"]?data:/i.test(css),false,'dashboard.css must stay CSP-compliant without data: URLs');});
+
+test('dashboard theme toggle updates body dataset and aria-pressed without localStorage errors',async()=>{
+ const f=fixture({entries:[]});await tick();
+ f.get('dashboardTheme').onclick();
+ assert.equal(f.get('dashboardTheme').attributes['aria-pressed'],'true');
+ assert.equal(f.get('dashboardTheme').textContent,'Dark theme');
+ f.get('dashboardTheme').onclick();
+ assert.equal(f.get('dashboardTheme').attributes['aria-pressed'],'false');
+ assert.equal(f.get('dashboardTheme').textContent,'Light theme');
+});

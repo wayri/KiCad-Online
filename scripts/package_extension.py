@@ -26,7 +26,7 @@ FILES.update({'workspace-chrome.css','workspace-chrome.js','revision-actions.js'
 FILES.update({'simulation-workbook.js', 'simulation-workspace.js'})
 FILES.update({'provider-oauth.js','provider-oauth.json'})
 FILES.update({'project-launch.js','project-launcher.html','project-launcher.js','project-launcher.css'})
-FILES.update({'native-kicad.js', 'comment-focus.js'})
+FILES.update({'native-kicad.js', 'comment-focus.js', 'comment-change-delta.js'})
 FILES.update({'chat-content.js','chat-panel.js','chat-panel.css','review-sync.js','work-board-panel.js'})
 FILES.update({'compact-surfaces.css','compact-surfaces.js'})
 FILES.update({'managed-policy.js','managed-policy-schema.json','managed-policy-options.js'})
