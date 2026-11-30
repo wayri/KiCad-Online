@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/wayri/KiCad-Online/releases/tag/v0.20.8"><img alt="Release v0.20.8" src="https://img.shields.io/badge/version-0.20.8-2563eb"></a>
+  <a href="https://github.com/wayri/KiCad-Online/releases/tag/v0.20.9"><img alt="Release v0.20.9" src="https://img.shields.io/badge/version-0.20.9-2a7b68"></a>
   <a href="docs/DOWNLOAD-STATS.md"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=downloads&color=2ea44f"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-source--available-slate"></a>
 </p>
@@ -26,14 +26,14 @@
 
 ---
 
-## Install (`v0.20.8`)
+## Install (`v0.20.9`)
 
 | Platform | Install | Notes |
 | --- | --- | --- |
-| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP](https://github.com/wayri/KiCad-Online/releases/tag/v0.20.8) also available |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP](https://github.com/wayri/KiCad-Online/releases/tag/v0.20.9) also available |
 | **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
-| **Android & Safari** | [GitHub Releases (`v0.20.8`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.20.8) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+| **Android & Safari** | [GitHub Releases (`v0.20.9`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.20.9) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
 
 ## Key Capabilities
 
@@ -91,15 +91,15 @@ Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an 
 
 *See [docs/COMPARISON.md](docs/COMPARISON.md) for detailed criteria. Each tool targets a different workflow: KiCanvas is a lightweight open-source MIT web viewer; InteractiveHtmlBom excels at shop-floor assembly HTML; Desktop KiCad remains the authoritative CAD and sign-off tool.*
 
-## Screenshots (`v0.20.4`)
+## Screenshots (`v0.20.9` Neutral-Graphite Workspace)
 
-| PCB Layout (Obsidian UI) | Schematic Viewer | Comments & Review Panel |
+| PCB Layout & Explorer | Hierarchical Schematic & Sheets | Scoped `Highlight change` Comment Delta |
 | :---: | :---: | :---: |
-| ![PCB layout in Obsidian dark UI](docs/images/0.20.4/pcb-obsidian.png) | ![Schematic viewer with explorer and files](docs/images/0.20.4/schematic-obsidian.png) | ![Comments dock and review composer](docs/images/0.20.4/comments-panel.png) |
+| ![PCB layout in neutral-graphite dark UI](docs/images/0.20.8/pcb-neutral-dark.jpg) | ![Schematic viewer with explorer and hierarchy](docs/images/0.20.8/schematic-neutral-dark.jpg) | ![Comments dock and Highlight change delta](docs/images/0.20.8/comments-delta-dark.jpg) |
 
-| Project Dashboard | 3D Board View | View & Page Setup |
+| Project Dashboard | BoM & Linked Schematic | View & Page Setup (`110%` UI Scale) |
 | :---: | :---: | :---: |
-| ![Project dashboard](docs/images/0.20.4/dashboard.png) | ![3D viewer](docs/images/0.12.85/04-3d.jpg) | ![View and page setup inspector](docs/images/0.20.4/settings-inspector.png) |
+| ![Project dashboard](docs/images/0.20.8/dashboard-neutral-dark.jpg) | ![BoM and assembly review](docs/images/0.20.8/bom-neutral-dark.jpg) | ![View and page setup with UI scale](docs/images/0.20.8/settings-ui-scale.jpg) |
 
 ## Compatibility, Limits & Documentation
 

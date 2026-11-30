@@ -11,10 +11,10 @@ KEY FEATURES
 • BoM, Assembly, Gerbers & 3D: Grouped BoM tables with variant/DNP filtering and CSV export, Gerber and drill inspection, saved ERC/DRC and simulation viewer, and experimental Fast PI DC screening.
 • PrintView Drawing Sheets: Build multi-sheet mechanical/assembly drawings (Modern or KiCad title block) with copper-hidden orthographic views, auto/snapped dimensions, notes, paginated BoM tables, direct Print (Ctrl+P), and PDF/SVG/JSON export.
 
-WHAT'S NEW IN 0.20.8
+WHAT'S NEW IN 0.20.9
 • Instanced Analytic-SDF + Stencil WebGL2 2D Engine & O(1) Cross-Selection: 60–120 FPS hardware-accelerated pan/zoom (0.5–3 ms GPU draw, 0.00% jank on KERO, 21.5 MB heap vs 38.4 MB KiCanvas on ESP32-P4, 2.08s local load on 42 MB / 205k-primitive Marble) and sub-ms to 5 ms O(1) GPU-masked cross-probing.
 • Scoped "Highlight change" Comment Deltas: 1-click before/after geometry diff, movement/rotation callout pill, and 3D focus on resolved or cross-revision review comments (zero extra requests until clicked).
-• Major UI & Chrome Overhaul: Redesigned balanced toolbars, single clean 42px icon rail, 420px slide-over View & Page Setup drawer, refined Comments catalog/composer, custom thin scrollbars, and crisp Dark & Light theme parity.
+• Neutral-Graphite Theme, Monochrome Icons & 90%–125% UI Scaling: Calm neutral-graphite & mineral-sage Dark/Light theme, crisp monochrome 1.75px stroke icons, compact 2-row top ribbon, fluid panels, and proportional 90%–125% UI scale.
 
 PRIVACY & LIMITS
 • Files are processed locally in your browser; explicit GitHub/GitLab actions only transfer the data needed for that action.
