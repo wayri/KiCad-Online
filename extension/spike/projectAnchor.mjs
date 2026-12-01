@@ -26,13 +26,18 @@ export function createAnchorProjector(THREE,{objects,camera,getCamera=()=>camera
         const bounds=object.geometry.boundingBox.clone();
         if(object.isInstancedMesh){object.getMatrixAt(index,local);if(local.determinant()===0)continue;matrix.multiplyMatrices(object.matrixWorld,local);bounds.applyMatrix4(matrix);}else bounds.applyMatrix4(object.matrixWorld);
         if(bounds.isEmpty())continue;
+        if(anchor.net){
+          const priority=record.type==='Pad'||record.type==='Via'||record.pinNumber!==undefined||record.name!==undefined?0:1;
+          groups.set(`net:${groups.size}`,{bounds,priority});
+          continue;
+        }
         const key=id||record.ref;if(!key)continue;
-        if(groups.has(key))groups.get(key).union(bounds);else groups.set(key,bounds);
+        if(groups.has(key))groups.get(key).bounds.union(bounds);else groups.set(key,{bounds,priority:0});
       }
     }
     if(!anchor.net&&groups.size!==1)return null;
-    const points=[...groups.values()].map(bounds=>project(bounds.getCenter(new THREE.Vector3()))).filter(Boolean);
-    points.sort((a,b)=>Math.hypot(a.x-box.left-box.width/2,a.y-box.top-box.height/2)-Math.hypot(b.x-box.left-box.width/2,b.y-box.top-box.height/2));
-    return points[0]||null;
+    const points=[...groups.values()].map(({bounds,priority})=>{const p=project(bounds.getCenter(new THREE.Vector3()));return p?{...p,priority}:null;}).filter(Boolean);
+    points.sort((a,b)=>(a.priority-b.priority)*800+Math.hypot(a.x-box.left-box.width/2,a.y-box.top-box.height/2)-Math.hypot(b.x-box.left-box.width/2,b.y-box.top-box.height/2));
+    return points[0]?{x:points[0].x,y:points[0].y,visible:true}:null;
   };
 }

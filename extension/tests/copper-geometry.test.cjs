@@ -103,3 +103,55 @@ test('asymmetric saved stack keeps copper inside nominal board depth and substra
  close(F.sourceCenter,front.z);close(B.sourceCenter,back.z);close(F.base+F.thickness,.801);close(B.base,-.801);close(F.base-substrate.top,.001);close(substrate.bottom-(B.base+B.thickness),.001);
  assert.equal(substrate.missingOuterDepths,false);assert.throws(()=>substrateEnvelope(1.6,new Map([['F.Cu',{z:-1,thickness:1}],['B.Cu',{z:1,thickness:1}]])),/valid substrate/);
 });
+
+test('copper stroke trimming keeps via and THT drill bores open while preserving source track coordinates',{skip:!threePath},async()=>{
+ const THREE=await import(pathToFileURL(threePath).href),{copperStrokeBatches}=await helper();
+ const endpointTrack={id:'t-end',start:[0,0],end:[3,0],width:.25},throughTrack={id:'t-thru',start:[-3,0],end:[3,0],width:.25};
+ const before=JSON.stringify([endpointTrack,throughTrack]);
+ const holes=[{x:0,y:0,drillRadius:.2,outerRadius:.4}];
+ const endBatch=copperStrokeBatches(THREE,[endpointTrack],{world:p=>p,z:0,thickness:.035,holes});
+ assert.equal(JSON.stringify([endpointTrack,throughTrack]),before,'source track endpoints remain untouched');
+ const buildMeshes=stroke=>{const m=new THREE.MeshBasicMaterial(),meshes=[];for(const b of stroke.batches){const im=new THREE.InstancedMesh(b.geometry,m,b.records.length),o=new THREE.Object3D();b.records.forEach((r,i)=>{b.place(o,r,i);o.updateMatrix();im.setMatrixAt(i,o.matrix);});im.updateMatrixWorld(true);meshes.push(im);}return{meshes,dispose(){new Set(stroke.batches.map(b=>b.geometry)).forEach(g=>g.dispose());m.dispose();}};};
+ const a=buildMeshes(endBatch),b=buildMeshes(copperStrokeBatches(THREE,[throughTrack],{world:p=>p,z:0,thickness:.035,holes}));
+ const ray=(meshes,x,y)=>new THREE.Raycaster(new THREE.Vector3(x,y,5),new THREE.Vector3(0,0,-1)).intersectObjects(meshes,false);
+ assert.equal(ray(a.meshes,0,0).length,0,'endpoint track must not plug the via drill center');
+ assert.equal(ray(a.meshes,.18,0).length,0,'endpoint track must stay clear of the open drill bore');
+ assert.ok(ray(a.meshes,.39,0).length>0,'endpoint track still reaches beneath the annular copper ring');
+ assert.equal(ray(b.meshes,0,0).length,0,'pass-through track splits cleanly across the open drill bore');
+ assert.ok(ray(b.meshes,-1.5,0).length>0&&ray(b.meshes,1.5,0).length>0,'both sides of a pass-through track remain intact');
+ a.dispose();b.dispose();
+});
+
+test('selected-net inspection excludes non-copper Dwgs.User pads and enforces strict overlay depth ordering',{skip:!threePath},async()=>{
+ const THREE=await import(pathToFileURL(threePath).href),{createNetInspection}=await import('../spike/netInspection.mjs'),{copperDepthPolicy}=await import('../spike/copperDepth.mjs');
+ const layers=[{name:'F.Cu',z:.7825,thickness:.035},{name:'B.Cu',z:-.7825,thickness:.035}],plan={layers,byLayer:new Map(layers.map(l=>[l.name,l])),viaSpans:new Map([['v1',{from:'F.Cu',to:'B.Cu',zMin:-.7825,zMax:.7825}]]),warnings:[]};
+ const pads=[
+  {id:'dwgs',nativeType:'smd',net:'SIG',layer:'F.Cu',layers:['Dwgs.User'],at:[0,0],shape:'rect',width:1.8,height:.35,drill:0},
+  {id:'real',nativeType:'smd',net:'SIG',layer:'F.Cu',layers:['F.Cu','F.Paste','F.Mask'],at:[0,0],shape:'rect',width:1.8,height:.35,drill:0}
+ ];
+ const tracks=[{id:'tr',net:'SIG',layer:'F.Cu',start:[2,0],end:[5,0],width:.25}],vias=[{id:'v1',net:'SIG',at:[2,0],size:.8,drill:.4}];
+ const linear=createNetInspection(THREE,{board:{tracks,vias},plan,zones:[],pads,world:p=>p,colorForLayer:()=>0xff3333,logarithmicDepth:false,boardDepth:1.6});
+ const state=linear.update({netNames:['SIG']});
+ assert.equal(state.pads,1,'Dwgs.User mechanical callout pad must never be extruded as F.Cu copper');
+ const byKind=new Map();
+ for(const child of linear.group.children)byKind.set(child.userData.explodeSpan?'barrel':child.material.userData.netRole,child.material);
+ assert.ok(byKind.get('via').polygonOffsetUnits<byKind.get('pad').polygonOffsetUnits);
+ assert.ok(byKind.get('pad').polygonOffsetUnits<byKind.get('track').polygonOffsetUnits);
+ assert.ok(byKind.get('track').polygonOffsetUnits<copperDepthPolicy('via','cap').polygonOffsetUnits,'selected-net overlay stays strictly in front of board context copper');
+ assert.ok(copperDepthPolicy('barrel','cap').polygonOffsetUnits<copperDepthPolicy('substrate','cap').polygonOffsetUnits,'plated hole barrels stay strictly in front of substrate drill walls');
+ linear.dispose();
+});
+
+test('spatial drill-bore index trims dense track/via layers identically in linear time',{skip:!threePath},async()=>{
+ const THREE=await import(pathToFileURL(threePath).href),{copperStrokeBatches}=await helper();
+ const holes=Array.from({length:512},(_,i)=>({x:(i%32)*2,y:Math.floor(i/32)*2,drillRadius:.2,outerRadius:.4}));
+ const tracks=Array.from({length:4000},(_,i)=>({id:'tr-'+i,start:[(i%32)*2,Math.floor((i%512)/32)*2],end:[(i%32)*2+1.6,Math.floor((i%512)/32)*2],width:.25}));
+ const t0=performance.now(),dense=copperStrokeBatches(THREE,tracks,{world:p=>p,z:0,thickness:.035,holes}),elapsed=performance.now()-t0;
+ const single=copperStrokeBatches(THREE,[tracks[0]],{world:p=>p,z:0,thickness:.035,holes:[holes[0]]});
+ const coreDense=dense.batches.find(b=>b.part==='core'),coreSingle=single.batches.find(b=>b.part==='core');
+ const o1=new THREE.Object3D(),o2=new THREE.Object3D();
+ coreDense.place(o1,tracks[0],0);coreSingle.place(o2,tracks[0],0);
+ close(o1.position.x,o2.position.x,1e-12);close(o1.scale.x,o2.scale.x,1e-12);
+ assert.ok(elapsed<500,`expected <500ms for 4000 tracks x 512 holes, got ${elapsed.toFixed(1)}ms`);
+ new Set([...dense.batches,...single.batches].map(b=>b.geometry)).forEach(g=>g.dispose());
+});

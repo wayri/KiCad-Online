@@ -534,10 +534,11 @@ export function parseKicadBoard(source: string, preparedRoot?: Node, options: {z
         const localAt = pointAt(padNode, "at") ?? [0, 0];
         localPadPoints.push(localAt);
         const size = child(padNode, "size");
-        const rawLayers = child(padNode, "layers")?.slice(1).map(atomAt).filter((entry): entry is string => typeof entry === "string") ?? [layer];
-        const primaryLayer = rawLayers.includes("F.Cu") || rawLayers.includes("*.Cu")
+        const explicitLayers = child(padNode, "layers")?.slice(1).map(atomAt).filter((entry): entry is string => typeof entry === "string");
+        const rawLayers = explicitLayers ?? [layer];
+        const primaryLayer = rawLayers.includes("F.Cu") || rawLayers.includes("*.Cu") || rawLayers.includes("F&B.Cu")
           ? (mirrored ? "B.Cu" : "F.Cu")
-          : rawLayers.find((entry) => entry.endsWith(".Cu")) ?? layer;
+          : rawLayers.find((entry) => entry.endsWith(".Cu")) ?? (explicitLayers ? (rawLayers[0] ?? "") : layer);
         const drillNode = child(padNode, "drill");
         const drill = stringAt(drillNode, 1) === "oval" ? numberAt(drillNode, 2) : numberAt(drillNode, 1);
         const pad: ParsedPad = {

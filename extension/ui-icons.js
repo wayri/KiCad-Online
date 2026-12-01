@@ -55,6 +55,7 @@
     dock:'M3 4h18v16H3z M15 4v16 M6 12h6m-3-3 3 3-3 3',
     testpoints:'M3 17h18 M7 17V9m10 8V9 M4 6a3 3 0 1 0 6 0 3 3 0 0 0-6 0z M14 6a3 3 0 1 0 6 0 3 3 0 0 0-6 0z M12 17v5',
     comment:'M3 4h18v12H9l-5 4v-4H3z M7 8h10m-10 4h7',
+    'comment-pin':'M5 3h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-4l-3 5-3-5H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M12 7.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
     'comment-add':'M7 4h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H9l-5 4V7a3 3 0 0 1 3-3z M9 10h6m-3-3v6',
     ruler:'M3 16 16 3l5 5L8 21z M7 12l3 3m0-6 3 3m0-6 3 3',
     grid:'M4 4h16v16H4z M4 9h16M4 15h16M9 4v16M15 4v16',
@@ -81,7 +82,7 @@
   function icon(name){if(brands[name]){const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox",brands[name].viewBox);svg.setAttribute("class","ui-icon ui-brand ui-brand-"+name);svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");for(const entry of brands[name].paths){const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",entry.d);path.setAttribute("fill","currentColor");svg.append(path);}return svg;}const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','ui-icon');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',paths[name]||paths.parts);path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.75');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);return svg;}
   // Stable toolbar roles override old generic glyphs without coupling viewers
   // to each other's control construction or changing their event handlers.
-  const semanticIds={partsButton:'explorer',dockNavigator:'explorer',schematicVariablesButton:'variables',mainLayerBrowser:'layers',netQuickViews:'probe',openTestpoints:'testpoints',openEngineeringTools:'tools',commentBack:'back',commentForward:'forward',commentHome:'home'};
+  const semanticIds={partsButton:'explorer',dockNavigator:'explorer',schematicVariablesButton:'variables',mainLayerBrowser:'layers',netQuickViews:'probe',openTestpoints:'testpoints',openEngineeringTools:'tools',commentBack:'back',commentForward:'forward',commentHome:'home',toggleCommentMarkers:'comment-pin'};
   function decorate(scope=document){const nodes=[...(scope.matches?.('[data-icon]')?[scope]:[]),...scope.querySelectorAll('[data-icon]')];for(const node of nodes){const name=semanticIds[node.id]||node.dataset.icon;node.dataset.icon=name;const existing=node.querySelector('svg');if(existing){if(node.dataset.uiIcon&&node.dataset.uiIcon!==name){existing.replaceWith(icon(name));node.dataset.uiIcon=name;}continue;}if(node.tagName==='BUTTON'){const label=document.createElement('span');label.className='button-label';label.textContent=node.textContent;if(!node.hasAttribute('aria-label'))node.setAttribute('aria-label',label.textContent.trim());node.replaceChildren(icon(name),label);}else node.prepend(icon(name));node.dataset.uiIcon=name;}}
   function label(node,text){const span=node.querySelector('.button-label');if(span)span.textContent=text;else node.textContent=text;}
   root.KiCadUIIcons={icon,decorate,label};

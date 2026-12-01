@@ -25,7 +25,7 @@ export function registerCopperDepthPrecision(renderer, scene) {
 
 /** Resolve depth precedence without moving saved geometry or biasing extruded walls. */
 export function copperDepthPolicy(role, surface = 'all') {
-  const rank = {zone:1, track:-1, pad:-2, via:-3, selection:-8}[role];
+  const rank = {substrate:5, zone:2, barrel:-1, track:-2, coatedPad:-3.25, pad:-4.5, via:-7, selection:-8, netBarrel:-9.5, netTrack:-11.5, netPad:-14, netVia:-16.5}[role];
   if (typeof rank !== 'number') throw Error('Unknown copper surface role.');
   if (!['all', 'cap', 'wall'].includes(surface)) throw Error('Unknown copper surface kind.');
   return {
@@ -46,6 +46,7 @@ export function configureCopperDepth(material, role, surface = 'all') {
   const inheritedKey = material.customProgramCacheKey;
   const baseKey = inheritedKey.call(material);
   const units = policy.polygonOffsetUnits.toFixed(1);
+  const slopeScale = (policy.polygonOffsetUnits * 0.25).toFixed(2);
   const chunk = '#include <logdepthbuf_fragment>';
   logMaterials.set(material, {policy, inheritedCompile, inheritedKey});
   material.onBeforeCompile = function(shader, renderer) {
@@ -54,9 +55,9 @@ export function configureCopperDepth(material, role, surface = 'all') {
     shader.uniforms.kicadCopperDepthMargin = rendererDepth.get(renderer)?.uniform || {value:renderTargetMargin};
     shader.fragmentShader = '#ifdef USE_LOGDEPTHBUF\nuniform float kicadCopperDepthMargin;\n#endif\n' +
       shader.fragmentShader.replace(chunk, chunk +
-        '\n#ifdef USE_LOGDEPTHBUF\n gl_FragDepth = clamp(gl_FragDepth + ' + units + ' * kicadCopperDepthMargin, 0.0, 1.0);\n#endif');
+        '\n#ifdef USE_LOGDEPTHBUF\n float kicadFragSlope = min(fwidth(gl_FragDepth), 64.0 * kicadCopperDepthMargin);\n gl_FragDepth = clamp(gl_FragDepth + ' + units + ' * kicadCopperDepthMargin, 0.0, 1.0);\n gl_FragDepth = clamp(gl_FragDepth + ' + slopeScale + ' * kicadFragSlope, 0.0, 1.0);\n#endif');
   };
-  material.customProgramCacheKey = () => baseKey + '|copper-log-depth-v2:' + role + ':' + surface;
+  material.customProgramCacheKey = () => baseKey + '|copper-log-depth-v3:' + role + ':' + surface;
   return material;
 }
 

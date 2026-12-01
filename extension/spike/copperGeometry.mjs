@@ -9,35 +9,101 @@ export function circularTessellation(radius,{tolerance=COPPER_TOLERANCE_MM,min=2
  const angle=2*Math.acos(Math.max(-1,Math.min(1,1-tolerance/radius))),needed=angle>0?Math.ceil(TAU/angle):max,segments=Math.min(max,Math.max(min,Math.ceil(needed/4)*4)),error=radius*(1-Math.cos(Math.PI/segments));
  return {segments,error,limited:error>tolerance*(1+1e-10),tolerance};
 }
+function buildDrillHoleIndex(holes){
+ if(!Array.isArray(holes)||!holes.length)return null;
+ const valid=[];let maxOuter=0;
+ for(const h of holes)if(h&&h.drillRadius>0&&h.outerRadius>h.drillRadius&&finite(h.x)&&finite(h.y)){valid.push(h);if(h.outerRadius>maxOuter)maxOuter=h.outerRadius;}
+ if(!valid.length)return null;
+ if(valid.length<=16)return {query:()=>valid};
+ const cell=Math.max(1,maxOuter*2),inv=1/cell,grid=new Map();
+ for(let i=0;i<valid.length;i++){
+  const h=valid[i],r=h.outerRadius,x0=Math.floor((h.x-r)*inv),x1=Math.floor((h.x+r)*inv),y0=Math.floor((h.y-r)*inv),y1=Math.floor((h.y+r)*inv);
+  for(let cy=y0;cy<=y1;cy++)for(let cx=x0;cx<=x1;cx++){const key=cx+','+cy;let bucket=grid.get(key);if(!bucket){bucket=[];grid.set(key,bucket);}bucket.push(i);}
+ }
+ const seen=new Int32Array(valid.length);let stamp=0;
+ return {
+  query(a,b,halfWidth){
+   const pad=halfWidth+.01,x0=Math.floor((Math.min(a[0],b[0])-pad)*inv),x1=Math.floor((Math.max(a[0],b[0])+pad)*inv),y0=Math.floor((Math.min(a[1],b[1])-pad)*inv),y1=Math.floor((Math.max(a[1],b[1])+pad)*inv);
+   stamp=(stamp+1)|0;if(stamp<=0){seen.fill(0);stamp=1;}
+   const out=[];
+   for(let cy=y0;cy<=y1;cy++)for(let cx=x0;cx<=x1;cx++){
+    const bucket=grid.get(cx+','+cy);if(!bucket)continue;
+    for(let k=0;k<bucket.length;k++){const idx=bucket[k];if(seen[idx]!==stamp){seen[idx]=stamp;out.push(valid[idx]);}}
+   }
+   return out;
+  }
+ };
+}
+function trimTrackToDrillBores(a,b,width,holes){
+ if(!Array.isArray(holes)||!holes.length)return[{a,b,capStart:true,capEnd:true}];
+ const rt=width/2,rt2=rt*rt;let segments=[{a,b,capStart:true,capEnd:true}];
+ for(const hole of holes){
+  const rd=hole.drillRadius,ro=hole.outerRadius;if(!(rd>0&&ro>rd&&rd*rd+rt2<=ro*ro+1e-9))continue;
+  const rTrim=(rd+Math.sqrt(Math.max(rd*rd,ro*ro-rt2)))*.5,r2=rTrim*rTrim,next=[];
+  for(const seg of segments){
+   let {a:p0,b:p1,capStart,capEnd}=seg;
+   const dx=p1[0]-p0[0],dy=p1[1]-p0[1],len=Math.hypot(dx,dy);
+   if(len<=1e-6){if((p0[0]-hole.x)**2+(p0[1]-hole.y)**2>=r2)next.push(seg);continue;}
+   const ux=dx/len,uy=dy/len,vx0=p0[0]-hole.x,vy0=p0[1]-hole.y,d02=vx0*vx0+vy0*vy0,vx1=p1[0]-hole.x,vy1=p1[1]-hole.y,d12=vx1*vx1+vy1*vy1;
+   if(d02<r2-1e-10&&d12<r2-1e-10)continue;
+   if(d02>=r2-1e-10&&d12>=r2-1e-10){
+    const t=-(vx0*ux+vy0*uy);
+    if(t>1e-5&&t<len-1e-5){const cx=vx0+ux*t,cy=vy0+uy*t,perp2=cx*cx+cy*cy;if(perp2<rd*rd-1e-10){const half=Math.sqrt(Math.max(0,r2-perp2));if(t-half>1e-5)next.push({a:p0,b:[p0[0]+ux*(t-half),p0[1]+uy*(t-half)],capStart,capEnd:false});if(len-(t+half)>1e-5)next.push({a:[p0[0]+ux*(t+half),p0[1]+uy*(t+half)],b:p1,capStart:false,capEnd});continue;}}
+    next.push(seg);continue;
+   }
+   if(d02<r2-1e-10){const proj=vx0*ux+vy0*uy,disc=proj*proj+(r2-d02);if(disc>0){const s=-proj+Math.sqrt(disc);if(s>0&&s<len-1e-5){p0=[p0[0]+ux*s,p0[1]+uy*s];capStart=false;}}}
+   else if(d12<r2-1e-10){const proj=-vx1*ux-vy1*uy,disc=proj*proj+(r2-d12);if(disc>0){const s=-proj+Math.sqrt(disc);if(s>0&&s<len-1e-5){p1=[p1[0]-ux*s,p1[1]-uy*s];capEnd=false;}}}
+   next.push({a:p0,b:p1,capStart,capEnd});
+  }
+  segments=next;if(!segments.length)break;
+ }
+ return segments;
+}
 /** Bounded shared instanced batches implement a round stroke without shader-only
  * deformation, preserving both CPU picking and the original source records. */
-export function copperStrokeBatches(THREE,input,{world,z,thickness}){
+export function copperStrokeBatches(THREE,input,{world,z,thickness,holes}){
  if(!Array.isArray(input)||typeof world!=='function'||!finite(z)||!finite(thickness)||thickness<=0)throw Error('Invalid copper stroke batch parameters.');
  const tracks=input.filter(track=>finite(track.width)&&track.width>0&&Array.isArray(track.start)&&Array.isArray(track.end)&&track.start.length===2&&track.end.length===2&&[...track.start,...track.end].every(finite)),invalid=input.length-tracks.length;
  if(!tracks.length)return {batches:[],tracks,invalid,plan:null,triangles:0};
- const tiers=[12,16,24,32,48,64,96,128],buckets=new Map(),widths=new Map(),batches=[];let maxError=0,limited=false;
- for(const track of tracks){let tier=widths.get(track.width);if(!tier){const requested=circularTessellation(track.width/2,{min:12});tier=tiers.find(value=>value>=requested.segments)||128;widths.set(track.width,tier);}const error=track.width/2*(1-Math.cos(Math.PI/tier));maxError=Math.max(maxError,error);limited||=error>COPPER_TOLERANCE_MM*(1+1e-10);if(!buckets.has(tier))buckets.set(tier,[]);buckets.get(tier).push(track);}
- const nonzero=tracks.filter(track=>Math.hypot(track.end[0]-track.start[0],track.end[1]-track.start[1])>1e-12);
- if(nonzero.length)batches.push({part:'core',records:nonzero,geometry:new THREE.BoxGeometry(1,1,1),place(object,track){const a=world(track.start),b=world(track.end);object.position.set((a[0]+b[0])/2,(a[1]+b[1])/2,z);object.rotation.set(0,0,Math.atan2(b[1]-a[1],b[0]-a[0]));object.scale.set(Math.hypot(b[0]-a[0],b[1]-a[1]),track.width,thickness);}});
+ const tiers=[12,16,24,32,48,64,96,128],buckets=new Map(),widths=new Map(),batches=[],coreEntries=[],coreByTrack=new WeakMap(),holeIndex=buildDrillHoleIndex(holes);let maxError=0,limited=false;
+ for(const track of tracks){
+  let tier=widths.get(track.width);if(!tier){const requested=circularTessellation(track.width/2,{min:12});tier=tiers.find(value=>value>=requested.segments)||128;widths.set(track.width,tier);}
+  const error=track.width/2*(1-Math.cos(Math.PI/tier));maxError=Math.max(maxError,error);limited||=error>COPPER_TOLERANCE_MM*(1+1e-10);
+  if(!buckets.has(tier))buckets.set(tier,{start:[],end:[]});
+  const pStart=world(track.start),pEnd=world(track.end);
+  const trimmed=holeIndex?trimTrackToDrillBores(pStart,pEnd,track.width,holeIndex.query(pStart,pEnd,track.width/2)):[{a:pStart,b:pEnd,capStart:true,capEnd:true}];
+  for(const seg of trimmed){
+   const len=Math.hypot(seg.b[0]-seg.a[0],seg.b[1]-seg.a[1]);
+   if(len>1e-12){const entry={track,a:seg.a,b:seg.b};coreEntries.push(entry);if(!coreByTrack.has(track))coreByTrack.set(track,entry);}
+   if(seg.capStart)buckets.get(tier).start.push({track,a:seg.a,b:seg.b});
+   if(seg.capEnd)buckets.get(tier).end.push({track,a:seg.a,b:seg.b});
+  }
+ }
+ if(coreEntries.length)batches.push({part:'core',records:coreEntries.map(e=>e.track),geometry:new THREE.BoxGeometry(1,1,1),place(object,track,index){const seg=(index!==undefined?coreEntries[index]:coreByTrack.get(track))||{a:world(track.start),b:world(track.end)},{a,b}=seg;object.position.set((a[0]+b[0])/2,(a[1]+b[1])/2,z);object.rotation.set(0,0,Math.atan2(b[1]-a[1],b[0]-a[0]));object.scale.set(Math.hypot(b[0]-a[0],b[1]-a[1]),track.width,thickness);}});
  // Each cap is only the half outside its rectangular core. Thin tracks keep
  // their own error tier; one wide power trace cannot densify the whole layer.
- for(const [tier,records]of [...buckets].sort((a,b)=>a[0]-b[0])){const cap=new THREE.CylinderGeometry(1,1,1,tier/2,1,false,0,Math.PI);cap.rotateX(Math.PI/2);
-  for(const endpoint of ['start','end'])batches.push({part:endpoint+'-'+tier,records,geometry:cap,place(object,track){const[x,y]=world(track[endpoint]),a=world(track.start),b=world(track.end);object.position.set(x,y,z);object.rotation.set(0,0,Math.atan2(b[1]-a[1],b[0]-a[0])+(endpoint==='start'?Math.PI:0));object.scale.set(track.width/2,track.width/2,thickness);}});
+ for(const [tier,caps]of [...buckets].sort((a,b)=>a[0]-b[0])){
+  if(!caps.start.length&&!caps.end.length)continue;
+  const cap=new THREE.CylinderGeometry(1,1,1,tier/2,1,false,0,Math.PI);cap.rotateX(Math.PI/2);
+  for(const [endpoint,entries]of [['start',caps.start],['end',caps.end]])if(entries.length){
+   const byTrack=new WeakMap();for(const e of entries)if(!byTrack.has(e.track))byTrack.set(e.track,e);
+   batches.push({part:endpoint+'-'+tier,records:entries.map(e=>e.track),geometry:cap,place(object,track,index){const seg=(index!==undefined?entries[index]:byTrack.get(track))||{a:world(track.start),b:world(track.end)},{a,b}=seg,[x,y]=endpoint==='start'?a:b;object.position.set(x,y,z);object.rotation.set(0,0,Math.atan2(b[1]-a[1],b[0]-a[0])+(endpoint==='start'?Math.PI:0));object.scale.set(track.width/2,track.width/2,thickness);}});
+  }
  }
  const plan={segments:Math.max(...buckets.keys()),error:maxError,limited,tolerance:COPPER_TOLERANCE_MM};
  return {batches,tracks,invalid,plan,triangles:batches.reduce((total,batch)=>total+(batch.geometry.index?.count||batch.geometry.getAttribute('position').count)/3*batch.records.length,0)};
 }
-function roundedOutline(width,height,radius){
+function roundedOutline(width,height,radius,minSegments=64){
  if(!radius)return [[-width/2,-height/2],[width/2,-height/2],[width/2,height/2],[-width/2,height/2],[-width/2,-height/2]];
- const plan=circularTessellation(radius,{min:64}),steps=plan.segments/4,points=[],x=width/2,y=height/2,centers=[[x-radius,-y+radius],[x-radius,y-radius],[-x+radius,y-radius],[-x+radius,-y+radius]];
+ const plan=circularTessellation(radius,{min:minSegments}),steps=plan.segments/4,points=[],x=width/2,y=height/2,centers=[[x-radius,-y+radius],[x-radius,y-radius],[-x+radius,y-radius],[-x+radius,-y+radius]];
  for(let corner=0;corner<4;corner++)for(let i=0;i<=steps;i++){const angle=(-.5+corner*.5+i*.5/steps)*Math.PI,point=[centers[corner][0]+radius*Math.cos(angle),centers[corner][1]+radius*Math.sin(angle)],previous=points.at(-1);if(!previous||Math.hypot(point[0]-previous[0],point[1]-previous[1])>EPS)points.push(point);}
  if(Math.hypot(points[0][0]-points.at(-1)[0],points[0][1]-points.at(-1)[1])<EPS)points.pop();points.push([...points[0]]);return points;
 }
-function contour(shape,width,height,ratio){return roundedOutline(width,height,shape==='rect'?0:shape==='roundrect'?Math.min(width,height)*ratio:Math.min(width,height)/2);}
-export function smoothDrillOutline(pad){
+function contour(shape,width,height,ratio,minSegments=64){return roundedOutline(width,height,shape==='rect'?0:shape==='roundrect'?Math.min(width,height)*ratio:Math.min(width,height)/2,minSegments);}
+export function smoothDrillOutline(pad,{minSegments=64}={}){
  if(!nativeDrillOutline(pad))return null;
  const width=pad.drillWidth??pad.drill,height=pad.drillHeight??(pad.drillShape==='circle'?width:undefined),offset=pad.drillOffset||[0,0];
- return contour(pad.drillShape,width,height,0).map(([x,y])=>[x+offset[0],y+offset[1]]).reverse();
+ return contour(pad.drillShape,width,height,0,minSegments).map(([x,y])=>[x+offset[0],y+offset[1]]).reverse();
 }
 function insideConvex(loop,point){let sign=0;for(let i=0;i<loop.length-1;i++){const a=loop[i],b=loop[i+1],cross=(b[0]-a[0])*(point[1]-a[1])-(b[1]-a[1])*(point[0]-a[0]);if(Math.abs(cross)<1e-12)return false;const direction=Math.sign(cross);if(sign&&direction!==sign)return false;sign=direction;}return true;}
 export function smoothPadOutline(pad){

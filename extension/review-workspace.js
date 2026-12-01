@@ -71,7 +71,9 @@
     const index=new Map();
     for(const net of nets)if(net.path===path)for(const primitive of net.primitives||[]){
       if(!['wire','junction','pin','label','global_label','hierarchical_label','sheet-pin','symbol','symbol-property','track','arc','pad','via','zone','zone-outline'].includes(primitive.electricalKind||primitive.kind))continue;
-      const linked=index.get(primitive)||[];if(!linked.some(n=>n.id===net.id))linked.push(net);index.set(primitive,linked);
+      const linked=index.get(primitive);
+      if(!linked)index.set(primitive,[net]);
+      else if(linked.length===1?linked[0].id!==net.id:!linked.some(n=>n.id===net.id))linked.push(net);
     }
     return index;
   }
@@ -556,7 +558,7 @@
     categoryContent.append(commentTabs,addPane,viewPane,$("commentStatus"));$("commentsPane").replaceChildren(categoryTabs,commentSettings,categoryContent);
     const commentHeading=heading('Comments',closeComments),commentNavigationBar=make('nav');commentNavigationBar.className='comment-navigation';commentNavigationBar.setAttribute('aria-label','Comment navigation');
     const commentBack=button('‹',()=>navigateComments(commentNavigation.back(),false)),commentForward=button('›',()=>navigateComments(commentNavigation.forward(),false)),commentHome=button('Home',()=>navigateComments({page:'catalog',category:commentCategory}));
-    commentBack.id='commentBack';commentForward.id='commentForward';commentHome.id='commentHome';for(const [node,label]of [[commentBack,'Back in comments'],[commentForward,'Forward in comments'],[commentHome,'Issues and discussions home']]){node.title=label;node.setAttribute('aria-label',label);}commentNavigationBar.append(commentBack,commentForward,commentHome);
+    commentBack.id='commentBack';commentForward.id='commentForward';commentHome.id='commentHome';commentBack.className=commentForward.className=commentHome.className='icon-only';for(const [node,label]of [[commentBack,'Back in comments'],[commentForward,'Forward in comments'],[commentHome,'Issues and discussions home']]){node.title=label;node.setAttribute('aria-label',label);}commentNavigationBar.append(commentBack,commentForward,commentHome);
     const commentSyncButton=button('↻ Sync',()=>{if(!remoteAvailable)return;if(loadedThread)return readThread(loadedThread.kind,loadedThread.number,{refresh:true,history:false});void loadConversations(false);annotationSync?.refresh();});
     commentSyncButton.id='commentSyncButton';commentSyncButton.className='comment-nav-pill';commentSyncButton.hidden=!remoteAvailable;commentSyncButton.title='Sync Issues, Discussions and drawing pins now (auto-syncs while open)';commentSyncButton.setAttribute('aria-label','Sync comments and issues now');
     const peopleToggleButton=button('People',()=>{peopleTrackerPanel.hidden=!peopleTrackerPanel.hidden;peopleToggleButton.setAttribute('aria-pressed',String(!peopleTrackerPanel.hidden));if(!peopleTrackerPanel.hidden){renderPeopleTracker();peopleAddInput.focus?.();}});
@@ -1064,8 +1066,9 @@
       const rightPinned=['properties','comments'].filter(name=>sidebarState[name]&&pinnedSidebars.has(name)&&!(name==='comments'&&commentsFloating));
       const leftPinned=sidebarState.navigator&&pinnedSidebars.has('navigator');
       const requestedLeft=leftPinned?sidebarWidths.navigator:0,requestedRight=Math.max(0,...rightPinned.map(name=>sidebarWidths[name]));
+    const flushChrome=Boolean(document.body?.hasAttribute?.('data-workspace-chrome')&&!document.body.classList.contains('phone-sidebars-visible')&&(width>=600));
       // Pinned panes share the right dock; preserve at least 35% for the drawing.
-      const available=Math.max(0,width-88),requested=requestedLeft+requestedRight;
+      const available=Math.max(0,width-(flushChrome?42:88)),requested=requestedLeft+requestedRight;
       const scale=requested?Math.min(1,available*.65/requested):1;
       const leftWidth=Math.round(requestedLeft*scale),rightWidth=Math.round(requestedRight*scale);
       workspaceElement.classList.toggle('docked-sidebars',true);
@@ -1078,15 +1081,16 @@
         const dock=dockButtons.get(name);if(dock){dock.setAttribute('aria-expanded',String(visible));dock.setAttribute('aria-pressed',String(visible));dock.title='Open '+paneNames[name]+(pinned?' (pinned)':' (auto-hide)');}
         const pin=$('pin'+name[0].toUpperCase()+name.slice(1));if(pin){pin.setAttribute('aria-pressed',String(pinned));const label=pin.querySelector('.button-label');if(label)label.textContent=pinned?'Unpin':'Pin';else pin.textContent=pinned?'Unpin':'Pin';pin.setAttribute('aria-label',(pinned?'Unpin ':'Pin ')+paneNames[name]+' pane');pin.title=pinned?'Unpin to auto-hide this pane':'Pin this pane open';root.KiCadUIIcons?.decorate?.(pin);}
         if(!visible)continue;if(name==='comments'&&commentsFloating)continue;
-        let panelWidth=Math.min(sidebarWidths[name],Math.max(120,width-88)),top=0,panelHeight=height;
+        let panelWidth=Math.min(sidebarWidths[name],Math.max(120,width-(flushChrome?42:88))),top=0,panelHeight=height;
         if(pinned){panelWidth=name==='navigator'?leftWidth:rightWidth;if(name!=='navigator'){const index=rightPinned.indexOf(name);panelHeight=height/rightPinned.length;top=index*panelHeight;}}
         panel.style.width=panelWidth+'px';panel.style.flexBasis=panelWidth+'px';panel.style.height=panelHeight+'px';panel.style.top=top+'px';panel.style.bottom='auto';
-        panel.style.left=name==='navigator'?'24px':'auto';panel.style.right=name==='navigator'?'auto':'calc(var(--tool-strip-width,40px) + 24px)';
+        panel.style.left=name==='navigator'?(flushChrome?'0px':'24px'):'auto';panel.style.right=name==='navigator'?'auto':(flushChrome?'var(--tool-strip-width,42px)':'calc(var(--tool-strip-width,40px) + 24px)');
       }
       panelSpaceStatus.hidden=true;$("commentsPane").hidden=commentsSidebar.hidden;
     }
     function activatePane(name){for(const other of Object.keys(sidebarState))if(other!==name&&!pinnedSidebars.has(other)&&!(other==='comments'&&commentsFloating))hideSidebar(other);}
-    function showNavigator(open=true){if(open)activatePane('navigator');cancelAutoHide('navigator');sidebarState.navigator=open;if(open)activeSidebar='navigator';layoutSidebars();}
+    let bomDirty=true;
+    function showNavigator(open=true){if(open)activatePane('navigator');cancelAutoHide('navigator');sidebarState.navigator=open;if(open)activeSidebar='navigator';layoutSidebars();if(open&&navigatorTab==='bom'&&bomDirty)renderBom(true);}
     function hideSidebar(name){cancelAutoHide(name);sidebarState[name]=false;if(activeSidebar===name)activeSidebar=Object.keys(sidebarState).find(key=>sidebarState[key])||'properties';layoutSidebars();}
     function hideInspector(){hideSidebar('properties');hideSidebar('comments');}
     let crossSelectionDepth=0;
@@ -1713,7 +1717,7 @@
         return;
       }
       dismissTouchPicker();getCanvas()?.setNetNames?.(netModel.nets.filter(net=>net.path===currentFile()).map(net=>({...net,name:netDisplayName(net)})));selectedNet=null;activeConnection=null;getCanvas()?.setNetHighlight(null);renderNets();renderNetClasses();applyNetColors();updateHighlights();}
-    function navigate(tab){if(tab==='rules'){showRuleWindow();return;}navigatorTab=tab;for(const name of ["files","parts","sheets","nets","layers","search","bom"]){$(name+"Pane").hidden=name!==tab;$("nav"+name[0].toUpperCase()+name.slice(1)).setAttribute("aria-selected",String(name===tab));}if(tab==="files")loadProjectFiles();if(tab==="bom")renderBom();if(tab==="search")navigation?.renderSearch();if(tab==="rules")navigation?.renderRules();if(tab==="sheets")renderSheets();if(tab==="nets"){renderNets();$("netHelp").textContent=pcb?"Select a net to highlight its copper and inspect connections.":"Select a net to highlight it and mark matching sheets. Saved global labels and instance-scoped sheet pins link loaded sheets. Hidden power pins and buses are not resolved.";}showNavigator(true);}
+    function navigate(tab){if(tab==='rules'){showRuleWindow();return;}navigatorTab=tab;for(const name of ["files","parts","sheets","nets","layers","search","bom"]){$(name+"Pane").hidden=name!==tab;$("nav"+name[0].toUpperCase()+name.slice(1)).setAttribute("aria-selected",String(name===tab));}showNavigator(true);if(tab==="files")loadProjectFiles();if(tab==="bom")renderBom(true);if(tab==="search")navigation?.renderSearch();if(tab==="rules")navigation?.renderRules();if(tab==="sheets")renderSheets();if(tab==="nets"){renderNets();$("netHelp").textContent=pcb?"Select a net to highlight its copper and inspect connections.":"Select a net to highlight it and mark matching sheets. Saved global labels and instance-scoped sheet pins link loaded sheets. Hidden power pins and buses are not resolved.";}}
     function selectObject(object, native = false, move = false, fromScene = false, retainHighlights = false, silent = false, inspect = true) {
       if(options.bomCompanion)inspect=false;
       const sheetNets=object?.kind==='sheet'?netHighlightSources():[];
@@ -1941,8 +1945,10 @@
       for(const id of new Set([bomSelectedId,next]))for(const button of bomReferenceButtons.get(id)||[]){button.setAttribute('aria-pressed',String(id===next));button.classList.toggle('selected',id===next);}
       bomSelectedId=next;
     }
-    function renderBom(){
+    function renderBom(force=false){
       if(!root.KiCadBomAnalytics||!$("bomPane"))return;
+      if(!force&&($("bomPane").hidden||$("designNavigator")?.hidden)){bomDirty=true;return;}
+      bomDirty=false;
       const all=root.KiCadBomAnalytics.bom(objects,$("bomAllSheets").checked?null:currentFile());
       $("bomSummary").textContent=`${all.total} components · ${all.fitted} fitted · ${all.dnp} DNP · ${all.excluded} excluded from BOM`;
       const query=$("bomSearch").value,rows=$("bomRows");rows.replaceChildren();bomReferenceButtons.clear();let shown=0;
@@ -2580,8 +2586,10 @@
       const doubleClick=event=>{if(pcb||scene||measureMode||commentMode||event.button>0)return;const item=objectAt(point(event));if(item?.kind==='sheet'){event.preventDefault();openSubsheet(item);}};
       canvas.addEventListener("kicad:select",selection);canvas.canvas.addEventListener('dblclick',doubleClick);
       canvas.canvas.addEventListener("click",pick,true);canvas.canvas.addEventListener("contextmenu",menu);canvas.canvas.addEventListener("pointerdown",down,true);canvas.canvas.addEventListener("pointermove",move);canvas.canvas.addEventListener('pointerup',up,true);canvas.canvas.addEventListener('pointercancel',cancel);canvas.canvas.addEventListener('pointerleave',leave);
-      attach={canvas,hideMagnifier(){measureTouch=null;measurementTouches.clear();lens?.hide();},dispose(){clearHover();for(const type of ['pointerleave','pointerdown','pointercancel','wheel'])canvas.canvas.removeEventListener(type,clearHover);canvas.canvas.removeEventListener('pointermove',linkHover);lens?.dispose();dismissTouchPicker();delete canvas.touchNetPick;delete canvas.dismissTouchPicker;canvas.canvas.removeEventListener('dblclick',doubleClick);canvas.removeEventListener("kicad:select",selection);canvas.canvas.removeEventListener("click",pick,true);canvas.canvas.removeEventListener("contextmenu",menu);canvas.canvas.removeEventListener("pointerdown",down,true);canvas.canvas.removeEventListener("pointermove",move);canvas.canvas.removeEventListener('pointerup',up,true);canvas.canvas.removeEventListener('pointercancel',cancel);canvas.canvas.removeEventListener('pointerleave',leave);}};
-      draw();
+      let touchWarmHandle=null;
+      if(typeof root.requestIdleCallback==='function')touchWarmHandle=root.requestIdleCallback(()=>{touchWarmHandle=null;if(!scene)updateTouchIndex(currentFile());},{timeout:500});
+      attach={canvas,hideMagnifier(){measureTouch=null;measurementTouches.clear();lens?.hide();},dispose(){if(touchWarmHandle!==null){root.cancelIdleCallback?.(touchWarmHandle);touchWarmHandle=null;}clearHover();for(const type of ['pointerleave','pointerdown','pointercancel','wheel'])canvas.canvas.removeEventListener(type,clearHover);canvas.canvas.removeEventListener('pointermove',linkHover);lens?.dispose();dismissTouchPicker();delete canvas.touchNetPick;delete canvas.dismissTouchPicker;canvas.canvas.removeEventListener('dblclick',doubleClick);canvas.removeEventListener("kicad:select",selection);canvas.canvas.removeEventListener("click",pick,true);canvas.canvas.removeEventListener("contextmenu",menu);canvas.canvas.removeEventListener("pointerdown",down,true);canvas.canvas.removeEventListener("pointermove",move);canvas.canvas.removeEventListener('pointerup',up,true);canvas.canvas.removeEventListener('pointercancel',cancel);canvas.canvas.removeEventListener('pointerleave',leave);}};
+      if(canvas.document)draw();
     }
     $("projectButton").onclick=()=>request("open-project-overview",{repository,ref,file:rootFile}).catch(error=>notice(error.message));
     $("viewerKind").textContent=pcb?"PCB layout viewer":"Schematic viewer";
@@ -3040,7 +3048,7 @@
     const inspectionTools=make('details');inspectionTools.id='assemblyInspectionTools';inspectionTools.append(make('summary','Photo inspection'),photoButton);$('bomPane').insertBefore(inspectionTools,$('bomSummary'));
     const variantManagerButton=button('Manage variants',()=>{if(!root.KiCadVariantManager)return;root.KiCadVariantManager.open({objects:model.objects,config,onSave:async next=>{KiCadDesignModel.buildProject(files,next);if(chrome.storage?.local)await chrome.storage.local.set({[variantKey]:next});installConfig(next);},onExport:(name,text,mime)=>{try{if((root.top.AndroidKiCad||root.top.KiViewIOS)?.exportText){engineeringExport(name,text,mime);return;}}catch{}const url=URL.createObjectURL(new Blob([text],{type:mime})),a=make('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}});});variantManagerButton.id='manageVariants';assemblyActions.append(variantManagerButton);
     $("exportBom").onclick=()=>{if(!root.KiCadBomAnalytics)return;const csv=root.KiCadBomAnalytics.csv(root.KiCadBomAnalytics.bom(objects,$("bomAllSheets").checked?null:currentFile()));const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=make("a");a.href=url;a.download="kicad-review-bom.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-    for(const id of ["bomAllSheets","bomDnpOnly","bomSearch"])$(id).oninput=renderBom;
+    for(const id of ["bomAllSheets","bomDnpOnly","bomSearch"])$(id).oninput=()=>renderBom(true);
     function populationNotice(){const count=objects.filter(o=>o.path===currentFile()&&["symbol","footprint"].includes(o.kind)&&o.populated===false).length;$("selectionStatus").textContent=dnpHighlight?`${count} DNP / DNI components in the selected assembly${count>1000?" · first 1,000 markers shown":""}. Saved design remains unchanged.`:"DNP / DNI highlighting off.";}
     function populationHighlight(on){dnpHighlight=Boolean(on);$("highlightDnp").checked=dnpHighlight;updateHighlights();draw();populationNotice();}
     $("highlightDnp").onchange=()=>populationHighlight($("highlightDnp").checked);
@@ -3091,7 +3099,16 @@
       else if(event.key==='?'){event.preventDefault();navigationHelp?.toggle();}
     };
     addEventListener('keydown',reviewKeydown);
-    addEventListener("pointerdown",(event)=>{if(!$("objectMenu").contains(event.target))$("objectMenu").hidden=true;if(!extraControls.contains(event.target)&&!controlsButton.contains(event.target))dismissViewOptions();});
+    const dismissWorkspacePopups=event=>{
+      const raw=event?.target,target=raw&&typeof raw.nodeType==='number'?raw:null;
+      if(!target||!$("objectMenu").contains(target))$("objectMenu").hidden=true;
+      if(!target||(!extraControls.contains(target)&&!controlsButton.contains(target)))dismissViewOptions();
+      if(!searchPopup.hidden&&(!target||(!searchBox.contains(target)&&!searchPopup.contains(target))))closeSearch();
+      if(!inlineMentions.hidden&&(!target||(!inlineMentions.contains(target)&&target!==$('commentText'))))closeInlineMentions();
+    };
+    addEventListener("pointerdown",dismissWorkspacePopups,true);
+    root.addEventListener?.("kicad:outside-dismiss",dismissWorkspacePopups);
+    resizeCleanups.push(()=>{removeEventListener("pointerdown",dismissWorkspacePopups,true);root.removeEventListener?.("kicad:outside-dismiss",dismissWorkspacePopups);});
     // A pane can become narrow after pairing, focusing or resizing the popup.
     const narrowPanels = matchMedia("(max-width:1000px)");
     const keepDrawingVisible = layoutSidebars;
@@ -3180,12 +3197,12 @@
         else {const candidates=entry.design.primitives.filter(p=>pinNumber!==undefined?String(p.pinNumber??p.name??'')===String(pinNumber)&&(record.ownerUuid?p.ownerUuid===record.ownerUuid:record.uuid?p.uuid===record.uuid||p.ownerUuid===record.uuid:reference&&p.reference===reference):record.uuid?p.uuid===record.uuid||p.ownerUuid===record.uuid:reference&&p.reference===reference);if(candidates.length)selection=resolveProbeSelection(entry,candidates[0],gesture.individual?'object':pickFilter!=='all'?pickFilter:kind==='part'?'part':pinNumber!==undefined?'pin':'all');}
         if(selection)config.onSelect(selection);
       }});const setFilter=viewport.setSelectionFilter||viewport.setSelectionMode;viewport.setSelectionFilter=value=>{filter=['part','pin','net'].includes(value)?value:'all';setFilter?.call(viewport,filter);};return viewport;},
-      getAnchor:(row,selection)=>{
+      getAnchor:(row,selection,targetRect)=>{
         const item=selection?.canonical||row.selection?.canonical||row.group?.canonical;
         if(scene){if(item?.kind==='net'){const mapped=probeParentNet(row.entry,selection||row.selection||{canonical:item,group:row.group});return mapped?scene.projectAnchor?.({net:mapped.name}):null;}return item?scene.projectAnchor?.(item.kind==='pin'?{reference:item.reference,pinNumber:item.pinNumber}:{reference:item.reference}):null;}
         const canvas=getCanvas(),rect=canvas?.canvas?.getBoundingClientRect?.(),live=canvas?.design?.primitives||[],key=selection||row.group,cached=probeAnchorCache.get(key);
-        let position=cached?.live===live&&cached.path===currentFile()&&cached.group===row.group?cached.position:null;
-        if(!cached||cached.live!==live||cached.path!==currentFile()||cached.group!==row.group){
+        let entry=cached?.live===live&&cached.path===currentFile()&&cached.group===row.group?cached:null;
+        if(!entry){
           const liveSet=new Set(live);let primitives=(selection?.primitives||[]).filter(p=>liveSet.has(p));
           if(!primitives.length)primitives=row.group.primitives.filter(p=>liveSet.has(p));
           // A cross-view row carries foreign coordinates. Resolve its saved
@@ -3198,14 +3215,27 @@
             const net=probeParentNet(row.entry,selection||row.selection||{canonical:item,group:row.group});
             if(net)primitives=net.primitives.filter(p=>liveSet.has(p));
           }
-          const bounds=root.KiCadOwnedCanvas.bounds(primitives);
-          position=bounds?{x:bounds.x+bounds.w/2,y:bounds.y+bounds.h/2}:null;
-          position=root.KiCadNetQuickView?.geometryAnchor?.(primitives,item?.kind||selection?.kind,position)||position;
-          probeAnchorCache.set(key,{live,path:currentFile(),position,group:row.group});
+          const kind=item?.kind||selection?.kind,bounds=root.KiCadOwnedCanvas.bounds(primitives);
+          const fallback=bounds?{x:bounds.x+bounds.w/2,y:bounds.y+bounds.h/2}:null;
+          const position=root.KiCadNetQuickView?.geometryAnchor?.(primitives,kind,fallback)||fallback;
+          const candidates=root.KiCadNetQuickView?.geometryCandidates?.(primitives,kind,position)||[position].filter(Boolean);
+          entry={live,path:currentFile(),position,candidates,primitives:new Set(primitives),group:row.group};
+          probeAnchorCache.set(key,entry);
         }
-        if(!position||!rect)return null;
-        const point=canvas.viewport.camera.world_to_screen(position);
-        return Number.isFinite(point?.x)&&Number.isFinite(point?.y)?{x:rect.left+point.x,y:rect.top+point.y}:null;
+        if(!entry.position||!rect)return null;
+        const cam=canvas.viewport.camera,sx=rect.width>0&&cam.width>0?rect.width/cam.width:1,sy=rect.height>0&&cam.height>0?rect.height/cam.height:1;
+        const toScreen=world=>{const p=cam.world_to_screen(world);if(!Number.isFinite(p?.x)||!Number.isFinite(p?.y))return null;const x=rect.left+p.x*sx,y=rect.top+p.y*sy;return{x,y,inCanvas:x>=rect.left+4&&x<=rect.left+rect.width-4&&y>=rect.top+4&&y<=rect.top+rect.height-4,underProbe:Boolean(targetRect&&x>=targetRect.left-2&&x<=targetRect.left+targetRect.width+2&&y>=targetRect.top-2&&y<=targetRect.top+targetRect.height+2)};};
+        if(selected&&entry.primitives.has(selected)){const pt=selected.connectPoint||selected.padCenter||(Number.isFinite(selected.x)&&Number.isFinite(selected.y)?selected:selected.start||selected.points?.[0]);if(pt){const s=toScreen(pt);if(s?.inCanvas&&!s.underProbe)return{x:s.x,y:s.y};}}
+        const targetX=targetRect?targetRect.left+targetRect.width/2:rect.left+rect.width/2,targetY=targetRect?targetRect.top+targetRect.height/2:rect.top+rect.height/2;
+        let best=null,bestScore=Infinity;
+        for(const candidate of entry.candidates){
+          const s=toScreen(candidate.point||candidate);if(!s||!s.inCanvas)continue;
+          const score=(s.underProbe?50000:0)+(candidate.priority||0)*600+Math.hypot(s.x-targetX,s.y-targetY);
+          if(score<bestScore){bestScore=score;best=s;}
+        }
+        if(best)return{x:best.x,y:best.y};
+        const fallbackScreen=toScreen(entry.position);
+        return fallbackScreen?{x:fallbackScreen.x,y:fallbackScreen.y}:null;
       },
       onLocate:(entry,group)=>{const canonical=group.canonical;if(canonical?.kind==='part'||canonical?.kind==='pin'){const object=resolveObject(entry.objects||objects,entry.path,{...canonical,uuid:canonical.ownerUuid||canonical.uuid});if(object&&entry.path===currentFile()&&objects.includes(object)){if(canonical.kind==='pin')selectTerminal(object,canonical.pinNumber,group.primitives,true);else selectObject(object,false,true,false,false,false,false);}else if(root.KiCadPairedReview?.validSelection(canonical))publishSelection(canonical);return;}if(entry.path!==currentFile()&&files.some(f=>f.path===entry.path))openSheet(entry.path);const net=netModel.nets.find(n=>n.path===entry.path&&n.id===group.id);if(net)selectNet(net,!scene,false,false,false,entry.instanceId||null);else if(root.KiCadPairedReview?.validSelection(canonical))publishSelection(canonical);}});
     if(netQuickView){const quick=button('Probe views',()=>{if(!netQuickView.open())notice('Select a saved part, pin or net first. Probe views use saved drawing geometry.');});quick.id='netQuickViews';quick.setAttribute('data-icon','net-instances');$('frameControls').append(quick);resizeCleanups.push(()=>netQuickView.dispose());}

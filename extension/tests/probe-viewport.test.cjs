@@ -117,6 +117,20 @@ test('probe selection uses exact shared instance geometry, dims only cloned mate
  let ownedDisposed=0;highlight.material.addEventListener('dispose',()=>ownedDisposed++);clone.children[0].material.addEventListener('dispose',()=>ownedDisposed++);probe.setSelection({});h.flush();assert.equal(overlay.children.length,0);assert.equal(clone.children[0].material,h.material);assert.equal(probe.projectAnchor(),null);probe.dispose();assert.equal(sharedDisposed,0);assert.equal(ownedDisposed,2);h.geometry.dispose();h.material.dispose();
 });
 
+test('perimeter 3D nets project anchors onto an actual pad or copper vertex instead of empty bounding-box center',{skip:!threePath},async()=>{
+ const THREE=await import(pathToFileURL(threePath).href),{createSharedProbeViewport}=await helper(),h=viewportHarness(THREE),padGeo=new THREE.BoxGeometry(.4,.4,.1),instances=new THREE.InstancedMesh(padGeo,h.material,4);
+ const corners=[[-10,-10],[10,-10],[10,10],[-10,10]];
+ instances.userData.records=corners.map((_,i)=>({type:'Pad',uuid:'vbat-'+i,ref:'J'+i,net:'/VBAT'}));
+ corners.forEach(([x,y],i)=>instances.setMatrixAt(i,new THREE.Matrix4().makeTranslation(x,y,0)));
+ h.source.add(instances);h.host.getBoundingClientRect=()=>({left:0,top:0,width:320,height:240});
+ const probe=createSharedProbeViewport({...h.args,selection:{netNames:['/VBAT']}});probe.setView('top');h.flush();
+ const anchor=probe.projectAnchor({x:0,y:120});
+ assert.ok(anchor&&anchor.visible);
+ // Empty bounding-box center (0,0,0) projects to (160,120); perimeter pads must project away from the empty center!
+ assert.ok(Math.hypot(anchor.x-160,anchor.y-120)>25,`expected pad anchor away from empty center, got (${anchor.x},${anchor.y})`);
+ probe.dispose();padGeo.dispose();h.geometry.dispose();h.material.dispose();
+});
+
 
 test('dense selected nets bound probe overlays and disclose partial geometry without allocating geometry buffers',{skip:!threePath},async()=>{
  const THREE=await import(pathToFileURL(threePath).href),{createSharedProbeViewport}=await helper(),h=viewportHarness(THREE),instances=new THREE.InstancedMesh(h.geometry,h.material,300);instances.userData.records=Array.from({length:300},(_,i)=>({type:'Pad',uuid:'p'+i,net:'VCC'}));for(let i=0;i<300;i++)instances.setMatrixAt(i,new THREE.Matrix4().makeTranslation(i,0,0));h.source.add(instances);

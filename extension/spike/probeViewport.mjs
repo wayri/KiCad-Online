@@ -70,7 +70,7 @@ export function createProbeNetInspection(THREE,source,{maxRecords=8192}={}){
   const nets=[...selectionNetNames(selection,source.board)].sort(),key=JSON.stringify(nets);if(!enabled||!nets.length){clear();return state();}if(key===signature)return state();clear();signature=key;
   const wanted=new Set(nets);let used=0;const take=(records,key=record=>record.net)=>{const result=[];for(const record of records||[]){if(!wanted.has(key(record)))continue;if(used>=maxRecords){omitted++;continue;}used++;result.push(record);}return result;};
   const tracks=take(source.board.tracks),pads=take(source.pads),vias=take(source.board.vias),zones=take(source.zones,entry=>entry.record.net);
-  current=createNetInspection(THREE,{...source,board:{...source.board,tracks,pads,vias},pads,zones});current.setColorMode(colorMode);group.add(current.group);current.update(selection,true);return state();
+  current=createNetInspection(THREE,{...source,logarithmicDepth:false,board:{...source.board,tracks,pads,vias},pads,zones});current.setColorMode(colorMode);group.add(current.group);current.update(selection,true);return state();
  }
  return {group,update,state,setColorMode(value){colorMode=value==='accent'?'accent':'layer';current?.setColorMode(colorMode);},dispose:clear};
 }
@@ -84,11 +84,11 @@ export function createSharedProbeViewport({THREE,OrbitControls,host,source,sourc
  // which belong to the main context. No new shadow/AO/environment targets.
  for(const light of sourceScene.children.filter(node=>node.isLight)){const copy=light.clone();copy.castShadow=false;scene.add(copy);}
  let camera=new THREE.PerspectiveCamera(45,1,.01,10000);camera.up.set(0,0,1);camera.position.set(30,-40,60);
- const clipCenter=new THREE.Vector3();let clipRadius=1;let renderer,controls,observer,alive=true,frame=0,contextLost=false,currentSelection=selection,selectionDim=true,mode=selectionMode,selectionBounds=null,selectionPoint=null,selectionStats={matched:0,highlighted:0,limited:false},terminalAnnotations=null,terminalStatus=null;
+ const clipCenter=new THREE.Vector3();let clipRadius=1;let renderer,controls,observer,alive=true,frame=0,contextLost=false,currentSelection=selection,selectionDim=true,mode=selectionMode,selectionBounds=null,selectionPoint=null,anchorPoints=[],selectionStats={matched:0,highlighted:0,limited:false},terminalAnnotations=null,terminalStatus=null;
  const overlayMaterial=new THREE.MeshBasicMaterial({color:dark?0x4de3ee:0x007b91,transparent:true,opacity:.65,depthTest:false,depthWrite:false,toneMapped:false,side:THREE.DoubleSide}),overlay=new THREE.Group();overlay.name='probe-selected-geometry';scene.add(overlay);
  const layerMaterials=new Map();
  function selectedMaterial(record){const layer=record?.layer;if(netHighlightColor!=='layer'||!layer||typeof netInspectionSource?.colorForLayer!=='function')return overlayMaterial;if(!layerMaterials.has(layer)){if(layerMaterials.size>=64)return overlayMaterial;const material=overlayMaterial.clone();material.color.set(netInspectionSource.colorForLayer(layer));layerMaterials.set(layer,material);}return layerMaterials.get(layer);}
- const dimMaterial=new THREE.MeshBasicMaterial({color:0x80858c,transparent:true,opacity:.2,depthWrite:false,side:THREE.DoubleSide}),dimLineMaterial=new THREE.LineBasicMaterial({color:0x80858c,transparent:true,opacity:.2,depthWrite:false}),normalMaterials=new WeakMap(),normalInstanceColors=new WeakMap();
+ const dimMaterial=new THREE.MeshBasicMaterial({color:0x80858c,transparent:true,opacity:.14,depthWrite:false,side:THREE.FrontSide,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:16}),dimLineMaterial=new THREE.LineBasicMaterial({color:0x80858c,transparent:true,opacity:.2,depthWrite:false}),normalMaterials=new WeakMap(),normalInstanceColors=new WeakMap();
  const matrix=new THREE.Matrix4(),local=new THREE.Matrix4(),box=new THREE.Box3(),raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),gesture=tapGesture();
  const visible=node=>{for(let n=node;n;n=n.parent)if(!n.visible)return false;return true;};
  let visibleLayers=null;const sourceVisibility=new WeakMap(),sourceMatrices=new WeakMap(),filteredMatrices=new WeakMap(),zeroMatrix=new THREE.Matrix4().makeScale(0,0,0);
@@ -113,21 +113,38 @@ export function createSharedProbeViewport({THREE,OrbitControls,host,source,sourc
  function selectedBounds(){
   const netState=netInspection?.update(currentSelection),netActive=netState?.active;if(netInspection){netInspection.group.traverse(object=>{if(object.isInstancedMesh&&sourceMatrices.has(object))object.instanceMatrix=sourceMatrices.get(object);});explosion.overlay(netInspection.group);}
   if(netStatus){netStatus.hidden=!netState?.nets.length;netStatus.textContent=netState?.nets.length?`Full net 3D: ${netState.tracks} rendered segments · ${netState.pads} pad surfaces · ${netState.vias} vias · ${netState.fills} fills${netState.omitted?`; ${netState.omitted} omitted`:""}. ${selectionDim?"Translucent original-color":"Original color"} context.`:"";netStatus.title=netState?.warnings.join("\n")||"";}
-  applyLayers();const matches=selectionMatcher(currentSelection,board);let matched=0,count=0;const union=new THREE.Box3();tree.root.updateWorldMatrix(true,true);overlay.clear();
+  applyLayers();const matches=selectionMatcher(currentSelection,board);let matched=0,count=0;const union=new THREE.Box3();anchorPoints=[];const pushAnchor=(pt,priority)=>{if(anchorPoints.length<256&&pt&&Number.isFinite(pt.x)&&Number.isFinite(pt.y)&&Number.isFinite(pt.z))anchorPoints.push({point:pt,priority});};tree.root.updateWorldMatrix(true,true);overlay.clear();
   for(const object of tree.pickables){if(!visible(object))continue;const records=object.userData.records||[object.userData.record];
-   for(let index=0;index<records.length;index++){if(!matches(records[index]))continue;if(object.isInstancedMesh){object.getMatrixAt(index,local);if(local.determinant()===0)continue;}matched++;if(netActive||count>=256)continue;
-    if(!object.geometry.boundingBox)object.geometry.computeBoundingBox();box.copy(object.geometry.boundingBox);if(object.isInstancedMesh)matrix.multiplyMatrices(object.matrixWorld,local);else matrix.copy(object.matrixWorld);box.applyMatrix4(matrix);
-    if(box.isEmpty())continue;union.union(box);
-    // Exact source geometry and instance transform, not a projected bounding box.
-    // Geometry is shared read-only; only this lightweight object/material is ours.
-    if(object.isMesh){const highlight=new THREE.Mesh(object.geometry,selectedMaterial(records[index]));highlight.matrix.copy(matrix);highlight.matrixAutoUpdate=false;highlight.frustumCulled=false;highlight.renderOrder=100;overlay.add(highlight);count++;}
+   for(let index=0;index<records.length;index++){const rec=records[index];if(!matches(rec))continue;if(object.isInstancedMesh){object.getMatrixAt(index,local);if(local.determinant()===0)continue;}matched++;
+    const terminalLike=rec&&(rec.type==='Pad'||rec.type==='Via'||rec.pinNumber!==undefined||rec.type==='Component');
+    if((!netActive&&count<256)||(terminalLike&&anchorPoints.length<192)){
+     if(!object.geometry.boundingBox)object.geometry.computeBoundingBox();box.copy(object.geometry.boundingBox);if(object.isInstancedMesh)matrix.multiplyMatrices(object.matrixWorld,local);else matrix.copy(object.matrixWorld);
+     if(!box.isEmpty()){
+      box.applyMatrix4(matrix);
+      if(!box.isEmpty()){
+       if(anchorPoints.length<192)pushAnchor(box.getCenter(new THREE.Vector3()),rec?.type==='Pad'||rec?.type==='Via'||rec?.pinNumber!==undefined?0:2);
+       if(!netActive&&count<256){
+        union.union(box);
+        // Exact source geometry and instance transform, not a projected bounding box.
+        // Geometry is shared read-only; only this lightweight object/material is ours.
+        if(object.isMesh){const highlight=new THREE.Mesh(object.geometry,selectedMaterial(rec));highlight.matrix.copy(matrix);highlight.matrixAutoUpdate=false;highlight.frustumCulled=false;highlight.renderOrder=100;overlay.add(highlight);count++;}
+       }
+      }
+     }
+    }
    }
   }
-  if(netActive){netInspection.group.updateWorldMatrix(true,true);netInspection.group.traverse(object=>{if(!object.geometry||!visible(object))return;if(!object.geometry.boundingBox)object.geometry.computeBoundingBox();if(object.geometry.boundingBox)union.union(box.copy(object.geometry.boundingBox).applyMatrix4(object.matrixWorld));});}
+  if(netActive){netInspection.group.updateWorldMatrix(true,true);netInspection.group.traverse(object=>{if(!object.geometry||!visible(object))return;if(!object.geometry.boundingBox)object.geometry.computeBoundingBox();if(object.geometry.boundingBox)union.union(box.copy(object.geometry.boundingBox).applyMatrix4(object.matrixWorld));
+   if(anchorPoints.length<256){
+    const role=object.material?.userData?.netRole||object.userData?.netRole||'',priority=role==='pad'||role==='via'||object.userData?.explodeSpan?0:1;
+    if(object.isInstancedMesh&&object.geometry.boundingBox){const limit=Math.min(object.count,96);for(let i=0;i<limit&&anchorPoints.length<256;i++){object.getMatrixAt(i,local);if(local.determinant()===0)continue;matrix.multiplyMatrices(object.matrixWorld,local);pushAnchor(box.copy(object.geometry.boundingBox).applyMatrix4(matrix).getCenter(new THREE.Vector3()),priority);}}
+    else if(object.geometry.attributes?.position?.count>0){const pos=object.geometry.attributes.position,total=pos.count,step=Math.max(1,Math.floor(total/24));for(let i=0;i<total&&anchorPoints.length<256;i+=step)pushAnchor(new THREE.Vector3(pos.getX(i),pos.getY(i),pos.getZ(i)).applyMatrix4(object.matrixWorld),priority);}
+   }
+  });}
   selectionBounds=union.isEmpty()?null:union;tree.root.traverse(object=>{if(!object.material)return;if(!normalMaterials.has(object))normalMaterials.set(object,object.material);if(object.isInstancedMesh){if(!normalInstanceColors.has(object))normalInstanceColors.set(object,object.instanceColor);object.instanceColor=selectionBounds&&selectionDim?null:normalInstanceColors.get(object);}object.material=selectionBounds&&selectionDim&&object.userData.record?.type!=='Silkscreen'?(object.isMesh?dimMaterial:object.isLine?dimLineMaterial:normalMaterials.get(object)):normalMaterials.get(object);});
   selectionStats=netActive?{matched,highlighted:netState.tracks+netState.pads+netState.vias+netState.platedPads+netState.fills+netState.boundaries,limited:netState.omitted>0||netState.sourceLimited}:{matched,highlighted:count,limited:matched>count};return selectionStats;
  }
- function projectAnchor(){if(!alive||!selectionBounds)return null;camera.updateMatrixWorld();const point=(selectionPoint?.clone()||selectionBounds.getCenter(new THREE.Vector3())).project(camera),w=Math.max(1,host.clientWidth||320),h=Math.max(1,host.clientHeight||240),rect=host.getBoundingClientRect?.()||{left:0,top:0};return{x:rect.left+(point.x+1)*w/2,y:rect.top+(1-point.y)*h/2,visible:point.z>=-1&&point.z<=1&&Math.abs(point.x)<=1&&Math.abs(point.y)<=1};}
+ function projectAnchor(fromScreen){if(!alive||!selectionBounds)return null;camera.updateMatrixWorld();const rect=host.getBoundingClientRect?.()||{left:0,top:0,width:0,height:0},w=Math.max(1,rect.width||host.clientWidth||320),h=Math.max(1,rect.height||host.clientHeight||240),toScreen=worldPt=>{const p=worldPt.clone().project(camera);return{x:rect.left+(p.x+1)*w/2,y:rect.top+(1-p.y)*h/2,ndcX:p.x,ndcY:p.y,visible:p.z>=-1&&p.z<=1&&Math.abs(p.x)<=1&&Math.abs(p.y)<=1};};if(selectionPoint){const hit=toScreen(selectionPoint);return{x:hit.x,y:hit.y,visible:hit.visible};}if(anchorPoints.length){const cx=rect.left+w/2,cy=rect.top+h/2;let best=null,bestScore=Infinity;for(const item of anchorPoints){const s=toScreen(item.point);if(!s.visible)continue;const edge=(Math.abs(s.ndcX)>0.86||Math.abs(s.ndcY)>0.86)?350:0,refDist=fromScreen&&Number.isFinite(fromScreen.x)&&Number.isFinite(fromScreen.y)?Math.hypot(s.x-fromScreen.x,s.y-fromScreen.y)*0.15:0,score=item.priority*800+edge+Math.hypot(s.x-cx,s.y-cy)+refDist;if(score<bestScore){bestScore=score;best=s;}}if(best)return{x:best.x,y:best.y,visible:true};const first=toScreen(anchorPoints[0].point);return{x:first.x,y:first.y,visible:false};}const fallback=toScreen(selectionBounds.getCenter(new THREE.Vector3()));return{x:fallback.x,y:fallback.y,visible:fallback.visible};}
  function fit(view){if(!alive)return false;resize();tree.root.updateWorldMatrix(true,true);const bounds=selectionBounds||new THREE.Box3().setFromObject(tree.root);if(bounds.isEmpty())return false;const target=bounds.getCenter(new THREE.Vector3()),dimensions=bounds.getSize(new THREE.Vector3()),direction=view?new THREE.Vector3(...boardViewPreset(view).direction).normalize():camera.position.clone().sub(controls.target).normalize();if(view)camera.up.fromArray(boardViewPreset(view).up);if(!direction.lengthSq())direction.set(.45,-.6,1).normalize();
   const distance=boxFitDistance([Math.max(2,dimensions.x),Math.max(2,dimensions.y),Math.max(1,dimensions.z)],direction.toArray(),45,camera.aspect,.8,camera.up.toArray());if(!distance)return false;fitProjection(camera,distance);
   updateSceneBounds();controls.minDistance=.1;controls.maxDistance=Math.max(10000,distance*8);controls.target.copy(target);camera.position.copy(target).addScaledVector(direction,distance);const clip=boardClipRange(distance,clipRadius);camera.near=clip.near;camera.far=clip.far;camera.updateProjectionMatrix();controls.update();invalidate();return true;

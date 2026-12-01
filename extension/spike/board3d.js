@@ -46,7 +46,7 @@ import { selectionMatcher, selectionNetNames, pickSavedGeometry, selectionGestur
 import { sphereFitDistance,boxFitDistance } from "./fitPolicy.mjs";
 import { qualityName, qualityViewport, graphicsProfile, boardOcclusion, boardClipRange, configureOcclusionDepth, studioMaterials, padHasMaskOpening, physicalColors, copperDepthPolicy, copperCapMaterials, configureCopperDepth, createLinearCopperMaterials, registerCopperDepthPrecision } from "./renderQuality.mjs";
 import { createResultOverlay } from "./result3d.js";
-import { createSourceZoneIndex,drillLoopInsideBoard,boardRimGeometry } from "./sourceGeometry.mjs";
+import { createSourceZoneIndex,drillLoopInsideBoard,boardRimGeometry,extrudeBoardSubstrate } from "./sourceGeometry.mjs";
 import { padSourceDetails } from "./padGeometry.mjs";
 import {sourceSelectionRecords} from './sourceSelection.mjs';
 import {drillWallGeometry,copperStrokeBatches,smoothPadOutline,smoothDrillOutline,outerCopperPlacement,zoneSurfaceZ,substrateEnvelope,refineCopperTracks} from './copperGeometry.mjs';
@@ -70,12 +70,12 @@ const STYLE = `
 :host([data-compact="true"]) .bar .secondary-tools .explode-control input{min-width:50px;flex:1}
 
   :host{display:block;width:100%;height:100%;font:12px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;
-    --ink:#e6e9ef;--surface:#151820;--bar:#1e2128;--border:#343944;--accent:#91b9ff;
-    --muted:#9ca5b5;--button:#292d36;--button-border:#343944;--button-ink:#e6e9ef;
-    --hint:#1e2128e8;--panel:#1e2128f2;--menu:#252a34;--notice:#1e2128;color:var(--ink)}
-  :host([data-theme="light"]){--ink:#252c38;--surface:#e7ebf1;--bar:#fff;--border:#d9dee7;
-    --accent:#336ac2;--muted:#616d80;--button:#edf0f5;--button-border:#d9dee7;--button-ink:#252c38;
-    --hint:#ffffffed;--panel:#fffffff2;--menu:#fff;--notice:#fff}
+    --ink:#eaedf1;--surface:#181a1d;--bar:#202327;--border:#363b42;--accent:#79d7c0;
+    --muted:#9da5b0;--button:#282c31;--button-border:#363b42;--button-ink:#eaedf1;
+    --hint:#202327eb;--panel:#202327f5;--menu:#282c31;--notice:#202327;color:var(--ink)}
+  :host([data-theme="light"]){--ink:#1b222c;--surface:#eef1f5;--bar:#ffffff;--border:#d4dae2;
+    --accent:#2a7b68;--muted:#5a6573;--button:#eceff3;--button-border:#d4dae2;--button-ink:#1b222c;
+    --hint:#ffffffed;--panel:#fffffff5;--menu:#ffffff;--notice:#ffffff}
   *{box-sizing:border-box}.shell{display:flex;flex-direction:column;width:100%;height:100%;min-height:0;background:var(--surface)}
   .bar{display:flex;align-items:center;gap:6px;min-height:40px;padding:5px 10px;background:var(--bar);border-bottom:1px solid var(--border);flex-wrap:nowrap;flex-shrink:0;min-width:0}
   .title{font-size:10px;font-weight:650;letter-spacing:.07em;color:var(--muted);white-space:nowrap}.detail{font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}.spacer{flex:1;min-width:0}
@@ -136,7 +136,7 @@ function makeInstanced(group, geometry, material, records, place, identity) {
   const mesh = new THREE.InstancedMesh(geometry, material, records.length);
   const object = new THREE.Object3D();
   records.forEach((item, index) => {
-    place(object, item);
+    place(object, item, index);
     object.updateMatrix();
     mesh.setMatrixAt(index, object.matrix);
   });
@@ -301,12 +301,19 @@ export function mountBoard3D(container, source, options = {}) {
   scene.environment = environment?.texture||null; scene.environmentIntensity = .65;
   canvasHost.append(renderer.domElement);
   const controls = new OrbitControls(camera, renderer.domElement);
-  let userAdjustedCamera = false,cameraMoving=false;
-  const cameraInteraction = () => { userAdjustedCamera=true;cameraMoving=true;invalidate(); };
-  const cameraInteractionEnd = () => { cameraMoving=false;invalidate(); };
+  let userAdjustedCamera = false,cameraMoving=false,cameraSettling=false,motionSettleTimer=null;
+  const cameraInteraction = () => { userAdjustedCamera=true;cameraMoving=true;clearTimeout(motionSettleTimer);motionSettleTimer=null;invalidate(); };
+  const cameraInteractionEnd = () => { cameraMoving=false;cameraSettling=true;clearTimeout(motionSettleTimer);motionSettleTimer=setTimeout(()=>{motionSettleTimer=null;cameraSettling=false;invalidate();},180);invalidate(); };
+  const onControlsChange = () => {
+    if(!cameraMoving&&userAdjustedCamera){
+      cameraSettling=true;clearTimeout(motionSettleTimer);
+      motionSettleTimer=setTimeout(()=>{motionSettleTimer=null;cameraSettling=false;invalidate();},180);
+    }
+    invalidate();
+  };
   controls.addEventListener("start", cameraInteraction);
   controls.addEventListener("end", cameraInteractionEnd);
-  controls.addEventListener('change',invalidate);
+  controls.addEventListener('change',onControlsChange);
   controls.enableDamping = true; controls.dampingFactor = 0.1; controls.screenSpacePanning = true;
   controls.minDistance = .1; controls.maxDistance = extent * 8;
   const lightingRig=createBoardLighting(THREE,{scene,renderer,extent});
@@ -346,105 +353,208 @@ export function mountBoard3D(container, source, options = {}) {
     if (!copperGroups.has(layer)) { const group = new THREE.Group(); group.name = layer; boardGroup.add(group); copperGroups.set(layer, group); group.visible=!mechanical; }
     return copperGroups.get(layer);
   };
-  let silkscreen=[],silkRefreshTimer=null;
+  let silkscreen=[],silkRefreshTimer=null,silkInitTimer=null,zoneSliceTimer=null,flushPendingZones=()=>{};const pendingZoneQueue=[];
   const refinedTracks=mechanical?{tracks:[],warnings:[]}:refineCopperTracks(board.tracks,sourceAST);geometryDiagnostics.push(...refinedTracks.warnings);
   const substratePose=substrateEnvelope(thickness,copperPlan.byLayer);
   if(substratePose.missingOuterDepths)geometryDiagnostics.push('Outer copper inner-face depths are incomplete; missing substrate faces use the nominal board envelope.');
-  const shape = boardShape(board, world);
+  const outlineLoops = board.outlineLoops?.filter((loop) => loop.length >= 3) || [];
+  const outer = board.outlineLoops?.[0], outlineHoles = board.outlineLoops?.slice(1) || [];
+  const outerFallback = outlineLoops[0] || [
+    [board.bounds.minX, board.bounds.minY], [board.bounds.maxX, board.bounds.minY],
+    [board.bounds.maxX, board.bounds.maxY], [board.bounds.minX, board.bounds.maxY]
+  ];
   // Saved pad/via drill loops cut the substrate itself; NPTH does not need a
   // copper annulus. Cap triangulation work and disclose omissions explicitly.
-  const drilled=new Set(),acceptedDrills=[];let drillCount=0,drillPoints=0,omittedDrills=0;
+  const drilled=new Set(),acceptedDrills=[],acceptedHoleWorld=[];let drillCount=0,drillPoints=0,omittedDrills=0;
   const inside=(point,loop)=>{let result=false;for(let i=0,j=loop.length-1;i<loop.length;j=i++){const [a,b]=[loop[i],loop[j]];if((a[1]>point[1])!==(b[1]>point[1])&&point[0]<(b[0]-a[0])*(point[1]-a[1])/(b[1]-a[1])+a[0])result=!result;}return result;};
-  const outer=board.outlineLoops?.[0],outlineHoles=board.outlineLoops?.slice(1)||[];
+  const segDistSq=(p,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l2=dx*dx+dy*dy,t=l2>0?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l2)):0,px=a[0]+t*dx-p[0],py=a[1]+t*dy-p[1];return px*px+py*py;};
+  const circleClearOfLoop=(pt,r,loop)=>{const r2=(r+1e-4)*(r+1e-4);for(let i=0,j=loop.length-1;i<loop.length;j=i++)if(segDistSq(pt,loop[j],loop[i])<=r2)return false;return true;};
+  const drillOutlineCache=new Map();
   for(const item of [...nativePads,...(mechanical?[]:board.vias.filter(via=>copperPlan.viaSpans.get(via.id)?.through).map(via=>({...via,shape:'circle',width:via.size,height:via.size,drillShape:'circle',rotation:0})))]){
-    if(!(item.drill>0))continue;const loop=smoothDrillOutline(item);if(!loop){omittedDrills++;continue;}
-    const angle=(item.rotation||0)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle),[cx,cy]=world(item.at);
+    if(!(item.drill>0))continue;
+    const dShape=item.drillShape||'circle',dw=item.drillWidth??item.drill,dh=item.drillHeight??(dShape==='circle'?dw:undefined),ox=item.drillOffset?.[0]||0,oy=item.drillOffset?.[1]||0;
+    const [cx,cy]=world(item.at);
+    const dedupKey=`${Math.round(cx*1e4)},${Math.round(cy*1e4)},${Math.round((item.rotation||0)*100)},${dShape},${dw},${dh},${ox},${oy}`;
+    if(drilled.has(dedupKey))continue;
+    const cacheKey=`${dShape}|${dw}|${dh}|${ox}|${oy}`;
+    let loop=drillOutlineCache.get(cacheKey);
+    if(loop===undefined){loop=smoothDrillOutline(item,{minSegments:16});drillOutlineCache.set(cacheKey,loop||null);}
+    if(!loop){omittedDrills++;continue;}
     if(outlineHoles.some(hole=>inside(item.at,hole)))continue;
+    if(drillCount>=1024||drillPoints+loop.length>100000||!outer){omittedDrills++;continue;}
+    const angle=(item.rotation||0)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
     const points=loop.map(([x,y])=>[cx+x*c+y*s,cy+x*s-y*c]);
-    const key=JSON.stringify(points.map(point=>point.map(value=>Math.round(value*10000)/10000)));if(drilled.has(key))continue;
-    if(drillCount>=1024||drillPoints+points.length>100000||!outer){omittedDrills++;continue;}
-    const saved=points.map(([x,y])=>[x+centerX,centerY-y]),xs=saved.map(p=>p[0]),ys=saved.map(p=>p[1]);
-    const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
+    const saved=points.map(([x,y])=>[x+centerX,centerY-y]);
+    let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+    for(let i=0;i<saved.length;i++){const sx=saved[i][0],sy=saved[i][1];if(sx<minX)minX=sx;if(sx>maxX)maxX=sx;if(sy<minY)minY=sy;if(sy>maxY)maxY=sy;}
     const nearby=acceptedDrills.filter(d=>d.maxX>=minX-1e-8&&d.minX<=maxX+1e-8&&d.maxY>=minY-1e-8&&d.minY<=maxY+1e-8);
-    if(!drillLoopInsideBoard(saved,outer,[...outlineHoles,...nearby.map(d=>d.loop)])){omittedDrills++;continue;}
-    acceptedDrills.push({loop:saved,minX,maxX,minY,maxY});
-    drilled.add(key);drillCount++;drillPoints+=points.length;shape.holes.push(pathFor(points,point=>point));
+    const isPureCircle=dShape==='circle'&&dw===dh&&ox===0&&oy===0;
+    const circleRadius=isPureCircle?dw/2:0;
+    let validDrill=false;
+    if(isPureCircle&&inside(item.at,outer)&&circleClearOfLoop(item.at,circleRadius,outer)&&outlineHoles.every(h=>!inside(h[0],saved)&&circleClearOfLoop(item.at,circleRadius,h))&&nearby.every(d=>d.circleRadius>0&&Math.hypot(item.at[0]-d.sx,item.at[1]-d.sy)>circleRadius+d.circleRadius+1e-4)){
+      validDrill=true;
+    }else{
+      validDrill=drillLoopInsideBoard(saved,outer,[...outlineHoles,...nearby.map(d=>d.loop)]);
+    }
+    if(!validDrill){omittedDrills++;continue;}
+    acceptedDrills.push({loop:saved,minX,maxX,minY,maxY,sx:item.at[0],sy:item.at[1],circleRadius});
+    drilled.add(dedupKey);drillCount++;drillPoints+=points.length;acceptedHoleWorld.push(points);
   }
   if(omittedDrills)geometryDiagnostics.push(`${omittedDrills} drill loops were omitted because they overlap another cut, cross the board boundary, or exceed the triangulation budget.`);
-  const substrate = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: substratePose.depth, bevelEnabled: false, curveSegments: 8 }),
-    [new THREE.MeshPhysicalMaterial(studioMaterials.solderMask),
-      new THREE.MeshStandardMaterial(studioMaterials.substrateEdge)]);
+  const outerWorld=outerFallback.map(world),allHoleWorld=[...outlineLoops.slice(1).map(loop=>loop.map(world)),...acceptedHoleWorld];
+  let substrateGeometry=extrudeBoardSubstrate(THREE,outerWorld,allHoleWorld,substratePose.depth,Earcut.triangulate);
+  if(!substrateGeometry){
+    const fallbackShape=boardShape(board,world);
+    for(const points of acceptedHoleWorld)fallbackShape.holes.push(pathFor(points,point=>point));
+    substrateGeometry=new THREE.ExtrudeGeometry(fallbackShape,{depth:substratePose.depth,bevelEnabled:false,curveSegments:8});
+  }
+  const substrate = new THREE.Mesh(substrateGeometry,
+    [configureCopperDepth(new THREE.MeshPhysicalMaterial(studioMaterials.solderMask), 'substrate'),
+      configureCopperDepth(new THREE.MeshStandardMaterial(studioMaterials.substrateEdge), 'substrate')]);
   const substrateMaterials=substrate.material;
   substrate.position.z = substratePose.bottom;
   substrate.receiveShadow = true;
   substrate.userData.record = { type: "Board", name: "Substrate", layer: "Edge.Cuts", id: "board" };
   substrate.userData.identity = viewportSceneIdentity("substrate", "Edge.Cuts", "board");
   boardGroup.add(substrate); pickables.push(substrate);
-  const edges = new THREE.LineSegments(boardRimGeometry(THREE,shape,substratePose.depth),
+  const toRimRing=loop=>{const out=loop.map(([x,y])=>({x,y}));if(out.length>2&&Math.hypot(out[0].x-out.at(-1).x,out[0].y-out.at(-1).y)<=1e-9)out.pop();return out;};
+  const edges = new THREE.LineSegments(boardRimGeometry(THREE,{extractPoints:()=>({shape:toRimRing(outerWorld),holes:allHoleWorld.map(toRimRing)})},substratePose.depth),
     new THREE.LineBasicMaterial({ color: 0x9bb7ac, transparent: true, opacity: .42 }));
   edges.position.z = substratePose.bottom; boardGroup.add(edges);
 
   if(!mechanical){
   try {
     const silk=globalThis.KiCadPCBRenderer.build(sourceAST,options.path||"",{silkscreenOnly:true});
-    silkscreen=makeSilkscreen(THREE,silk.primitives,board.bounds,copperPlan.byLayer,thickness,geometryDiagnostics,renderer.capabilities.getMaxAnisotropy());
-    for(const {mesh,layer} of silkscreen){groupFor(layer).add(mesh);visibilityRecord(mesh,"silkscreen",layer);}
-    if(silkscreen.length)geometryDiagnostics.push('Silkscreen uses saved board and footprint graphics. Text uses browser font metrics. Close views use a higher-density crop of the visible artwork.');
+    const silkLayers=["F.SilkS","B.SilkS"].filter(layer=>silk.primitives.some(p=>p.layer===layer&&!p.hidden&&!p.hitOnly));
+    for(const layer of silkLayers)groupFor(layer);
+    if(silkLayers.length)geometryDiagnostics.push('Silkscreen uses saved board and footprint graphics. Text uses browser font metrics. Close views use a higher-density crop of the visible artwork.');
     for(const warning of silk.warnings.filter(w=>w.includes("not drawn exactly")))geometryDiagnostics.push(warning);
+    if(silkLayers.length){
+      const mountSilk=()=>{
+        silkInitTimer=null;if(!active||contextLost)return;
+        try{
+          silkscreen=makeSilkscreen(THREE,silk.primitives,board.bounds,copperPlan.byLayer,thickness,modelDiagnostics,renderer.capabilities.getMaxAnisotropy());
+          for(const {mesh,layer} of silkscreen){groupFor(layer).add(mesh);visibilityRecord(mesh,"silkscreen",layer);rememberProbeResources(mesh);probeRegistry.sourceAdded(mesh);}
+          if(silkscreen.length){graphicsHealth.invalidate();invalidate();}
+        }catch(error){modelDiagnostics.push("Saved silkscreen could not be rendered: "+error.message);showModelDiagnostics();}
+      };
+      if(typeof setTimeout==='function')silkInitTimer=setTimeout(mountSilk,0);else mountSilk();
+    }
   } catch(error){geometryDiagnostics.push("Saved silkscreen could not be rendered: "+error.message);}
+  const padOnCopper=(item,layer)=>Array.isArray(item.layers)&&item.layers.length
+    ? (item.layers.includes(layer)||item.layers.includes('*.Cu')||(item.layers.includes('F&B.Cu')&&['F.Cu','B.Cu'].includes(layer)))
+    : item.layer===layer;
+  const layerDrillHoles=new Map();
+  const pushLayerHole=(layer,at,drill,outer)=>{if(!(drill>0&&outer>drill)||!Array.isArray(at))return;const[x,y]=world(at);if(!layerDrillHoles.has(layer))layerDrillHoles.set(layer,[]);if(layerDrillHoles.get(layer).length<4096)layerDrillHoles.get(layer).push({x,y,drillRadius:drill/2,outerRadius:outer/2});};
+  for(const via of board.vias){const span=copperPlan.viaSpans.get(via.id);if(!span)continue;const i0=copperPlan.layers.findIndex(l=>l.name===span.from),i1=copperPlan.layers.findIndex(l=>l.name===span.to);if(i0>=0&&i1>=0){const lo=Math.min(i0,i1),hi=Math.max(i0,i1);for(let i=lo;i<=hi;i++)pushLayerHole(copperPlan.layers[i].name,via.at,via.drill,via.size);}}
+  for(const pad of nativePads){const d=pad.drillWidth||pad.drill;if(pad.nativeType==='thru_hole'&&d>0){for(const {name:layer}of copperPlan.layers)if(padOnCopper(pad,layer))pushLayerHole(layer,pad.at,d,Math.min(pad.width||0,pad.height||0));}}
+  const outerZoneTasks=[],innerZoneTasks=[];
   for (const {name:layer} of copperPlan.layers) {
     const color=layerThreeColor(layer);
     const saved=copperPlan.byLayer.get(layer),placement=['F.Cu','B.Cu'].includes(layer)?outerCopperPlacement(layer,thickness,saved?.thickness||.035,saved?.z):{center:saved.z,base:saved.z-saved.thickness/2,thickness:saved.thickness},z=placement.center;
     for(const category of ['tracks','arcs']){
-    const candidates=refinedTracks.tracks.filter(item=>item.layer===layer&&(isArc(item)?'arcs':'tracks')===category),stroke=copperStrokeBatches(THREE,candidates,{world,z,thickness:placement.thickness});
+    const candidates=refinedTracks.tracks.filter(item=>item.layer===layer&&(isArc(item)?'arcs':'tracks')===category),stroke=copperStrokeBatches(THREE,candidates,{world,z,thickness:placement.thickness,holes:layerDrillHoles.get(layer)});
     if(stroke.invalid)geometryDiagnostics.push(`${layer}: invalid saved track widths or positions omitted.`);
     if(stroke.plan?.limited)geometryDiagnostics.push(`${layer}: large track caps exceed the ${stroke.plan.tolerance} mm tessellation tolerance at the 128-segment display limit.`);
     const trackMaterial=configureCopperDepth(new THREE.MeshStandardMaterial({color,...studioMaterials.copper}),'track');
     for(const batch of stroke.batches){const mesh=makeInstanced(groupFor(layer),batch.geometry,trackMaterial,batch.records,batch.place,viewportSceneIdentity('copper-track',layer,category+'-'+batch.part));if(mesh){visibilityRecord(mesh,category,layer);pickables.push(mesh);appearanceRecords.push({mesh,role:'tracks',layer});}}
     if(!stroke.batches.length)trackMaterial.dispose();
     }
-    const pads = nativePads.filter(item=>item.nativeType!=='np_thru_hole'&&
-      (item.layer===layer||item.layers?.includes(layer)||item.layers?.includes('*.Cu')||
-       item.layers?.includes('F&B.Cu')&&['F.Cu','B.Cu'].includes(layer)));
-    const batches=new Map();let omittedPads=0;
-    for(const pad of pads){const key=JSON.stringify([pad.shape,pad.width,pad.height,pad.roundrectRatio,pad.drill,pad.drillShape,pad.drillWidth,pad.drillHeight,pad.drillOffset,pad.customAnchor,pad.customPrimitives]);if(!batches.has(key)){const outline=smoothPadOutline(pad);if(!outline||batches.size>=256){omittedPads++;continue;}if(outline.tessellation.limited)geometryDiagnostics.push(`${layer}: a pad contour retains validated geometry because the 0.0025 mm tolerance could not be met within hole-containment/display limits.`);batches.set(key,{outline,pads:[]});}batches.get(key).pads.push(pad);}
+    const pads = nativePads.filter(item=>item.nativeType!=='np_thru_hole'&&padOnCopper(item,layer))
+      .sort((a,b)=>Number(padHasMaskOpening(b,layer))-Number(padHasMaskOpening(a,layer)));
+    const batches=new Map(),seenLayerPads=new Set();let omittedPads=0;
+    for(const pad of pads){const exposed=padHasMaskOpening(pad,layer);const dedup=`${Math.round((pad.at?.[0]||0)*1e4)},${Math.round((pad.at?.[1]||0)*1e4)},${Math.round((pad.rotation||0)*100)},${pad.shape},${pad.width},${pad.height},${pad.drill||0}`;if(seenLayerPads.has(dedup))continue;seenLayerPads.add(dedup);const key=JSON.stringify([exposed,pad.shape,pad.width,pad.height,pad.roundrectRatio,pad.drill,pad.drillShape,pad.drillWidth,pad.drillHeight,pad.drillOffset,pad.customAnchor,pad.customPrimitives]);if(!batches.has(key)){const outline=smoothPadOutline(pad);if(!outline||batches.size>=256){omittedPads++;continue;}if(outline.tessellation.limited)geometryDiagnostics.push(`${layer}: a pad contour retains validated geometry because the 0.0025 mm tolerance could not be met within hole-containment/display limits.`);batches.set(key,{outline,exposed,pads:[]});}batches.get(key).pads.push(pad);}
     if(omittedPads)geometryDiagnostics.push(`${layer}: ${omittedPads} unsupported/ambiguous pad shapes omitted; no rectangular stand-ins were substituted.`);
-    const padMaterial=batches.size?copperCapMaterials(THREE,'pad',{color:0xffffff,...studioMaterials.copper},{logarithmicDepth:true}):null;
+    const exposedPadMaterial=batches.size?copperCapMaterials(THREE,'pad',{color:0xffffff,...studioMaterials.copper},{logarithmicDepth:true}):null;
+    const coatedPadMaterial=batches.size?copperCapMaterials(THREE,'coatedPad',{color:0xffffff,...studioMaterials.copper},{logarithmicDepth:true}):null;
+    let usedExposed=false,usedCoated=false;
     for(const [key,batch]of batches){const geometry=padExtrusion(batch.outline,placement.thickness);
+      const padMaterial=batch.exposed?exposedPadMaterial:coatedPadMaterial;
+      if(batch.exposed)usedExposed=true;else usedCoated=true;
       const padMesh=makeInstanced(groupFor(layer),geometry,padMaterial,batch.pads,(object,pad)=>{const[x,y]=world(pad.at);object.position.set(x,y,placement.base);object.rotation.z=(pad.rotation||0)*Math.PI/180;},viewportSceneIdentity('copper-pad',layer,key));
       if(padMesh){visibilityRecord(padMesh,'pads',layer);pickables.push(padMesh);appearanceRecords.push({mesh:padMesh,role:'pads',layer,pads:batch.pads});}
     }
-    for(const zone of savedZones.forLayer(layer)){
-      const record={id:zone.id,contour:zone.contour,layer,net:zone.net,filled:zone.filled,type:zone.filled?'Zone':'Zone boundary'};
-      const depth=zone.filled?(['F.Cu','B.Cu'].includes(layer)?zoneSurfaceZ(layer,placement):placement.center):z;
-      let geometry;
-      try{
-        const built=savedZoneBufferGeometry(THREE,zone,{world,triangulate:Earcut.triangulate,maxBytes:zoneBudget-zoneStats.retainedBytes});
-        geometry=built.geometry;
-        zoneStats.retainedBytes+=built.bytes;zoneStats.renderedContours++;zoneStats.vertices+=built.vertices;
-      }catch(error){
-        zoneStats.rejected++;
-        zoneBuffers.push({record,geometry:null,depth});
-        if(zoneStats.rejected<=16)geometryDiagnostics.push(`${layer}: saved zone ${zone.id} contour ${zone.contour}: ${error.message}`);
-        continue;
-      }
-      zoneBuffers.push({record,geometry,depth});
-      const mesh=zone.filled?new THREE.Mesh(geometry,
-        configureCopperDepth(new THREE.MeshStandardMaterial({color,...studioMaterials.copper,side:THREE.DoubleSide,depthWrite:true}),'zone')):
-        new THREE.LineLoop(geometry,new THREE.LineBasicMaterial({color:layerThreeColor(layer),transparent:true,opacity:.6}));
-      mesh.position.z=depth;mesh.userData.record=record;groupFor(layer).add(mesh);
-      visibilityRecord(mesh,zone.filled?'fills':'polygons',layer);
-      if(zone.filled){pickables.push(mesh);appearanceRecords.push({mesh,role:'zone',layer});}
+    if(exposedPadMaterial&&!usedExposed)exposedPadMaterial.forEach(m=>m.dispose());
+    if(coatedPadMaterial&&!usedCoated)coatedPadMaterial.forEach(m=>m.dispose());
+    const targetZoneQueue=['F.Cu','B.Cu'].includes(layer)?outerZoneTasks:innerZoneTasks;
+    for(const zone of savedZones.forLayer(layer))targetZoneQueue.push({zone,layer,color,placement,z});
+  }
+  const deferredOuterZones=[];
+  for(const entry of outerZoneTasks){
+    if(typeof setTimeout==='function'&&entry.zone.size>4096)deferredOuterZones.push(entry);
+    else buildZoneEntry(entry);
+  }
+  pendingZoneQueue.push(...deferredOuterZones,...innerZoneTasks);
+  function buildZoneEntry(entry){
+    const {zone,layer,color,placement,z}=entry;
+    const record={id:zone.id,contour:zone.contour,layer,net:zone.net,filled:zone.filled,type:zone.filled?'Zone':'Zone boundary'};
+    const depth=zone.filled?(['F.Cu','B.Cu'].includes(layer)?zoneSurfaceZ(layer,placement):placement.center):z;
+    let geometry;
+    try{
+      const built=savedZoneBufferGeometry(THREE,zone,{world,triangulate:Earcut.triangulate,maxBytes:zoneBudget-zoneStats.retainedBytes});
+      geometry=built.geometry;
+      zoneStats.retainedBytes+=built.bytes;zoneStats.renderedContours++;zoneStats.vertices+=built.vertices;
+    }catch(error){
+      zoneStats.rejected++;
+      zoneBuffers.push({record,geometry:null,depth});
+      if(zoneStats.rejected<=16)(typeof modelDiagnostics!=='undefined'?modelDiagnostics:geometryDiagnostics).push(`${layer}: saved zone ${zone.id} contour ${zone.contour}: ${error.message}`);
+      return null;
     }
+    zoneBuffers.push({record,geometry,depth});
+    const useRealistic=realistic&&explode.get()===0&&!layerInspection.get();
+    const mesh=zone.filled?new THREE.Mesh(geometry,
+      configureCopperDepth(new THREE.MeshStandardMaterial({color:useRealistic?physicalColors.coatedCopper:color,metalness:useRealistic?.08:studioMaterials.copper.metalness,roughness:useRealistic?.52:studioMaterials.copper.roughness,side:THREE.DoubleSide,depthWrite:true}),'zone')):
+      new THREE.LineLoop(geometry,new THREE.LineBasicMaterial({color:layerThreeColor(layer),transparent:true,opacity:.6}));
+    mesh.position.z=depth;mesh.userData.record=record;groupFor(layer).add(mesh);
+    visibilityRecord(mesh,zone.filled?'fills':'polygons',layer);
+    if(zone.filled){pickables.push(mesh);appearanceRecords.push({mesh,role:'zone',layer});}
+    return mesh;
+  }
+  flushPendingZones=(predicate=null)=>{
+    if(!predicate){clearTimeout(zoneSliceTimer);zoneSliceTimer=null;}
+    if(!pendingZoneQueue.length)return;
+    const added=[],remaining=[];
+    for(let i=0;i<pendingZoneQueue.length;i++){
+      const entry=pendingZoneQueue[i];
+      if(!predicate||predicate(entry)){const mesh=buildZoneEntry(entry);if(mesh)added.push(mesh);}
+      else remaining.push(entry);
+    }
+    pendingZoneQueue.length=0;
+    if(remaining.length)pendingZoneQueue.push(...remaining);
+    for(const mesh of added){rememberProbeResources(mesh);probeRegistry.sourceAdded(mesh);}
+    if(added.length){
+      if(selectionAppearanceReady&&Object.keys(externalSelection).length)setSelection(externalSelection);
+      graphicsHealth.invalidate();invalidate();
+    }
+    if(typeof showModelDiagnostics==='function')showModelDiagnostics();
+  };
+  if(deferredOuterZones.length){
+    const stepOuterZones=()=>{
+      zoneSliceTimer=null;
+      if(!active||contextLost)return;
+      const start=globalThis.performance?.now?.()||0,added=[];
+      while(pendingZoneQueue.length&&['F.Cu','B.Cu'].includes(pendingZoneQueue[0].layer)){
+        const mesh=buildZoneEntry(pendingZoneQueue.shift());
+        if(mesh)added.push(mesh);
+        if((globalThis.performance?.now?.()||0)-start>=8)break;
+      }
+      for(const mesh of added){rememberProbeResources(mesh);probeRegistry.sourceAdded(mesh);}
+      if(added.length){
+        if(selectionAppearanceReady&&Object.keys(externalSelection).length)setSelection(externalSelection);
+        graphicsHealth.invalidate();invalidate();
+      }
+      if(pendingZoneQueue.length&&['F.Cu','B.Cu'].includes(pendingZoneQueue[0].layer))zoneSliceTimer=setTimeout(stepOuterZones,0);
+      else if(typeof showModelDiagnostics==='function')showModelDiagnostics();
+    };
+    zoneSliceTimer=setTimeout(stepOuterZones,0);
   }
   const viaBatches=new Map();let omittedVias=0;
   for(const via of board.vias){const span=copperPlan.viaSpans.get(via.id),outline=smoothPadOutline({shape:'circle',width:via.size,height:via.size,drill:via.drill,drillShape:'circle'});if(!outline||!span){omittedVias++;continue;}const key=JSON.stringify([via.size,via.drill,span.zMin,span.zMax]);if(!viaBatches.has(key)){if(viaBatches.size>=128){omittedVias++;continue;}viaBatches.set(key,{outline,span,vias:[]});}viaBatches.get(key).vias.push(via);}
   if(omittedVias)geometryDiagnostics.push(`${omittedVias} via bodies with unsupported annuli or unknown saved spans omitted.`);
-  const viaMaterial=new THREE.MeshStandardMaterial({color:physicalColors.exposedCopper,...studioMaterials.copper,...copperDepthPolicy('via','wall')});
+  const viaWallMaterial=viaBatches.size?configureCopperDepth(new THREE.MeshStandardMaterial({color:physicalColors.exposedCopper,...studioMaterials.copper,side:THREE.DoubleSide}),'barrel'):null;
   for(const[key,batch]of viaBatches){const geometry=drillWallGeometry(THREE,smoothDrillOutline({drill:batch.vias[0].drill,drillShape:'circle'}),batch.span.zMax-batch.span.zMin);
-    const wallMaterial=viaMaterial.clone();wallMaterial.side=THREE.DoubleSide;
     // Render the saved bore wall, not a solid annulus through the dielectric.
-    const mesh=makeInstanced(boardGroup,geometry,wallMaterial,batch.vias,(object,via)=>{const[x,y]=world(via.at);object.position.set(x,y,batch.span.zMin);},viewportSceneIdentity('via-barrel',batch.span.from+'-'+batch.span.to,key));if(mesh){visibilityRecord(mesh,'vias',batch.span.through?'through':batch.span.from+'-'+batch.span.to);pickables.push(mesh);viaExplode.push({mesh,span:batch.span});}}
+    const mesh=makeInstanced(boardGroup,geometry,viaWallMaterial,batch.vias,(object,via)=>{const[x,y]=world(via.at);object.position.set(x,y,batch.span.zMin);},viewportSceneIdentity('via-barrel',batch.span.from+'-'+batch.span.to,key));if(mesh){visibilityRecord(mesh,'vias',batch.span.through?'through':batch.span.from+'-'+batch.span.to);pickables.push(mesh);viaExplode.push({mesh,span:batch.span});}}
   geometryDiagnostics.push('Outer copper uses saved plan centers/thickness (or the disclosed stackup fallback) with a 0.001 mm outward display offset; the substrate spans the outer copper inner faces. Saved zone fills are opaque zero-height display films inset by the smaller of 0.005 mm or one quarter of the copper thickness. Via bodies show the saved drill wall; plating thickness is not inferred.');
   const viaCapMaterial=viaBatches.size?copperCapMaterials(THREE,'via',{color:physicalColors.exposedCopper,...studioMaterials.copper},{logarithmicDepth:true}):null;
   // Annuli follow only saved span endpoints, including blind/buried inner layers.
@@ -458,9 +568,18 @@ export function mountBoard3D(container, source, options = {}) {
   const netInspectionSource={
     board:{...board,tracks:refinedTracks.tracks},plan:copperPlan,zones:zoneBuffers,
     sourceLimited:zoneSourceStats.omitted>0||zoneSourceStats.invalid>0,
-    pads:mechanical?[]:nativePads,world,colorForLayer:layerThreeColor
+    pads:mechanical?[]:nativePads,world,colorForLayer:layerThreeColor,boardDepth:thickness
   };
-  const netInspection=createNetInspection(THREE,netInspectionSource);scene.add(netInspection.group);
+  const netInspection=createNetInspection(THREE,{...netInspectionSource,logarithmicDepth:true});
+  const rawNetInspectionUpdate=netInspection.update.bind(netInspection);
+  netInspection.update=(selection,enabled)=>{
+    if(enabled&&selection&&Object.keys(selection).length&&pendingZoneQueue.length){
+      const nets=selectionNetNames(selection,board),uuids=new Set(Array.isArray(selection.uuids)?selection.uuids:[]);
+      flushPendingZones(entry=>nets.has(entry.zone.net)||uuids.has(entry.zone.id));
+    }
+    return rawNetInspectionUpdate(selection,enabled);
+  };
+  scene.add(netInspection.group);
   let dcProbeMode=false;
   const dcViewport=createDCCopperViewport(THREE,{
     canvas:renderer.domElement,getCamera:()=>camera,
@@ -498,22 +617,23 @@ export function mountBoard3D(container, source, options = {}) {
   let modelInventoryPending=Boolean(options.boardPath);
   const pendingModelCounts=new Map();
   let population = board.components.map(() => true);
+  let modelBatchTimer=null;
   function updateComponentVisibility(changedIndex) {
     const matrix=new THREE.Matrix4();
-    const indexes=Number.isInteger(changedIndex)?[changedIndex]:board.components.map((_,index)=>index);
+    const indexes=Array.isArray(changedIndex)?changedIndex:Number.isInteger(changedIndex)?[changedIndex]:board.components.map((_,index)=>index);
     for(const index of indexes){const part=board.components[index];matrix.copy(componentMatrices[index]);matrix.elements[14]+=explode.componentOffset(part.layer?.startsWith('B.')?'back':'front');componentMesh?.setMatrixAt(index,
       population[index]&&objectVisibility.visible('bodies',part.layer)&&!modelInventoryPending&&!pendingModelCounts.has(index)&&!loadedModelIndexes.has(index)?matrix:hiddenMatrix);}
     // Restoring a fallback after a failed load can expand the instance bounds.
     if (componentMesh) {
       componentMesh.instanceMatrix.needsUpdate = true;
-      if(changedIndex===undefined||!loadedModelIndexes.has(changedIndex)){
+      if(changedIndex===undefined||(Array.isArray(changedIndex)?changedIndex.some(idx=>!loadedModelIndexes.has(idx)):!loadedModelIndexes.has(changedIndex))){
         componentMesh.computeBoundingSphere();
         componentMesh.computeBoundingBox();
       }
     }
     const visibleGroup=(index,group)=>{group.visible=population[index]&&objectVisibility.visible('bodies',board.components[index].layer);explode.component(group,board.components[index].layer?.startsWith('B.')?'back':'front');};
     if(changedIndex===undefined){for(const [index,group]of modelGroups)visibleGroup(index,group);}
-    else {const group=modelGroups.get(changedIndex);if(group)visibleGroup(changedIndex,group);}
+    else for(const index of indexes){const group=modelGroups.get(index);if(group)visibleGroup(index,group);}
     renderer.shadowMap.needsUpdate=true;
     invalidate();
   }
@@ -522,22 +642,27 @@ export function mountBoard3D(container, source, options = {}) {
   if(!mechanical&&zoneSourceStats.unfilled)modelDiagnostics.push(`${zoneSourceStats.unfilled} zones have no saved copper fill; only their boundaries are shown.`);
   if(!mechanical&&(zoneSourceStats.omitted||zoneSourceStats.invalid||zoneStats.rejected))modelDiagnostics.push(`Saved zones omitted: ${zoneSourceStats.omitted} beyond the contour index, ${zoneSourceStats.invalid} invalid and ${zoneStats.rejected} rejected during geometry creation.`);
   modelDiagnostics.push(...geometryDiagnostics.filter(message=>!mechanical||!/copper|pad shapes|annuli|via bodies/i.test(message)));
+  const diagText=document.createTextNode(''),diagDetails=document.createElement('details'),diagSummary=document.createElement('summary'),diagList=document.createElement('ul');
+  diagDetails.append(diagSummary,diagList);notice.replaceChildren(diagText,diagDetails);
+  let diagListDirty=true;
+  function populateModelDiagnosticsList(){
+    if(!diagListDirty)return;diagListDirty=false;diagList.replaceChildren();
+    const resolved=loadedModelIndexes.size;
+    const waiting=modelInventoryPending?'Checking linked model references.':pendingModelCounts.size?('Loading linked models for '+pendingModelCounts.size+' footprints.'):null;
+    const fallbackCount=modelInventoryPending?0:board.components.length-resolved-[...pendingModelCounts.keys()].filter(index=>!loadedModelIndexes.has(index)).length;
+    const fallbackNote=fallbackCount?`${fallbackCount} footprints have no loaded model; bounded stand-ins use available saved footprint bounds.`:null;
+    for(const message of ['Mask openings follow saved pad layer flags; this is not a reconstructed solder-mask solid.',...[waiting,fallbackNote].filter(Boolean),...modelDiagnostics]){const row=document.createElement('li');row.textContent=message;diagList.append(row);}
+  }
+  diagDetails.addEventListener('toggle',()=>{if(diagDetails.open)populateModelDiagnosticsList();});
   showModelDiagnostics();
   function showModelDiagnostics() {
     const resolved = loadedModelIndexes.size;
     const problems = modelDiagnostics.length;
-    notice.replaceChildren(document.createTextNode(`Material preview · linked models ${resolved}/${board.components.length}`));
-    const details=document.createElement('details'),summary=document.createElement('summary'),list=document.createElement('ul');summary.textContent=problems?`${problems} rendering notes`:'Rendering details';
-    const waiting=modelInventoryPending?'Checking linked model references.':pendingModelCounts.size?(
-      'Loading linked models for '+pendingModelCounts.size+' footprints.'
-    ):null;
-    const fallbackCount=modelInventoryPending?0:board.components.length-resolved-
-      [...pendingModelCounts.keys()].filter(index=>!loadedModelIndexes.has(index)).length;
-    const fallbackNote=fallbackCount
-      ? `${fallbackCount} footprints have no loaded model; bounded stand-ins use available saved footprint bounds.`
-      : null;
-    for(const message of ['Mask openings follow saved pad layer flags; this is not a reconstructed solder-mask solid.',...[waiting,fallbackNote].filter(Boolean),...modelDiagnostics]){const row=document.createElement('li');row.textContent=message;list.append(row);}details.append(summary,list);notice.append(details);
-    notice.title = modelDiagnostics.join("\n");
+    diagText.data = `Material preview · linked models ${resolved}/${board.components.length}`;
+    diagSummary.textContent = problems?`${problems} rendering notes`:'Rendering details';
+    diagListDirty = true;
+    if(diagDetails.open)populateModelDiagnosticsList();
+    if(!pendingModelCounts.size)notice.title = modelDiagnostics.join("\n");
   }
   function modelWrappers(index){return modelGroups.has(index)?2:3;}
   function retainModel(root,index){
@@ -607,6 +732,38 @@ export function mountBoard3D(container, source, options = {}) {
       if(index!==undefined)pendingModelCounts.set(index,(pendingModelCounts.get(index)||0)+1);
     }
     modelInventoryPending=false;updateComponentVisibility();refreshFallbackViews();showModelDiagnostics();
+    let decodeSliceStart=globalThis.performance?.now?.()||0;
+    const yieldIfBusy=async()=>{
+      const now=globalThis.performance?.now?.()||0;
+      if(now-decodeSliceStart>8&&typeof setTimeout==='function'){
+        await new Promise(r=>setTimeout(r,0));
+        decodeSliceStart=globalThis.performance?.now?.()||0;
+        if(!active)throw Error('3D viewer closed before model decoding.');
+      }
+    };
+    const stagedIndexes=new Set(),stagedGroups=[];let fallbackDirty=false;
+    function flushModelBatch(){
+      clearTimeout(modelBatchTimer);modelBatchTimer=null;
+      if(!active)return;
+      if(stagedIndexes.size){
+        updateComponentVisibility([...stagedIndexes]);
+        stagedIndexes.clear();
+      }
+      if(stagedGroups.length){
+        const tempBox=new THREE.Box3();
+        for(const group of stagedGroups){group.updateWorldMatrix(true,true);clipBounds.union(tempBox.setFromObject(group));rememberProbeResources(group);probeRegistry.sourceAdded(group);}
+        stagedGroups.length=0;
+        const loadedSphere=clipBounds.getBoundingSphere(new THREE.Sphere());fittedRadius=loadedSphere.radius;fittedCenter.copy(loadedSphere.center);updateClipping();
+        if(Object.keys(externalSelection).length)setSelection(externalSelection);
+      }
+      if(fallbackDirty){fallbackDirty=false;refreshFallbackViews();}
+      showModelDiagnostics();
+    }
+    function scheduleModelBatch(){
+      if(modelBatchTimer!==null||!active)return;
+      if(typeof setTimeout==='function')modelBatchTimer=setTimeout(flushModelBatch,90);
+      else flushModelBatch();
+    }
     let totalBytes = 0, cursor = 0;
     async function one(entry) {
       const index = componentIndexes.get(entry.footprintId);
@@ -615,11 +772,14 @@ export function mountBoard3D(container, source, options = {}) {
         const template = await cache.get(entry, async () => {
           const asset = entry.embeddedAsset || await options.loadAsset?.(entry.path);
           if(!active)throw Error('3D viewer closed before model decoding.');
+          if(!['step','stp'].includes(entry.format))await yieldIfBusy();
           return sceneFromAsset(entry, asset, bytes => {
             totalBytes += bytes;
             if (totalBytes > 24 * 1024 * 1024) throw new Error("Decoded 3D model assets exceed 24 MiB in this viewer");
           },index);
         });
+        if (!active) return;
+        await yieldIfBusy();
         if (!active) return;
         modelGraph.admit(template,modelWrappers(index),()=>{
           const clone = cache.isLastUse(entry)?template:template.clone(true);
@@ -636,7 +796,8 @@ export function mountBoard3D(container, source, options = {}) {
           if (!meshCount) throw new Error("asset has no drawable mesh");
           const pose = globalThis.KiCadRepoModels.modelPose(entry, centerX, centerY, thickness);
           const group = new THREE.Group();
-          group.position.set(...pose.position);
+          const modelClearance = (entry.footprint?.layer === 'B.Cu' ? -1 : 1) * .002;
+          group.position.set(pose.position[0], pose.position[1], pose.position[2] + modelClearance);
           group.rotation.z = pose.footprintAngle;
           const local = new THREE.Group();
           // KiCad's VRML exporter composes X/Y/Z model rotations before footprint rotation.
@@ -650,12 +811,8 @@ export function mountBoard3D(container, source, options = {}) {
           modelGroups.get(index).add(group);
           loadedModelIndexes.add(index);
           if (entry.format === "glb") modelDiagnostics.push(`${entry.reference}: GLB geometry is interpreted in millimetres.`);
-          updateComponentVisibility(index);
-          // Extend the cached enclosure once per arriving model, not once per
-          // camera frame. Keep late models inside the clip range after user pan.
-          group.updateWorldMatrix(true,true);clipBounds.union(new THREE.Box3().setFromObject(group));const loadedSphere=clipBounds.getBoundingSphere(new THREE.Sphere());fittedRadius=loadedSphere.radius;fittedCenter.copy(loadedSphere.center);updateClipping();
-          rememberProbeResources(group);probeRegistry.sourceAdded(group);
-          if(Object.keys(externalSelection).length)setSelection(externalSelection);
+          stagedIndexes.add(index);
+          stagedGroups.push(group);
         });
       } catch (error) {
         if(active)modelDiagnostics.push(`${entry.reference}: ${entry.path}: ${error?.message || String(error)}`);
@@ -666,11 +823,11 @@ export function mountBoard3D(container, source, options = {}) {
           if(remaining)pendingModelCounts.set(index,remaining);
           else {
             pendingModelCounts.delete(index);
-            if(!loadedModelIndexes.has(index)){updateComponentVisibility(index);refreshFallbackViews();}
+            if(!loadedModelIndexes.has(index)){stagedIndexes.add(index);fallbackDirty=true;}
           }
+          scheduleModelBatch();
         }
       }
-      if(active)showModelDiagnostics();
     }
     await Promise.all(Array.from({ length: Math.min(decodeConcurrency, inventory.models.length) }, async () => {
       while (cursor < inventory.models.length && active) await one(inventory.models[cursor++]);
@@ -679,10 +836,12 @@ export function mountBoard3D(container, source, options = {}) {
     stepClient?.dispose();
     stepClient=null;
     if(active) {
-      showModelDiagnostics(); setSelection(externalSelection);
+      flushModelBatch();
+      setSelection(externalSelection);
       // Fit real model height after asynchronous decoding, but never undo an
       // orbit/zoom the user has already started during loading.
       if (!userAdjustedCamera && loadedModelIndexes.size) fit();
+      else invalidate();
     }
   }
 
@@ -703,8 +862,10 @@ export function mountBoard3D(container, source, options = {}) {
     const sampling=plan.width+' × '+plan.height+' px · '+(pipeline?.fxaa?'FXAA':pipeline?'SMAA':gl.getContextAttributes()?.antialias?'native MSAA':'driver antialiasing unavailable');if(qualityStats.textContent!==sampling)qualityStats.textContent=sampling;
     invalidate();
   }
+  let lastFitWidth=0,lastFitHeight=0;
   function fit(view = 'iso') {
     sizeViewport();
+    lastFitWidth=Math.max(1,canvasHost.clientWidth);lastFitHeight=Math.max(1,canvasHost.clientHeight);
     boardGroup.updateWorldMatrix(true, true);
     const bounds=new THREE.Box3().setFromObject(boardGroup),sphere = bounds.getBoundingSphere(new THREE.Sphere());
     const radius = Number.isFinite(sphere.radius) && sphere.radius > 0 ? sphere.radius : Math.hypot(width, height, thickness + 5) / 2;
@@ -735,7 +896,7 @@ export function mountBoard3D(container, source, options = {}) {
   const closeCompactTools=event=>{const path=event.composedPath();if(!path.includes(moreButton)&&!path.includes(secondaryTools))compactToolbar.close();};
   const escapeCompactTools=event=>{if(event.key==='Escape'&&compactToolbar.open){compactToolbar.close();moreButton.focus();event.preventDefault();event.stopImmediatePropagation();}};
   document.addEventListener('pointerdown',closeCompactTools);shadow.addEventListener('keydown',escapeCompactTools,true);
-  function applyExpand(value,syncSlider=true){const wasExpanded=explode.get()>0,amount=explode.set(mechanical?0:value),expanded=amount>0;if(syncSlider)explodeSlider.value=String(Math.round(amount));explodeValue.textContent=Math.round(amount)+'%';for(const [name,group]of copperGroups)explode.layer(group,name);for(const {mesh,span}of viaExplode)explode.barrels(mesh,span);
+  function applyExpand(value,syncSlider=true){if(value>0)flushPendingZones();const wasExpanded=explode.get()>0,amount=explode.set(mechanical?0:value),expanded=amount>0;if(syncSlider)explodeSlider.value=String(Math.round(amount));explodeValue.textContent=Math.round(amount)+'%';for(const [name,group]of copperGroups)explode.layer(group,name);for(const {mesh,span}of viaExplode)explode.barrels(mesh,span);
     updateSubstrateMaterials(substrateMaterials,substrate.material,expanded||Boolean(layerInspection.get()),Math.min(explode.substrateOpacity(),layerInspection.substrateOpacity()));edges.material.opacity=Math.min(.42*Math.min(explode.substrateOpacity(),layerInspection.substrateOpacity()),edges.material.userData.selectionOpacityCap??1);
     analysisOverlay?.boardLayerPlacement?.update(analysisOverlay.group);updateComponentVisibility();if(wasExpanded!==expanded)applyAppearance();else {explode.overlay(netInspection.group);selectionGeometry.refreshTransforms();}probeRegistry.forEach(probe=>probe.setExplode?.(amount));clipBounds.setFromObject(boardGroup);const boundsSphere=clipBounds.getBoundingSphere(new THREE.Sphere());fittedRadius=boundsSphere.radius;fittedCenter.copy(boundsSphere.center);updateClipping();renderer.shadowMap.needsUpdate=true;invalidate();return amount;}
   let explodeFrame=0;
@@ -743,6 +904,7 @@ export function mountBoard3D(container, source, options = {}) {
   explodeSlider.addEventListener('input',()=>{userAdjustedCamera=true;const target=Number(explodeSlider.value),start=explode.get();if(explodeFrame)cancelAnimationFrame(explodeFrame);let began;
     const step=time=>{if(!active)return;if(began===undefined)began=time;const t=Math.min(1,(time-began)/180),ease=1-(1-t)**3;applyExpand(start+(target-start)*ease,false);explodeFrame=t<1?requestAnimationFrame(step):0;};explodeFrame=requestAnimationFrame(step);});
   function applyLayerInspection(){
+    flushPendingZones();
     userAdjustedCamera=true;
     for(const [name,group]of copperGroups)group.visible=!mechanical&&layerInspection.visible(name);
     parts.visible=layerInspection.partsVisible();
@@ -1109,7 +1271,11 @@ export function mountBoard3D(container, source, options = {}) {
   const resize = sizeViewport;
   const observer = new ResizeObserver(resize); observer.observe(canvasHost); resize();
   let analysisOverlay = null;
-  const layoutFrame = requestAnimationFrame(() => { if (active) { resize(); if(!userAdjustedCamera)fit(); } });
+  const layoutFrame = requestAnimationFrame(() => {
+    if (!active) return;
+    const w = Math.max(1, canvasHost.clientWidth), h = Math.max(1, canvasHost.clientHeight);
+    if (w !== lastFitWidth || h !== lastFitHeight) { resize(); if (!userAdjustedCamera) fit(); }
+  });
   const projectAnchor=createAnchorProjector(THREE,{objects:()=>pickables,getCamera:()=>camera,rect:()=>renderer.domElement.getBoundingClientRect(),positionToWorld:(position,side)=>{const [x,y]=world([position.x,position.y]);return new THREE.Vector3(x,y,side==='back'?bottom+explode.offset('B.Cu'):top+explode.offset('F.Cu'));}});
   let activeAnchor=null,anchorSignature='',viewSignature='';
   function notifyAnchor(){if(!activeAnchor)return;const point=projectAnchor(activeAnchor),signature=JSON.stringify(point);if(signature!==anchorSignature){anchorSignature=signature;options.onAnchor?.({anchor:activeAnchor,point});}}
@@ -1118,7 +1284,7 @@ export function mountBoard3D(container, source, options = {}) {
     if(!silkscreen.length)return [];
     camera.updateMatrixWorld();
     const pixels=renderer.domElement,refresh=[],originals=[];
-    const moving=cameraMoving||Boolean(explodeFrame);
+    const moving=cameraMoving||cameraSettling||Boolean(explodeFrame);
     for(const face of silkscreen){
       const region=face.viewRegion(camera,pixels),map=face.detailMap(region);
       if(!moving&&face.needsRefresh(region))refresh.push([face,region]);
@@ -1131,18 +1297,20 @@ export function mountBoard3D(container, source, options = {}) {
     clearTimeout(silkRefreshTimer);
     if(refresh.length)silkRefreshTimer=setTimeout(()=>{
       silkRefreshTimer=null;
-      if(!active||contextLost||cameraMoving||explodeFrame)return;
+      if(!active||contextLost||cameraMoving||cameraSettling||explodeFrame)return;
       let changed=false;
       for(const [face,region] of refresh)changed=face.refresh(region)||changed;
       if(changed){graphicsHealth.invalidate();invalidate();}
-    },100);
+    },220);
     return originals;
   }
   function drawFrame(){frame=0;if(!active||contextLost)return;controls.update();updateMeasurementGraphics();updateTerminalLabels();
-    const moving=cameraMoving||Boolean(explodeFrame);
+    const moving=cameraMoving||cameraSettling||Boolean(explodeFrame);
     const silkMaps=applySilkscreenDetail();
+    const deferShadow=moving&&renderer.shadowMap.needsUpdate;
+    if(deferShadow)renderer.shadowMap.needsUpdate=false;
     let rendered=false;shaderFailure=false;try{
-      if(pipeline&&!moving){pipeline.composer.render();const graphicsError=graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
+      if(pipeline&&!moving){pipeline.composer.render();const graphicsError=(modelInventoryPending||pendingModelCounts.size||pendingZoneQueue.length)?gl.NO_ERROR:graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
       else {renderer.render(scene,camera);if(shaderFailure)throw Error('Board rendering shader failed.');}
       renderCount++;rendered=true;
     }catch(error){
@@ -1150,6 +1318,7 @@ export function mountBoard3D(container, source, options = {}) {
       if(pipeline){fallbackQuality('Enhanced rendering could not complete. Balanced rendering is active.');invalidate();}
       else graphicsNotice('The graphics device could not draw this view. Try Low quality or reopen 3D.');
     }finally{
+      if(deferShadow)renderer.shadowMap.needsUpdate=true;
       for(const [material,map] of silkMaps)material.map=map;
     }
     if(rendered){drawMeasurementLens();if(!moving||activeAnchor||options.onViewChange)notifyView();}
@@ -1158,10 +1327,11 @@ export function mountBoard3D(container, source, options = {}) {
   const onContextRestored=()=>{if(!active)return;contextLost=false;cameraMoving=false;qualitySelect.disabled=false;disposePipeline();registerCopperDepthPrecision(renderer,scene);environment?.dispose();environment=createEnvironment();scene.environment=environment?.texture||null;renderer.shadowMap.needsUpdate=true;quality='balanced';qualitySelect.value=quality;host.dataset.quality=quality;applyLighting(lighting,false);graphicsNotice('Graphics restored. Balanced rendering is active; High quality can be selected again.');sizeViewport();invalidate();};
   renderer.domElement.addEventListener('webglcontextlost',onContextLost);
   renderer.domElement.addEventListener('webglcontextrestored',onContextRestored);
-  const closeVisibility=event=>{const path=event.composedPath();if(!path.includes(displayButton)&&!path.includes(visibilityOptions))setDisplayOpen(false);};
-  const escapeVisibility=event=>{if(event.key==='Escape'&&!visibilityOptions.hidden){setDisplayOpen(false,true);event.preventDefault();event.stopImmediatePropagation();}};
-  document.addEventListener('pointerdown',closeVisibility);shadow.addEventListener('keydown',escapeVisibility,true);
+  const closeVisibility=event=>{const path=event?.composedPath?.()||[];if(!path.includes(displayButton)&&!path.includes(visibilityOptions))setDisplayOpen(false);if(!path.includes(menu))menu.hidden=true;if(compactToolbar?.open&&!path.includes(moreButton)&&!path.includes(secondaryTools))compactToolbar.close();};
+  const escapeVisibility=event=>{if(event.key==='Escape'){if(!visibilityOptions.hidden){setDisplayOpen(false,true);event.preventDefault();event.stopImmediatePropagation();return;}if(!menu.hidden){menu.hidden=true;event.preventDefault();event.stopImmediatePropagation();return;}if(compactToolbar?.open){compactToolbar.close();event.preventDefault();event.stopImmediatePropagation();}}};
+  document.addEventListener('pointerdown',closeVisibility,true);globalThis.addEventListener?.('kicad:outside-dismiss',closeVisibility);shadow.addEventListener('keydown',escapeVisibility,true);
   applyQuality(initialQuality,false);
+  if(!mechanical&&typeof setTimeout==='function'){cameraSettling=true;clearTimeout(motionSettleTimer);motionSettleTimer=setTimeout(()=>{motionSettleTimer=null;cameraSettling=false;invalidate();},140);}
   function refreshFallbackViews(){
     if(Object.keys(externalSelection).length)setSelection(externalSelection);
     probeRegistry.forEach(probe=>probe.sourceChanged());
@@ -1204,6 +1374,7 @@ export function mountBoard3D(container, source, options = {}) {
     getProbeCount(){return probeRegistry.size();},
     createProbeViewport(probeHost,probeOptions={}){
       if(!active)throw Error('The parent 3D scene is closed.');
+      flushPendingZones();
       return probeRegistry.create(()=>createSharedProbeViewport({THREE,OrbitControls,host:probeHost,source:boardGroup,sourceScene:scene,sourceRenderer:renderer,board,
         materialFor:object=>probeCopperMaterials.forMaterial(probeMaterials.get(object)||object.material),instanceColorFor:object=>probeInstanceColors.has(object)?probeInstanceColors.get(object):object.instanceColor,
         netInspectionSource,
@@ -1222,7 +1393,7 @@ export function mountBoard3D(container, source, options = {}) {
     setMeasurementMode,clearMeasurements,setPinOneMarkers,setTerminalLabels,setTerminalNumbers,getTerminalLabelState:()=>terminalAnnotations.getState(),
     measurementState(){return{mode:measuring,unit:measurementUnit,...measurementSession.snapshot()};},
     setQuality(value){return applyQuality(value);},
-    getRenderStats(){const plan=qualityViewport(canvasHost.clientWidth,canvasHost.clientHeight,globalThis.devicePixelRatio,graphics.maxDimension,quality,graphics);return{...plan,...modelResources.stats(),graphicsHealth:graphicsHealth.stats(),modelGraph:{...modelGraph.stats(),decodeConcurrency},padGeometryCache:sharedPadGeometry.stats(),zones:{...zoneSourceStats,...zoneStats},selectionMaterials:selectionAppearance.stats(),silkscreen:silkscreen.map(face=>face.sampling()),graphicsTier:graphics.tier,defaultQuality:graphics.defaultQuality,maxDimension:graphics.maxDimension,antialias:gl.getContextAttributes()?.antialias===true,effectiveAntialias:pipeline?.fxaa?'fxaa':pipeline?'smaa':gl.getContextAttributes()?.antialias?'native-msaa':'none',postprocessSamples:pipeline?.composer.renderTarget1.samples||0,floatTargets:graphics.premium||renderer.extensions.has('EXT_color_buffer_float'),environmentLighting:Boolean(scene.environment),ambientOcclusion:Boolean(pipeline?.passes.some(pass=>pass instanceof GTAOPass&&pass.enabled)),lighting:lightingRig.state(),renderCount,contextLost,gpuTextures:renderer.info.memory.textures,drawCalls:renderer.info.render.calls,loadedModelCount:loadedModelIndexes.size,componentCount:board.components.length};},
+    getRenderStats(){flushPendingZones();const plan=qualityViewport(canvasHost.clientWidth,canvasHost.clientHeight,globalThis.devicePixelRatio,graphics.maxDimension,quality,graphics);return{...plan,...modelResources.stats(),graphicsHealth:graphicsHealth.stats(),modelGraph:{...modelGraph.stats(),decodeConcurrency},padGeometryCache:sharedPadGeometry.stats(),zones:{...zoneSourceStats,...zoneStats},selectionMaterials:selectionAppearance.stats(),silkscreen:silkscreen.map(face=>face.sampling()),graphicsTier:graphics.tier,defaultQuality:graphics.defaultQuality,maxDimension:graphics.maxDimension,antialias:gl.getContextAttributes()?.antialias===true,effectiveAntialias:pipeline?.fxaa?'fxaa':pipeline?'smaa':gl.getContextAttributes()?.antialias?'native-msaa':'none',postprocessSamples:pipeline?.composer.renderTarget1.samples||0,floatTargets:graphics.premium||renderer.extensions.has('EXT_color_buffer_float'),environmentLighting:Boolean(scene.environment),ambientOcclusion:Boolean(pipeline?.passes.some(pass=>pass instanceof GTAOPass&&pass.enabled)),lighting:lightingRig.state(),renderCount,contextLost,gpuTextures:renderer.info.memory.textures,drawCalls:renderer.info.render.calls,loadedModelCount:loadedModelIndexes.size,componentCount:board.components.length};},
     setAnalysisOverlay(surface) {
       graphicsHealth.invalidate();
       if (!active) return { placed: false, reason: "3D viewer is closed." };
@@ -1315,7 +1486,7 @@ export function mountBoard3D(container, source, options = {}) {
         if (index != null && !population[index]) clearSelection();
       }
     },
-    dispose() { probeRegistry.dispose();probeCopperMaterials.dispose();clearTimeout(silkRefreshTimer);clearTimeout(measurementPreviewTimer);snapTint.geometry=snapPlaceholder;for(const face of silkscreen)face.dispose();terminalAnnotations.dispose();if(measuring)options.onMeasurementMode?.(false);active = false;captureAbort.abort(); analysisOverlay?.dispose(); stepClient?.dispose(); cancelAnimationFrame(frame); cancelAnimationFrame(layoutFrame);cancelAnimationFrame(explodeFrame); observer.disconnect();compactToolbar.dispose();document.removeEventListener('pointerdown',closeCompactTools);shadow.removeEventListener('keydown',escapeCompactTools,true);controls.removeEventListener('change',invalidate); controls.removeEventListener("change", updateClipping); controls.removeEventListener("start", cameraInteraction); controls.removeEventListener("end", cameraInteractionEnd); controls.dispose();disposePipeline();lightingRig.dispose();environment?.dispose();renderer.domElement.removeEventListener('webglcontextlost',onContextLost);renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored);document.removeEventListener('pointerdown',closeVisibility);shadow.removeEventListener('keydown',escapeVisibility,true);shadow.removeEventListener('keydown',escapeMeasurement);
+    dispose() { probeRegistry.dispose();probeCopperMaterials.dispose();clearTimeout(silkRefreshTimer);clearTimeout(silkInitTimer);clearTimeout(zoneSliceTimer);clearTimeout(motionSettleTimer);clearTimeout(modelBatchTimer);clearTimeout(measurementPreviewTimer);snapTint.geometry=snapPlaceholder;for(const face of silkscreen)face.dispose();terminalAnnotations.dispose();if(measuring)options.onMeasurementMode?.(false);active = false;captureAbort.abort(); analysisOverlay?.dispose(); stepClient?.dispose(); cancelAnimationFrame(frame); cancelAnimationFrame(layoutFrame);cancelAnimationFrame(explodeFrame); observer.disconnect();compactToolbar.dispose();document.removeEventListener('pointerdown',closeCompactTools);shadow.removeEventListener('keydown',escapeCompactTools,true);controls.removeEventListener('change',onControlsChange); controls.removeEventListener("change", updateClipping); controls.removeEventListener("start", cameraInteraction); controls.removeEventListener("end", cameraInteractionEnd); controls.dispose();disposePipeline();lightingRig.dispose();environment?.dispose();renderer.domElement.removeEventListener('webglcontextlost',onContextLost);renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored);document.removeEventListener('pointerdown',closeVisibility,true);globalThis.removeEventListener?.('kicad:outside-dismiss',closeVisibility);shadow.removeEventListener('keydown',escapeVisibility,true);shadow.removeEventListener('keydown',escapeMeasurement);
     renderer.domElement.removeEventListener('pointerdown',measurementTouchCapture,true);netInspection.dispose();selectionGeometry.dispose();selectionAppearance.dispose();const resources = new Set(); scene.traverse((object) => {object.shadow?.dispose?.(); if (object.geometry) resources.add(object.geometry);
       const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
       materials.forEach((item) => resources.add(item)); }); resources.forEach((item) => {if(!modelResources.owns(item))item.dispose();});modelResources.dispose();sharedPadGeometry.clear();hold.dispose(); renderer.dispose(); host.remove(); } };

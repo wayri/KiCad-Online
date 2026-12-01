@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire}from'node:module';
-import{sourceZoneGeometry,drillLoopInsideBoard,boardRimGeometry}from'../extension/spike/sourceGeometry.mjs';
+import{sourceZoneGeometry,drillLoopInsideBoard,boardRimGeometry,extrudeBoardSubstrate}from'../extension/spike/sourceGeometry.mjs';
 const{parse}=createRequire(import.meta.url)('../extension/design-diff.js');
 const triangle='(pts (xy 0 0) (xy 2 0) (xy 0 2))';
 test('drill holes must be strictly inside the saved outline without crossing cutouts',()=>{
@@ -63,4 +63,20 @@ test('board rims never link two holes or a hole to the outside contour',()=>{
   assert.equal(z,z2);
   assert.ok([outer,...holes].some(contour=>contour.some((p,j)=>p.x===x&&p.y===y&&contour[j+1]?.x===x2&&contour[j+1].y===y2)));
  }
+});
+
+test('typed-buffer substrate extrusion separates top/bottom lids from drill and edge walls',()=>{
+ const outer=[[0,0],[20,0],[20,10],[0,10],[0,0]],hole=[[4,3],[6,3],[6,7],[4,7],[4,3]];
+ const groups=[];
+ const FakeTHREE={
+  BufferGeometry:class{setAttribute(name,v){this[name]=v;return this;}setIndex(v){this.index=v;return this;}addGroup(start,count,materialIndex){groups.push({start,count,materialIndex});}},
+  Float32BufferAttribute:class{constructor(arr,itemSize){this.array=arr;this.itemSize=itemSize;}},
+  BufferAttribute:class{constructor(arr,itemSize){this.array=arr;this.itemSize=itemSize;}}
+ };
+ const fakeTriangulate=(coords,holeIdx)=>{assert.deepEqual(holeIdx,[4]);assert.equal(coords.length,16);return[0,1,4,1,5,4];};
+ const geom=extrudeBoardSubstrate(FakeTHREE,outer,[hole],1.5,fakeTriangulate);
+ assert.ok(geom);
+ assert.deepEqual(groups,[{start:0,count:12,materialIndex:0},{start:12,count:48,materialIndex:1}]);
+ for(let i=0;i<12;i++){const v=geom.index.array[i];assert.equal(Math.abs(geom.normal.array[v*3+2]),1);}
+ for(let i=12;i<60;i++){const v=geom.index.array[i];assert.equal(geom.normal.array[v*3+2],0);assert.ok(Math.abs(Math.hypot(geom.normal.array[v*3],geom.normal.array[v*3+1])-1)<1e-6);}
 });

@@ -134,8 +134,9 @@
     const showOverlays=visible=>{
       for(const node of drawingOverlays)if(node&&node.style.visibility!==(visible?'':'hidden'))node.style.visibility=visible?'':'hidden';
     };
+    let cachedCanvasRect=null;
     const originalDraw=canvas.draw.bind(canvas);
-    canvas.draw=()=>{originalDraw();showOverlays(true);afterFrame();};
+    canvas.draw=()=>{cachedCanvasRect=null;originalDraw();showOverlays(true);afterFrame();};
     canvas.addEventListener('kicad:viewframe',()=>{
       showOverlays(false);
       const backend=canvas.motionActive?'webgl-motion':'canvas2d';
@@ -145,7 +146,9 @@
       report(false);
     });
 
-    canvas.canvas.addEventListener?.('pointermove',event=>{const rect=canvas.canvas.getBoundingClientRect(),point=canvas.viewport.camera.screen_to_world({x:event.clientX-rect.left,y:event.clientY-rect.top});setStatusText('cursorCoords',`${point.x.toFixed(2)}, ${point.y.toFixed(2)} mm`);});
+    canvas.canvas.addEventListener?.('pointerenter',()=>{cachedCanvasRect=null;},{passive:true});
+    addEventListener('resize',()=>{cachedCanvasRect=null;},{passive:true});
+    canvas.canvas.addEventListener?.('pointermove',event=>{const rect=cachedCanvasRect||(cachedCanvasRect=canvas.canvas.getBoundingClientRect()),point=canvas.viewport.camera.screen_to_world({x:event.clientX-rect.left,y:event.clientY-rect.top});setStatusText('cursorCoords',`${point.x.toFixed(2)}, ${point.y.toFixed(2)} mm`);});
 
     const focus=position=>{
 
@@ -244,11 +247,23 @@
       if(floatingToggle&&floatingToggle.textContent!==(canvas.focusedLayer||'Layers'))floatingToggle.textContent=canvas.focusedLayer||'Layers';
     };
 
+    const designLayerColors=new WeakMap();
+    function layerColorMap(design){
+      if(!design)return new Map();
+      let map=designLayerColors.get(design);
+      if(!map){
+        map=new Map();
+        for(const p of design.primitives||[])if(p.layer&&p.color&&!map.has(p.layer))map.set(p.layer,p.color);
+        designLayerColors.set(design,map);
+      }
+      return map;
+    }
+
     function layers(){
 
       syncFloatingLayers();if(!layerList)return;layerList.replaceChildren();$('layerPanel').hidden=!pcb;
 
-      const query=($('layerSearch').value||'').trim().toLowerCase();
+      const query=($('layerSearch').value||'').trim().toLowerCase(),fallbackColors=layerColorMap(canvas.design);
 
       for(const layer of canvas.design.layers||[]){
 
@@ -258,7 +273,7 @@
 
         row.className='layer-row';row.dataset.focused=String(canvas.focusedLayer===layer);input.type='checkbox';input.checked=canvas.visibleLayers.has(layer);text.textContent=layer;label.className='check';
 
-        const swatch=document.createElement('span');swatch.className='layer-swatch';swatch.style.background=KiCadPCBRenderer.colorFor?.(layer)||canvas.design.primitives.find(p=>p.layer===layer)?.color||'#8c9cab';
+        const swatch=document.createElement('span');swatch.className='layer-swatch';swatch.style.background=KiCadPCBRenderer.colorFor?.(layer)||fallbackColors.get(layer)||'#8c9cab';
 
         input.onchange=()=>{canvas.layerPresetName=null;input.checked?canvas.visibleLayers.add(layer):canvas.visibleLayers.delete(layer);if(!input.checked&&canvas.focusedLayer===layer)canvas.focusedLayer=null;layers();canvas.draw();};
 
@@ -310,7 +325,7 @@
       if(!instancePath&&context.viaSheet?.uuid){const parent=sheetContext(context.viaSheet.path,sheetInstances.get(context.viaSheet.path));if(parent.instancePath)instancePath=parent.instancePath+'/'+context.viaSheet.uuid;}
       buildSheet(path,instancePath||sheetInstances.get(path));syncSheetInstance(path);
 
-      canvas.setDocument(designs.get(path),path,prepared.projectFonts);compatibilityUI?.refresh();layers();workspace?.attachCanvas(canvas);workspace?.draw();
+      workspace?.attachCanvas(canvas);canvas.setDocument(designs.get(path),path,prepared.projectFonts);compatibilityUI?.refresh();layers();
 
       $('engineNotice').textContent=canvas.design.warnings?.join(' ')||'';$('engineNotice').hidden=!$('engineNotice').textContent;updateDiagnostics();
 
@@ -441,6 +456,7 @@
       onSelection(selection){if(crossApplying||!globalThis.KiCadPairedReview?.validSelection(selection))return;windowLink?.publish(selection);if(globalThis.KiCadVSCodeBridge?.selection)globalThis.KiCadVSCodeBridge.selection(selection);else parent.postMessage({type:'kicad-review:selection',selection},ownOrigin);},
       onCommentsChanged(){if(globalThis.KiCadVSCodeBridge?.onCommentsChanged)globalThis.KiCadVSCodeBridge.onCommentsChanged();else parent.postMessage({type:'kicad-review:comments-changed'},ownOrigin);},pullNumber:Number(params.get('pullNumber'))||null,pullRepository:params.get('pullRepository')||repository});
 
+    canvas.showPinOneMarkers=preferences.showPinOneMarkers!==false;canvas.showTerminalNumbers=preferences.showTerminalNumbers!==false;canvas.showNetNames=preferences.showNetNames===true;canvas.dark=dark;canvas.acceleration=preferences.acceleration==='off'?'off':'auto';
     workspace.attachCanvas(canvas);openSheet(initialFile);loading?.hide();
     if(!pcb&&!bomCompanion){
       const gallery=document.createElement('section');gallery.id='sheetOverview';gallery.hidden=true;gallery.setAttribute('aria-label','All schematic sheets');host.append(gallery);
@@ -450,7 +466,7 @@
       const connectedToggle=document.createElement('button');connectedToggle.type='button';connectedToggle.textContent='Connected sheets only';connectedToggle.setAttribute('aria-pressed','true');heading.insertBefore(connectedToggle,guide);
       const placeOverviewPopovers=()=>{const area=host.getBoundingClientRect?.();if(!area)return;const header=heading.getBoundingClientRect?.(),top=Math.max(area.top,header?.bottom||area.top),region={left:area.left,top,width:area.width,height:Math.max(1,area.top+area.height-top)};for(const [details,content]of [[guide,help],[stacks,stackList]])if(details.open){const anchor=details.getBoundingClientRect?.();if(!anchor)continue;content.style.position='fixed';content.style.maxWidth=Math.max(1,region.width-16)+'px';content.style.maxHeight=Math.max(1,region.height-16)+'px';content.style.overflowY='auto';const rect=content.getBoundingClientRect?.();if(!rect)continue;const box=globalThis.KiCadResponsiveControls?.fitBounds?.({left:anchor.left,top:Math.max(top,anchor.bottom),width:rect.width,height:rect.height},region);if(box){content.style.left=box.left+'px';content.style.top=box.top+'px';}}};
       for(const details of [guide,stacks])details.addEventListener('toggle',placeOverviewPopovers);
-      const dismissOverviewPopovers=event=>{for(const details of [guide,stacks])if(details.open&&!details.contains?.(event.target))details.open=false;};document.addEventListener?.('pointerdown',dismissOverviewPopovers);
+      const dismissOverviewPopovers=event=>{for(const details of [guide,stacks])if(details.open&&!details.contains?.(event.target))details.open=false;};document.addEventListener?.('pointerdown',dismissOverviewPopovers,true);
       const surface=document.createElement('div');surface.className='sheet-shared-canvas';gallery.append(surface);
       let overviewView=null,opened=false,ticket=0,composition=null,hierarchyGraph=null,overviewFitted=true,connectedOnly=true,refitNext=true,stackSignature='';const stackButtons=[];const frontInstances=new Map(),frontSelections=new Map();let overviewPointer=null;
       connectedToggle.onclick=()=>{connectedOnly=!connectedOnly;connectedToggle.setAttribute('aria-pressed',String(connectedOnly));refitNext=true;return rebuild();};
@@ -508,7 +524,7 @@
         const mini=KiCadReviewWorkspace.composeSheetOverview(entries,[],false),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
         // Navigator cards keep saved ancestry/order, without paper aspect ratios or rank wrapping.
         const width=Math.max(297,...mini.pages.map(page=>page.x+page.w)),height=Math.max(104,...mini.pages.map(page=>page.y+page.h));
-        const geometry=JSON.stringify(mini.pages.map(page=>[page.path,page.x,page.y,page.w,page.h]));miniFitBox={x:-12,y:-4,w:width+24,h:height+8};if(!miniView||geometry!==miniGeometry){const active=mini.pages.find(page=>page.path===currentFile())||mini.pages[0],w=mini.pages.length<=12?miniFitBox.w:Math.min(miniFitBox.w,720),h=mini.pages.length<=12?miniFitBox.h:Math.min(miniFitBox.h,400);miniView={x:miniClamp((active?.x||0)+(active?.w||297)/2-w/2,miniFitBox.x,miniFitBox.x+miniFitBox.w-w),y:miniClamp((active?.y||0)+(active?.h||104)/2-h/2,miniFitBox.y,miniFitBox.y+miniFitBox.h-h),w,h};}miniGeometry=geometry;miniSVG=svg;miniPan=null;paintMiniView();svg.setAttribute('width','100%');svg.setAttribute('height','160');svg.setAttribute('aria-label','Sheet hierarchy, parents above children; drag to pan, wheel or plus/minus to zoom, Home to fit all sheets');svg.setAttribute('tabindex','0');
+        const geometry=JSON.stringify(mini.pages.map(page=>[page.path,page.x,page.y,page.w,page.h]));miniFitBox={x:-16,y:-16,w:width+32,h:height+32};if(!miniView||geometry!==miniGeometry){const active=mini.pages.find(page=>page.path===currentFile())||mini.pages[0],w=mini.pages.length<=12?miniFitBox.w:Math.min(miniFitBox.w,720),h=mini.pages.length<=12?miniFitBox.h:Math.min(miniFitBox.h,400);miniView={x:miniClamp((active?.x||0)+(active?.w||297)/2-w/2,miniFitBox.x,miniFitBox.x+miniFitBox.w-w),y:miniFitBox.h<=h?miniFitBox.y-(h-miniFitBox.h)/2:miniClamp((active?.y||0)+(active?.h||104)/2-h/2,miniFitBox.y,miniFitBox.y+miniFitBox.h-h),w,h};}miniGeometry=geometry;miniSVG=svg;miniPan=null;paintMiniView();svg.setAttribute('width','100%');svg.setAttribute('height','148');svg.setAttribute('aria-label','Sheet hierarchy, parents above children; drag to pan, wheel or plus/minus to zoom, Home to fit all sheets');svg.setAttribute('tabindex','0');
         svg.addEventListener('wheel',event=>{const point=miniPoint(event);event.preventDefault();event.stopPropagation();zoomMini(Math.exp(-Math.max(-200,Math.min(200,event.deltaY||0))*.003),point);},{passive:false});
         svg.addEventListener('pointerdown',event=>{if(event.button>0)return;const at=miniPoint(event);miniSuppressClick=false;if(!at)return;miniPan={id:event.pointerId,x:event.clientX,y:event.clientY,view:{...miniView},scale:at.scale,moved:false};});
         svg.addEventListener('pointermove',event=>{if(!miniPan||event.pointerId!==miniPan.id)return;const dx=event.clientX-miniPan.x,dy=event.clientY-miniPan.y;if(!miniPan.moved&&Math.hypot(dx,dy)<4)return;miniPan.moved=true;miniSuppressClick=true;svg.setPointerCapture?.(event.pointerId);miniView={...miniPan.view,x:miniPan.view.x-dx/miniPan.scale,y:miniPan.view.y-dy/miniPan.scale};paintMiniView();event.preventDefault();event.stopPropagation();});
@@ -623,7 +639,7 @@
       ($('sheetHome')?.parentElement||$('frameControls')).append(toggle);back.onclick=close;fitAll.onclick=fitOverview;
       const resizeOverview=()=>{positionMiniature();placeOverviewPopovers();if(opened&&overviewFitted)requestAnimationFrame(()=>{if(opened&&overviewFitted)fitOverview();});};globalThis.addEventListener?.('resize',resizeOverview);
       const miniResize=typeof ResizeObserver==='function'?new ResizeObserver(()=>positionMiniature()):null;miniResize?.observe(host);
-      sheetOverview={miniatureShortcut,openNetMap(){if(!connectedOnly)refitNext=true;connectedOnly=true;connectedToggle.setAttribute('aria-pressed','true');netLinksToggle.setAttribute('aria-pressed','true');hierarchyToggle.setAttribute('aria-pressed','true');return opened?rebuild():open();},highlightPointerNet(multi=false){if(!overviewView)return false;let hit=overviewView.selected;if(overviewPointer){const rect=overviewView.canvas.getBoundingClientRect(),at=overviewView.viewport.camera.screen_to_world({x:overviewPointer.x-rect.left,y:overviewPointer.y-rect.top});hit=overviewView.query?.(at)?.[0]||hit;}return Boolean(hit?.sourcePath&&hit.uuid&&workspace.selectOverviewNet?.(hit.sourcePath,hit.uuid,hit.sourceInstanceId,multi,overviewOrigin(hit)));},fitHighlights(){if(!overviewView||!composition)return false;const box=globalThis.KiCadOwnedCanvas?.bounds?.(composition.highlighted);if(!box)return false;overviewFitted=false;const margin=Math.max(8,Math.max(box.w,box.h)*.08);overviewView.viewport.camera.bbox={x:box.x-margin,y:box.y-margin,w:Math.max(.01,box.w)+margin*2,h:Math.max(.01,box.h)+margin*2};overviewView.draw();return true;},setTheme(value){if(overviewView){overviewView.dark=Boolean(value);overviewView.draw();}},setTerminalNumbers(visible){if(overviewView){overviewView.showTerminalNumbers=Boolean(visible);overviewView.draw();}},open,close,isOpen:()=>opened,toggle:()=>opened?close():open(),refreshTree:renderMiniature,refresh(){renderMiniature();if(opened)return rebuild();},dispose(){cancelMiniatureShortcut();miniResize?.disconnect();document.removeEventListener?.('pointerdown',dismissOverviewPopovers);globalThis.removeEventListener?.('resize',resizeOverview);close();$('unselect').removeEventListener('click',clearOverviewSelection);$('clearHighlights').removeEventListener('click',clearOverviewSelection);gallery.remove();toggle.remove();miniature.remove();miniShow.remove();}};globalThis.KiCadSheetOverview=sheetOverview;
+      sheetOverview={miniatureShortcut,openNetMap(){if(!connectedOnly)refitNext=true;connectedOnly=true;connectedToggle.setAttribute('aria-pressed','true');netLinksToggle.setAttribute('aria-pressed','true');hierarchyToggle.setAttribute('aria-pressed','true');return opened?rebuild():open();},highlightPointerNet(multi=false){if(!overviewView)return false;let hit=overviewView.selected;if(overviewPointer){const rect=overviewView.canvas.getBoundingClientRect(),at=overviewView.viewport.camera.screen_to_world({x:overviewPointer.x-rect.left,y:overviewPointer.y-rect.top});hit=overviewView.query?.(at)?.[0]||hit;}return Boolean(hit?.sourcePath&&hit.uuid&&workspace.selectOverviewNet?.(hit.sourcePath,hit.uuid,hit.sourceInstanceId,multi,overviewOrigin(hit)));},fitHighlights(){if(!overviewView||!composition)return false;const box=globalThis.KiCadOwnedCanvas?.bounds?.(composition.highlighted);if(!box)return false;overviewFitted=false;const margin=Math.max(8,Math.max(box.w,box.h)*.08);overviewView.viewport.camera.bbox={x:box.x-margin,y:box.y-margin,w:Math.max(.01,box.w)+margin*2,h:Math.max(.01,box.h)+margin*2};overviewView.draw();return true;},setTheme(value){if(overviewView){overviewView.dark=Boolean(value);overviewView.draw();}},setTerminalNumbers(visible){if(overviewView){overviewView.showTerminalNumbers=Boolean(visible);overviewView.draw();}},open,close,isOpen:()=>opened,toggle:()=>opened?close():open(),refreshTree:renderMiniature,refresh(){renderMiniature();if(opened)return rebuild();},dispose(){cancelMiniatureShortcut();miniResize?.disconnect();document.removeEventListener?.('pointerdown',dismissOverviewPopovers,true);globalThis.removeEventListener?.('resize',resizeOverview);close();$('unselect').removeEventListener('click',clearOverviewSelection);$('clearHighlights').removeEventListener('click',clearOverviewSelection);gallery.remove();toggle.remove();miniature.remove();miniShow.remove();}};globalThis.KiCadSheetOverview=sheetOverview;
     addEventListener('keydown',event=>{if(event.key==='Escape'&&opened){event.preventDefault();if(guide.open||stacks.open){guide.open=stacks.open=false;return;}close();}});
     }
 
@@ -656,11 +672,11 @@
       syncPinOnePreference();savePreferences();
       if(!scene)canvas.draw();
     }
-    const applyTheme=(notify=true)=>{syncPinOnePreference();canvas.showTerminalNumbers=preferences.showTerminalNumbers!==false;$('showTerminalNumbers').checked=canvas.showTerminalNumbers;terminalNumberButton.setAttribute('aria-pressed',String(canvas.showTerminalNumbers));canvas.showNetNames=preferences.showNetNames===true;$('showNetNames').checked=canvas.showNetNames;dark=preferences.drawingTheme==='dark';canvas.dark=dark;canvas.acceleration=preferences.acceleration==='off'?'off':'auto';scene?.setTheme(dark);if(probeMaster&&probeMaster!==scene)probeMaster.setTheme?.(dark);sheetOverview?.setTheme?.(dark);scene?.setTerminalLabels?.(canvas.showNetNames);scene?.setTerminalNumbers?.(canvas.showTerminalNumbers);sheetOverview?.setTerminalNumbers?.(canvas.showTerminalNumbers);workspace?.syncTerminalVisibility?.();const scale=validScale(preferences.uiScale);preferences.uiScale=scale;document.documentElement?.style?.setProperty?.('--ui-scale',scale);document.body?.style?.setProperty?.('--ui-scale',scale);document.body.dataset.uiTheme=preferences.uiTheme;document.body.dataset.drawingTheme=preferences.drawingTheme;$('uiTheme').value=preferences.uiTheme;$('drawingTheme').value=preferences.drawingTheme;$('rulerUnits').value=preferences.rulerUnits;if($('uiScale'))$('uiScale').value=scale;if($('acceleration'))$('acceleration').value=canvas.acceleration;$('themeButton').setAttribute('aria-pressed',String(dark));if($('displayPreset'))$('displayPreset').value=preferences.uiTheme==='light'&&preferences.drawingTheme===(pcb?'dark':'light')?'kicad':preferences.uiTheme===preferences.drawingTheme?preferences.uiTheme:'custom';if(!scene)canvas.draw();publishThemeState(notify);};
+    const applyTheme=(notify=true,redraw=true)=>{syncPinOnePreference();canvas.showTerminalNumbers=preferences.showTerminalNumbers!==false;$('showTerminalNumbers').checked=canvas.showTerminalNumbers;terminalNumberButton.setAttribute('aria-pressed',String(canvas.showTerminalNumbers));canvas.showNetNames=preferences.showNetNames===true;$('showNetNames').checked=canvas.showNetNames;dark=preferences.drawingTheme==='dark';canvas.dark=dark;canvas.acceleration=preferences.acceleration==='off'?'off':'auto';scene?.setTheme(dark);if(probeMaster&&probeMaster!==scene)probeMaster.setTheme?.(dark);sheetOverview?.setTheme?.(dark);scene?.setTerminalLabels?.(canvas.showNetNames);scene?.setTerminalNumbers?.(canvas.showTerminalNumbers);sheetOverview?.setTerminalNumbers?.(canvas.showTerminalNumbers);workspace?.syncTerminalVisibility?.();const scale=validScale(preferences.uiScale);preferences.uiScale=scale;document.documentElement?.style?.setProperty?.('--ui-scale',scale);document.body?.style?.setProperty?.('--ui-scale',scale);document.body.dataset.uiTheme=preferences.uiTheme;document.body.dataset.drawingTheme=preferences.drawingTheme;$('uiTheme').value=preferences.uiTheme;$('drawingTheme').value=preferences.drawingTheme;$('rulerUnits').value=preferences.rulerUnits;if($('uiScale'))$('uiScale').value=scale;if($('acceleration'))$('acceleration').value=canvas.acceleration;$('themeButton').setAttribute('aria-pressed',String(dark));if($('displayPreset'))$('displayPreset').value=preferences.uiTheme==='light'&&preferences.drawingTheme===(pcb?'dark':'light')?'kicad':preferences.uiTheme===preferences.drawingTheme?preferences.uiTheme:'custom';if(!scene&&redraw)canvas.draw();publishThemeState(notify);};
 
     $('themeButton').onclick=()=>{preferences.uiTheme=preferences.drawingTheme=dark?'light':'dark';applyTheme();savePreferences();windowLink?.publishTheme?.(preferences.drawingTheme);};
 
-    for(const [id,key] of [['uiTheme','uiTheme'],['drawingTheme','drawingTheme'],['rulerUnits','rulerUnits'],['uiScale','uiScale']])if($(id))$(id).onchange=()=>{preferences[key]=$(id).value;applyTheme();savePreferences();};applyTheme(false);
+    for(const [id,key] of [['uiTheme','uiTheme'],['drawingTheme','drawingTheme'],['rulerUnits','rulerUnits'],['uiScale','uiScale']])if($(id))$(id).onchange=()=>{preferences[key]=$(id).value;applyTheme();savePreferences();};applyTheme(false,false);
     if($('acceleration'))$('acceleration').onchange=()=>{preferences.acceleration=$('acceleration').value;applyTheme();savePreferences();};
 
     if($('displayPreset'))$('displayPreset').onchange=()=>{const preset=$('displayPreset').value;if(preset==='custom')return;preferences.uiTheme=preset==='dark'?'dark':'light';preferences.drawingTheme=preset==='kicad'?(pcb?'dark':'light'):preset;applyTheme();savePreferences();};
@@ -669,7 +685,10 @@
 
     function populatePage(){const page=canvas.design.page,title=page.titleBlock||{};for(const id of ['pageWidth','pageHeight'])$(id).disabled=Boolean(KiCadReviewTools.papers[page.format]);$('pageFormat').value=KiCadReviewTools.papers[page.format]?page.format:'User';$('pageWidth').value=page.width;$('pageHeight').value=page.height;$('pagePortrait').checked=page.height>page.width;for(const key of ['Title','Company','Date','Rev'])$('page'+key).value=title[key.toLowerCase()]||'';for(let i=0;i<9;i++)$('pageComment'+i).value=title.comments?.[i]||'';$('pageSetupStatus').textContent='Display settings for '+currentFile();}
 
-    const closeSettings=()=>{$('viewerSettings').hidden=true;$('settingsButton').setAttribute('aria-expanded','false');$('settingsButton').focus?.();};$('settingsButton').setAttribute('aria-controls','viewerSettings');$('settingsButton').setAttribute('aria-expanded','false');$('settingsButton').onclick=()=>{if(!$('viewerSettings').hidden){closeSettings();return;}populatePage();$('viewerSettings').hidden=false;$('settingsButton').setAttribute('aria-expanded','true');$('displayPreset')?.focus?.();};$('closeSettings').onclick=closeSettings;
+    const closeSettings=(restore=true)=>{if($('viewerSettings').hidden)return;$('viewerSettings').hidden=true;$('settingsButton').setAttribute('aria-expanded','false');if(restore)$('settingsButton').focus?.();};$('settingsButton').setAttribute('aria-controls','viewerSettings');$('settingsButton').setAttribute('aria-expanded','false');$('settingsButton').onclick=()=>{if(!$('viewerSettings').hidden){closeSettings(true);return;}populatePage();$('viewerSettings').hidden=false;$('settingsButton').setAttribute('aria-expanded','true');$('displayPreset')?.focus?.();};$('closeSettings').onclick=()=>closeSettings(true);
+    document.addEventListener?.('pointerdown',event=>{if(!$('viewerSettings').hidden&&!$('viewerSettings').contains(event.target)&&!$('settingsButton').contains(event.target))closeSettings(false);},true);
+    document.addEventListener?.('keydown',event=>{if(event.key==='Escape'&&!$('viewerSettings').hidden){event.preventDefault();closeSettings(true);}});
+    addEventListener('kicad:outside-dismiss',()=>closeSettings(false));
 
     $('pageFormat').onchange=()=>{const size=KiCadReviewTools.papers[$('pageFormat').value];if(size){$('pageWidth').value=size[0];$('pageHeight').value=size[1];}for(const id of ['pageWidth','pageHeight'])$(id).disabled=Boolean(size);};
 
@@ -698,6 +717,7 @@
       }).catch(()=>{assetWarnings.splice(0,assetWarnings.length,'Project model inventory could not be read; explicit relative model paths can still be loaded.');return [];});
 
       const load=()=>loading||=new Promise((resolve,reject)=>{if(globalThis.SpikeBoard3D?.mountBoard3D){resolve(SpikeBoard3D);return;}const script=document.createElement('script');script.src='vendor/spike-board3d.bundle.js';script.onload=()=>globalThis.SpikeBoard3D?.mountBoard3D?resolve(SpikeBoard3D):reject(new Error('SPIKE 3D did not initialize.'));script.onerror=()=>{loading=null;reject(new Error('SPIKE 3D could not be loaded.'));};document.head.append(script);});
+      if(typeof globalThis.requestIdleCallback==='function')globalThis.requestIdleCallback(()=>{if(disposed||globalThis.SpikeBoard3D?.mountBoard3D||document.head?.querySelector?.('link[data-spike-preload]'))return;const hint=document.createElement('link');hint.rel='preload';hint.as='script';hint.href='vendor/spike-board3d.bundle.js';hint.setAttribute('data-spike-preload','1');document.head?.append(hint);},{timeout:1500});
 
       const lock=value=>{for(const id of ['gridButton','flipButton','applyPage','resetPage'])$(id).disabled=value;};
 
@@ -708,10 +728,10 @@
 
         busy=true;mode.disabled=true;
 
-        try{const engine=await load(),modelPaths=assetPaths();if(disposed)return;pane.hidden=false;canvas.canvas.hidden=true;
+        try{const engine=await load(),modelPaths=assetPaths();if(disposed)return;pane.hidden=false;canvas.canvas.hidden=true;canvas.webgl?.hide?.();canvas.motion?.hide?.();if(canvas.hoverCanvas)canvas.hoverCanvas.hidden=true;
 
           if(probeMasterLoading)throw Error('Wait for the 3D probe to finish loading.');
-          if(probeMaster&&probeMasterPath===rootFile){scene=probeMaster;probeMaster=null;if(probeMasterHost){Object.assign(probeMasterHost.style,{position:'absolute',left:'0',top:'0',width:'100%',height:'100%',visibility:'visible'});pane.append(probeMasterHost);}}
+          if(probeMaster&&probeMasterPath===rootFile){scene=probeMaster;probeMaster=null;if(probeMasterHost){Object.assign(probeMasterHost.style,{position:'absolute',left:'0',top:'0',width:'100%',height:'100%',visibility:'visible'});pane.append(probeMasterHost);}scene.fit?.();}
           else scene=engine.mountBoard3D(pane,files.find(file=>file.path===rootFile).content,{dark,showPinOneMarkers:canvas.showPinOneMarkers,onPinOneMarkersChange:setPinOnePreference,showNetNames:canvas.showNetNames,showTerminalNumbers:canvas.showTerminalNumbers,onTerminalNumbersChange:visible=>{preferences.showTerminalNumbers=visible;applyTheme();savePreferences();},onTerminalLabelsChange:visible=>{preferences.showNetNames=visible;applyTheme();savePreferences();},boardPath:rootFile,assetPathsPromise:modelPaths,assetWarnings,loadAsset:modelAssetCache.load,externalInspector:true,selectionManagedExternally:true,onViewChange:()=>workspace?.sceneViewChanged(),onAnchor:({point})=>workspace?.positionSimulation(point),onMeasurementMode:active=>{$("measureButton").setAttribute("aria-pressed",String(active));$("measurementStatus").textContent=active?"3D measurement: select two model surface points.":"";},onSelect:(record,gesture)=>workspace?.select3D(record,gesture),onInspect:record=>workspace?.inspect3D(record),onComment:bomCompanion?undefined:record=>workspace?.comment3D(record)});
 
           canvas.releaseTransientGeometry?.();workspace.setScene(scene);syncFloatingLayers();$('drawingLegend').hidden=true;lock(true);mode.setAttribute('aria-pressed','true');if($('renderMode'))$('renderMode').textContent='3D';if(fit)workspace.fitSelection?.();

@@ -11,10 +11,10 @@ KEY FEATURES
 • BoM, Assembly, Gerbers & 3D: Grouped BoM tables with variant/DNP filtering and CSV export, Gerber and drill inspection, saved ERC/DRC and simulation viewer, and experimental Fast PI DC screening.
 • PrintView Drawing Sheets: Build multi-sheet mechanical/assembly drawings (Modern or KiCad title block) with copper-hidden orthographic views, auto/snapped dimensions, notes, paginated BoM tables, direct Print (Ctrl+P), and PDF/SVG/JSON export.
 
-WHAT'S NEW IN 0.20.9
-• Instanced Analytic-SDF + Stencil WebGL2 2D Engine & O(1) Cross-Selection: 60–120 FPS hardware-accelerated pan/zoom (0.5–3 ms GPU draw, 0.00% jank on KERO, 21.5 MB heap vs 38.4 MB KiCanvas on ESP32-P4, 2.08s local load on 42 MB / 205k-primitive Marble) and sub-ms to 5 ms O(1) GPU-masked cross-probing.
-• Scoped "Highlight change" Comment Deltas: 1-click before/after geometry diff, movement/rotation callout pill, and 3D focus on resolved or cross-revision review comments (zero extra requests until clicked).
-• Neutral-Graphite Theme, Monochrome Icons & 90%–125% UI Scaling: Calm neutral-graphite & mineral-sage Dark/Light theme, crisp monochrome 1.75px stroke icons, compact 2-row top ribbon, fluid panels, and proportional 90%–125% UI scale.
+WHAT'S NEW IN 0.20.10
+• Instant First-Open 3D & Layout Responsiveness: 5.6x faster 3D first-frame on dense 12-layer PCBs (13.3s -> 2.39s on BerkeleyLab/Marble) via O(1) spatial drill-bore indexing, direct Earcut substrate extrusion, and lazy hidden inner-plane loading; 11.2x lower worst-case orbit frame while 3D STEP/VRML models stream in; and faster Layout startup via deferred hidden BoM/ratsnest parsing and single-pass WebGL2 compile.
+• Zero 3D Z-Fighting & Hollow Plated Drills: Deterministic depth ordering across Normal, X-Ray, and Full-Net 3D modes, non-copper drawing-layer pad filtering, open hollow via/THT drill bores, and shaded 3D net-highlight overlays.
+• Workspace Chrome & Callout Polish: Flush edge-to-edge sidebars, non-clipping single-row toolbars, floating Highlighted HUD pill, isolated 3D split-view bounds, universal outside-click / Escape menu dismissal, and accurate 2D/3D Bezier probe callout anchors.
 
 PRIVACY & LIMITS
 • Files are processed locally in your browser; explicit GitHub/GitLab actions only transfer the data needed for that action.

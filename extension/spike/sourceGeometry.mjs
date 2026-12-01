@@ -25,6 +25,72 @@ export function boardRimGeometry(THREE,shape,depth){
  return new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
 }
 
+function openRing(points,ccw){
+ const ring=[];
+ for(const p of points){
+  const x=Array.isArray(p)?p[0]:p.x,y=Array.isArray(p)?p[1]:p.y;
+  if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+  const prev=ring.at(-1);if(!prev||Math.hypot(x-prev[0],y-prev[1])>1e-9)ring.push([x,y]);
+ }
+ if(ring.length>2&&Math.hypot(ring[0][0]-ring.at(-1)[0],ring[0][1]-ring.at(-1)[1])<=1e-9)ring.pop();
+ if(ring.length<3)return null;
+ let area2=0;
+ for(let i=0,j=ring.length-1;i<ring.length;j=i++)area2+=ring[j][0]*ring[i][1]-ring[i][0]*ring[j][1];
+ if((area2>0)!==ccw)ring.reverse();
+ return ring;
+}
+
+/** Direct typed-buffer prism extrusion for the multi-hole board substrate:
+ * group 0 = horizontal top/bottom lids, group 1 = outer & drill side walls. */
+export function extrudeBoardSubstrate(THREE,outerPoints,holePointsList,depth,triangulate){
+ const outer=openRing(outerPoints,true);
+ if(!outer||!(depth>0)||typeof triangulate!=='function')return null;
+ const holes=[];let capVerts=outer.length,edgeCount=outer.length;
+ for(const raw of holePointsList||[]){const h=openRing(raw,false);if(h){holes.push(h);capVerts+=h.length;edgeCount+=h.length;}}
+ const coords=new Float64Array(capVerts*2),holeIndices=[];
+ let c=0;
+ for(let i=0;i<outer.length;i++){coords[c++]=outer[i][0];coords[c++]=outer[i][1];}
+ for(const h of holes){holeIndices.push(c>>>1);for(let i=0;i<h.length;i++){coords[c++]=h[i][0];coords[c++]=h[i][1];}}
+ const tris=triangulate(coords,holeIndices.length?holeIndices:undefined,2);
+ if(!tris.length||tris.length%3)return null;
+ const totalVerts=capVerts*2+edgeCount*4,totalIdx=tris.length*2+edgeCount*6;
+ const positions=new Float32Array(totalVerts*3),normals=new Float32Array(totalVerts*3);
+ const IndexArray=totalVerts>65535?Uint32Array:Uint16Array,indices=new IndexArray(totalIdx);
+ for(let i=0;i<capVerts;i++){
+  const x=coords[i*2],y=coords[i*2+1],topOff=i*3,botOff=(capVerts+i)*3;
+  positions[topOff]=x;positions[topOff+1]=y;positions[topOff+2]=depth;normals[topOff+2]=1;
+  positions[botOff]=x;positions[botOff+1]=y;positions[botOff+2]=0;normals[botOff+2]=-1;
+ }
+ let idx=0;
+ for(let i=0;i<tris.length;i+=3){
+  const a=tris[i],b=tris[i+1],c1=tris[i+2];
+  const ax=coords[a*2],ay=coords[a*2+1],bx=coords[b*2],by=coords[b*2+1],cx=coords[c1*2],cy=coords[c1*2+1];
+  const ccw=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax)>=0;
+  if(ccw){indices[idx++]=a;indices[idx++]=b;indices[idx++]=c1;indices[idx++]=capVerts+a;indices[idx++]=capVerts+c1;indices[idx++]=capVerts+b;}
+  else{indices[idx++]=a;indices[idx++]=c1;indices[idx++]=b;indices[idx++]=capVerts+a;indices[idx++]=capVerts+b;indices[idx++]=capVerts+c1;}
+ }
+ let vCursor=capVerts*2;
+ for(const ring of [outer,...holes]){
+  for(let i=0;i<ring.length;i++){
+   const a=ring[i],b=ring[(i+1)%ring.length],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+   if(len<=1e-12)continue;
+   const nx=dy/len,ny=-dx/len,base=vCursor;
+   const write=(x,y,z)=>{const o=vCursor*3;positions[o]=x;positions[o+1]=y;positions[o+2]=z;normals[o]=nx;normals[o+1]=ny;vCursor++;};
+   write(a[0],a[1],0);write(b[0],b[1],0);write(b[0],b[1],depth);write(a[0],a[1],depth);
+   indices[idx++]=base;indices[idx++]=base+1;indices[idx++]=base+2;
+   indices[idx++]=base;indices[idx++]=base+2;indices[idx++]=base+3;
+  }
+ }
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.Float32BufferAttribute(vCursor===totalVerts?positions:positions.subarray(0,vCursor*3),3));
+ geometry.setAttribute('normal',new THREE.Float32BufferAttribute(vCursor===totalVerts?normals:normals.subarray(0,vCursor*3),3));
+ geometry.setIndex(new THREE.BufferAttribute(idx===totalIdx?indices:indices.subarray(0,idx),1));
+ const capCount=tris.length*2;
+ geometry.addGroup(0,capCount,0);
+ geometry.addGroup(capCount,idx-capCount,1);
+ return geometry;
+}
+
 export function sourceZoneGeometry(ast,maxPolygons=1000,maxPoints=500000){
  const nets=new Map(children(ast,'net').map(node=>[value(node[1]),String(value(node[2])||'')]));
  const zones=children(ast,'zone'), smallest=new Map(), counts=new Map();
