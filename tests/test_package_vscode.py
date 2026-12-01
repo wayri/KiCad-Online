@@ -59,6 +59,7 @@ class PackageVSCodeTests(unittest.TestCase):
                     self.assertTrue(image.startswith(b'\xff\xd8\xff'))
                     self.assertIn('/' + Path(name).name + ')', readme)
                 self.assertNotRegex(readme, r'!\[[^\]]*\]\((?!https://)')
+                self.assertNotRegex(readme, r'!\[[^\]]*\]\([^)]*\.svg(?:[?#][^)]*)?\)')
                 ET.fromstring(archive.read('[Content_Types].xml'))
                 inventory = json.loads(archive.read('extension/media/shared-assets.json'))
                 for name in builder.ASSETS:

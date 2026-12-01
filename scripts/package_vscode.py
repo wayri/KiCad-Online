@@ -187,6 +187,8 @@ def package(root: Path = ROOT, output: Path | None = None) -> Path:
             raise ValueError(f'Missing VS Code host file: {name}')
         payload[f'extension/{name}'] = path.read_bytes()
     for image in re.findall(r'!\[[^\]]*\]\(([^)]+)\)', (folder / 'README.md').read_text(encoding='utf-8')):
+        if image.split('?', 1)[0].split('#', 1)[0].lower().endswith('.svg'):
+            raise ValueError(f'VS Code Marketplace rejects SVG README images: {image}')
         if image.startswith(('https://', 'http://')):
             continue
         if f'extension/{image}' not in payload:
