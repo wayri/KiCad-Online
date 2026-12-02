@@ -3,7 +3,7 @@
 ((root)=>{'use strict';
  function createTabTransport({api,sessions,assertWrites=async()=>{},delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now()}={}){
   const tickets=new Map(),helpers=new Set(),leased=new Set(),quarantined=new Map(),sendQueues=new Map(),host='https://github.com';
-  function matching(tab,repository,number,newIssue=false,kind='issue',category){try{const url=new URL(tab.url);return url.origin===host&&!url.username&&!url.password&&url.pathname.toLowerCase()==='/'+repository.toLowerCase()+'/'+(kind==='discussion'?'discussions':'issues')+'/'+(newIssue?'new':number)&&(newIssue&&kind==='discussion'?url.searchParams.size===1&&url.searchParams.get('category')===category:!url.search);}catch{return false;}}
+  function matching(tab,repository,number,newIssue=false,kind='issue',category){try{const url=new URL(tab.url);const blankIssue=newIssue&&kind==='issue'&&url.searchParams.size===1&&url.searchParams.get('template')==='Blank issue';return url.origin===host&&!url.username&&!url.password&&url.pathname.toLowerCase()==='/'+repository.toLowerCase()+'/'+(kind==='discussion'?'discussions':'issues')+'/'+(newIssue?'new':number)&&(newIssue&&kind==='discussion'?url.searchParams.size===1&&url.searchParams.get('category')===category:!url.search||blankIssue);}catch{return false;}}
   async function liveBindings(repository){const result=[];for(const candidate of (await sessions.candidates('github',host,repository)).filter(n=>n.bound)){
    try{const tab=await api.tabs.get(candidate.id),url=new URL(tab.url);if(quarantined.has(tab.id)&&quarantined.get(tab.id)!==tab.url)quarantined.delete(tab.id);if(url.origin===host&&!url.username&&!url.password&&(url.pathname.toLowerCase()==='/'+repository.toLowerCase()||url.pathname.toLowerCase().startsWith('/'+repository.toLowerCase()+'/')))result.push(tab);}catch{}
   }return result;}
@@ -92,7 +92,16 @@
      originalUrl=tab.url;context={tabId:tab.id,owned,originalUrl,repository:message.repository,number:message.number,kind,category:message.category,newIssue,title:message.title,body:message.body};tab=await api.tabs.update(tab.id,{url:destination,active:false});
     }
     {
-     for(let i=0;i<150;i++){const current=await api.tabs.get(tab.id);if(current.status==='complete'&&matching(current,message.repository,message.number,newIssue,kind,message.category)){tab=current;break;}if(current.status==='complete'&&i>=30){tab=current;break;}await delay(100);}
+     let choseBlank=false;
+     for(let i=0;i<150;i++){
+      const current=await api.tabs.get(tab.id);
+      if(!choseBlank&&newIssue&&kind==='issue'&&current.status==='complete'){
+       try{const u=new URL(current.url);if(u.origin===host&&!u.username&&!u.password&&u.pathname.toLowerCase()==='/'+message.repository.toLowerCase()+'/issues/new/choose'){choseBlank=true;await api.tabs.update(tab.id,{url:host+'/'+message.repository+'/issues/new?template=Blank+issue',active:false});await delay(100);continue;}}catch{}
+      }
+      if(current.status==='complete'&&matching(current,message.repository,message.number,newIssue,kind,message.category)){tab=current;break;}
+      if(current.status==='complete'&&i>=30){tab=current;break;}
+      await delay(100);
+     }
      if(tab.status!=='complete'||!matching(tab,message.repository,message.number,newIssue,kind,message.category)){leased.delete(tab.id);throw Error('GitHub requires sign-in, SSO or another action in the review helper. No comment was sent.');}
      await sessions.remember(tab,{provider:'github',host,repository:message.repository});
     }
@@ -234,7 +243,7 @@
     try{result=await call({repository,number,kind,action:'commit',ticket:prepared.ticket});}
     catch(error){await commitFailure(error,operation,digest,'Send was attempted but not confirmed. Inspect GitHub before retrying; this message will not be resent automatically.');}
     const target=new URL(result?.url||'about:blank');
-    if(result?.author!==thread.account||result.number!==number||result.kind!==kind||target.origin!=='https://github.com'||target.pathname!=='/'+repository+'/'+(kind==='discussion'?'discussions':'issues')+'/'+number||!(kind==='discussion'?/^#discussioncomment-[0-9]+$/:/^#issuecomment-[0-9]+$/).test(target.hash))throw Error('GitHub did not confirm the matching comment. Inspect its conversation before retrying.');
+    if(result?.author!==thread.account||result.number!==number||result.kind!==kind||target.origin!=='https://github.com'||target.pathname.toLowerCase()!==('/'+repository+'/'+(kind==='discussion'?'discussions':'issues')+'/'+number).toLowerCase()||!(kind==='discussion'?/^#discussioncomment-[0-9]+$/:/^#issuecomment-[0-9]+$/).test(target.hash))throw Error('GitHub did not confirm the matching comment. Inspect its conversation before retrying.');
     if(attachments)result={...result,attachments};
     cache.delete(key(repository,number,kind));scans.delete(repository.toLowerCase());catalogs.delete(catalogKey(repository,kind));
     const receipt={status:'done',digest,result};confirmed.set(operation,receipt);if(confirmed.size>64)confirmed.delete(confirmed.keys().next().value);
@@ -259,7 +268,7 @@
     const checked=await call({repository,kind,ticket:prepared.ticket,action:'verify-create'});if(checked?.verified!==true||checked.account!==account)throw Error('GitHub new-conversation account changed. Nothing sent.');
     await assertWrites();await storage.set({[operation]:{status:'pending',digest,account,body:marked,title,...(attachments?{attachments}:{}),startedAt:new Date(now()).toISOString()}});await assertWrites();
     let result;try{result=await call({repository,kind,ticket:prepared.ticket,action:'commit-create'});}catch(error){await commitFailure(error,operation,digest,'Conversation creation was attempted but not confirmed. Inspect GitHub before retrying; no automatic second Create will occur.');}
-    const url=new URL(result?.url||'about:blank');if(result?.kind!==kind||result.author!==account||!Number.isSafeInteger(result.number)||result.number<1||url.origin!=='https://github.com'||url.pathname!=='/'+repository+'/'+(kind==='discussion'?'discussions':'issues')+'/'+result.number||url.hash||result.title!==title)throw Error('GitHub did not confirm the matching new conversation. Inspect GitHub before retrying.');
+    const url=new URL(result?.url||'about:blank');if(result?.kind!==kind||result.author!==account||!Number.isSafeInteger(result.number)||result.number<1||url.origin!=='https://github.com'||url.pathname.toLowerCase()!==('/'+repository+'/'+(kind==='discussion'?'discussions':'issues')+'/'+result.number).toLowerCase()||url.hash||result.title!==title)throw Error('GitHub did not confirm the matching new conversation. Inspect GitHub before retrying.');
     if(attachments)result={...result,attachments};
     catalogs.delete(catalogKey(repository,kind));scans.delete(repository.toLowerCase());const receipt={status:'done',digest,result};confirmed.set(operation,receipt);if(confirmed.size>64)confirmed.delete(confirmed.keys().next().value);try{await storage.set({[operation]:receipt});}catch{result={...result,receiptWarning:'Created on GitHub; the local receipt could not be saved.'};}return result;
    })();locks.set(operation,work);try{return await work;}finally{locks.delete(operation);}

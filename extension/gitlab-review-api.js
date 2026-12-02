@@ -122,10 +122,23 @@ const KiCadGitLabReviewApi = (() => {
     const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}return new TextDecoder().decode(bytes);
   }
   const conversationCache = new Map();
-  async function request(host, path, { method = "GET", body, token, expectedEpoch, allow404 = false, forkResponse = false, conditional = false, sessionRead = null } = {}) {
+  async function request(host, path, { method = "GET", body, token, expectedEpoch, allow404 = false, forkResponse = false, conditional = false, sessionRead = null, sessionOnly = false, includeMeta = false } = {}) {
     host = validateHost(host);
     if (typeof path !== "string" || !/^\/(?:api\/v4\/|oauth\/token(?:$|\?))/.test(path) || path.includes("\\") || new URL(host + path).origin !== host) throw fail("Invalid GitLab API destination.", true);
     if (expectedEpoch !== undefined && epoch(host) !== expectedEpoch) throw fail("GitLab account changed or signed out.", true);
+    if (sessionOnly && method === "GET" && !token && typeof sessionRead === "function") {
+      await globalThis.KiCadManagedPolicy?.assertNetwork?.();
+      const sessionResult = await sessionRead(host + path, 1024 * 1024);
+      if (expectedEpoch !== undefined && epoch(host) !== expectedEpoch) throw fail("GitLab account changed or signed out.");
+      if (sessionResult === null) {
+        if (allow404) return includeMeta ? { data: null, next: "" } : null;
+        throw fail("GitLab resource was not found or website session access is unavailable.", true);
+      }
+      if (!sessionResult?.bytes) throw fail("Open this GitLab project in a signed-in tab on its approved server, then retry.", true);
+      let parsed;
+      try { parsed = JSON.parse(new TextDecoder().decode(sessionResult.bytes)); } catch { throw fail("GitLab returned an invalid API response."); }
+      return includeMeta ? { data: parsed, next: sessionResult.next || "" } : parsed;
+    }
     const cacheKey=JSON.stringify([host,epoch(host),!!token,path]),cached=conditional&&method==='GET'?conversationCache.get(cacheKey):null;
     const headers = { ...(cached?{'If-None-Match':cached.etag}:{}), Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
     const multipart=typeof FormData==='function'&&body instanceof FormData;
@@ -135,24 +148,25 @@ const KiCadGitLabReviewApi = (() => {
       const response = await fetch(host + path, { method, headers, body: body ? multipart?body:body instanceof URLSearchParams ? body.toString() : JSON.stringify(body) : undefined,
         credentials: "omit", redirect: "error", cache: "no-store", signal: controller.signal });
       if (expectedEpoch !== undefined && epoch(host) !== expectedEpoch) throw fail("GitLab account changed or signed out.");
-      if(response.status===304&&cached)return JSON.parse(cached.text);
+      if(response.status===304&&cached){const data=JSON.parse(cached.text);return includeMeta?{data,next:''}:data;}
       if (!response.ok && method === "GET" && !token && typeof sessionRead === "function" && [401, 403, 404].includes(response.status)) {
         try {
           const sessionResult = await sessionRead(host + path, 1024 * 1024);
           if (sessionResult?.bytes) {
             const parsed = JSON.parse(new TextDecoder().decode(sessionResult.bytes));
+            if (includeMeta) return { data: parsed, next: sessionResult.next || "" };
             return forkResponse ? { status: 200, data: parsed } : parsed;
           }
         } catch {}
       }
-      if ((allow404 || forkResponse) && response.status === 404) return forkResponse?{status:404,data:null}:null;
+      if ((allow404 || forkResponse) && response.status === 404) return forkResponse?{status:404,data:null}:includeMeta?{data:null,next:''}:null;
       if (!response.ok) {
         if (response.status === 401 && token && expectedEpoch === epoch(host)) await clearToken(host);
         throw fail(`GitLab returned HTTP ${response.status}. Check repository access and token scopes.`, response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status));
       }
       const text = await responseText(response,multipart?65536:1024*1024);
       if(expectedEpoch!==undefined&&epoch(host)!==expectedEpoch)throw fail('GitLab account changed or signed out.');
-      try { const data=JSON.parse(text),etag=response.headers.get('etag');if(conditional&&method==='GET'&&typeof etag==='string'&&etag.length<=1024&&text.length<=131072){conversationCache.delete(cacheKey);conversationCache.set(cacheKey,{etag,text});if(conversationCache.size>16)conversationCache.delete(conversationCache.keys().next().value);}return forkResponse?{status:response.status,data}:data; } catch { throw fail("GitLab returned an invalid API response."); }
+      try { const data=JSON.parse(text),etag=response.headers.get('etag'),next=response.headers.get('x-next-page')||'';if(conditional&&method==='GET'&&typeof etag==='string'&&etag.length<=1024&&text.length<=131072){conversationCache.delete(cacheKey);conversationCache.set(cacheKey,{etag,text});if(conversationCache.size>16)conversationCache.delete(conversationCache.keys().next().value);}return forkResponse?{status:response.status,data}:includeMeta?{data,next}:data; } catch { throw fail("GitLab returned an invalid API response."); }
     } finally { clearTimeout(timer);controller.abort(); }
   }
   async function startOAuth(host) {
@@ -194,30 +208,40 @@ const KiCadGitLabReviewApi = (() => {
     if (!Array.isArray(list) || list.length > 100 || list.some(login => typeof login !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(login))) throw fail("GitLab repository policy allowlist is malformed.", true);
     return { mode: value.commenting.mode, allowlist: [...new Set(list.map(login => login.toLowerCase()))] };
   }
-  async function commentPolicyStatus(host, repository, expectedProjectId=null) {
+  async function commentPolicyStatus(host, repository, expectedProjectId=null, extra={}) {
+    if (expectedProjectId && typeof expectedProjectId === "object") { extra = expectedProjectId; expectedProjectId = extra.expectedProjectId ?? null; }
+    const sessionRead = typeof extra?.sessionRead === "function" ? extra.sessionRead : null;
     host = validateHost(host); repository = repositoryPath(repository);
     const current = epoch(host), headers = await authorizationHeaders(host), token = headers.Authorization?.slice(7);
-    if (!token) return { allowed: false, reason: "Sign in to this GitLab host before posting." };
-    let path = `/api/v4/projects/${encodeURIComponent(repository)}`;const options = { token, expectedEpoch: current };
+    if (!token && !sessionRead) return { allowed: false, reason: "Sign in to this GitLab host before posting." };
+    const encodedRepo = encodeURIComponent(repository);
+    let path = `/api/v4/projects/${encodedRepo}`;
+    const options = token ? { token, expectedEpoch: current } : { expectedEpoch: current, sessionRead, sessionOnly: true };
     const project = await request(host, path, options);
-    if (project.path_with_namespace !== repository || !Number.isSafeInteger(project.id) || project.id <= 0 ||
-        typeof project.default_branch !== "string" || !project.default_branch || project.default_branch.length > 200) throw fail("GitLab project policy identity could not be verified.", true);
+    const emptyRepo = project?.empty_repo === true && !project.default_branch;
+    if (typeof project?.path_with_namespace !== "string" || project.path_with_namespace.toLowerCase() !== repository.toLowerCase() || !Number.isSafeInteger(project.id) || project.id <= 0 ||
+        (!emptyRepo && (typeof project.default_branch !== "string" || !project.default_branch || project.default_branch.length > 200))) throw fail("GitLab project policy identity could not be verified.", true);
     if(expectedProjectId!==null&&project.id!==expectedProjectId)throw fail('GitLab project changed during publication preflight.',true);
-    path=`/api/v4/projects/${project.id}`;
+    path = !token && sessionRead ? `/api/v4/projects/${encodedRepo}` : `/api/v4/projects/${project.id}`;
     const user = await request(host, "/api/v4/user", options);
     if (!Number.isSafeInteger(user.id) || user.id <= 0 || typeof user.username !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(user.username)) throw fail("GitLab account identity could not be verified.", true);
     let policy = { mode: "all", allowlist: [] }, source = "default";
-    const file = await request(host, `${path}/repository/files/.kicad-review-policy.json?ref=${encodeURIComponent(project.default_branch)}`, { ...options, allow404: true });
-    if (file === null) {
-      const listing = await request(host, `${path}/repository/tree?ref=${encodeURIComponent(project.default_branch)}&per_page=100&page=1`, options);
-      if (!Array.isArray(listing) || listing.length >= 100 || listing.some(item => !item || typeof item.name !== "string" || item.path !== item.name || item.name === ".kicad-review-policy.json")) throw fail("GitLab repository policy absence could not be verified; publication is blocked.", true);
-    } else {
-      if (file.encoding !== "base64" || typeof file.content !== "string" || file.content.length > 48 * 1024 || file.file_path !== ".kicad-review-policy.json") throw fail("GitLab repository policy is malformed.", true);
-      let value; try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(file.content.replace(/\s/g, "")), c => c.charCodeAt(0)))); }
-      catch { throw fail("GitLab repository policy is malformed.", true); }
-      policy = validatePolicy(value); source = "repository";
+    if (!emptyRepo) {
+      const file = await request(host, `${path}/repository/files/.kicad-review-policy.json?ref=${encodeURIComponent(project.default_branch)}`, { ...options, allow404: true });
+      if (file === null) {
+        for (let page = 1; page <= 10; page++) {
+          const { data: listing, next } = await request(host, `${path}/repository/tree?ref=${encodeURIComponent(project.default_branch)}&per_page=100&page=${page}`, { ...options, includeMeta: true });
+          if (!Array.isArray(listing) || listing.length > 100 || listing.some(item => !item || typeof item.name !== "string" || item.path !== item.name || item.name === ".kicad-review-policy.json") || (listing.length === 100 && (!next || page === 10))) throw fail("GitLab repository policy absence could not be verified; publication is blocked.", true);
+          if (listing.length < 100 && !next) break;
+        }
+      } else {
+        if (file.encoding !== "base64" || typeof file.content !== "string" || file.content.length > 48 * 1024 || file.file_path !== ".kicad-review-policy.json") throw fail("GitLab repository policy is malformed.", true);
+        let value; try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(file.content.replace(/\s/g, "")), c => c.charCodeAt(0)))); }
+        catch { throw fail("GitLab repository policy is malformed.", true); }
+        policy = validatePolicy(value); source = "repository";
+      }
     }
-    const result = { host, repository, login: user.username, ref: project.default_branch, mode: policy.mode, source, allowed: false, reason: "Repository policy denies this account." };
+    const result = { host, repository, login: user.username, ref: project.default_branch || "HEAD", mode: policy.mode, source, ...(!token && sessionRead ? { transport: "website-session" } : {}), allowed: false, reason: "Repository policy denies this account." };
     if (policy.mode === "all" || policy.allowlist.includes(user.username.toLowerCase())) { result.allowed = true; result.reason = "Repository policy allows this account."; return result; }
     const member = await request(host, `${path}/members/all/${user.id}`, { ...options, allow404: true });
     if (member && (member.id !== user.id || !Number.isSafeInteger(member.access_level))) throw fail("GitLab membership could not be verified.", true);
@@ -239,7 +263,7 @@ const KiCadGitLabReviewApi = (() => {
   }
   function checkedAttachment(value,host,repository,projectId,capture,hash){
     const attachment=KiCadReviewComments.validateAttachment(value);
-    if(attachment.provider!=='gitlab'||attachment.host!==host||attachment.repository!==repository||attachment.projectId!==projectId||capture&&(attachment.width!==capture.width||attachment.height!==capture.height)||hash&&!attachment.url.endsWith(`/kicad-review-${hash.slice(0,20)}.png`))throw fail('GitLab screenshot attachment does not match this project or capture.');
+    if(attachment.provider!=='gitlab'||attachment.host!==host||attachment.repository.toLowerCase()!==repository.toLowerCase()||attachment.projectId!==projectId||capture&&(attachment.width!==capture.width||attachment.height!==capture.height)||hash&&!attachment.url.endsWith(`/kicad-review-${hash.slice(0,20)}.png`))throw fail('GitLab screenshot attachment does not match this project or capture.');
     return attachment;
   }
   async function uploadCapture(note,host,repository,projectId,token,current){
@@ -289,11 +313,11 @@ const KiCadGitLabReviewApi = (() => {
     const saved = confirmedPublications.get(key)||(await chrome.storage.local.get(key))[key];
     if (saved?.status === "done") {
       const remote = saved.remoteRef;
-      if (remote?.provider !== "gitlab" || remote.host !== host || remote.repository !== repository ||
+      if (remote?.provider !== "gitlab" || remote.host !== host || typeof remote.repository !== "string" || remote.repository.toLowerCase() !== repository.toLowerCase() ||
           !Number.isSafeInteger(remote.number) || remote.number <= 0 || typeof remote.url !== "string" ||
-          !remote.url.startsWith(`${host}/${repository}/-/issues/${remote.number}`)) throw fail("Stored GitLab publication metadata is invalid.", true);
+          !remote.url.toLowerCase().startsWith(`${host}/${repository}/-/issues/${remote.number}`.toLowerCase())) throw fail("Stored GitLab publication metadata is invalid.", true);
       const attachments=saved.attachments?.map(value=>KiCadReviewComments.validateAttachment(value));
-      if(attachments?.some(a=>a.provider!=='gitlab'||a.host!==host||a.repository!==repository))throw fail('Stored GitLab screenshot metadata is invalid.',true);
+      if(attachments?.some(a=>a.provider!=='gitlab'||a.host!==host||a.repository.toLowerCase()!==repository.toLowerCase()))throw fail('Stored GitLab screenshot metadata is invalid.',true);
       return { remoteRef: remote,...(attachments?{attachments}:{}), duplicate: true };
     }
     if (saved?.status === "pending") throw fail("Previous publication has an unconfirmed outcome. Inspect GitLab before posting again.");
@@ -301,7 +325,7 @@ const KiCadGitLabReviewApi = (() => {
     if (!token) throw fail("Sign in to this GitLab host before posting.", true);
     const path = `/api/v4/projects/${encodeURIComponent(repository)}`;
     const project = await request(host, path, { token, expectedEpoch: current });
-    if (project.path_with_namespace !== repository || !Number.isSafeInteger(project.id) || project.id <= 0) throw fail("GitLab returned another project identity.", true);
+    if (typeof project?.path_with_namespace !== "string" || project.path_with_namespace.toLowerCase() !== repository.toLowerCase() || !Number.isSafeInteger(project.id) || project.id <= 0) throw fail("GitLab returned another project identity.", true);
     const policy = await commentPolicyStatus(host, repository,project.id);
     if (!policy.allowed) throw fail(`Repository comment policy blocked publication: ${policy.reason}`, true);
     await KiCadReviewComments.reservePublication(chrome.storage.local, JSON.stringify(['gitlab',host]), Date.now());
@@ -329,11 +353,12 @@ const KiCadGitLabReviewApi = (() => {
   // Issue discussions include ordinary notes and DiscussionNotes omitted by the Notes API.
   const readCapabilityCache=new Map();let capabilityGeneration=0;
   function invalidateReadCapabilities(){capabilityGeneration++;readCapabilityCache.clear();}
-  async function readThread({host,repository,ref,file,kind='issue',number,provider='gitlab',includeCapabilities=false,sessionRead=null}={}) {
+  async function readThread({host,repository,ref,file,kind='issue',number,provider='gitlab',includeCapabilities=false,sessionRead=null,reviewTransport=null}={}) {
     host=validateHost(host);repository=repositoryPath(repository);
     KiCadReviewComments.normalizeScope({provider,host,repository,ref,file});
     if(provider!=='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(number)||number<1)throw fail('Invalid GitLab thread request.',true);
-    const current=epoch(host),headers=await authorizationHeaders(host),token=headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true,sessionRead};
+    const sessionOnly=Boolean(reviewTransport==='website-session'&&typeof sessionRead==='function');
+    const current=epoch(host),headers=sessionOnly?{}:await authorizationHeaders(host),token=sessionOnly?undefined:headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true,sessionRead,sessionOnly};
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
     const warnings=[],comments=[],seen=new Set();let bytes=0,stopped=false;
     const warn=text=>{if(!warnings.includes(text))warnings.push(text);};
@@ -348,7 +373,7 @@ const KiCadGitLabReviewApi = (() => {
     const timestamp=value=>typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(value)&&Number.isFinite(Date.parse(value));
     const encodedRepo=encodeURIComponent(repository);
     const project=await request(host,`/api/v4/projects/${encodedRepo}`,options);
-    if(project?.path_with_namespace!==repository||!Number.isSafeInteger(project.id)||project.id<1)throw fail('GitLab returned another project identity.',true);
+    if(typeof project?.path_with_namespace!=='string'||project.path_with_namespace.toLowerCase()!==repository.toLowerCase()||!Number.isSafeInteger(project.id)||project.id<1)throw fail('GitLab returned another project identity.',true);
     const projectPath=!token&&typeof sessionRead==='function'?encodedRepo:project.id;
     const endpoint=`/api/v4/projects/${projectPath}/issues/${number}`,url=`${host}/${repository}/-/issues/${number}`;
     const record=(value,root=false,replyTo=null,discussionId=null)=>{
@@ -382,21 +407,21 @@ const KiCadGitLabReviewApi = (() => {
     }
     if(stopped)warn('Thread readback was truncated at 200 comments, 10 requests or the text limit. Open GitLab for the complete conversation.');
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
-    const capabilityKey=JSON.stringify([host,current,capabilityGeneration,repository,kind,number,thread.updatedAt,thread.state]),cached=includeCapabilities&&token?readCapabilityCache.get(capabilityKey):null;
+    const capabilityKey=JSON.stringify([host,current,capabilityGeneration,repository.toLowerCase(),!!token,kind,number,thread.updatedAt,thread.state]),cached=includeCapabilities&&(token||typeof sessionRead==='function')?readCapabilityCache.get(capabilityKey):null;
     const reused=cached&&Date.now()-cached.at<30000;
     let allowed=reused?cached.allowed:false,login=reused?cached.login:null;
-    if(includeCapabilities&&token&&!reused){try{const policy=await commentPolicyStatus(host,repository,project.id);allowed=policy.allowed===true;login=policy.login||null;}catch{warn('Chat permissions could not be verified.');}}
-    for(const comment of comments)comment.canEdit=allowed&&!!login&&comment.author?.toLowerCase()===login.toLowerCase()&&!comment.bodyTruncated&&!comment.body.includes('kicad-review:');
+    if(includeCapabilities&&(token||typeof sessionRead==='function')&&!reused){try{const policy=await commentPolicyStatus(host,repository,project.id,{sessionRead,sessionOnly});allowed=policy.allowed===true;login=policy.login||null;}catch{warn('Chat permissions could not be verified.');}}
+    for(const comment of comments)comment.canEdit=allowed&&!!token&&!!login&&comment.author?.toLowerCase()===login.toLowerCase()&&!comment.bodyTruncated&&!comment.body.includes('kicad-review:');
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
     let canClose=reused?cached.canClose:false,canReopen=reused?cached.canReopen:false;
-    if(allowed&&includeCapabilities&&!reused){try{await globalThis.KiCadManagedPolicy?.assertWrites();const fresh=await threadStateSnapshot(host,repository,number,options);if(fresh.allowed&&fresh.issue.id===issue.id&&fresh.issue.updated_at===thread.updatedAt&&fresh.issue.state===issue.state){canClose=thread.state==='open';canReopen=thread.state==='closed';}}catch{warn('Conversation state permissions could not be verified.');}}
+    if(allowed&&token&&includeCapabilities&&!reused){try{await globalThis.KiCadManagedPolicy?.assertWrites();const fresh=await threadStateSnapshot(host,repository,number,options);if(fresh.allowed&&fresh.issue.id===issue.id&&fresh.issue.updated_at===thread.updatedAt&&fresh.issue.state===issue.state){canClose=thread.state==='open';canReopen=thread.state==='closed';}}catch{warn('Conversation state permissions could not be verified.');}}
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
-    if(includeCapabilities&&token&&!reused){readCapabilityCache.set(capabilityKey,{at:Date.now(),allowed,login,canClose,canReopen});if(readCapabilityCache.size>32)readCapabilityCache.delete(readCapabilityCache.keys().next().value);}
-    return {...thread,comments,warnings,capabilities:{canClose,canReopen,create:allowed,reply:allowed,edit:allowed,reactions:false,replyMode:'native'}};
+    if(includeCapabilities&&(token||typeof sessionRead==='function')&&!reused){readCapabilityCache.set(capabilityKey,{at:Date.now(),allowed,login,canClose,canReopen});if(readCapabilityCache.size>32)readCapabilityCache.delete(readCapabilityCache.keys().next().value);}
+    return {...thread, ...(login?{account:login}:{}),comments,warnings,capabilities:{canClose,canReopen,create:allowed,reply:allowed,edit:allowed&&!!token,reactions:false,replyMode:token?'native':'quoted'}};
   }
   async function threadStateSnapshot(host,repository,number,options) {
     const project=await request(host,`/api/v4/projects/${encodeURIComponent(repository)}`,options),user=await request(host,'/api/v4/user',options);
-    if(project?.path_with_namespace!==repository||!Number.isSafeInteger(project.id)||project.id<1||!Number.isSafeInteger(user?.id)||user.id<1)throw fail('GitLab project or account identity could not be verified.',true);
+    if(typeof project?.path_with_namespace!=='string'||project.path_with_namespace.toLowerCase()!==repository.toLowerCase()||!Number.isSafeInteger(project.id)||project.id<1||!Number.isSafeInteger(user?.id)||user.id<1)throw fail('GitLab project or account identity could not be verified.',true);
     const issue=await request(host,`/api/v4/projects/${project.id}/issues/${number}`,options);
     if(issue?.project_id!==project.id||issue.iid!==number||!Number.isSafeInteger(issue.id)||issue.id<1||!['opened','closed'].includes(issue.state)||typeof issue.updated_at!=='string'||!Number.isFinite(Date.parse(issue.updated_at)))throw fail('GitLab returned another Issue identity.',true);
     const levels=[project.permissions?.project_access?.access_level,project.permissions?.group_access?.access_level];
@@ -440,14 +465,14 @@ const KiCadGitLabReviewApi = (() => {
     if(action==='edit'&&(typeof message.messageId!=='string'||typeof message.expectedUpdatedAt!=='string')||action==='reply'&&typeof message.replyTo!=='string')throw fail('A verified message and revision are required.',true);
     const note=message.annotation?KiCadReviewComments.validateComment(message.annotation):null;
     if(!note&&message.body.includes('<!-- kicad-review:'))throw fail('Drawing context must use a validated chat annotation.',true);
-    if(note&&(action==='edit'||note.id!==mutation||note.text!==message.body||note.anchor.repository!==repository||note.anchor.ref!==scope.ref||note.anchor.file!==scope.file||note.anchor.provider!=='gitlab'||note.anchor.host!==host||note.threadType!==kind))throw fail('Chat annotation does not match its message and drawing.',true);
-    const key='gitlab-chat:'+JSON.stringify([host,repository,kind,number,mutation]);
+    if(note&&(action==='edit'||note.id!==mutation||note.text!==message.body||note.anchor.repository.toLowerCase()!==repository.toLowerCase()||note.anchor.ref!==scope.ref||note.anchor.file!==scope.file||note.anchor.provider!=='gitlab'||note.anchor.host!==host||note.threadType!==kind))throw fail('Chat annotation does not match its message and drawing.',true);
+    const key='gitlab-chat:'+JSON.stringify([host,repository.toLowerCase(),kind,number,mutation]);
     if(locks.has(key)){try{await locks.get(key);}catch{}return chatMessageWrite(message);}
     const work=(async()=>{
       const current=epoch(host),headers=await authorizationHeaders(host),token=headers.Authorization?.slice(7),options={token,expectedEpoch:current};
       if(!token)throw fail('Sign in to this GitLab host before posting.',true);
       const project=await request(host,`/api/v4/projects/${encodeURIComponent(repository)}`,options);
-      if(project?.path_with_namespace!==repository||!Number.isSafeInteger(project.id)||project.id<1)throw fail('GitLab returned another project identity.',true);
+      if(typeof project?.path_with_namespace!=='string'||project.path_with_namespace.toLowerCase()!==repository.toLowerCase()||!Number.isSafeInteger(project.id)||project.id<1)throw fail('GitLab returned another project identity.',true);
       const policy=await commentPolicyStatus(host,repository,project.id);
       if(!policy.allowed||!policy.login)throw fail('Repository policy or account verification blocked this chat message.',true);
       const fingerprint=JSON.stringify([action,scope.ref,scope.file,message.messageId||null,message.replyTo||null,message.expectedUpdatedAt||null,message.body,note,policy.login.toLowerCase()]);
@@ -492,10 +517,11 @@ const KiCadGitLabReviewApi = (() => {
     KiCadReviewComments.normalizeScope({...message,provider:'gitlab',host,repository});
     if(message.provider!==undefined&&message.provider!=='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(page)||page<1||page>5||message.cursor!==undefined&&message.cursor!==null)throw fail('Invalid chat conversation listing.',true);
     if(kind==='discussion')return {threads:[],hasMore:false,supported:false,warnings:['GitLab conversations are listed under Issues.']};
-    const current=epoch(host),headers=await authorizationHeaders(host),token=headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true,sessionRead};
+    const sessionOnly=Boolean(message.reviewTransport==='website-session'&&typeof sessionRead==='function');
+    const current=epoch(host),headers=sessionOnly?{}:await authorizationHeaders(host),token=sessionOnly?undefined:headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true,sessionRead,sessionOnly};
     const encodedRepo=encodeURIComponent(repository);
     const project=await request(host,`/api/v4/projects/${encodedRepo}`,options);
-    if(project?.path_with_namespace!==repository||!Number.isSafeInteger(project.id)||project.id<1)throw fail('GitLab returned another project identity.',true);
+    if(typeof project?.path_with_namespace!=='string'||project.path_with_namespace.toLowerCase()!==repository.toLowerCase()||!Number.isSafeInteger(project.id)||project.id<1)throw fail('GitLab returned another project identity.',true);
     const projectPath=!token&&typeof sessionRead==='function'?encodedRepo:project.id;
     const rows=await request(host,`/api/v4/projects/${projectPath}/issues?state=all&scope=all&order_by=updated_at&sort=desc&per_page=20&page=${page}`,options);
     if(!Array.isArray(rows)||rows.length>20)throw fail('GitLab returned an invalid conversation listing.',true);
@@ -516,7 +542,7 @@ const KiCadGitLabReviewApi = (() => {
   async function boardSession(message) {
     const {host,repository}=boardScope(message),current=epoch(host),headers=await authorizationHeaders(host),token=headers.Authorization?.slice(7),options={token,expectedEpoch:current};
     const project=await request(host,`/api/v4/projects/${encodeURIComponent(repository)}`,options);
-    if(project?.path_with_namespace!==repository||!Number.isSafeInteger(project.id)||project.id<1)throw fail('GitLab returned another project identity.',true);
+    if(typeof project?.path_with_namespace!=='string'||project.path_with_namespace.toLowerCase()!==repository.toLowerCase()||!Number.isSafeInteger(project.id)||project.id<1)throw fail('GitLab returned another project identity.',true);
     return{host,repository,current,token,options,project,path:`/api/v4/projects/${project.id}`};
   }
   async function boardList(message={}) {

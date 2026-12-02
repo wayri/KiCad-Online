@@ -6,14 +6,19 @@
  const fail=message=>Object.assign(Error(message),{definitive:true,code:'MANAGED_POLICY'});
  async function read(){
   const area=root.chrome?.storage?.managed;
-  if(area===undefined)return {available:false,valid:true,networkEnabled:true,providerWritesEnabled:true};
+  if(area===undefined||area===null)return {available:false,valid:true,networkEnabled:true,providerWritesEnabled:true};
+  if(typeof area!=='object'||typeof area.get!=='function')return {available:true,valid:false,networkEnabled:false,providerWritesEnabled:false};
   let timer;
   try{
-   if(!area||typeof area.get!=='function')throw Error('Invalid managed storage API.');
    const value=await Promise.race([area.get(null),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Managed policy timed out.')),3000);})]);
-   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key))||keys.some(key=>Object.hasOwn(value,key)&&typeof value[key]!=='boolean'))throw Error('Invalid managed policy.');
+   if(value===undefined)return {available:false,valid:true,networkEnabled:true,providerWritesEnabled:true};
+   if(!value||typeof value!=='object'||Array.isArray(value)||keys.some(key=>Object.hasOwn(value,key)&&typeof value[key]!=='boolean'))return {available:true,valid:false,networkEnabled:false,providerWritesEnabled:false};
    return {available:true,valid:true,networkEnabled:value.NetworkEnabled!==false,providerWritesEnabled:value.ProviderWritesEnabled!==false};
-  }catch{return {available:true,valid:false,networkEnabled:false,providerWritesEnabled:false};}
+  }catch(error){
+   const msg=String(error?.message||error||'');
+   if(/manifest not found|no managed|not initialized|schema.*not found|unconfigured|does not exist|not supported|not available/i.test(msg))return {available:false,valid:true,networkEnabled:true,providerWritesEnabled:true};
+   return {available:true,valid:false,networkEnabled:false,providerWritesEnabled:false};
+  }
   finally{clearTimeout(timer);}
  }
  function network(policy){if(!policy.valid)throw fail('Administrator policy is unavailable or invalid. Network and provider writes are disabled.');if(!policy.networkEnabled)throw fail('Network access is disabled by administrator policy.');}

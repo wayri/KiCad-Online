@@ -11,7 +11,7 @@
   if(params.get('workspace')==='1')document.body.dataset.workspace='true';
   const bomCompanion=params.get('bomCompanion')==='1';
   if(bomCompanion){document.body.dataset.bomCompanion='true';const style=document.createElement('link');style.rel='stylesheet';style.href=chrome.runtime.getURL('bom-browser.css');document.head.append(style);}
-  const status=document.getElementById('status'),pcb=/\.kicad_pcb$/i.test(rootFile||'');
+  const status=document.getElementById('status'),pcb=/\.(?:kicad_pcb|pcbdoc)$/i.test(rootFile||'');
 
   const loadController=typeof AbortController==='function'?new AbortController():null;
   const loadId=globalThis.crypto?.randomUUID?.()||('load-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
@@ -53,14 +53,14 @@
     if(!pcb){const resolvedRoot=KiCadBrowserData.rootSheetPath(files,requestedFile);if(resolvedRoot)rootFile=resolvedRoot;else if(files.length&&!files.some(file=>file.discoveryWarning))files[0].discoveryWarning='The saved schematic hierarchy has no unambiguous root. Choose a sheet in the navigator.';}
     const focusedEntry=params.has('focusX')&&params.has('focusY')&&['focusX','focusY'].every(key=>Number.isFinite(Number(params.get(key)))&&Math.abs(Number(params.get(key)))<=1e6);
     const initialFile=focusedEntry?requestedFile:rootFile;
-    document.title=rootFile.split('/').at(-1).replace(/\.(?:kicad_(?:sch|pcb)|sch|brd)$/i,'')+' · '+(pcb?'Layout':'Schematic')+' — KiCad Online';
+    document.title=rootFile.split('/').at(-1).replace(/\.(?:kicad_(?:sch|pcb)|sch|brd|schdoc|pcbdoc)$/i,'')+' · '+(pcb?'Layout':'Schematic')+' — KiCad Online';
 
     const preferenceKey=JSON.stringify(['kicad-review-preferences',...(provider==='gitlab'?['gitlab',providerContext.host]:[]),repository,rootFile]);
 
     const validScale=v=>['0.9','1','1.1','1.25'].includes(String(v??''))?String(v):'1';
     let preferences={uiTheme:pcb?'dark':'light',drawingTheme:pcb?'dark':'light',rulerUnits:'mm',acceleration:'auto',uiScale:'1'};
 
-    try{const stored=await loadWait(chrome.storage?.local?.get(preferenceKey)),value=stored?.[preferenceKey];if(value&&['dark','light'].includes(value.uiTheme)&&['dark','light'].includes(value.drawingTheme)&&['mm','mil'].includes(value.rulerUnits))preferences={...value,uiScale:validScale(value.uiScale)};if(!value?.uiScale)try{const ws=JSON.parse(globalThis.localStorage?.getItem('kicad:workspace-theme:v1')||'null');if(ws?.uiScale)preferences.uiScale=validScale(ws.uiScale);}catch{}}catch{}
+    try{const stored=await loadWait(chrome.storage?.local?.get(preferenceKey)),value=stored?.[preferenceKey];if(value&&['dark','light'].includes(value.uiTheme)&&['dark','light'].includes(value.drawingTheme)&&['mm','mil'].includes(value.rulerUnits))preferences={...value,uiScale:validScale(value.uiScale)};try{const ws=JSON.parse(globalThis.localStorage?.getItem('kicad:workspace-theme:v1')||'null');if(ws){if(!value?.uiScale&&ws.uiScale)preferences.uiScale=validScale(ws.uiScale);if(!value&&['dark','light'].includes(ws.uiTheme)){preferences.uiTheme=ws.uiTheme;if(['dark','light'].includes(ws.drawingTheme))preferences.drawingTheme=ws.drawingTheme;}}}catch{}}catch{}
 
     if(loadController?.signal.aborted)throw loadController.signal.reason;
     dark=preferences.drawingTheme==='dark';document.body.dataset.uiTheme=preferences.uiTheme;document.documentElement?.style?.setProperty?.('--ui-scale',validScale(preferences.uiScale));document.body?.style?.setProperty?.('--ui-scale',validScale(preferences.uiScale));
@@ -70,7 +70,7 @@
     loading?.show('Preparing saved objects and drawing geometry…');
     const prepare=()=>{
       const snapshot=KiCadDesignDiff.prepareProject(files,{forConnectivity:true,compactCopper:pcb}),model=KiCadDesignModel.buildProject(files,null,snapshot,{forConnectivity:true});
-      const sheets=files.filter(file=>/\.(kicad_sch|sch)$/i.test(file.path));
+      const sheets=files.filter(file=>/\.(kicad_sch|sch|schdoc)$/i.test(file.path));
       const design=(pcb?KiCadPCBRenderer:KiCadSchematicRenderer).build(KiCadDesignDiff.preparedFile(snapshot,initialFile),initialFile,{packedZones:pcb,textVariables:files.find(f=>f.path===initialFile)?.textVariables,sheetNumber:sheets.findIndex(file=>file.path===initialFile)+1,sheetCount:sheets.length,sheetName:'/',...(globalThis.KiCadFileCompatibility?.textContext?.(files,initialFile,{rootFile:initialFile,parse:(content,file)=>KiCadDesignDiff.preparedFile(snapshot,file.path)})||{})});
       const nets=globalThis.KiCadNetModel?.build(files,new Map([[initialFile,design]]),snapshot);
       const rootAst=rootFile!==initialFile&&KiCadDesignDiff.preparedFile(snapshot,rootFile);
@@ -86,6 +86,8 @@
 
     const variableAsts=new Map();function parseVariableSource(content,file){const cached=variableAsts.get(file.path);if(cached?.content===content)return cached.ast;const ast=(KiCadDesignDiff.parseMetadata||KiCadDesignDiff.parse)(content,{libraries:file.legacyLibraries});if(variableAsts.size>=256)variableAsts.delete(variableAsts.keys().next().value);variableAsts.set(file.path,{content,ast});return ast;}
     const designs=new Map(prepared.design?[[initialFile,prepared.design]]:[]),host=$('drawingHost');globalThis.KiCadUIIcons?.decorate();$('frameControls').hidden=false;
+    const isAltiumExperimental=/\.(?:schdoc|pcbdoc)$/i.test(rootFile||'')||files.some(file=>/\.(?:schdoc|pcbdoc)$/i.test(file?.path||'')||typeof file?.content==='string'&&file.content.includes('kicad-online-altium-experimental'));
+    if(isAltiumExperimental){const badge=document.createElement('span');badge.id='altiumExperimentalBadge';badge.className='mode-badge altium-experimental-badge';badge.textContent='Experimental · Altium';badge.title='Converted in-browser from Altium Designer (.PrjPcb / .SchDoc / .PcbDoc). Verify critical dimensions in native tools.';($('frameControls').querySelector?.('.drawing-title')||$('frameControls')).append?.(badge);globalThis.KiCadWorkspaceChrome?.install?.(document,globalThis);}
     const sheetInstances=new Map(),designInstances=new Map(),sheetContexts=new Map();
     function sheetContext(path,instancePath){
       const key=JSON.stringify([path,instancePath]);if(sheetContexts.has(key))return sheetContexts.get(key);
@@ -201,7 +203,7 @@
         layerRows.className='compact-layer-rows';layerPresets.className='compact-layer-presets';
         if(compactLayerBar){
           layerOptions.className='compact-layer-options';floatingToggle=document.createElement('button');floatingToggle.type='button';floatingToggle.className='compact-layer-toggle';floatingToggle.setAttribute('aria-label','Choose PCB layers');floatingToggle.setAttribute('aria-expanded','false');floatingToggle.textContent='Layers';floatingToggle.title='Layers (L) · Cycle copper with [ and ]';
-          floatingToggle.onclick=()=>{const expanded=floatingToggle.getAttribute('aria-expanded')!=='true';floatingToggle.setAttribute('aria-expanded',String(expanded));floatingLayers.classList.toggle('layers-expanded',expanded);if(expanded)placeFloatingLayers();else{floatingLayers.style.left='';floatingLayers.style.right='';}};
+          floatingToggle.onclick=()=>{if(document.body?.hasAttribute?.('data-workspace-chrome')&&workspace?.openRightTab){closeFloatingLayers();workspace.openRightTab('layers');$('layerSearch')?.focus?.();return;}const expanded=floatingToggle.getAttribute('aria-expanded')!=='true';floatingToggle.setAttribute('aria-expanded',String(expanded));floatingLayers.classList.toggle('layers-expanded',expanded);if(expanded)placeFloatingLayers();else{floatingLayers.style.left='';floatingLayers.style.right='';}};
           floatingLayers.classList.remove('layers-expanded');floatingLayers.append(floatingToggle,layerOptions);
         }
         const add=(name,title,action,color,targetNode)=>{
@@ -308,8 +310,8 @@
       if(!designs.has(path)||designInstances.get(path)!==identity){
         const file=files.find(source=>source.path===path);
         if(!file)throw new Error('The referenced sheet is absent.');
-        const sheets=files.filter(source=>/\.(?:kicad_sch|sch)$/i.test(source.path));
-        designs.set(path,(pcb?KiCadPCBRenderer:KiCadSchematicRenderer).build(KiCadDesignDiff.parse(file.content,{libraries:file.legacyLibraries}),path,{textVariables:file.textVariables,sheetNumber:sheets.findIndex(source=>source.path===path)+1,sheetCount:sheets.length,sheetName:path===rootFile?'/':'/'+path.split('/').at(-1).replace(/\.(?:kicad_sch|sch)$/i,'')+'/',...context}));
+        const sheets=files.filter(source=>/\.(?:kicad_sch|sch|schdoc)$/i.test(source.path));
+        designs.set(path,(pcb?KiCadPCBRenderer:KiCadSchematicRenderer).build(KiCadDesignDiff.parse(file.content,{libraries:file.legacyLibraries}),path,{textVariables:file.textVariables,sheetNumber:sheets.findIndex(source=>source.path===path)+1,sheetCount:sheets.length,sheetName:path===rootFile?'/':'/'+path.split('/').at(-1).replace(/\.(?:kicad_sch|sch|schdoc)$/i,'')+'/',...context}));
         designInstances.set(path,identity);
       }
       return designs.get(path);
@@ -319,7 +321,7 @@
 
       if(scene)return;const file=files.find(source=>source.path===path);if(!file)throw new Error('The referenced sheet is absent.');
 
-      if(/\.kicad_pcb$/i.test(path)!==pcb)throw new Error('Cannot mix board and schematic drawings.');
+      if(/\.(?:kicad_pcb|pcbdoc)$/i.test(path)!==pcb)throw new Error('Cannot mix board and schematic drawings.');
 
       let instancePath=context.instancePath;
       if(!instancePath&&context.viaSheet?.uuid){const parent=sheetContext(context.viaSheet.path,sheetInstances.get(context.viaSheet.path));if(parent.instancePath)instancePath=parent.instancePath+'/'+context.viaSheet.uuid;}
@@ -341,12 +343,12 @@
     const probeProjects=new Map(),probeDesigns=new Map(),probeModels=new WeakMap(),probeNets=new WeakMap();let probeInventory=null,probeEngine=null,probeMasterPath=null,probeMasterLoading=false;
     async function probeFiles(kind){
       if(!probeProjects.has(kind))probeProjects.set(kind,(async()=>{
-        const known=files.filter(f=>(/\.kicad_pcb$/i.test(f.path)?'layout':/\.(kicad_sch|sch)$/i.test(f.path)?'schematic':null)===kind);
+        const known=files.filter(f=>(/\.(?:kicad_pcb|pcbdoc)$/i.test(f.path)?'layout':/\.(kicad_sch|sch|schdoc)$/i.test(f.path)?'schematic':null)===kind);
         if(known.length)return known;
         const projectRoot=KiCadBrowserData.rootSheetPath(files,rootFile)||rootFile;
         const response=await (probeInventory||=send({type:'drawing-files',repository,ref,file:projectRoot}));
         if(!response?.ok)throw Error(response?.error||'Project drawing inventory unavailable.');
-        const paths=(response.result?.files||[]).map(f=>typeof f==='string'?f:f.path).filter(p=>kind==='layout'?/\.kicad_pcb$/i.test(p):/\.(kicad_sch|sch)$/i.test(p));
+        const paths=(response.result?.files||[]).map(f=>typeof f==='string'?f:f.path).filter(p=>kind==='layout'?/\.(?:kicad_pcb|pcbdoc)$/i.test(p):/\.(kicad_sch|sch|schdoc)$/i.test(p));
         const candidates=KiCadNetQuickView.probeFileCandidates(paths,{kind,rootFile,files,pairedFile:params.get('pairedFile')});
         if(!candidates.length)throw Error('No saved '+kind+' drawing in this project.');
         if(candidates.length>8)throw Error('More than eight possible '+kind+' drawings. Select a project or paired drawing to scope the probe.');
@@ -367,16 +369,16 @@
     const schematicProbeContexts=new WeakMap();
     async function getSchematicProbeRows(row,selection){
       const source=await probeFiles('schematic');if(disposed)throw Error('Workspace closed.');
-      if(!schematicProbeContexts.has(source)){
-        if(!probeModels.has(source))probeModels.set(source,KiCadDesignModel.buildProject(source));
-        const model=probeModels.get(source),rendered=new Map(source.filter(f=>/\.(kicad_sch|sch)$/i.test(f.path)).map(f=>[f.path,probeDesign(source,f.path,false)]));
-        const nets=KiCadNetModel.build(source,rendered).nets,placements=KiCadReviewWorkspace.sheetOverviewEntries(model.sheets.filter(s=>s.kind==='schematic'),model.objects.filter(o=>o.kind==='sheet')).flatMap(e=>e.placements||[]);
-        schematicProbeContexts.set(source,{model,rendered,nets,placements});
-      }
-      const {model,rendered,nets,placements}=schematicProbeContexts.get(source),canonical=selection?.canonical||row?.selection?.canonical||row?.group?.canonical;
-      const valid=KiCadPairedReview.validSelection(canonical),matching=new Map();
-      if(valid&&canonical.kind==='net'){
-        const schematic=/\.kicad_sch$/i.test(canonical.path),bound=selection?.net||selection?.group||row?.group;let seeds=schematic?nets.filter(n=>n.path===canonical.path&&(n.name===canonical.netName||n.names?.includes(canonical.netName))):nets.filter(n=>n.globalNames?.includes(canonical.netName)||KiCadPairedReview.qualifiedNetName(n,model.objects)===canonical.netName);
+        if(!schematicProbeContexts.has(source)){
+          if(!probeModels.has(source))probeModels.set(source,KiCadDesignModel.buildProject(source));
+          const model=probeModels.get(source),rendered=new Map(source.filter(f=>/\.(kicad_sch|sch|schdoc)$/i.test(f.path)).map(f=>[f.path,probeDesign(source,f.path,false)]));
+          const nets=KiCadNetModel.build(source,rendered).nets,placements=KiCadReviewWorkspace.sheetOverviewEntries(model.sheets.filter(s=>s.kind==='schematic'),model.objects.filter(o=>o.kind==='sheet')).flatMap(e=>e.placements||[]);
+          schematicProbeContexts.set(source,{model,rendered,nets,placements});
+        }
+        const {model,rendered,nets,placements}=schematicProbeContexts.get(source),canonical=selection?.canonical||row?.selection?.canonical||row?.group?.canonical;
+        const valid=KiCadPairedReview.validSelection(canonical),matching=new Map();
+        if(valid&&canonical.kind==='net'){
+          const schematic=/\.(?:kicad_sch|schdoc)$/i.test(canonical.path),bound=selection?.net||selection?.group||row?.group;let seeds=schematic?nets.filter(n=>n.path===canonical.path&&(n.name===canonical.netName||n.names?.includes(canonical.netName))):nets.filter(n=>n.globalNames?.includes(canonical.netName)||KiCadPairedReview.qualifiedNetName(n,model.objects)===canonical.netName);
         if(schematic&&bound?.path===canonical.path){const exact=nets.filter(n=>n.path===canonical.path&&n.id===bound.id);if(exact.length===1)seeds=exact;}
         if(!schematic&&!seeds.length){const combined=[...new Map([...model.objects,...(selection?.objects||row?.entry?.objects||[])].map(o=>[JSON.stringify([o.kind,o.path,o.uuid||o.id]),o])).values()],mapped=KiCadPairedReview.relatedNetByTerminals(nets,combined,canonical,bound,{instancePath:row?.entry?.nativePath});if(mapped.net)seeds=[mapped.net];}
         const selected=[];
@@ -400,9 +402,9 @@
       if(!probeModels.has(source))probeModels.set(source,KiCadDesignModel.buildProject(source));
       const model=probeModels.get(source),canonical=selection?.canonical;
       if(!KiCadPairedReview.validSelection(canonical))throw Error('Select a saved part, net or pin before switching probe views.');
-      const targetBoard=kind==='layout',sameKind=/\.kicad_pcb$/i.test(canonical.path)===targetBoard;
+      const targetBoard=kind==='layout',sameKind=/\.(?:kicad_pcb|pcbdoc)$/i.test(canonical.path)===targetBoard;
       const getDesign=path=>probeDesign(source,path,targetBoard);
-      const paths=source.filter(f=>targetBoard?/\.kicad_pcb$/i.test(f.path):/\.(kicad_sch|sch)$/i.test(f.path)).map(f=>f.path);
+      const paths=source.filter(f=>targetBoard?/\.(?:kicad_pcb|pcbdoc)$/i.test(f.path):/\.(kicad_sch|sch|schdoc)$/i.test(f.path)).map(f=>f.path);
       let object,group,path;
       if(canonical.kind==='part'||canonical.kind==='pin'){
         if(sameKind){const matches=model.objects.filter(o=>o.path===canonical.path&&o.kind===(targetBoard?'footprint':'symbol')&&(canonical.ownerUuid||canonical.uuid?o.uuid===(canonical.ownerUuid||canonical.uuid):o.reference===canonical.reference));if(matches.length===1)object=matches[0];}
@@ -458,40 +460,113 @@
 
     canvas.showPinOneMarkers=preferences.showPinOneMarkers!==false;canvas.showTerminalNumbers=preferences.showTerminalNumbers!==false;canvas.showNetNames=preferences.showNetNames===true;canvas.dark=dark;canvas.acceleration=preferences.acceleration==='off'?'off':'auto';
     workspace.attachCanvas(canvas);openSheet(initialFile);loading?.hide();
-    if(!pcb&&!bomCompanion){
-      const gallery=document.createElement('section');gallery.id='sheetOverview';gallery.hidden=true;gallery.setAttribute('aria-label','All schematic sheets');host.append(gallery);
-      const heading=document.createElement('header'),title=document.createElement('strong'),back=document.createElement('button'),unselect=document.createElement('button'),clear=document.createElement('button'),fitAll=document.createElement('button'),hierarchyToggle=document.createElement('button'),netLinksToggle=document.createElement('button'),help=document.createElement('small');
-      title.textContent='All sheets';back.type=unselect.type=clear.type=fitAll.type=hierarchyToggle.type='button';back.textContent='Single sheet';unselect.textContent='Unselect';unselect.setAttribute('aria-label','Unselect');clear.textContent='Clear highlights';clear.setAttribute('aria-label','Clear highlights');fitAll.textContent='Fit all sheets';hierarchyToggle.textContent='Hierarchy links';hierarchyToggle.title='Show saved parent → child sheet placements';netLinksToggle.type='button';netLinksToggle.textContent='Net links';netLinksToggle.title='Show highlighted net relationships between pages';netLinksToggle.setAttribute('aria-pressed','true');hierarchyToggle.setAttribute('aria-pressed','true');unselect.onclick=()=>$('unselect').click();clear.onclick=()=>$('clearHighlights').click();heading.append(title,back,unselect,clear,fitAll,hierarchyToggle,netLinksToggle,help);gallery.append(heading);
-      const stacks=document.createElement('details'),stackTitle=document.createElement('summary'),stackList=document.createElement('div');stacks.className='sheet-instance-stacks';stackTitle.textContent='Repeated sheets';stacks.append(stackTitle,stackList);const guide=document.createElement('details'),guideTitle=document.createElement('summary');guide.className='sheet-overview-guide';guideTitle.textContent='Guide';guide.append(guideTitle,help);heading.append(guide);heading.insertBefore(stacks,guide);
-      const connectedToggle=document.createElement('button');connectedToggle.type='button';connectedToggle.textContent='Connected sheets only';connectedToggle.setAttribute('aria-pressed','true');heading.insertBefore(connectedToggle,guide);
-      const placeOverviewPopovers=()=>{const area=host.getBoundingClientRect?.();if(!area)return;const header=heading.getBoundingClientRect?.(),top=Math.max(area.top,header?.bottom||area.top),region={left:area.left,top,width:area.width,height:Math.max(1,area.top+area.height-top)};for(const [details,content]of [[guide,help],[stacks,stackList]])if(details.open){const anchor=details.getBoundingClientRect?.();if(!anchor)continue;content.style.position='fixed';content.style.maxWidth=Math.max(1,region.width-16)+'px';content.style.maxHeight=Math.max(1,region.height-16)+'px';content.style.overflowY='auto';const rect=content.getBoundingClientRect?.();if(!rect)continue;const box=globalThis.KiCadResponsiveControls?.fitBounds?.({left:anchor.left,top:Math.max(top,anchor.bottom),width:rect.width,height:rect.height},region);if(box){content.style.left=box.left+'px';content.style.top=box.top+'px';}}};
-      for(const details of [guide,stacks])details.addEventListener('toggle',placeOverviewPopovers);
-      const dismissOverviewPopovers=event=>{for(const details of [guide,stacks])if(details.open&&!details.contains?.(event.target))details.open=false;};document.addEventListener?.('pointerdown',dismissOverviewPopovers,true);
-      const surface=document.createElement('div');surface.className='sheet-shared-canvas';gallery.append(surface);
+    if(!bomCompanion){
+      let gallery=null,heading=null,title=null,back=null,unselect=null,clear=null,fitAll=null,hierarchyToggle=null,netLinksToggle=null,help=null,stacks=null,stackList=null,guide=null,connectedToggle=null,surface=null,toggle=null;
       let overviewView=null,opened=false,ticket=0,composition=null,hierarchyGraph=null,overviewFitted=true,connectedOnly=true,refitNext=true,stackSignature='';const stackButtons=[];const frontInstances=new Map(),frontSelections=new Map();let overviewPointer=null;
-      connectedToggle.onclick=()=>{connectedOnly=!connectedOnly;connectedToggle.setAttribute('aria-pressed',String(connectedOnly));refitNext=true;return rebuild();};
-      hierarchyToggle.onclick=()=>{hierarchyToggle.setAttribute('aria-pressed',String(hierarchyToggle.getAttribute('aria-pressed')!=='true'));overviewView?.draw();};
-      netLinksToggle.onclick=()=>{netLinksToggle.setAttribute('aria-pressed',String(netLinksToggle.getAttribute('aria-pressed')!=='true'));overviewView?.draw();};
-      const clearOverviewSelection=()=>{if(overviewView){overviewView.selected=null;overviewView.draw();}};
-      $('unselect').addEventListener('click',clearOverviewSelection);$('clearHighlights').addEventListener('click',clearOverviewSelection);
-      const fitOverview=()=>{if(!overviewView||!composition)return;overviewFitted=true;overviewView.resize();overviewView.viewport.camera.bbox={x:-12,y:-4,w:composition.design.page.width+12,h:composition.design.page.height+4};overviewView.draw();};
-      const miniature=document.createElement('section'),miniHeading=document.createElement('header'),miniTitle=document.createElement('strong'),miniMinimize=document.createElement('button'),miniMaximize=document.createElement('button'),miniClose=document.createElement('button'),miniBody=document.createElement('div'),miniShow=document.createElement('button');
-      miniature.className='sheet-tree-miniature';miniature.setAttribute('aria-label','Sheet tree navigator');miniTitle.textContent='Sheet tree';miniMinimize.type=miniMaximize.type=miniClose.type=miniShow.type='button';miniMinimize.textContent='−';miniMinimize.setAttribute('aria-label','Minimize sheet tree');miniMinimize.setAttribute('aria-expanded','true');miniClose.textContent='×';miniClose.setAttribute('aria-label','Close sheet tree');miniBody.className='sheet-tree-miniature-body';miniHeading.append(miniTitle,miniMinimize,miniMaximize,miniClose);miniature.append(miniHeading,miniBody);host.append(miniature);
-      const miniTools=document.createElement('footer'),miniZoomOut=document.createElement('button'),miniZoomIn=document.createElement('button'),miniFit=document.createElement('button'),miniScale=document.createElement('output');miniTools.className='sheet-tree-miniature-tools';
-      for(const [button,text,label]of [[miniZoomOut,'−','Zoom sheet tree out'],[miniZoomIn,'+','Zoom sheet tree in'],[miniFit,'Fit','Fit sheet tree']]){button.type='button';button.textContent=text;button.setAttribute('aria-label',label);button.title=label;miniTools.append(button);}miniScale.setAttribute('aria-label','Sheet tree zoom');miniTools.append(miniScale);miniature.append(miniTools);
-      let miniMaximized=false,miniPosition=null,miniFitBox=null,miniView=null,miniSVG=null,miniGeometry='',miniPan=null,miniMove=null,miniSuppressClick=false,miniSourceKey='';const miniNodes=new Map();
+      let placeOverviewPopovers=()=>{},dismissOverviewPopovers=null,clearOverviewSelection=null,fitOverview=()=>{},overviewOrigin=()=>null,rebuild=async()=>{},open=()=>{},close=()=>{};
+
+      if(!pcb){
+        gallery=document.createElement('section');gallery.id='sheetOverview';gallery.hidden=true;gallery.setAttribute('aria-label','All schematic sheets');host.append(gallery);
+        heading=document.createElement('header');title=document.createElement('strong');back=document.createElement('button');unselect=document.createElement('button');clear=document.createElement('button');fitAll=document.createElement('button');hierarchyToggle=document.createElement('button');netLinksToggle=document.createElement('button');help=document.createElement('small');
+        title.textContent='All sheets';back.type=unselect.type=clear.type=fitAll.type=hierarchyToggle.type='button';back.textContent='Single sheet';unselect.textContent='Unselect';unselect.setAttribute('aria-label','Unselect');clear.textContent='Clear highlights';clear.setAttribute('aria-label','Clear highlights');fitAll.textContent='Fit all sheets';hierarchyToggle.textContent='Hierarchy links';hierarchyToggle.title='Show saved parent → child sheet placements';netLinksToggle.type='button';netLinksToggle.textContent='Net links';netLinksToggle.title='Show highlighted net relationships between pages';netLinksToggle.setAttribute('aria-pressed','true');hierarchyToggle.setAttribute('aria-pressed','true');unselect.onclick=()=>$('unselect').click();clear.onclick=()=>$('clearHighlights').click();heading.append(title,back,unselect,clear,fitAll,hierarchyToggle,netLinksToggle,help);gallery.append(heading);
+        stacks=document.createElement('details');const stackTitle=document.createElement('summary');stackList=document.createElement('div');stacks.className='sheet-instance-stacks';stackTitle.textContent='Repeated sheets';stacks.append(stackTitle,stackList);guide=document.createElement('details');const guideTitle=document.createElement('summary');guide.className='sheet-overview-guide';guideTitle.textContent='Guide';guide.append(guideTitle,help);heading.append(guide);heading.insertBefore(stacks,guide);
+        connectedToggle=document.createElement('button');connectedToggle.type='button';connectedToggle.textContent='Connected sheets only';connectedToggle.setAttribute('aria-pressed','true');heading.insertBefore(connectedToggle,guide);
+        placeOverviewPopovers=()=>{const area=host.getBoundingClientRect?.();if(!area)return;const header=heading.getBoundingClientRect?.(),top=Math.max(area.top,header?.bottom||area.top),region={left:area.left,top,width:area.width,height:Math.max(1,area.top+area.height-top)};for(const [details,content]of [[guide,help],[stacks,stackList]])if(details.open){const anchor=details.getBoundingClientRect?.();if(!anchor)continue;content.style.position='fixed';content.style.maxWidth=Math.max(1,region.width-16)+'px';content.style.maxHeight=Math.max(1,region.height-16)+'px';content.style.overflowY='auto';const rect=content.getBoundingClientRect?.();if(!rect)continue;const box=globalThis.KiCadResponsiveControls?.fitBounds?.({left:anchor.left,top:Math.max(top,anchor.bottom),width:rect.width,height:rect.height},region);if(box){content.style.left=box.left+'px';content.style.top=box.top+'px';}}};
+        for(const details of [guide,stacks])details.addEventListener('toggle',placeOverviewPopovers);
+        dismissOverviewPopovers=event=>{for(const details of [guide,stacks])if(details.open&&!details.contains?.(event.target))details.open=false;};document.addEventListener?.('pointerdown',dismissOverviewPopovers,true);
+        surface=document.createElement('div');surface.className='sheet-shared-canvas';gallery.append(surface);
+        connectedToggle.onclick=()=>{connectedOnly=!connectedOnly;connectedToggle.setAttribute('aria-pressed',String(connectedOnly));refitNext=true;return rebuild();};
+        hierarchyToggle.onclick=()=>{hierarchyToggle.setAttribute('aria-pressed',String(hierarchyToggle.getAttribute('aria-pressed')!=='true'));overviewView?.draw();};
+        netLinksToggle.onclick=()=>{netLinksToggle.setAttribute('aria-pressed',String(netLinksToggle.getAttribute('aria-pressed')!=='true'));overviewView?.draw();};
+        clearOverviewSelection=()=>{if(overviewView){overviewView.selected=null;overviewView.draw();}};
+        $('unselect').addEventListener('click',clearOverviewSelection);$('clearHighlights').addEventListener('click',clearOverviewSelection);
+        fitOverview=()=>{if(!overviewView||!composition)return;overviewFitted=true;overviewView.resize();overviewView.viewport.camera.bbox={x:-12,y:-4,w:composition.design.page.width+12,h:composition.design.page.height+4};overviewView.draw();};
+      }
+
+      const hasWorkspaceChrome=Boolean(document.body?.hasAttribute?.('data-workspace-chrome'));
+      const leftDock=hasWorkspaceChrome?$('leftMinimapDock'):null;
+      const miniature=document.createElement('section'),miniHeading=document.createElement('header'),miniTitle=document.createElement('strong'),miniMinimize=document.createElement('button'),miniFloat=document.createElement('button'),miniMaximize=document.createElement('button'),miniClose=document.createElement('button'),miniBody=document.createElement('div'),miniShow=document.createElement('button');
+      miniature.className='sheet-tree-miniature';miniature.hidden=false;miniature.setAttribute('aria-label','Sheet tree navigator');miniTitle.textContent='Block diagram';
+      miniMinimize.type=miniFloat.type=miniMaximize.type=miniClose.type=miniShow.type='button';
+      miniMinimize.textContent='−';miniMinimize.setAttribute('aria-label','Minimize sheet tree');miniMinimize.setAttribute('aria-expanded','true');
+      miniFloat.id='floatSheetTree';miniFloat.textContent='⧉';miniFloat.setAttribute('aria-label','Float sheet tree');miniFloat.setAttribute('aria-pressed',String(!leftDock));
+      miniClose.textContent='×';miniClose.setAttribute('aria-label','Close sheet tree');
+      miniBody.className='sheet-tree-miniature-body';
+      miniHeading.append(miniTitle,miniMinimize,miniFloat,miniMaximize,miniClose);miniature.append(miniHeading,miniBody);
+      let reopenLeftBtn=null;
+      if(leftDock){
+        reopenLeftBtn=document.createElement('button');
+        reopenLeftBtn.type='button';
+        reopenLeftBtn.id='reopenLeftMinimap';
+        reopenLeftBtn.className='left-minimap-reopen';
+        reopenLeftBtn.textContent='Show block minimap (M)';
+        reopenLeftBtn.hidden=true;
+        leftDock.append(reopenLeftBtn,miniature);
+      }else{
+        host.append(miniature);
+      }
+      if(!hasWorkspaceChrome)miniFloat.hidden=true;
+      const miniTools=document.createElement('footer'),miniZoomOut=document.createElement('button'),miniZoomIn=document.createElement('button'),miniFit=document.createElement('button'),miniScale=document.createElement('output'),miniFoldBar=document.createElement('div'),miniBulkBar=document.createElement('div'),miniBulkParts=document.createElement('button'),miniBulkNets=document.createElement('button');
+      miniTools.className='sheet-tree-miniature-tools';miniFoldBar.className='sheet-tree-fold-bar';miniFoldBar.hidden=true;
+      miniFit.id='fitSheetTree';
+      for(const [button,text,label]of [[miniZoomOut,'−','Zoom sheet tree out'],[miniZoomIn,'+','Zoom sheet tree in'],[miniFit,'Fit','Fit sheet tree']]){button.type='button';button.textContent=text;button.setAttribute('aria-label',label);button.title=label;miniTools.append(button);}
+      miniScale.setAttribute('aria-label','Sheet tree zoom');
+      miniTools.append(miniScale,miniFoldBar);
+      if(typeof workspace.selectBlockItems==='function'){
+        miniBulkBar.className='sheet-tree-bulk-bar';
+        miniBulkParts.type=miniBulkNets.type='button';
+        miniBulkParts.id='miniBulkParts';miniBulkNets.id='miniBulkNets';
+        miniBulkParts.className='sheet-tree-bulk-btn';miniBulkNets.className='sheet-tree-bulk-btn';
+        miniBulkBar.append(miniBulkParts,miniBulkNets);
+        miniTools.append(miniBulkBar);
+      }
+      miniature.append(miniTools);
+      let miniMaximized=false,miniFloating=!leftDock,miniPosition=null,miniFitBox=null,miniView=null,miniSVG=null,miniGeometry='',miniPan=null,miniMove=null,miniSuppressClick=false,miniSourceKey='',selectedBlockPath=null,selectedBlockOccurrence=null;const miniNodes=new Map(),expandedInstances=new Set(),foldedParents=new Set(),foldedLevels=new Set(),expandedSiblingGroups=new Set();let compactWideSiblings=false;
       const miniClamp=(value,min,max)=>Math.max(min,Math.min(Math.max(min,max),value));
-      function positionMiniature(){const area=host.getBoundingClientRect?.(),header=heading.getBoundingClientRect?.(),reserved=opened&&area&&header?Math.max(4,header.bottom-area.top+4):4;if(miniMaximized&&!miniBody.hidden){miniature.style.left=miniature.style.bottom='';miniature.style.top=opened?reserved+'px':'';miniature.style.maxHeight='';return;}if(area)miniature.style.maxHeight=Math.max(1,area.height-reserved-16)+'px';if(!miniPosition){miniature.style.left=miniature.style.top=miniature.style.bottom='';return;}const box=miniature.getBoundingClientRect?.();if(!area||!box)return;miniPosition.x=miniClamp(miniPosition.x,4,area.width-box.width-4);miniPosition.y=miniClamp(miniPosition.y,reserved,area.height-box.height-4);miniature.style.left=miniPosition.x+'px';miniature.style.top=miniPosition.y+'px';miniature.style.bottom='auto';}
+      function canDockLeft(){return Boolean(leftDock&&!$('designNavigator')?.hidden);}
+      function syncMiniatureHost(){
+        const expanded=!miniBody.hidden,maximized=miniMaximized&&expanded;
+        const docked=!maximized&&!miniFloating&&canDockLeft();
+        const targetParent=docked?leftDock:host;
+        if(targetParent&&miniature.parentNode!==targetParent)targetParent.append(miniature);
+        miniature.classList.toggle('is-docked',docked);
+        miniature.classList.toggle('is-floating',!docked&&!maximized);
+        if(hasWorkspaceChrome){
+          miniFloat.hidden=!canDockLeft()&&!docked;
+          miniFloat.setAttribute('aria-pressed',String(!docked));
+          miniFloat.setAttribute('aria-label',docked?'Float sheet tree':'Dock sheet tree');
+          miniFloat.title=docked?'Float block diagram over drawing (or drag header)':'Dock block diagram to left panel';
+          miniFloat.setAttribute('data-icon',docked?'detach':'pin');
+          globalThis.KiCadUIIcons?.decorate?.(miniFloat);
+        }
+        if(reopenLeftBtn)reopenLeftBtn.hidden=!miniature.hidden||!canDockLeft();
+        return docked;
+      }
+      function positionMiniature(){
+        const docked=syncMiniatureHost();
+        if(docked){
+          miniature.style.left=miniature.style.top=miniature.style.bottom=miniature.style.maxHeight='';
+          return;
+        }
+        const area=host.getBoundingClientRect?.(),header=heading?.getBoundingClientRect?.(),reserved=opened&&area&&header?Math.max(4,header.bottom-area.top+4):4;
+        if(miniMaximized&&!miniBody.hidden){miniature.style.left=miniature.style.bottom='';miniature.style.top=opened?reserved+'px':'';miniature.style.maxHeight='';return;}
+        if(area)miniature.style.maxHeight=Math.max(1,area.height-reserved-16)+'px';
+        if(!miniPosition){miniature.style.left=miniature.style.top=miniature.style.bottom='';return;}
+        const box=miniature.getBoundingClientRect?.();if(!area||!box)return;
+        miniPosition.x=miniClamp(miniPosition.x,4,area.width-box.width-4);miniPosition.y=miniClamp(miniPosition.y,reserved,area.height-box.height-4);
+        miniature.style.left=miniPosition.x+'px';miniature.style.top=miniPosition.y+'px';miniature.style.bottom='auto';
+      }
       function syncMiniatureSize(){const expanded=!miniBody.hidden,maximized=miniMaximized&&expanded;miniature.classList.toggle('maximized',maximized);miniTools.hidden=!expanded;miniMinimize.textContent=expanded?'−':'+';miniMinimize.setAttribute('aria-expanded',String(expanded));miniMinimize.setAttribute('aria-label',expanded?'Minimize sheet tree':'Expand sheet tree');miniMaximize.textContent=maximized?'Restore':'Maximize';miniMaximize.setAttribute('aria-label',maximized?'Restore sheet tree size':'Maximize sheet tree');miniMaximize.title=maximized?'Restore small sheet tree':'Enlarge sheet tree to the drawing pane';miniMaximize.setAttribute('aria-pressed',String(maximized));miniMaximize.setAttribute('data-icon',maximized?'restore':'maximize');globalThis.KiCadUIIcons?.decorate?.(miniMaximize);positionMiniature();}
       function paintMiniView(){if(!miniSVG||!miniView)return;miniSVG.setAttribute('viewBox',`${miniView.x} ${miniView.y} ${miniView.w} ${miniView.h}`);miniScale.textContent=Math.round(miniFitBox.w/miniView.w*100)+'%';}
       function zoomMini(factor,point){if(!miniView||!miniFitBox)return;const scale=miniClamp(miniFitBox.w/miniView.w*factor,.5,Math.max(12,miniFitBox.w/720*12)),w=miniFitBox.w/scale,h=miniView.h*w/miniView.w,at=point||{x:miniView.x+miniView.w/2,y:miniView.y+miniView.h/2};miniView={x:at.x-(at.x-miniView.x)/miniView.w*w,y:at.y-(at.y-miniView.y)/miniView.h*h,w,h};paintMiniView();}
       function miniPoint(event){const box=miniSVG?.getBoundingClientRect?.();if(!box||!miniView||!box.width||!box.height)return null;const scale=Math.min(box.width/miniView.w,box.height/miniView.h),left=box.left+(box.width-miniView.w*scale)/2,top=box.top+(box.height-miniView.h*scale)/2;return{x:miniView.x+(event.clientX-left)/scale,y:miniView.y+(event.clientY-top)/scale,scale};}
       miniZoomOut.className=miniZoomIn.className='icon-only';miniZoomOut.onclick=()=>zoomMini(1/1.25);miniZoomIn.onclick=()=>zoomMini(1.25);miniFit.onclick=()=>{if(miniFitBox){miniView={...miniFitBox};paintMiniView();}};
-      miniHeading.tabIndex=0;miniHeading.setAttribute('aria-label','Sheet tree position; drag or use arrow keys to move');miniHeading.title='Drag to move · focus this header and use arrow keys';
-      miniHeading.addEventListener('pointerdown',event=>{if(miniMaximized||event.button>0||event.target?.closest?.('button'))return;const area=host.getBoundingClientRect?.(),box=miniature.getBoundingClientRect?.();if(!area||!box)return;miniMove={id:event.pointerId,x:event.clientX,y:event.clientY,left:box.left-area.left,top:box.top-area.top};miniHeading.setPointerCapture?.(event.pointerId);event.preventDefault();event.stopPropagation();});
-      miniHeading.addEventListener('pointermove',event=>{if(!miniMove||event.pointerId!==miniMove.id)return;miniPosition={x:miniMove.left+event.clientX-miniMove.x,y:miniMove.top+event.clientY-miniMove.y};positionMiniature();event.preventDefault();event.stopPropagation();});
+      miniHeading.tabIndex=0;miniHeading.setAttribute('aria-label','Sheet tree position; drag or use arrow keys to move');miniHeading.title='Drag to float / move · focus this header and use arrow keys';
+      miniHeading.addEventListener?.('contextmenu',event=>event.preventDefault());
+      miniHeading.addEventListener('pointerdown',event=>{if(miniMaximized||(event.button!==0&&event.button!==2)||event.target?.closest?.('button'))return;const area=host.getBoundingClientRect?.(),box=miniature.getBoundingClientRect?.();if(!area||!box)return;miniMove={id:event.pointerId,x:event.clientX,y:event.clientY,left:box.left-area.left,top:box.top-area.top,wasDocked:!miniFloating&&canDockLeft()};try{miniHeading.setPointerCapture?.(event.pointerId);}catch{}event.preventDefault();event.stopPropagation();});
+      miniHeading.addEventListener('pointermove',event=>{if(!miniMove||event.pointerId!==miniMove.id)return;const dx=event.clientX-miniMove.x,dy=event.clientY-miniMove.y;if(miniMove.wasDocked){if(Math.hypot(dx,dy)<6)return;miniMove.wasDocked=false;miniFloating=true;const area=host.getBoundingClientRect?.();miniMove.left=Math.max(8,event.clientX-(area?.left||0)-120);miniMove.top=Math.max(8,event.clientY-(area?.top||0)-14);miniMove.x=event.clientX;miniMove.y=event.clientY;}miniPosition={x:miniMove.left+event.clientX-miniMove.x,y:miniMove.top+event.clientY-miniMove.y};positionMiniature();event.preventDefault();event.stopPropagation();});
       const endMiniMove=()=>{miniMove=null;};miniHeading.addEventListener('pointerup',endMiniMove);miniHeading.addEventListener('pointercancel',endMiniMove);
-      miniHeading.addEventListener('keydown',event=>{if(event.target!==miniHeading||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)||miniMaximized)return;const area=host.getBoundingClientRect?.(),box=miniature.getBoundingClientRect?.();if(!area||!box)return;const step=event.shiftKey?32:12;miniPosition={x:box.left-area.left+({'ArrowLeft':-step,'ArrowRight':step}[event.key]||0),y:box.top-area.top+({'ArrowUp':-step,'ArrowDown':step}[event.key]||0)};positionMiniature();event.preventDefault();event.stopPropagation();});
+      miniHeading.addEventListener('keydown',event=>{if(event.target!==miniHeading||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)||miniMaximized)return;if(!miniFloating&&canDockLeft()){miniFloating=true;miniPosition={x:12,y:12};}const area=host.getBoundingClientRect?.(),box=miniature.getBoundingClientRect?.();if(!area||!box)return;const step=event.shiftKey?32:12;miniPosition={x:box.left-area.left+({'ArrowLeft':-step,'ArrowRight':step}[event.key]||0),y:box.top-area.top+({'ArrowUp':-step,'ArrowDown':step}[event.key]||0)};positionMiniature();event.preventDefault();event.stopPropagation();});
       let miniKeyTimer=null;
       function cancelMiniatureShortcut(){clearTimeout(miniKeyTimer);miniKeyTimer=null;}
       function miniatureShortcut(){
@@ -509,138 +584,633 @@
           syncMiniatureSize();
         },300);
       }
-      miniMinimize.className=miniMaximize.className=miniClose.className='icon-only';miniMaximize.id='maximizeSheetTree';miniMaximize.onclick=()=>{cancelMiniatureShortcut();miniMaximized=miniBody.hidden||!miniMaximized;miniBody.hidden=false;syncMiniatureSize();};
+      miniMinimize.className=miniFloat.className=miniMaximize.className=miniClose.className='icon-only';
+      miniFloat.onclick=()=>{cancelMiniatureShortcut();if(miniMaximized)miniMaximized=false;miniFloating=!miniFloating;if(!miniFloating)miniPosition=null;miniBody.hidden=false;syncMiniatureSize();};
+      miniMaximize.id='maximizeSheetTree';miniMaximize.onclick=()=>{cancelMiniatureShortcut();miniMaximized=miniBody.hidden||!miniMaximized;miniBody.hidden=false;syncMiniatureSize();};
       miniMinimize.onclick=()=>{cancelMiniatureShortcut();miniBody.hidden=!miniBody.hidden;syncMiniatureSize();};
-      miniClose.onclick=()=>{cancelMiniatureShortcut();miniature.hidden=true;};miniShow.id='showSheetTree';miniShow.textContent='Show sheet tree';miniShow.title='M toggles the sheet tree. Press M twice quickly to maximize or restore it.';miniShow.onclick=()=>{cancelMiniatureShortcut();miniature.hidden=false;miniBody.hidden=false;syncMiniatureSize();$('viewerSettings').hidden=true;};$('viewerSettings')?.append(miniShow);syncMiniatureSize();
+      miniClose.onclick=()=>{cancelMiniatureShortcut();miniature.hidden=true;syncMiniatureHost();};
+      const showMinimap=()=>{cancelMiniatureShortcut();miniature.hidden=false;miniBody.hidden=false;syncMiniatureSize();};
+      if(reopenLeftBtn)reopenLeftBtn.onclick=showMinimap;
+      miniShow.id='showSheetTree';miniShow.textContent='Show sheet tree';miniShow.title='M toggles the sheet tree. Press M twice quickly to maximize or restore it.';miniShow.onclick=()=>{showMinimap();if(!hasWorkspaceChrome)$('viewerSettings').hidden=true;};$('viewerSettings')?.append(miniShow);syncMiniatureSize();
       const miniMeasure=document.createElement('canvas').getContext?.('2d');if(miniMeasure)miniMeasure.font='750 18px system-ui, sans-serif';
-      const miniTextWidth=text=>miniMeasure?.measureText(text).width??Array.from(text).reduce((width,char)=>width+(/[^\u0000-\u00ff]/.test(char)?18:11),0);
-      function miniElide(text,width){const chars=Array.from(text);if(miniTextWidth(text)<=width)return text;const candidate=keep=>chars.slice(0,Math.ceil(keep/2)).join('')+'…'+(Math.floor(keep/2)?chars.slice(-Math.floor(keep/2)).join(''):'');let low=0,high=chars.length;while(low<high){const keep=Math.ceil((low+high)/2);if(miniTextWidth(candidate(keep))<=width)low=keep;else high=keep-1;}return candidate(low);}
-      function miniLabelLines(page){const text=String(page.label||page.path).replace(/\.(?:kicad_sch|sch)$/i,'').trim(),width=page.w-28;if(miniTextWidth(text)<=width)return [text];const chars=Array.from(text);let end=0;while(end<chars.length&&miniTextWidth(chars.slice(0,end+1).join(''))<=width)end++;end=Math.max(1,end);const prefix=chars.slice(0,end).join(''),breakAt=Math.max(prefix.lastIndexOf(' '),prefix.lastIndexOf('/'),prefix.lastIndexOf('_'),prefix.lastIndexOf('-'));if(breakAt>=end/2)end=breakAt+1;return [chars.slice(0,end).join('').trim(),miniElide(chars.slice(end).join('').trim(),width)];}
-      const renderMiniature=()=>{
-        const entries=(workspace.overviewSheets?.()||[]).filter(entry=>entry.sheet).map(entry=>({path:entry.sheet.path,label:entry.sheet.label||entry.sheet.path,instanceCount:entry.instanceCount,placements:entry.placements||[],design:{page:{width:192,height:64},primitives:[]},groups:[]}));
-        const sourceKey=JSON.stringify(entries.map(entry=>[entry.path,entry.label,entry.design.page.width,entry.design.page.height,entry.placements.map(p=>[p.id,p.parentId,p.sheetPosition?.x,p.sheetPosition?.y])]));
-        if(miniSVG&&miniSourceKey===sourceKey){for(const [path,node]of miniNodes){node.classList.toggle('highlighted',Boolean(workspace.overviewSelection?.(path)?.netIds?.length));node.classList.toggle('current',path===currentFile());node.setAttribute('aria-current',path===currentFile()?'page':'false');}return;}
+      const miniTextWidth=(text,font='750 18px system-ui, sans-serif')=>{if(miniMeasure){miniMeasure.font=font;return miniMeasure.measureText(text).width;}const scale=font.includes('11px')?.62:font.includes('13px')?.72:font.includes('14.5px')?.82:font.includes('15px')?.85:1;return Array.from(text).reduce((width,char)=>width+(/[^\u0000-ÿ]/.test(char)?18:11)*scale,0);};
+      function miniElide(text,width,font){const chars=Array.from(text);if(miniTextWidth(text,font)<=width)return text;const candidate=keep=>chars.slice(0,Math.ceil(keep/2)).join('')+'…'+(Math.floor(keep/2)?chars.slice(-Math.floor(keep/2)).join(''):'');let low=0,high=chars.length;while(low<high){const keep=Math.ceil((low+high)/2);if(miniTextWidth(candidate(keep),font)<=width)low=keep;else high=keep-1;}return candidate(low);}
+      function miniLabelLines(page,padRight=28,font='750 18px system-ui, sans-serif'){const text=String(page.label||page.path).replace(/.(?:kicad_sch|sch|schdoc|kicad_pcb|pcbdoc)$/i,'').trim(),width=page.w-padRight;if(miniTextWidth(text,font)<=width)return [text];const chars=Array.from(text);let end=0;while(end<chars.length&&miniTextWidth(chars.slice(0,end+1).join(''),font)<=width)end++;end=Math.max(1,end);const prefix=chars.slice(0,end).join(''),breakAt=Math.max(prefix.lastIndexOf(' '),prefix.lastIndexOf('/'),prefix.lastIndexOf('_'),prefix.lastIndexOf('-'));if(breakAt>=end/2)end=breakAt+1;return [chars.slice(0,end).join('').trim(),miniElide(chars.slice(end).join('').trim(),width,font)];}
+
+      function analyzeHierarchy(baseEntries){
+        const inst=new Map(),dups=new Set();
+        baseEntries.forEach((entry,index)=>{for(const p of entry.placements||[]){if(typeof p?.id!=='string')continue;if(inst.has(p.id))dups.add(p.id);else inst.set(p.id,{p,index});}});
+        const parents=baseEntries.map(()=>new Set()),children=baseEntries.map(()=>new Set());
+        for(const {p,index}of inst.values()){
+          if(p.unresolved||dups.has(p.id)||p.parentId==null)continue;
+          const seen=new Set([p.id]);let anc=p,ok=true;
+          while(anc.parentId!=null){const par=inst.get(anc.parentId);if(!par||dups.has(anc.parentId)||par.p.unresolved||seen.has(anc.parentId)){ok=false;break;}seen.add(anc.parentId);anc=par.p;}
+          const par=inst.get(p.parentId);
+          if(ok&&par.index!==index){parents[index].add(par.index);children[par.index].add(index);}
+        }
+        const cmp=(a,b)=>String(baseEntries[a].path).localeCompare(String(baseEntries[b].path),'en');
+        const pending=parents.map(s=>s.size),depth=baseEntries.map(()=>0),queue=baseEntries.map((_,i)=>i).filter(i=>!pending[i]).sort(cmp),order=[];
+        for(let c=0;c<queue.length;c++){const idx=queue[c];order.push(idx);for(const ch of [...children[idx]].sort(cmp)){depth[ch]=Math.max(depth[ch],depth[idx]+1);if(!--pending[ch])queue.push(ch);}}
+        const resolved=new Set(order),tree=baseEntries.map(()=>[]),primaryParent=baseEntries.map(()=>null);
+        for(const idx of order){const cands=[...parents[idx]].filter(p=>resolved.has(p)).sort((a,b)=>depth[b]-depth[a]||cmp(a,b));if(cands.length){primaryParent[idx]=cands[0];tree[cands[0]].push(idx);}}
+        baseEntries.forEach((_,idx)=>{if(!resolved.has(idx))depth[idx]=0;});
+        const maxDepth=baseEntries.length?Math.max(0,...depth):0;
+        const subtreeCounts=baseEntries.map(()=>0);
+        for(const idx of [...order].reverse()){subtreeCounts[idx]=tree[idx].reduce((sum,ch)=>sum+1+subtreeCounts[ch],0);}
+        const hasWideParent=tree.some(ch=>ch.length>2);
+        return {depth,maxDepth,tree,primaryParent,subtreeCounts,hasWideParent};
+      }
+
+      function buildFoldedEntries(baseEntries,meta,activeFile){
+        const {depth,tree,primaryParent}=meta;
+        const activeIdx=baseEntries.findIndex(e=>e.path===activeFile);
+        const keepOnWide=new Set();
+        for(let cur=activeIdx;cur!=null&&cur>=0;cur=primaryParent[cur])keepOnWide.add(cur);
+        baseEntries.forEach((e,i)=>{
+          if(workspace.overviewSelection?.(e.path)?.netIds?.length){
+            for(let cur=i;cur!=null&&cur>=0;cur=primaryParent[cur])keepOnWide.add(cur);
+          }
+        });
+        const isFolded=new Array(baseEntries.length).fill(false);
+        const foldCause=new Array(baseEntries.length).fill(null);
+        const visit=(idx,inheritedCause)=>{
+          let cause=inheritedCause;
+          if(!cause&&depth[idx]>=1){
+            const p=primaryParent[idx];
+            if(foldedLevels.has(depth[idx]))cause={kind:'level',level:depth[idx]};
+            else if(p!=null&&foldedParents.has(baseEntries[p].path))cause={kind:'parent',parentIdx:p};
+            else if(p!=null&&compactWideSiblings&&tree[p].length>2&&!expandedSiblingGroups.has(baseEntries[p].path)&&!keepOnWide.has(idx)){
+              if(keepOnWide.size&&tree[p].some(sib=>keepOnWide.has(sib)))cause={kind:'wide',parentIdx:p};
+              else if(tree[p].indexOf(idx)>=2)cause={kind:'wide',parentIdx:p};
+            }
+          }
+          if(cause){isFolded[idx]=true;foldCause[idx]=cause;}
+          for(const ch of tree[idx])visit(ch,cause);
+        };
+        baseEntries.forEach((_,idx)=>{if(primaryParent[idx]==null)visit(idx,null);});
+
+        const out=[];
+        const stubGroups=new Map();
+        baseEntries.forEach((entry,idx)=>{
+          if(!isFolded[idx]){
+            out.push({...entry,hierarchyDepth:depth[idx]});
+            return;
+          }
+          let anc=primaryParent[idx];
+          while(anc!=null&&isFolded[anc])anc=primaryParent[anc];
+          const ancKey=anc!=null?baseEntries[anc].path:'__root__';
+          const key=JSON.stringify([ancKey,depth[idx]]);
+          if(!stubGroups.has(key)){
+            stubGroups.set(key,{ancIdx:anc,ancKey,levelDepth:depth[idx],items:[],cause:foldCause[idx]});
+          }
+          stubGroups.get(key).items.push({entry,idx});
+        });
+
+        const sortedStubs=[...stubGroups.values()].sort((a,b)=>a.levelDepth-b.levelDepth||a.ancKey.localeCompare(b.ancKey));
+        const stubPlacementByGroup=new Map();
+        for(const group of sortedStubs){
+          const prevKey=JSON.stringify([group.ancKey,group.levelDepth-1]);
+          const parentPlacementId=stubPlacementByGroup.get(prevKey)||(group.ancIdx!=null?baseEntries[group.ancIdx].placements?.[0]?.id:null)||null;
+          const stubPath=`__folded__:${group.ancKey}:L${group.levelDepth+1}`;
+          const stubPlacementId=`__folded_inst__:${group.ancKey}:L${group.levelDepth+1}`;
+          stubPlacementByGroup.set(JSON.stringify([group.ancKey,group.levelDepth]),stubPlacementId);
+          const count=group.items.length;
+          const levelNum=group.levelDepth+1;
+          const label=group.cause?.kind==='wide'?(`+${count} sheet${count===1?'':'s'} · L${levelNum}`):(`L${levelNum} · ${count} sheet${count===1?'':'s'}`);
+          const anyHighlighted=group.items.some(({entry})=>Boolean(workspace.overviewSelection?.(entry.path)?.netIds?.length));
+          const anyCurrent=group.items.some(({entry})=>entry.path===activeFile);
+          out.push({
+            path:stubPath,
+            label,
+            miniatureCard:true,
+            isFoldedStub:true,
+            stubLevel:levelNum,
+            foldedCount:count,
+            foldedPaths:group.items.map(x=>x.entry.label||x.entry.path),
+            foldCause:group.cause,
+            ancPath:group.ancIdx!=null?baseEntries[group.ancIdx].path:null,
+            anyHighlighted,
+            anyCurrent,
+            hierarchyDepth:group.levelDepth,
+            instanceCount:1,
+            placements:parentPlacementId?[{id:stubPlacementId,path:stubPath,parentId:parentPlacementId}]:[{id:stubPlacementId,path:stubPath,parentId:null}],
+            design:{page:{width:192,height:54},primitives:[]},
+            groups:[]
+          });
+        }
+        return out;
+      }
+
+      const renderMiniature=(opts={})=>{
+        const activeFile=currentFile();
+        const activeInstPath=sheetInstances.get(activeFile)||'';
+        const hasBulkActions=typeof workspace.selectBlockItems==='function';
+        const baseEntries=(workspace.overviewSheets?.()||[]).filter(entry=>entry.sheet).map(entry=>{
+          const path=entry.sheet.path;
+          const occurrences=entry.placements||[];
+          const isExp=occurrences.length>1&&expandedInstances.has(path);
+          const shownCount=isExp?Math.min(32,occurrences.length)+(occurrences.length>32?1:0):0;
+          const cardW=isExp?236:192;
+          const cardH=isExp?(64+10+shownCount*30+8):64;
+          return {
+            path,
+            label:entry.sheet.label||path,
+            miniatureCard:true,
+            instanceCount:entry.instanceCount,
+            placements:occurrences,
+            isExpandedInstances:isExp,
+            design:{page:{width:cardW,height:cardH},primitives:[]},
+            groups:[]
+          };
+        });
+        if(!baseEntries.some(e=>e.path===selectedBlockPath)){
+          selectedBlockPath=(!pcb&&baseEntries.some(e=>e.path===activeFile))?activeFile:(baseEntries[0]?.path||null);
+          selectedBlockOccurrence=null;
+        }else if(!pcb&&activeFile&&baseEntries.some(e=>e.path===activeFile)&&!opts.preserveSelectedBlock){
+          selectedBlockPath=activeFile;
+          const activeEntry=baseEntries.find(e=>e.path===activeFile);
+          selectedBlockOccurrence=activeInstPath?(activeEntry?.placements?.find(p=>p.nativePath===activeInstPath)||null):null;
+        }
+        const syncBulkControls=()=>{
+          if(!hasBulkActions)return;
+          const targetEntry=baseEntries.find(e=>e.path===selectedBlockPath)||baseEntries[0];
+          if(!targetEntry){miniBulkBar.hidden=true;return;}
+          miniBulkBar.hidden=false;
+          const occ=selectedBlockOccurrence&&targetEntry.placements?.some(p=>p.id===selectedBlockOccurrence.id)?selectedBlockOccurrence:null;
+          const inv=workspace.getBlockInventory?.(targetEntry.path,occ)||{partCount:0,netCount:0};
+          const cleanName=String(occ?.label||targetEntry.label||targetEntry.path).replace(/^[^/]+\.(?:kicad_sch|sch|schdoc)\s*\/\s*/i,'').replace(/\.(?:kicad_sch|sch|schdoc|kicad_pcb|pcbdoc)$/i,'');
+          miniBulkParts.textContent=`Parts · ${inv.partCount}`;
+          miniBulkParts.disabled=!inv.partCount;
+          miniBulkParts.title=`Select all ${inv.partCount} component${inv.partCount===1?'':'s'} in ${cleanName} (Shift+click to add)`;
+          miniBulkParts.setAttribute('aria-label',miniBulkParts.title);
+          miniBulkParts.onclick=ev=>{ev?.stopPropagation?.();workspace.selectBlockItems?.(targetEntry.path,{target:'parts',occurrence:occ,additive:Boolean(ev?.shiftKey||ev?.ctrlKey||ev?.metaKey)});renderMiniature({preserveSelectedBlock:true});};
+          miniBulkNets.textContent=`Nets · ${inv.netCount}`;
+          miniBulkNets.disabled=!inv.netCount;
+          miniBulkNets.title=`Select ${inv.netCount} signal net${inv.netCount===1?'':'s'} in ${cleanName} (Shift+click includes ground)`;
+          miniBulkNets.setAttribute('aria-label',miniBulkNets.title);
+          miniBulkNets.onclick=ev=>{ev?.stopPropagation?.();workspace.selectBlockItems?.(targetEntry.path,{target:'nets',occurrence:occ,additive:Boolean(ev?.ctrlKey||ev?.metaKey),includeGround:Boolean(ev?.shiftKey)});renderMiniature({preserveSelectedBlock:true});};
+        };
+        syncBulkControls();
+        const meta=analyzeHierarchy(baseEntries);
+        const foldStateKey=JSON.stringify([[...expandedInstances].sort(),[...foldedParents].sort(),[...foldedLevels].sort(),compactWideSiblings,[...expandedSiblingGroups].sort(),preferences.uiTheme]);
+        const sourceKey=JSON.stringify([foldStateKey,baseEntries.map(entry=>[entry.path,entry.label,entry.design.page.width,entry.design.page.height,entry.placements.map(p=>[p.id,p.parentId,p.sheetPosition?.x,p.sheetPosition?.y])])]);
+        if(miniSVG&&miniSourceKey===sourceKey&&!opts.force){
+          for(const [path,node]of miniNodes){
+            const sel=workspace.overviewSelection?.(path);
+            const isCur=pcb?(path===selectedBlockPath):(path===activeFile);
+            node.classList.toggle('highlighted',Boolean(sel?.netIds?.length||sel?.uuids?.length));
+            node.classList.toggle('current',isCur);
+            node.setAttribute('aria-current',isCur?'page':'false');
+          }
+          for(const item of miniSVG.querySelectorAll?.('.sheet-tree-instance-item')||[]){
+            const itemPath=item.getAttribute('data-sheet-path'),nativePath=item.getAttribute('data-native-path')||'',instId=item.getAttribute('data-instance-id')||'';
+            const isOccActive=pcb?(itemPath===selectedBlockPath&&selectedBlockOccurrence?.id===instId):(itemPath===activeFile&&(!activeInstPath||nativePath===activeInstPath));
+            item.classList.toggle('active',isOccActive);
+          }
+          positionMiniature();
+          return;
+        }
         miniSourceKey=sourceKey;miniNodes.clear();
+
+        const canFold=meta.maxDepth>=1||meta.hasWideParent;
+        miniFoldBar.hidden=!canFold;
+        if(canFold){
+          miniFoldBar.replaceChildren();
+          for(let d=1;d<=Math.min(8,meta.maxDepth);d++){
+            const pill=document.createElement('button');
+            pill.type='button';
+            pill.className='sheet-tree-level-pill';
+            pill.setAttribute('data-level',String(d+1));
+            const unfolded=!foldedLevels.has(d);
+            pill.textContent='L'+(d+1);
+            pill.setAttribute('aria-pressed',String(unfolded));
+            pill.setAttribute('aria-label',(unfolded?'Fold':'Unfold')+' level '+(d+1)+' sheets');
+            pill.title=(unfolded?'Fold':'Unfold')+' Level '+(d+1)+' (keeps level summary visible)';
+            pill.onclick=()=>{if(foldedLevels.has(d))foldedLevels.delete(d);else foldedLevels.add(d);renderMiniature({fit:true});};
+            miniFoldBar.append(pill);
+          }
+          const anyFolded=foldedParents.size>0||foldedLevels.size>0||compactWideSiblings;
+          const foldBtn=document.createElement('button');
+          foldBtn.type='button';
+          foldBtn.id='foldSheetTree';
+          foldBtn.className='sheet-tree-fold-btn';
+          foldBtn.textContent=anyFolded?'Unfold':'Fold';
+          foldBtn.setAttribute('aria-pressed',String(anyFolded));
+          foldBtn.setAttribute('aria-label',anyFolded?'Unfold all block diagram levels':'Fold large block diagram while keeping levels visible');
+          foldBtn.title=anyFolded?'Unfold all branches and levels':'Fold deep levels and wide branches while keeping every level visible';
+          foldBtn.onclick=()=>{
+            if(anyFolded){
+              foldedParents.clear();foldedLevels.clear();expandedSiblingGroups.clear();compactWideSiblings=false;
+            }else{
+              if(meta.maxDepth>=2){for(let d=2;d<=meta.maxDepth;d++)foldedLevels.add(d);}
+              if(meta.hasWideParent)compactWideSiblings=true;
+              else if(meta.maxDepth===1)foldedLevels.add(1);
+            }
+            renderMiniature({fit:true});
+          };
+          miniFoldBar.append(foldBtn);
+        }
+
+        const entries=buildFoldedEntries(baseEntries,meta,activeFile);
         const mini=KiCadReviewWorkspace.composeSheetOverview(entries,[],false),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-        // Navigator cards keep saved ancestry/order, without paper aspect ratios or rank wrapping.
+        const hasLevelRail=meta.maxDepth>=1&&mini.pages.length>1;
+        const leftPad=hasLevelRail?56:16;
         const width=Math.max(297,...mini.pages.map(page=>page.x+page.w)),height=Math.max(104,...mini.pages.map(page=>page.y+page.h));
-        const geometry=JSON.stringify(mini.pages.map(page=>[page.path,page.x,page.y,page.w,page.h]));miniFitBox={x:-16,y:-16,w:width+32,h:height+32};if(!miniView||geometry!==miniGeometry){const active=mini.pages.find(page=>page.path===currentFile())||mini.pages[0],w=mini.pages.length<=12?miniFitBox.w:Math.min(miniFitBox.w,720),h=mini.pages.length<=12?miniFitBox.h:Math.min(miniFitBox.h,400);miniView={x:miniClamp((active?.x||0)+(active?.w||297)/2-w/2,miniFitBox.x,miniFitBox.x+miniFitBox.w-w),y:miniFitBox.h<=h?miniFitBox.y-(h-miniFitBox.h)/2:miniClamp((active?.y||0)+(active?.h||104)/2-h/2,miniFitBox.y,miniFitBox.y+miniFitBox.h-h),w,h};}miniGeometry=geometry;miniSVG=svg;miniPan=null;paintMiniView();svg.setAttribute('width','100%');svg.setAttribute('height','148');svg.setAttribute('aria-label','Sheet hierarchy, parents above children; drag to pan, wheel or plus/minus to zoom, Home to fit all sheets');svg.setAttribute('tabindex','0');
+        const geometry=JSON.stringify(mini.pages.map(page=>[page.path,page.x,page.y,page.w,page.h]));
+        miniFitBox={x:-leftPad,y:-16,w:width+leftPad+16,h:height+32};
+        if(opts.fit){
+          miniView={...miniFitBox};
+        }else if(opts.focusPath&&miniView){
+          const targetPage=mini.pages.find(p=>p.path===opts.focusPath);
+          if(targetPage){
+            const nw=Math.max(miniView.w,targetPage.w+64),nh=Math.max(miniView.h,Math.min(miniFitBox.h,targetPage.h+64));
+            miniView={x:miniClamp(targetPage.x+targetPage.w/2-nw/2,miniFitBox.x,miniFitBox.x+miniFitBox.w-nw),y:miniClamp(targetPage.y+targetPage.h/2-nh/2,miniFitBox.y,miniFitBox.y+miniFitBox.h-nh),w:nw,h:nh};
+          }
+        }else if(!miniView||geometry!==miniGeometry){
+          const active=mini.pages.find(page=>page.path===activeFile)||mini.pages[0],w=mini.pages.length<=12?miniFitBox.w:Math.min(miniFitBox.w,720),h=mini.pages.length<=12?miniFitBox.h:Math.min(miniFitBox.h,400);
+          miniView={x:miniClamp((active?.x||0)+(active?.w||297)/2-w/2,miniFitBox.x,miniFitBox.x+miniFitBox.w-w),y:miniFitBox.h<=h?miniFitBox.y-(h-miniFitBox.h)/2:miniClamp((active?.y||0)+(active?.h||104)/2-h/2,miniFitBox.y,miniFitBox.y+miniFitBox.h-h),w,h};
+        }
+        miniGeometry=geometry;miniSVG=svg;miniPan=null;paintMiniView();svg.setAttribute('width','100%');svg.setAttribute('height','156');svg.setAttribute('aria-label','Project block diagram; drag with left or right mouse button to pan, wheel or plus/minus to zoom, Home to fit');svg.setAttribute('tabindex','0');
         svg.addEventListener('wheel',event=>{const point=miniPoint(event);event.preventDefault();event.stopPropagation();zoomMini(Math.exp(-Math.max(-200,Math.min(200,event.deltaY||0))*.003),point);},{passive:false});
-        svg.addEventListener('pointerdown',event=>{if(event.button>0)return;const at=miniPoint(event);miniSuppressClick=false;if(!at)return;miniPan={id:event.pointerId,x:event.clientX,y:event.clientY,view:{...miniView},scale:at.scale,moved:false};});
-        svg.addEventListener('pointermove',event=>{if(!miniPan||event.pointerId!==miniPan.id)return;const dx=event.clientX-miniPan.x,dy=event.clientY-miniPan.y;if(!miniPan.moved&&Math.hypot(dx,dy)<4)return;miniPan.moved=true;miniSuppressClick=true;svg.setPointerCapture?.(event.pointerId);miniView={...miniPan.view,x:miniPan.view.x-dx/miniPan.scale,y:miniPan.view.y-dy/miniPan.scale};paintMiniView();event.preventDefault();event.stopPropagation();});
+        svg.addEventListener?.('contextmenu',event=>event.preventDefault());
+        svg.addEventListener('pointerdown',event=>{if(event.button!==0&&event.button!==2)return;const at=miniPoint(event);miniSuppressClick=false;if(!at)return;miniPan={id:event.pointerId,x:event.clientX,y:event.clientY,view:{...miniView},scale:at.scale,moved:false};if(event.button===2)event.preventDefault?.();});
+        svg.addEventListener('pointermove',event=>{if(!miniPan||event.pointerId!==miniPan.id)return;const dx=event.clientX-miniPan.x,dy=event.clientY-miniPan.y;if(!miniPan.moved&&Math.hypot(dx,dy)<4)return;miniPan.moved=true;miniSuppressClick=true;try{svg.setPointerCapture?.(event.pointerId);}catch{}miniView={...miniPan.view,x:miniPan.view.x-dx/miniPan.scale,y:miniPan.view.y-dy/miniPan.scale};paintMiniView();event.preventDefault();event.stopPropagation();});
         const endPan=()=>{miniPan=null;};svg.addEventListener('pointerup',endPan);svg.addEventListener('pointercancel',endPan);
         svg.addEventListener('keydown',event=>{if(!['+','=','-','0','Home','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();event.stopPropagation();if(event.key==='Home'||event.key==='0')miniFit.onclick();else if(event.key==='+'||event.key==='=')zoomMini(1.25);else if(event.key==='-')zoomMini(1/1.25);else{miniView={...miniView,x:miniView.x+({'ArrowLeft':-.1,'ArrowRight':.1}[event.key]||0)*miniView.w,y:miniView.y+({'ArrowUp':-.1,'ArrowDown':.1}[event.key]||0)*miniView.h};paintMiniView();}});
         const graph=globalThis.KiCadSheetHierarchyLinks?.build(mini.pages,{headingGap:0});
         const defs=document.createElementNS('http://www.w3.org/2000/svg','defs'),arrow=document.createElementNS('http://www.w3.org/2000/svg','marker'),tip=document.createElementNS('http://www.w3.org/2000/svg','path');arrow.setAttribute('id','sheetTreeArrow');arrow.setAttribute('viewBox','0 0 6 6');arrow.setAttribute('refX','6');arrow.setAttribute('refY','3');arrow.setAttribute('markerUnits','userSpaceOnUse');arrow.setAttribute('markerWidth','14');arrow.setAttribute('markerHeight','14');arrow.setAttribute('orient','auto');tip.setAttribute('d','M 0 0 L 6 3 L 0 6 Z');tip.setAttribute('fill','#58a89f');arrow.append(tip);defs.append(arrow);svg.append(defs);
+
+        if(hasLevelRail){
+          const rankYByLevel=new Map();
+          mini.pages.forEach((p,idx)=>{
+            const lvl=(entries[idx]?.hierarchyDepth||0)+1;
+            if(!rankYByLevel.has(lvl))rankYByLevel.set(lvl,p.y);
+          });
+          const railGroup=document.createElementNS('http://www.w3.org/2000/svg','g');
+          railGroup.setAttribute('class','sheet-tree-level-rail');
+          railGroup.setAttribute('aria-hidden','true');
+          for(const [lvl,ry]of [...rankYByLevel.entries()].sort((a,b)=>a[0]-b[0])){
+            const badgeRect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+            const badgeText=document.createElementNS('http://www.w3.org/2000/svg','text');
+            badgeRect.setAttribute('x','-46');badgeRect.setAttribute('y',String(ry+18));
+            badgeRect.setAttribute('width','34');badgeRect.setAttribute('height','24');badgeRect.setAttribute('rx','5');
+            badgeText.setAttribute('x','-29');badgeText.setAttribute('y',String(ry+30));
+            badgeText.textContent='L'+lvl;
+            railGroup.append(badgeRect,badgeText);
+          }
+          svg.append(railGroup);
+        }
+
+        const miniDark=preferences.uiTheme!=='light';
         const priorRoutes=[];
         for(const [index,link]of (graph?.links||[]).entries()){
           const line=document.createElementNS('http://www.w3.org/2000/svg','path'),casing=document.createElementNS('http://www.w3.org/2000/svg','path'),points=link.points||[link.from,{x:link.from.x,y:(link.from.y+link.to.y)/2},{x:link.to.x,y:(link.from.y+link.to.y)/2},link.to];
-          const color=globalThis.KiCadSheetHierarchyLinks?.netColor(link.parentPath,dark)||'#58a89f';
+          const color=globalThis.KiCadSheetHierarchyLinks?.netColor(link.parentPath,miniDark)||(miniDark?'#58a89f':'#08794b');
           const crossings=priorRoutes.filter(route=>route.family!==link.parentPath).map(route=>route.points),d=globalThis.KiCadSheetHierarchyLinks?.crossingPath?.(points,crossings,7,link.tree?24:6)||globalThis.KiCadSheetHierarchyLinks?.pathData?.(points,24)||points.map((point,i)=>`${i?'L':'M'} ${point.x} ${point.y}`).join(' ');priorRoutes.push({family:link.parentPath,points});
           const marker=document.createElementNS('http://www.w3.org/2000/svg','marker'),tip=document.createElementNS('http://www.w3.org/2000/svg','path'),markerId='sheetTreeArrow'+index;for(const [key,value]of Object.entries({id:markerId,viewBox:'0 0 6 6',refX:6,refY:3,markerWidth:7,markerHeight:7,markerUnits:'userSpaceOnUse',orient:'auto'}))marker.setAttribute(key,value);tip.setAttribute('d','M 0 0 L 6 3 L 0 6 Z');tip.setAttribute('fill',color);marker.append(tip);defs.append(marker);
           casing.setAttribute('d',d);casing.setAttribute('class','sheet-tree-miniature-link-casing');line.setAttribute('d',d);line.setAttribute('class','sheet-tree-miniature-link');line.style.stroke=color;line.setAttribute('data-parent-path',link.parentPath);line.setAttribute('marker-end',`url(#${markerId})`);svg.append(casing,line);
         }
 
-        const labels=mini.pages.map(page=>{const count=entries.find(entry=>entry.path===page.path)?.placements.length||0;return miniLabelLines({...page,label:String(page.label||page.path).replace(/\.(?:kicad_sch|sch)$/i,'')+(count>1?' ×'+count:'')});}),labelCounts=new Map();for(const lines of labels){const key=lines.join('\n');labelCounts.set(key,(labelCounts.get(key)||0)+1);}
-        for(const [index,page]of mini.pages.entries()){
-          const node=document.createElementNS('http://www.w3.org/2000/svg','g'),rect=document.createElementNS('http://www.w3.org/2000/svg','rect'),label=document.createElementNS('http://www.w3.org/2000/svg','text'),tooltip=document.createElementNS('http://www.w3.org/2000/svg','title'),selection=workspace.overviewSelection?.(page.path);
-          miniNodes.set(page.path,node);node.setAttribute('role','button');node.setAttribute('tabindex','0');const occurrences=entries.find(entry=>entry.path===page.path)?.placements||[];node.setAttribute('aria-label',occurrences.length>1?`${page.label}: ${occurrences.length} occurrences. Choose an occurrence`:`Go to ${page.label}`);node.setAttribute('data-instance-count',String(occurrences.length));node.setAttribute('aria-description',page.path);node.setAttribute('aria-current',page.path===currentFile()?'page':'false');node.setAttribute('class','sheet-tree-miniature-node'+(selection?.netIds?.length?' highlighted':'')+(page.path===currentFile()?' current':''));rect.setAttribute('x',page.x);rect.setAttribute('y',page.y);rect.setAttribute('width',page.w);rect.setAttribute('height',page.h);rect.setAttribute('rx','7');
-          const clip=document.createElementNS('http://www.w3.org/2000/svg','clipPath'),clipRect=document.createElementNS('http://www.w3.org/2000/svg','rect'),clipId='sheetTreeLabel'+index,lines=labels[index];clip.setAttribute('id',clipId);for(const [key,value]of Object.entries({x:page.x+14,y:page.y+8,width:page.w-28,height:page.h-16}))clipRect.setAttribute(key,value);clip.append(clipRect);defs.append(clip);label.setAttribute('clip-path',`url(#${clipId})`);
-          if(labelCounts.get(lines.join('\n'))>1){const suffix=' · '+(index+1);lines[lines.length-1]=miniElide(lines.at(-1),page.w-28-miniTextWidth(suffix))+suffix;}
-          lines.forEach((text,lineIndex)=>{const span=document.createElementNS('http://www.w3.org/2000/svg','tspan');span.setAttribute('x',page.x+page.w/2);span.setAttribute('y',page.y+page.h/2+(lineIndex-(lines.length-1)/2)*22);span.textContent=text;label.append(span);});tooltip.textContent=(page.label===page.path?page.path:page.label+'\n'+page.path)+(occurrences.length>1?'\n'+occurrences.map(p=>p.label).join('\n'):'');
-          const navigate=(occurrence)=>{if(miniMaximized){miniMaximized=false;syncMiniatureSize();}if(occurrence){if(opened)close();workspace.followSheet?.(page.path,undefined,{instancePath:occurrence.nativePath||undefined});return;}const target=opened&&composition?.pages.find(p=>p.path===page.path);if(target&&overviewView){overviewFitted=false;overviewView.viewport.camera.bbox={x:target.x-12,y:target.y-14,w:target.w+24,h:target.h+28};overviewView.draw();}else{if(opened)close();workspace.followSheet?.(page.path);}};
-          const chooseOccurrence=()=>{if(occurrences.length<=1){navigate();return;}const picker=document.createElement('section'),back=document.createElement('button'),heading=document.createElement('strong');picker.className='sheet-tree-instance-picker';picker.setAttribute('aria-label','Choose sheet occurrence');back.type='button';back.textContent='← Sheet tree';back.onclick=()=>miniBody.replaceChildren(svg);heading.textContent=page.label+' · '+occurrences.length+' occurrences';picker.append(back,heading);for(const occurrence of occurrences){const item=document.createElement('button');item.type='button';item.textContent=occurrence.label;item.title=occurrence.label;item.setAttribute('data-instance-id',occurrence.id);item.onclick=()=>{miniBody.replaceChildren(svg);navigate(occurrence);};picker.append(item);}miniBody.replaceChildren(picker);back.focus?.();};
+        const cardTitleFont='750 18px system-ui, sans-serif';
+        const labels=mini.pages.map((page,idx)=>{
+          const entry=entries[idx];
+          if(entry?.isFoldedStub)return [entry.label];
+          const count=entry?.placements?.length||0;
+          const padRight=count>1?44:28;
+          return miniLabelLines({...page,label:String(page.label||page.path).replace(/.(?:kicad_sch|sch|schdoc|kicad_pcb|pcbdoc)$/i,'')+(count>1?' ×'+count:'')},padRight,cardTitleFont);
+        }),labelCounts=new Map();
+        for(const [idx,lines]of labels.entries()){
+          if(entries[idx]?.isFoldedStub)continue;
+          const key=lines.join('\n');labelCounts.set(key,(labelCounts.get(key)||0)+1);
+        }
 
-          node.onclick=()=>{if(miniSuppressClick){miniSuppressClick=false;return;}chooseOccurrence();};node.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();chooseOccurrence();}});node.append(rect,label,tooltip);svg.append(node);
-        }
-        miniBody.replaceChildren();miniBody.append(svg);
-      };
-      renderMiniature();
-      const overviewOrigin=hit=>{
-        const page=composition?.pages.find(page=>page.path===hit.sourcePath);
-        if(!page||!overviewPointer)return null;
-        const rect=overviewView.canvas.getBoundingClientRect();
-        const at=overviewView.viewport.camera.screen_to_world({x:overviewPointer.x-rect.left,y:overviewPointer.y-rect.top});
-        return at.x>=page.x&&at.x<=page.x+page.w&&at.y>=page.y&&at.y<=page.y+page.h?{x:at.x-page.x,y:at.y-page.y}:null;
-      };
-      const rebuild=async()=>{
-        const generation=++ticket,allEntries=workspace.overviewSheets(),entries=allEntries.filter(entry=>entry.sheet);
-        for(const {sheet} of entries){
-          if(!designs.has(sheet.path)){await new Promise(resolve=>setTimeout(resolve,0));if(!opened||generation!==ticket)return;}
-          buildSheet(sheet.path);
-        }
-        const projectNets=workspace.overviewNetworks();
-        const selections=new Map(entries.map(({sheet})=>[sheet.path,workspace.overviewSelection(sheet.path)]));
-        const active=[...selections.values()].some(selection=>selection.netActive),focused=connectedOnly&&active;
-        const limits=[...selections.values()].flatMap(selection=>selection.limits||[]);
-        const links=workspace.overviewNetLinks?.()||[],linkedPlacements=new Map();
-        if(focused)for(const {from,to} of links){
-          if(!selections.has(from.path)||!selections.has(to.path))continue;
-          for(const {path,instanceId} of [from,to]){
-            if(!linkedPlacements.has(path))linkedPlacements.set(path,new Set());
-            if(instanceId)linkedPlacements.get(path).add(instanceId);
+        const triggerBlockSelect=(sheetPath,target,occurrence,ev)=>{
+          ev?.stopPropagation?.();
+          if(miniSuppressClick){miniSuppressClick=false;return;}
+          selectedBlockPath=sheetPath;
+          selectedBlockOccurrence=occurrence||null;
+          if(miniMaximized){miniMaximized=false;syncMiniatureSize();}
+          if(opened)close();
+          workspace.selectBlockItems?.(sheetPath,{
+            target,
+            occurrence:occurrence||null,
+            additive:Boolean(ev?.ctrlKey||ev?.metaKey||(target==='parts'&&ev?.shiftKey)),
+            includeGround:Boolean(target==='nets'&&ev?.shiftKey)
+          });
+          renderMiniature({preserveSelectedBlock:true});
+        };
+
+        for(const [index,page]of mini.pages.entries()){
+          const entry=entries[index];
+          if(entry?.isFoldedStub){
+            for(const off of [6,3]){
+              const back=document.createElementNS('http://www.w3.org/2000/svg','rect');
+              back.setAttribute('class','sheet-tree-stack-layer');
+              back.setAttribute('x',String(page.x+off));back.setAttribute('y',String(page.y+off));
+              back.setAttribute('width',String(page.w));back.setAttribute('height',String(page.h));back.setAttribute('rx','7');
+              svg.append(back);
+            }
+            const stub=document.createElementNS('http://www.w3.org/2000/svg','g');
+            const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+            const text=document.createElementNS('http://www.w3.org/2000/svg','text');
+            const chev=document.createElementNS('http://www.w3.org/2000/svg','path');
+            const titleEl=document.createElementNS('http://www.w3.org/2000/svg','title');
+            stub.setAttribute('class','sheet-tree-folded-level'+(entry.anyHighlighted?' highlighted':'')+(entry.anyCurrent?' current':''));
+            stub.setAttribute('tabindex','0');
+            stub.setAttribute('data-folded-level',String(entry.stubLevel));
+            stub.setAttribute('aria-expanded','false');
+            stub.setAttribute('aria-label',`Unfold ${entry.label}`);
+            rect.setAttribute('x',String(page.x));rect.setAttribute('y',String(page.y));
+            rect.setAttribute('width',String(page.w));rect.setAttribute('height',String(page.h));rect.setAttribute('rx','7');
+            text.setAttribute('x',String(page.x+(page.w-18)/2));text.setAttribute('y',String(page.y+page.h/2));
+            text.textContent=entry.label;
+            const cx=page.x+page.w-18,cy=page.y+page.h/2;
+            chev.setAttribute('d',`M ${cx-3} ${cy-5} L ${cx+3} ${cy} L ${cx-3} ${cy+5}`);
+            titleEl.textContent=`${entry.label}\nClick to unfold:\n${entry.foldedPaths.slice(0,12).join('\n')}`+(entry.foldedPaths.length>12?`\n+${entry.foldedPaths.length-12} more`:'');
+            const unfoldStub=()=>{
+              if(miniSuppressClick){miniSuppressClick=false;return;}
+              if(entry.foldCause?.kind==='level')foldedLevels.delete(entry.foldCause.level);
+              else if(entry.foldCause?.kind==='parent'&&entry.ancPath)foldedParents.delete(entry.ancPath);
+              else if(entry.foldCause?.kind==='wide'&&entry.ancPath)expandedSiblingGroups.add(entry.ancPath);
+              renderMiniature({fit:true});
+            };
+            stub.onclick=unfoldStub;
+            stub.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();ev.stopPropagation();unfoldStub();}});
+            stub.append(rect,text,chev,titleEl);
+            svg.append(stub);
+            continue;
+          }
+
+          const occurrences=entry?.placements||[];
+          const isExp=Boolean(entry?.isExpandedInstances);
+          if(occurrences.length>1&&!isExp){
+            for(const off of [Math.min(2,occurrences.length-1)*4,4]){
+              const back=document.createElementNS('http://www.w3.org/2000/svg','rect');
+              back.setAttribute('class','sheet-tree-stack-layer');
+              back.setAttribute('x',String(page.x+off));back.setAttribute('y',String(page.y+off));
+              back.setAttribute('width',String(page.w));back.setAttribute('height',String(page.h));back.setAttribute('rx','7');
+              svg.append(back);
+            }
+          }
+
+          const node=document.createElementNS('http://www.w3.org/2000/svg','g'),rect=document.createElementNS('http://www.w3.org/2000/svg','rect'),label=document.createElementNS('http://www.w3.org/2000/svg','text'),tooltip=document.createElementNS('http://www.w3.org/2000/svg','title'),selection=workspace.overviewSelection?.(page.path);
+          const isCardCurrent=pcb?(page.path===selectedBlockPath):(page.path===activeFile);
+          const isCardHighlighted=Boolean(selection?.netIds?.length||selection?.uuids?.length);
+          miniNodes.set(page.path,node);node.setAttribute('role','button');node.setAttribute('tabindex','0');
+          node.setAttribute('aria-label',occurrences.length>1?`${page.label}: ${occurrences.length} occurrences. ${isExp?'Collapse':'Expand'} listed sheets`:`Go to ${page.label}`);
+          if(occurrences.length>1)node.setAttribute('aria-expanded',String(isExp));
+          node.setAttribute('data-instance-count',String(occurrences.length));
+          node.setAttribute('aria-description',page.path);
+          node.setAttribute('aria-current',isCardCurrent?'page':'false');
+          node.setAttribute('class','sheet-tree-miniature-node'+(isCardHighlighted?' highlighted':'')+(isCardCurrent?' current':'')+(isExp?' expanded':''));
+          rect.setAttribute('x',page.x);rect.setAttribute('y',page.y);rect.setAttribute('width',page.w);rect.setAttribute('height',page.h);rect.setAttribute('rx','7');
+          const headerH=64;
+          const padRight=occurrences.length>1?44:24;
+          const clip=document.createElementNS('http://www.w3.org/2000/svg','clipPath'),clipRect=document.createElementNS('http://www.w3.org/2000/svg','rect'),clipId='sheetTreeLabel'+index,lines=labels[index];
+          clip.setAttribute('id',clipId);
+          for(const [key,value]of Object.entries({x:page.x+12,y:page.y+8,width:page.w-padRight,height:headerH-16}))clipRect.setAttribute(key,value);
+          clip.append(clipRect);defs.append(clip);label.setAttribute('clip-path',`url(#${clipId})`);
+          if(labelCounts.get(lines.join('\n'))>1){const suffix=' · '+(index+1);lines[lines.length-1]=miniElide(lines.at(-1),page.w-padRight-miniTextWidth(suffix,cardTitleFont),cardTitleFont)+suffix;}
+          const centerX=occurrences.length>1?page.x+(page.w-24)/2:page.x+page.w/2;
+          lines.forEach((text,lineIndex)=>{const span=document.createElementNS('http://www.w3.org/2000/svg','tspan');span.setAttribute('x',centerX);span.setAttribute('y',page.y+headerH/2+(lineIndex-(lines.length-1)/2)*22);span.textContent=text;label.append(span);});
+          tooltip.textContent=(page.label===page.path?page.path:page.label+'\n'+page.path)+(occurrences.length>1?'\n'+occurrences.map(p=>p.label).join('\n'):'');
+
+          const navigate=(occurrence,ev)=>{
+            selectedBlockPath=page.path;
+            selectedBlockOccurrence=occurrence||null;
+            syncBulkControls();
+            if((pcb||ev?.altKey)&&hasBulkActions){
+              triggerBlockSelect(page.path,ev?.altKey&&ev?.shiftKey?'nets':'parts',occurrence,ev);
+              return;
+            }
+            if(miniMaximized){miniMaximized=false;syncMiniatureSize();}
+            if(occurrence){if(opened)close();workspace.followSheet?.(page.path,undefined,{instancePath:occurrence.nativePath||undefined});return;}
+            const target=opened&&composition?.pages.find(p=>p.path===page.path);
+            if(target&&overviewView){overviewFitted=false;overviewView.viewport.camera.bbox={x:target.x-12,y:target.y-14,w:target.w+24,h:target.h+28};overviewView.draw();}
+            else{if(opened)close();workspace.followSheet?.(page.path);}
+          };
+          const toggleExpandInstances=()=>{
+            selectedBlockPath=page.path;
+            selectedBlockOccurrence=null;
+            if(expandedInstances.has(page.path))expandedInstances.delete(page.path);
+            else expandedInstances.add(page.path);
+            renderMiniature({fit:mini.pages.length<=12,focusPath:mini.pages.length>12?page.path:undefined,preserveSelectedBlock:true});
+          };
+          const onPrimaryActivate=(ev)=>{
+            if(occurrences.length>1&&pcb&&hasBulkActions&&(ev?.ctrlKey||ev?.metaKey||ev?.shiftKey)){
+              triggerBlockSelect(page.path,'parts',null,ev);
+              return;
+            }
+            if(occurrences.length<=1){navigate(null,ev);return;}
+            if(pcb&&hasBulkActions&&isExp){triggerBlockSelect(page.path,'parts',null,ev);return;}
+            toggleExpandInstances();
+          };
+
+          node.onclick=ev=>{if(miniSuppressClick){miniSuppressClick=false;return;}onPrimaryActivate(ev);};
+          node.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();onPrimaryActivate(event);}});
+          node.append(rect,label,tooltip);
+          svg.append(node);
+
+          // Down/up expand arrow ONLY on multi-instance expandable blocks; no other blocks carry arrows.
+          if(occurrences.length>1){
+            const toggleBtn=document.createElementNS('http://www.w3.org/2000/svg','g');
+            const toggleRect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+            const togglePath=document.createElementNS('http://www.w3.org/2000/svg','path');
+            const toggleTitle=document.createElementNS('http://www.w3.org/2000/svg','title');
+            const bx=page.x+page.w-30,by=page.y+21;
+            toggleBtn.setAttribute('class','sheet-tree-instance-toggle');
+            toggleBtn.setAttribute('tabindex','0');
+            toggleBtn.setAttribute('data-toggle-instances',page.path);
+            toggleBtn.setAttribute('aria-expanded',String(isExp));
+            toggleBtn.setAttribute('aria-label',(isExp?'Hide ':'Show ')+occurrences.length+' listed sheets for '+page.label);
+            toggleRect.setAttribute('x',String(bx));toggleRect.setAttribute('y',String(by));
+            toggleRect.setAttribute('width','22');toggleRect.setAttribute('height','22');toggleRect.setAttribute('rx','5');
+            togglePath.setAttribute('d',isExp
+              ?`M ${bx+6} ${by+13.5} L ${bx+11} ${by+8.5} L ${bx+16} ${by+13.5}`
+              :`M ${bx+6} ${by+8.5} L ${bx+11} ${by+13.5} L ${bx+16} ${by+8.5}`);
+            toggleTitle.textContent=(isExp?'Hide listed sheets':'Expand listed sheets')+' ('+occurrences.length+')';
+            toggleBtn.onclick=ev=>{ev?.stopPropagation?.();if(miniSuppressClick){miniSuppressClick=false;return;}toggleExpandInstances();};
+            toggleBtn.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();ev.stopPropagation();toggleExpandInstances();}});
+            toggleBtn.append(toggleRect,togglePath,toggleTitle);
+            svg.append(toggleBtn);
+
+            if(isExp){
+              const divider=document.createElementNS('http://www.w3.org/2000/svg','path');
+              divider.setAttribute('class','sheet-tree-instance-divider');
+              divider.setAttribute('d',`M ${page.x+10} ${page.y+headerH} H ${page.x+page.w-10}`);
+              svg.append(divider);
+              const shown=occurrences.slice(0,32);
+              shown.forEach((occurrence,occIndex)=>{
+                const rowY=page.y+headerH+10+occIndex*30;
+                const item=document.createElementNS('http://www.w3.org/2000/svg','g');
+                const itemRect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+                const itemText=document.createElementNS('http://www.w3.org/2000/svg','text');
+                const itemTitle=document.createElementNS('http://www.w3.org/2000/svg','title');
+                const isActiveOcc=pcb?(page.path===selectedBlockPath&&selectedBlockOccurrence?.id===occurrence.id):(page.path===activeFile&&(activeInstPath?occurrence.nativePath===activeInstPath:occIndex===0));
+                item.setAttribute('class','sheet-tree-instance-item'+(isActiveOcc?' active':''));
+                item.setAttribute('tabindex','0');
+                item.setAttribute('data-instance-id',occurrence.id);
+                item.setAttribute('data-sheet-path',page.path);
+                if(occurrence.nativePath)item.setAttribute('data-native-path',occurrence.nativePath);
+                item.setAttribute('aria-label',occurrence.label);
+                itemRect.setAttribute('x',String(page.x+8));itemRect.setAttribute('y',String(rowY));
+                itemRect.setAttribute('width',String(page.w-16));itemRect.setAttribute('height','25');itemRect.setAttribute('rx','5');
+                const cleanOcc=String(occurrence.label||occurrence.id||'').replace(/^[^/]+\.(?:kicad_sch|sch|schdoc)\s*\/\s*/i,'');
+                const rawOccLabel=`${occIndex+1}. ${cleanOcc}`;
+                itemText.setAttribute('x',String(page.x+15));itemText.setAttribute('y',String(rowY+13));
+                itemText.textContent=miniElide(rawOccLabel,page.w-32,'550 13px system-ui, sans-serif');
+                itemTitle.textContent=occurrence.label||occurrence.id;
+                const pickOcc=ev=>{ev?.stopPropagation?.();if(miniSuppressClick){miniSuppressClick=false;return;}navigate(occurrence,ev);};
+                item.onclick=pickOcc;
+                item.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();ev.stopPropagation();pickOcc(ev);}});
+                item.append(itemRect,itemText,itemTitle);
+                svg.append(item);
+              });
+              if(occurrences.length>shown.length){
+                const moreY=page.y+headerH+10+shown.length*30;
+                const moreText=document.createElementNS('http://www.w3.org/2000/svg','text');
+                moreText.setAttribute('x',String(page.x+page.w/2));moreText.setAttribute('y',String(moreY+14));
+                moreText.setAttribute('class','sheet-tree-level-rail');
+                moreText.textContent=`+${occurrences.length-shown.length} more instances`;
+                svg.append(moreText);
+              }
+            }
           }
         }
-        const shown=focused?entries.filter(({sheet})=>linkedPlacements.size?linkedPlacements.has(sheet.path):selections.get(sheet.path).netIds.length):entries,rendered=[];
-        title.textContent=focused?'Highlighted net sheets':'All sheets';
-        help.textContent=(focused?(linkedPlacements.size?'Connected sheets only · ':'No intersheet links for the highlighted nets · '):'All loaded sheets · ')+'Pan and zoom · select a net · double-click/tap a sheet to enter'+(shown.some(e=>e.instanceCount>1)?' · Choose a placement in Repeated sheets.':'')+(entries.some(e=>e.instanceTruncated)?' · Instance counts capped at 4,096 placements.':'')+(limits.length?' · '+[...new Set(limits)].join(' '):'');
-        for(const entry of shown){
-          if(!opened||generation!==ticket)return;
-          const path=entry.sheet.path,design=designs.get(path),selection=selections.get(path);
-          const nets=projectNets.filter(net=>net.path===path);
-          const linked=linkedPlacements.get(path),connectedInstances=linked?.size?linked:new Set(selection.instanceIds||[]);
-          const placements=(entry.placements||[]).filter(p=>!focused||!connectedInstances.size||connectedInstances.has(p.id));
-          let front=placements.find(p=>p.id===frontInstances.get(path))||placements[0];const signature=JSON.stringify(selection.instanceIds||[]);if(active&&signature!==frontSelections.get(path)&&selection.instanceIds?.length&&!selection.instanceIds.includes(front?.id))front=placements.find(p=>selection.instanceIds.includes(p.id))||front;frontSelections.set(path,signature);if(front)frontInstances.set(path,front.id);
-          rendered.push({path,hierarchyDepth:(entry.placements||[]).reduce((deepest,p)=>Math.max(deepest,p.depth||0),0),label:entry.instanceCount>1?path:(entry.sheet.label||path),instanceCount:placements.length||entry.instanceCount,totalInstanceCount:entry.instanceCount,instances:placements.map(p=>p.label),placements:front?[front,...placements.filter(p=>p!==front)]:placements,instanceId:front?.id,instanceLabel:entry.instanceCount>1?front?.label:null,design,groups:KiCadReviewWorkspace.sheetPageHighlights(nets,workspace.overviewSelection(path,front?.id),design,path)});
-        }
-        if(!opened||generation!==ticket)return;
-        const repeated=rendered.filter(entry=>entry.totalInstanceCount>1);stacks.hidden=!repeated.length;
-        const signature=JSON.stringify(repeated.map(entry=>[entry.path,entry.totalInstanceCount,entry.placements.map(p=>[p.id,p.label]).sort((a,b)=>a[0].localeCompare(b[0]))]));
-        if(signature!==stackSignature){stackSignature=signature;stackList.replaceChildren();stackButtons.length=0;for(const entry of repeated){const group=document.createElement('section'),name=document.createElement('strong');name.textContent=`${entry.path} · ${entry.totalInstanceCount} instances`;group.append(name);const placements=[...entry.placements].sort((a,b)=>String(a.label||a.id).localeCompare(String(b.label||b.id)));for(const placement of placements.slice(0,256)){const choice=document.createElement('button');choice.type='button';choice.textContent=placement.label;choice.onclick=()=>{frontInstances.set(entry.path,placement.id);return rebuild();};group.append(choice);stackButtons.push({choice,path:entry.path,id:placement.id});}if(placements.length>256){const note=document.createElement('p');note.textContent='First 256 placements shown.';group.append(note);}stackList.append(group);}}
-        for(const {choice,path,id}of stackButtons)choice.setAttribute('aria-pressed',String(frontInstances.get(path)===id));
-        const previous=composition;
-        if(previous&&(previous.pages.length!==rendered.length||previous.pages.some((page,i)=>page.path!==rendered[i].path)))refitNext=true;
-        composition=KiCadReviewWorkspace.refreshSheetOverview(composition,rendered,links,dark);
-        if(composition!==previous||!hierarchyGraph)hierarchyGraph=globalThis.KiCadSheetHierarchyLinks?.build(composition.pages,{headingGap:7})||null;
-        renderMiniature();
-        const missingTargets=allEntries.filter(entry=>entry.unavailable).length;
-        help.textContent+=(hierarchyGraph?' · Arrows show sheet hierarchy.':' · Hierarchy links unavailable.')+' Coloured arrows show highlighted net flow.'+
-          (hierarchyGraph&&!hierarchyGraph.links.length&&shown.length>1?' No resolved parent → child link among shown sheets.':'')+
-          (missingTargets?` · ${missingTargets} unloaded child target${missingTargets===1?'':'s'} omitted.`:'')+
-          (hierarchyGraph?.unresolved?` · ${hierarchyGraph.unresolved} unresolved placement${hierarchyGraph.unresolved===1?'':'s'} omitted.`:'')+
-          (hierarchyGraph?.omitted?` · ${hierarchyGraph.omitted} hierarchy links omitted by routing/display limits.`:'')+(composition.routing?.omitted?` · ${composition.routing.omitted} net links omitted by routing limits.`:'')+(composition.routing?.unresolved?` · ${composition.routing.unresolved} net links lack a saved endpoint and are omitted.`:'');
-        if(!overviewView){
-          overviewView=KiCadOwnedCanvas.mount(surface,{dark,pcb:false,acceleration:'off',showTerminalNumbers:canvas.showTerminalNumbers});overviewView.canvas.addEventListener('wheel',()=>{overviewFitted=false;},{passive:true});overviewView.canvas.addEventListener('pointerdown',event=>{if(event.button===1||event.button===2)overviewFitted=false;});
-          const baseDraw=overviewView.draw.bind(overviewView);overviewView.draw=()=>{
-            baseDraw();if(!composition)return;const ctx=overviewView.ctx;if(!ctx)return;
-            if(hierarchyToggle.getAttribute('aria-pressed')==='true')globalThis.KiCadSheetHierarchyLinks?.drawGuides(overviewView,hierarchyGraph,overviewView.dark,composition.airwires.length>0);
-            if(netLinksToggle.getAttribute('aria-pressed')==='true'){if(globalThis.KiCadSheetHierarchyLinks)KiCadSheetHierarchyLinks.draw(overviewView,{links:composition.airwires},dark,{color:dark?'#edc14b':'#926900',kind:'net',opacity:.9});else for(const wire of composition.airwires)overviewView.paint(wire);}
-          };
-          overviewView.canvas.addEventListener('pointermove',event=>{overviewPointer={x:event.clientX,y:event.clientY};const rect=overviewView.canvas.getBoundingClientRect(),at=overviewView.viewport.camera.screen_to_world({x:event.clientX-rect.left,y:event.clientY-rect.top}),page=composition?.pages.find(page=>at.x>=page.x&&at.x<=page.x+page.w&&at.y>=page.y-32&&at.y<=page.y+page.h);overviewView.canvas.title=page?`${page.label}\n${page.path}${page.instanceCount>1?'\n'+page.instanceCount+' instances':''}`:'';});
-          overviewView.canvas.addEventListener('click',event=>{overviewPointer={x:event.clientX,y:event.clientY};},true);
-          overviewView.addEventListener('kicad:select',event=>{const hit=overviewView.selected;if(hit?.sourcePath&&hit.uuid){const netLike=['wire','junction','pin','label','global_label','hierarchical_label','sheet-pin'].includes(hit.kind),objectOnly=event.detail?.individual||['part','pin'].includes($('selectionMode').value);if(!objectOnly&&($('selectionMode').value==='net'||netLike)&&workspace.selectOverviewNet?.(hit.sourcePath,hit.uuid,hit.sourceInstanceId,event.detail?.multi||$('multiHighlight').checked,overviewOrigin(hit)))return;workspace.selectOverviewObject?.(hit.sourcePath,hit.uuid);}});
-          overviewView.canvas.addEventListener('dblclick',event=>{
-            const rect=overviewView.canvas.getBoundingClientRect(),at=overviewView.viewport.camera.screen_to_world({x:event.clientX-rect.left,y:event.clientY-rect.top});
-            const page=composition.pages.find(p=>at.x>=p.x&&at.x<=p.x+p.w&&at.y>=p.y&&at.y<=p.y+p.h);
-            if(page){
-              const placement=page.placements.find(p=>p.id===page.instanceId);
-              close();workspace.followSheet(page.path,undefined,placement?.nativePath?{instancePath:placement.nativePath}:undefined);
-            }
-          });
-        }
-        overviewView.dark=dark;overviewView.showTerminalNumbers=canvas.showTerminalNumbers;
-        if(overviewView.design!==composition.design){const c=overviewView.viewport.camera,saved=previous&&!refitNext?{x:c.center.x,y:c.center.y,zoom:c.zoom,flipped:c.flipped,quarterTurns:c.quarterTurns}:null;overviewView.setDocument(composition.design,'all-sheets');if(saved){c.center.x=saved.x;c.center.y=saved.y;c.zoom=saved.zoom;c.flipped=saved.flipped;c.quarterTurns=saved.quarterTurns;}}
-        overviewView.paperVisible=false;overviewView.setNetHighlights(composition.highlighted.length?[{primitives:composition.highlighted}]:[],{mode:'bright'});
-        if(refitNext||!previous)fitOverview();else overviewView.draw();refitNext=false;workspace.syncHighlightFitAvailability?.(Boolean(composition.highlighted.length));
+        miniBody.replaceChildren();miniBody.append(svg);
+        positionMiniature();
       };
-      const close=()=>{if(!opened)return;opened=false;ticket++;gallery.hidden=true;canvas.canvas.hidden=false;overviewView?.dispose();overviewView=null;composition=null;hierarchyGraph=null;toggle.setAttribute('aria-pressed','false');workspace.syncHighlightFitAvailability?.();positionMiniature();canvas.resize();canvas.draw();};
-      const open=()=>{if(opened)return;opened=true;refitNext=true;gallery.hidden=false;canvas.canvas.hidden=true;toggle.setAttribute('aria-pressed','true');positionMiniature();return rebuild();};
-      const toggle=document.createElement('button');toggle.id='allSheetPagesButton';toggle.type='button';toggle.textContent='All sheets';toggle.title='See every loaded schematic page on one canvas';toggle.setAttribute('aria-pressed','false');toggle.onclick=()=>opened?close():open();
-      ($('sheetHome')?.parentElement||$('frameControls')).append(toggle);back.onclick=close;fitAll.onclick=fitOverview;
+      renderMiniature();
+
+      if(pcb&&typeof workspace.setCompanionSchematic==='function'){
+        void (async()=>{
+          try{
+            const inlineSch=files.filter(f=>/\.(?:kicad_sch|sch|schdoc)$/i.test(f.path));
+            const schFiles=inlineSch.length?inlineSch:await probeFiles('schematic');
+            if(disposed||!Array.isArray(schFiles)||!schFiles.length)return;
+            const schSnap=KiCadDesignDiff.prepareProject(schFiles,{forConnectivity:true});
+            const schModel=KiCadDesignModel.buildProject(schFiles,null,schSnap,{forConnectivity:true});
+            const schNets=globalThis.KiCadNetModel?.build(schFiles,new Map(),schSnap)||{nets:[],warnings:[]};
+            if(disposed)return;
+            workspace.setCompanionSchematic({files:schFiles,model:schModel,netModel:schNets});
+            renderMiniature({fit:true,force:true});
+          }catch{}
+        })();
+      }
+
+      if(!pcb){
+        overviewOrigin=hit=>{
+          const page=composition?.pages.find(page=>page.path===hit.sourcePath);
+          if(!page||!overviewPointer)return null;
+          const rect=overviewView.canvas.getBoundingClientRect();
+          const at=overviewView.viewport.camera.screen_to_world({x:overviewPointer.x-rect.left,y:overviewPointer.y-rect.top});
+          return at.x>=page.x&&at.x<=page.x+page.w&&at.y>=page.y&&at.y<=page.y+page.h?{x:at.x-page.x,y:at.y-page.y}:null;
+        };
+        rebuild=async()=>{
+          const generation=++ticket,allEntries=workspace.overviewSheets(),entries=allEntries.filter(entry=>entry.sheet);
+          for(const {sheet} of entries){
+            if(!designs.has(sheet.path)){await new Promise(resolve=>setTimeout(resolve,0));if(!opened||generation!==ticket)return;}
+            buildSheet(sheet.path);
+          }
+          const projectNets=workspace.overviewNetworks();
+          const selections=new Map(entries.map(({sheet})=>[sheet.path,workspace.overviewSelection(sheet.path)]));
+          const active=[...selections.values()].some(selection=>selection.netActive),focused=connectedOnly&&active;
+          const limits=[...selections.values()].flatMap(selection=>selection.limits||[]);
+          const links=workspace.overviewNetLinks?.()||[],linkedPlacements=new Map();
+          if(focused)for(const {from,to} of links){
+            if(!selections.has(from.path)||!selections.has(to.path))continue;
+            for(const {path,instanceId} of [from,to]){
+              if(!linkedPlacements.has(path))linkedPlacements.set(path,new Set());
+              if(instanceId)linkedPlacements.get(path).add(instanceId);
+            }
+          }
+          const shown=focused?entries.filter(({sheet})=>linkedPlacements.size?linkedPlacements.has(sheet.path):selections.get(sheet.path).netIds.length):entries,rendered=[];
+          title.textContent=focused?'Highlighted net sheets':'All sheets';
+          help.textContent=(focused?(linkedPlacements.size?'Connected sheets only · ':'No intersheet links for the highlighted nets · '):'All loaded sheets · ')+'Pan and zoom · select a net · double-click/tap a sheet to enter'+(shown.some(e=>e.instanceCount>1)?' · Choose a placement in Repeated sheets.':'')+(entries.some(e=>e.instanceTruncated)?' · Instance counts capped at 4,096 placements.':'')+(limits.length?' · '+[...new Set(limits)].join(' '):'');
+          for(const entry of shown){
+            if(!opened||generation!==ticket)return;
+            const path=entry.sheet.path,design=designs.get(path),selection=selections.get(path);
+            const nets=projectNets.filter(net=>net.path===path);
+            const linked=linkedPlacements.get(path),connectedInstances=linked?.size?linked:new Set(selection.instanceIds||[]);
+            const placements=(entry.placements||[]).filter(p=>!focused||!connectedInstances.size||connectedInstances.has(p.id));
+            let front=placements.find(p=>p.id===frontInstances.get(path))||placements[0];const signature=JSON.stringify(selection.instanceIds||[]);if(active&&signature!==frontSelections.get(path)&&selection.instanceIds?.length&&!selection.instanceIds.includes(front?.id))front=placements.find(p=>selection.instanceIds.includes(p.id))||front;frontSelections.set(path,signature);if(front)frontInstances.set(path,front.id);
+            rendered.push({path,hierarchyDepth:(entry.placements||[]).reduce((deepest,p)=>Math.max(deepest,p.depth||0),0),label:entry.instanceCount>1?path:(entry.sheet.label||path),instanceCount:placements.length||entry.instanceCount,totalInstanceCount:entry.instanceCount,instances:placements.map(p=>p.label),placements:front?[front,...placements.filter(p=>p!==front)]:placements,instanceId:front?.id,instanceLabel:entry.instanceCount>1?front?.label:null,design,groups:KiCadReviewWorkspace.sheetPageHighlights(nets,workspace.overviewSelection(path,front?.id),design,path)});
+          }
+          if(!opened||generation!==ticket)return;
+          const repeated=rendered.filter(entry=>entry.totalInstanceCount>1);stacks.hidden=!repeated.length;
+          const signature=JSON.stringify(repeated.map(entry=>[entry.path,entry.totalInstanceCount,entry.placements.map(p=>[p.id,p.label]).sort((a,b)=>a[0].localeCompare(b[0]))]));
+          if(signature!==stackSignature){stackSignature=signature;stackList.replaceChildren();stackButtons.length=0;for(const entry of repeated){const group=document.createElement('section'),name=document.createElement('strong');name.textContent=`${entry.path} · ${entry.totalInstanceCount} instances`;group.append(name);const placements=[...entry.placements].sort((a,b)=>String(a.label||a.id).localeCompare(String(b.label||b.id)));for(const placement of placements.slice(0,256)){const choice=document.createElement('button');choice.type='button';choice.textContent=placement.label;choice.onclick=()=>{frontInstances.set(entry.path,placement.id);return rebuild();};group.append(choice);stackButtons.push({choice,path:entry.path,id:placement.id});}if(placements.length>256){const note=document.createElement('p');note.textContent='First 256 placements shown.';group.append(note);}stackList.append(group);}}
+          for(const {choice,path,id}of stackButtons)choice.setAttribute('aria-pressed',String(frontInstances.get(path)===id));
+          const previous=composition;
+          if(previous&&(previous.pages.length!==rendered.length||previous.pages.some((page,i)=>page.path!==rendered[i].path)))refitNext=true;
+          composition=KiCadReviewWorkspace.refreshSheetOverview(composition,rendered,links,dark);
+          if(composition!==previous||!hierarchyGraph)hierarchyGraph=globalThis.KiCadSheetHierarchyLinks?.build(composition.pages,{headingGap:7})||null;
+          renderMiniature();
+          const missingTargets=allEntries.filter(entry=>entry.unavailable).length;
+          help.textContent+=(hierarchyGraph?' · Arrows show sheet hierarchy.':' · Hierarchy links unavailable.')+' Coloured arrows show highlighted net flow.'+
+            (hierarchyGraph&&!hierarchyGraph.links.length&&shown.length>1?' No resolved parent → child link among shown sheets.':'')+
+            (missingTargets?` · ${missingTargets} unloaded child target${missingTargets===1?'':'s'} omitted.`:'')+
+            (hierarchyGraph?.unresolved?` · ${hierarchyGraph.unresolved} unresolved placement${hierarchyGraph.unresolved===1?'':'s'} omitted.`:'')+
+            (hierarchyGraph?.omitted?` · ${hierarchyGraph.omitted} hierarchy links omitted by routing/display limits.`:'')+(composition.routing?.omitted?` · ${composition.routing.omitted} net links omitted by routing limits.`:'')+(composition.routing?.unresolved?` · ${composition.routing.unresolved} net links lack a saved endpoint and are omitted.`:'');
+          if(!overviewView){
+            overviewView=KiCadOwnedCanvas.mount(surface,{dark,pcb:false,acceleration:'off',showTerminalNumbers:canvas.showTerminalNumbers});overviewView.canvas.addEventListener('wheel',()=>{overviewFitted=false;},{passive:true});overviewView.canvas.addEventListener('pointerdown',event=>{if(event.button===1||event.button===2)overviewFitted=false;});
+            const baseDraw=overviewView.draw.bind(overviewView);overviewView.draw=()=>{
+              baseDraw();if(!composition)return;const ctx=overviewView.ctx;if(!ctx)return;
+              if(hierarchyToggle.getAttribute('aria-pressed')==='true')globalThis.KiCadSheetHierarchyLinks?.drawGuides(overviewView,hierarchyGraph,overviewView.dark,composition.airwires.length>0);
+              if(netLinksToggle.getAttribute('aria-pressed')==='true'){if(globalThis.KiCadSheetHierarchyLinks)KiCadSheetHierarchyLinks.draw(overviewView,{links:composition.airwires},dark,{color:dark?'#edc14b':'#926900',kind:'net',opacity:.9});else for(const wire of composition.airwires)overviewView.paint(wire);}
+            };
+            overviewView.canvas.addEventListener('pointermove',event=>{overviewPointer={x:event.clientX,y:event.clientY};const rect=overviewView.canvas.getBoundingClientRect(),at=overviewView.viewport.camera.screen_to_world({x:event.clientX-rect.left,y:event.clientY-rect.top}),page=composition?.pages.find(page=>at.x>=page.x&&at.x<=page.x+page.w&&at.y>=page.y-32&&at.y<=page.y+page.h);overviewView.canvas.title=page?`${page.label}\n${page.path}${page.instanceCount>1?'\n'+page.instanceCount+' instances':''}`:'';});
+            overviewView.canvas.addEventListener('click',event=>{overviewPointer={x:event.clientX,y:event.clientY};},true);
+            overviewView.addEventListener('kicad:select',event=>{const hit=overviewView.selected;if(hit?.sourcePath&&hit.uuid){const netLike=['wire','junction','pin','label','global_label','hierarchical_label','sheet-pin'].includes(hit.kind),objectOnly=event.detail?.individual||['part','pin'].includes($('selectionMode').value);if(!objectOnly&&($('selectionMode').value==='net'||netLike)&&workspace.selectOverviewNet?.(hit.sourcePath,hit.uuid,hit.sourceInstanceId,event.detail?.multi||$('multiHighlight').checked,overviewOrigin(hit)))return;workspace.selectOverviewObject?.(hit.sourcePath,hit.uuid);}});
+            overviewView.canvas.addEventListener('dblclick',event=>{
+              const rect=overviewView.canvas.getBoundingClientRect(),at=overviewView.viewport.camera.screen_to_world({x:event.clientX-rect.left,y:event.clientY-rect.top});
+              const page=composition.pages.find(p=>at.x>=p.x&&at.x<=p.x+p.w&&at.y>=p.y&&at.y<=p.y+page.h);
+              if(page){
+                const placement=page.placements.find(p=>p.id===page.instanceId);
+                close();workspace.followSheet(page.path,undefined,placement?.nativePath?{instancePath:placement.nativePath}:undefined);
+              }
+            });
+          }
+          overviewView.dark=dark;overviewView.showTerminalNumbers=canvas.showTerminalNumbers;
+          if(overviewView.design!==composition.design){const c=overviewView.viewport.camera,saved=previous&&!refitNext?{x:c.center.x,y:c.center.y,zoom:c.zoom,flipped:c.flipped,quarterTurns:c.quarterTurns}:null;overviewView.setDocument(composition.design,'all-sheets');if(saved){c.center.x=saved.x;c.center.y=saved.y;c.zoom=saved.zoom;c.flipped=saved.flipped;c.quarterTurns=saved.quarterTurns;}}
+          overviewView.paperVisible=false;overviewView.setNetHighlights(composition.highlighted.length?[{primitives:composition.highlighted}]:[],{mode:'bright'});
+          if(refitNext||!previous)fitOverview();else overviewView.draw();refitNext=false;workspace.syncHighlightFitAvailability?.(Boolean(composition.highlighted.length));
+        };
+        close=()=>{if(!opened)return;opened=false;ticket++;gallery.hidden=true;canvas.canvas.hidden=false;overviewView?.dispose();overviewView=null;composition=null;hierarchyGraph=null;toggle.setAttribute('aria-pressed','false');workspace.syncHighlightFitAvailability?.();positionMiniature();canvas.resize();canvas.draw();};
+        open=()=>{if(opened)return;opened=true;refitNext=true;gallery.hidden=false;canvas.canvas.hidden=true;toggle.setAttribute('aria-pressed','true');positionMiniature();return rebuild();};
+        toggle=document.createElement('button');toggle.id='allSheetPagesButton';toggle.type='button';toggle.textContent='All sheets';toggle.title='See every loaded schematic page on one canvas';toggle.setAttribute('aria-pressed','false');toggle.onclick=()=>opened?close():open();
+        ($('sheetHome')?.parentElement||$('frameControls')).append(toggle);back.onclick=close;fitAll.onclick=fitOverview;
+        addEventListener('keydown',event=>{if(event.key==='Escape'&&opened){event.preventDefault();if(guide.open||stacks.open){guide.open=stacks.open=false;return;}close();}});
+      }
+
       const resizeOverview=()=>{positionMiniature();placeOverviewPopovers();if(opened&&overviewFitted)requestAnimationFrame(()=>{if(opened&&overviewFitted)fitOverview();});};globalThis.addEventListener?.('resize',resizeOverview);
       const miniResize=typeof ResizeObserver==='function'?new ResizeObserver(()=>positionMiniature()):null;miniResize?.observe(host);
-      sheetOverview={miniatureShortcut,openNetMap(){if(!connectedOnly)refitNext=true;connectedOnly=true;connectedToggle.setAttribute('aria-pressed','true');netLinksToggle.setAttribute('aria-pressed','true');hierarchyToggle.setAttribute('aria-pressed','true');return opened?rebuild():open();},highlightPointerNet(multi=false){if(!overviewView)return false;let hit=overviewView.selected;if(overviewPointer){const rect=overviewView.canvas.getBoundingClientRect(),at=overviewView.viewport.camera.screen_to_world({x:overviewPointer.x-rect.left,y:overviewPointer.y-rect.top});hit=overviewView.query?.(at)?.[0]||hit;}return Boolean(hit?.sourcePath&&hit.uuid&&workspace.selectOverviewNet?.(hit.sourcePath,hit.uuid,hit.sourceInstanceId,multi,overviewOrigin(hit)));},fitHighlights(){if(!overviewView||!composition)return false;const box=globalThis.KiCadOwnedCanvas?.bounds?.(composition.highlighted);if(!box)return false;overviewFitted=false;const margin=Math.max(8,Math.max(box.w,box.h)*.08);overviewView.viewport.camera.bbox={x:box.x-margin,y:box.y-margin,w:Math.max(.01,box.w)+margin*2,h:Math.max(.01,box.h)+margin*2};overviewView.draw();return true;},setTheme(value){if(overviewView){overviewView.dark=Boolean(value);overviewView.draw();}},setTerminalNumbers(visible){if(overviewView){overviewView.showTerminalNumbers=Boolean(visible);overviewView.draw();}},open,close,isOpen:()=>opened,toggle:()=>opened?close():open(),refreshTree:renderMiniature,refresh(){renderMiniature();if(opened)return rebuild();},dispose(){cancelMiniatureShortcut();miniResize?.disconnect();document.removeEventListener?.('pointerdown',dismissOverviewPopovers,true);globalThis.removeEventListener?.('resize',resizeOverview);close();$('unselect').removeEventListener('click',clearOverviewSelection);$('clearHighlights').removeEventListener('click',clearOverviewSelection);gallery.remove();toggle.remove();miniature.remove();miniShow.remove();}};globalThis.KiCadSheetOverview=sheetOverview;
-    addEventListener('keydown',event=>{if(event.key==='Escape'&&opened){event.preventDefault();if(guide.open||stacks.open){guide.open=stacks.open=false;return;}close();}});
+      sheetOverview={
+        miniatureShortcut,
+        openNetMap(){if(pcb)return;if(!connectedOnly)refitNext=true;connectedOnly=true;connectedToggle.setAttribute('aria-pressed','true');netLinksToggle.setAttribute('aria-pressed','true');hierarchyToggle.setAttribute('aria-pressed','true');return opened?rebuild():open();},
+        highlightPointerNet(multi=false){if(!overviewView)return false;let hit=overviewView.selected;if(overviewPointer){const rect=overviewView.canvas.getBoundingClientRect(),at=overviewView.viewport.camera.screen_to_world({x:overviewPointer.x-rect.left,y:overviewPointer.y-rect.top});hit=overviewView.query?.(at)?.[0]||hit;}return Boolean(hit?.sourcePath&&hit.uuid&&workspace.selectOverviewNet?.(hit.sourcePath,hit.uuid,hit.sourceInstanceId,multi,overviewOrigin(hit)));},
+        fitHighlights(){if(!overviewView||!composition)return false;const box=globalThis.KiCadOwnedCanvas?.bounds?.(composition.highlighted);if(!box)return false;overviewFitted=false;const margin=Math.max(8,Math.max(box.w,box.h)*.08);overviewView.viewport.camera.bbox={x:box.x-margin,y:box.y-margin,w:Math.max(.01,box.w)+margin*2,h:Math.max(.01,box.h)+margin*2};overviewView.draw();return true;},
+        setTheme(value){if(overviewView){overviewView.dark=Boolean(value);overviewView.draw();}renderMiniature({force:true});},
+        setTerminalNumbers(visible){if(overviewView){overviewView.showTerminalNumbers=Boolean(visible);overviewView.draw();}},
+        open:()=>pcb?undefined:open(),
+        close,
+        isOpen:()=>opened,
+        toggle:()=>pcb?miniatureShortcut():(opened?close():open()),
+        refreshTree:renderMiniature,
+        refresh(){renderMiniature();if(opened)return rebuild();},
+        dispose(){
+          cancelMiniatureShortcut();miniResize?.disconnect();
+          if(dismissOverviewPopovers)document.removeEventListener?.('pointerdown',dismissOverviewPopovers,true);
+          globalThis.removeEventListener?.('resize',resizeOverview);
+          if(!pcb){
+            close();
+            if(clearOverviewSelection){$('unselect').removeEventListener('click',clearOverviewSelection);$('clearHighlights').removeEventListener('click',clearOverviewSelection);}
+            gallery?.remove();toggle?.remove();
+          }
+          reopenLeftBtn?.remove();miniature.remove();miniShow.remove();
+        }
+      };
+      globalThis.KiCadSheetOverview=sheetOverview;
     }
 
     $('frameControls').hidden=false;label('fitDrawing',pcb?'Fit board':'Fit drawing');
@@ -653,7 +1223,7 @@
 
     $('themeButton').title='Toggle interface and drawing theme; T toggles the drawing only';$('themeButton').setAttribute('aria-pressed',String(dark));
 
-    const savePreferences=()=>{try{const prev=JSON.parse(globalThis.localStorage?.getItem('kicad:workspace-theme:v1')||'null')||{};globalThis.localStorage?.setItem('kicad:workspace-theme:v1',JSON.stringify({...prev,uiScale:validScale(preferences.uiScale)}));}catch{}return chrome.storage?.local?.set({[preferenceKey]:preferences}).catch(error=>{$('pageSetupStatus').textContent=error.message;});};
+    const savePreferences=()=>{try{const prev=JSON.parse(globalThis.localStorage?.getItem('kicad:workspace-theme:v1')||'null')||{};globalThis.localStorage?.setItem('kicad:workspace-theme:v1',JSON.stringify({...prev,uiTheme:preferences.uiTheme,drawingTheme:preferences.drawingTheme,uiScale:validScale(preferences.uiScale)}));}catch{}return chrome.storage?.local?.set({[preferenceKey]:preferences}).catch(error=>{$('pageSetupStatus').textContent=error.message;});};
 
     const terminalNumberButton=document.createElement('button');terminalNumberButton.id='terminalNumbersButton';terminalNumberButton.type='button';terminalNumberButton.className='icon-only';terminalNumberButton.setAttribute('data-icon','pin');terminalNumberButton.setAttribute('aria-label','Pin / pad numbers');terminalNumberButton.textContent='Numbers';terminalNumberButton.title=pcb?'Toggle pad numbers / BGA ball identifiers; 3D labels are annotations visible through component bodies. Zoom in for readable labels.':'Toggle saved visible schematic pin numbers';$('frameControls').append(terminalNumberButton);globalThis.KiCadUIIcons?.decorate?.(terminalNumberButton);
     const toggleNumbers=()=>{preferences.showTerminalNumbers=canvas.showTerminalNumbers===false;applyTheme();savePreferences();};terminalNumberButton.onclick=toggleNumbers;
@@ -700,7 +1270,7 @@
 
     $('gridButton').onclick=()=>{canvas.grid=!canvas.grid;$('gridButton').setAttribute('aria-pressed',String(canvas.grid));canvas.draw();};
 
-    $('flipButton').hidden=false;$('flipButton').title=pcb?'Flip board (F)':'Flip view (F)';$('flipButton').setAttribute('aria-label',pcb?'Flip board':'Flip view');$('flipButton').onclick=()=>{canvas.viewport.camera.flipped=!canvas.viewport.camera.flipped;$('flipButton').setAttribute('aria-pressed',String(canvas.viewport.camera.flipped));canvas.draw();};
+    $('flipButton').hidden=false;$('flipButton').title=pcb?'Flip board (F)':'Flip view (F)';$('flipButton').setAttribute('aria-label',pcb?'Flip board':'Flip view');$('flipButton').onclick=()=>{canvas.viewport.camera.flipped=!canvas.viewport.camera.flipped;$('flipButton').setAttribute('aria-pressed',String(canvas.viewport.camera.flipped));if(scene){if(scene.flip)scene.flip();else scene.setView?.(canvas.viewport.camera.flipped?'bottom':'top');return;}canvas.draw();};
 
     if(pcb){
 
@@ -719,7 +1289,7 @@
       const load=()=>loading||=new Promise((resolve,reject)=>{if(globalThis.SpikeBoard3D?.mountBoard3D){resolve(SpikeBoard3D);return;}const script=document.createElement('script');script.src='vendor/spike-board3d.bundle.js';script.onload=()=>globalThis.SpikeBoard3D?.mountBoard3D?resolve(SpikeBoard3D):reject(new Error('SPIKE 3D did not initialize.'));script.onerror=()=>{loading=null;reject(new Error('SPIKE 3D could not be loaded.'));};document.head.append(script);});
       if(typeof globalThis.requestIdleCallback==='function')globalThis.requestIdleCallback(()=>{if(disposed||globalThis.SpikeBoard3D?.mountBoard3D||document.head?.querySelector?.('link[data-spike-preload]'))return;const hint=document.createElement('link');hint.rel='preload';hint.as='script';hint.href='vendor/spike-board3d.bundle.js';hint.setAttribute('data-spike-preload','1');document.head?.append(hint);},{timeout:1500});
 
-      const lock=value=>{for(const id of ['gridButton','flipButton','applyPage','resetPage'])$(id).disabled=value;};
+      const lock=value=>{for(const id of ['gridButton','fitPage','applyPage','resetPage'])if($(id))$(id).disabled=value;};
 
       mode.onclick=async(event)=>{
         const fit=event?.fitSelection!==false;
@@ -744,7 +1314,7 @@
 
     }
 
-    const related=selection=>{if(!globalThis.KiCadPairedReview?.validSelection(selection))return;crossApplying=true;try{return workspace.highlightRelated?.(selection);}finally{crossApplying=false;}};
+    const related=selection=>{if(!globalThis.KiCadPairedReview?.validSelection(selection))return;crossApplying=true;try{if(!scene)canvas?.resize?.();return workspace.highlightRelated?.(selection);}finally{crossApplying=false;}};
     if(globalThis.KiCadWindowLink&&viewSession&&(/^[a-f0-9]{40}$/i.test(ref)||globalThis.KiCadLocalRuntime&&globalThis.KiCadLocalWorkspace?.openDetached))try{windowLink=KiCadWindowLink.mount({session:viewSession,scope:JSON.stringify([provider,providerContext.host||'https://github.com',repository,ref]),onTheme:theme=>{if(preferences.uiTheme===theme&&preferences.drawingTheme===theme)return;preferences.uiTheme=preferences.drawingTheme=theme;applyTheme();savePreferences();},onSelection:selection=>{crossApplying=true;try{workspace.applyWindowSelection?.(selection);}finally{crossApplying=false;}},onEnabled:enabled=>{dispatchEvent(new CustomEvent('kicad-review:detach-state',{detail:{enabled}}));if(parent!==window)parent.postMessage({type:'kicad-review:detach-state',enabled},ownOrigin);}});}catch(error){$('engineNotice').textContent=error.message;$('engineNotice').hidden=false;updateDiagnostics();}
     addEventListener('kicad-review:detach-sync',event=>{if(typeof event.detail?.enabled==='boolean')windowLink?.setEnabled(event.detail.enabled);});
     addEventListener('kicad-review:detach-view',event=>{const mode=event.detail?.mode;if(!['schematic','layout','3d'].includes(mode))return;globalThis.KiCadDetachedView?.chooser({mode,current:currentFile(),unavailable:Boolean(globalThis.KiCadVSCodeContext||globalThis.KiCadLocalRuntime&&!globalThis.KiCadLocalWorkspace?.openDetached||globalThis.KiCadAndroidRuntime),getEntries:async()=>{const reply=await send({type:'project-inventory',repository,ref,file:rootFile});if(!reply?.ok)throw Error(reply?.error||'Project inventory unavailable.');return reply.result.files;},buildURL:file=>KiCadDetachedView.url({base:location.href,mode,file,repository,ref,provider,host:providerContext.host,session:viewSession,allowLocal:Boolean(globalThis.KiCadLocalRuntime&&globalThis.KiCadLocalWorkspace?.openDetached)}),onError:message=>{$('engineNotice').textContent=message;$('engineNotice').hidden=false;updateDiagnostics();}});});
@@ -836,6 +1406,6 @@
   addEventListener('pagehide',()=>{windowLink?.dispose();disposed=true;loadController?.abort();loading?.dispose();modelAssetCache?.clear();sheetOverview?.dispose();compatibilityUI?.dispose();workspace?.dispose();probeMaster?.dispose();probeMasterHost?.remove();probeAssets?.clear();scene?.dispose();canvas?.dispose();});
 
   const deadline=setTimeout(()=>stopLoading('Loading stopped after 5 minutes. Retry or open a smaller project.'),300000);
-  start().catch(error=>{loading?.hide();if(disposed)return;workspace?.dispose();canvas?.dispose();$('frameControls').hidden=true;status.textContent=loadController?.signal.aborted?(loadController.signal.reason?.message||'Loading stopped.'):error.message;if(error.name!=='AbortError')status.classList.add('error');const retry=document.createElement('button');retry.type='button';retry.textContent='Retry loading';retry.onclick=()=>location.reload();status.append(retry);if(!status.isConnected)$('drawingHost').append(status);}).finally(()=>{loadFinished=true;clearTimeout(deadline);});
+  start().catch(error=>{loading?.hide();if(disposed)return;workspace?.dispose();canvas?.dispose();$('frameControls').hidden=true;const errMsg=loadController?.signal.aborted?(loadController.signal.reason?.message||'Loading stopped.'):error.message;status.textContent=errMsg+' ';if(error.name!=='AbortError')status.classList.add('error');if(remoteLoad&&repository&&/signed-in|website session|HTTP 404|HTTP 401|HTTP 403/i.test(errMsg)&&typeof chrome?.runtime?.sendMessage==='function'){const connect=document.createElement('button');connect.type='button';connect.textContent='Open & connect repo tab';connect.onclick=async()=>{connect.disabled=true;try{const origin=provider==='gitlab'?(providerContext.host||'https://gitlab.com'):'https://github.com';if(typeof chrome?.permissions?.request==='function')await chrome.permissions.request({origins:[origin+'/*']}).catch(()=>{});const res=await runtimeSend({type:'connect-repository-session',provider,host:origin,repository,openTab:true});if(!res?.ok)throw Error(res?.error||'Could not connect repository session.');location.reload();}catch(e){status.firstChild.textContent=(e?.message||String(e))+' ';connect.disabled=false;}};status.append(connect,' ');}const retry=document.createElement('button');retry.type='button';retry.textContent='Retry loading';retry.onclick=()=>location.reload();status.append(retry);if(!status.isConnected)$('drawingHost').append(status);}).finally(()=>{loadFinished=true;clearTimeout(deadline);});
 
 })();

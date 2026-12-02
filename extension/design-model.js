@@ -16,11 +16,11 @@
   const RESERVED = new Set(["reference", "uuid", "path", "dnp", "exclude from bom",
     "exclude from board", "unit", "source fingerprint"]);
   const validPath = (path) => typeof path === "string" && path.length <= 500 &&
-    /(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd))$/i.test(path) && !path.startsWith("/") &&
+    /(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc))$/i.test(path) && !path.startsWith("/") &&
     path.split("/").every((part) => part && part !== "." && part !== ".." && !/[\\\x00-\x1f]/.test(part));
   // Variant rules also identify parts in inert imported BoM sources. Drawing
   // traversal continues to use validPath and accepts native KiCad files only.
-  const validVariantPath = path => typeof path==='string' && path.length<=500 && /\.(?:kicad_sch|kicad_pcb|csv|tsv|json|html?)$/i.test(path) && !path.startsWith('/') && !/^[A-Za-z]:/.test(path) && path.split('/').every(p=>p&&p!=='.'&&p!=='..'&&!/[\\\x00-\x1f]/.test(p));
+  const validVariantPath = path => typeof path==='string' && path.length<=500 && /\.(?:kicad_sch|kicad_pcb|schdoc|pcbdoc|csv|tsv|json|html?)$/i.test(path) && !path.startsWith('/') && !/^[A-Za-z]:/.test(path) && path.split('/').every(p=>p&&p!=='.'&&p!=='..'&&!/[\\\x00-\x1f]/.test(p));
   const textValue = (item) => item && typeof item === "object" && !Array.isArray(item) ? item.quoted : item;
   const kindOf = (form) => Array.isArray(form) ? String(textValue(form[0])) : "";
   const child = (form, name) => form.find((item) => Array.isArray(item) && kindOf(item) === name);
@@ -51,7 +51,7 @@
     return { populated: !dnp, populationReason, excludeFromBom, excludeFromBoard };
   }
   function childPath(parent, name) {
-    if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch)$/i.test(name) || name.startsWith("/") || name.includes("\\")) return null;
+    if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) || name.startsWith("/") || name.includes("\\")) return null;
     const parts = parent.split("/").slice(0, -1);
     for (const part of name.split("/")) {
       if (part === "..") { if (!parts.length) return null; parts.pop(); }
@@ -362,10 +362,30 @@
       }
       if (hasNativeVariant(parsed)) warnings.push(`${file.path}: saved native KiCad variant data is present but is not interpreted by this review overlay.`);
     },snapshot,{forConnectivity});
+    const parentPaths = new Map();
     for (const item of raw) if (item.kind === "sheet") {
       const target = childPath(item.path, item.metadata.properties.Sheetfile ?? item.metadata.properties['Sheet file']);
-      if (target && paths.has(target)) labels.set(target, item.metadata.properties.Sheetname || item.metadata.properties['Sheet name'] || target.split("/").at(-1));
+      if (target && paths.has(target)) {
+        labels.set(target, item.metadata.properties.Sheetname || item.metadata.properties['Sheet name'] || target.split("/").at(-1));
+        if (!parentPaths.has(target)) parentPaths.set(target, []);
+        parentPaths.get(target).push(item.path);
+      }
     }
+    const projectRootUuid = (startPath) => {
+      const seen = new Set();
+      let cur = startPath;
+      while (cur && !seen.has(cur) && seen.size < 32) {
+        seen.add(cur);
+        const parents = parentPaths.get(cur);
+        if (!parents || !parents.length) return rootUuids.get(cur);
+        if (parents.length > 1 && new Set(parents).size > 1) {
+          const roots = [...new Set(parents.map((p) => projectRootUuid(p)).filter(Boolean))];
+          return roots.length === 1 ? roots[0] : rootUuids.get(startPath);
+        }
+        cur = parents[0];
+      }
+      return rootUuids.get(startPath);
+    };
     for (const sheet of sheets) if (labels.has(sheet.path)) sheet.label = labels.get(sheet.path);
     const ids = new Map(), byRawKey = new Map(), objects = [];
     const savedBudget = { nodes: 0, chars: 0 }, libraryCache = new Map();
@@ -397,7 +417,7 @@
         populationReason: part ? flags.populationReason : parent?.populationReason || null,
         excludeFromBom: part ? flags.excludeFromBom : parent ? parent.excludeFromBom : null };
       if (part) {
-        record.association = sourceAssociation(item.form, rootUuids.get(item.path));
+        record.association = sourceAssociation(item.form, projectRootUuid(item.path));
         const names = componentClasses(item.form, item.kind);
         if (names.length) record.savedComponentClasses = Object.freeze(names);
       }

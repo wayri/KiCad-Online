@@ -25,7 +25,17 @@
       const snapshot=SHA.test(ref)?{sha:ref.toLowerCase()}:await buffer.resolve(repository,ref,signal);
       const sha=snapshot.sha;
       if(type==='revision-resolve')return {repository,ref,sha};
-      const get=(path,limit=data.fileByteLimit(path))=>buffer.file(repository,sha,path,limit,signal);
+      const get=async(path,limit=data.fileByteLimit(path))=>{
+        if(/\.(?:schdoc|pcbdoc)$/i.test(path)){
+          const altium=root.KiCadAltiumImporter||(typeof require==='function'?require('./altium-importer.js'):null);
+          if(!altium)throw Error('Experimental Altium importer is unavailable; reload the extension.');
+          const asset=await buffer.asset(repository,sha,path,Math.min(limit,32*1024*1024),signal);
+          if(!asset)return null;
+          const bytes=root.atob?Uint8Array.from(root.atob(asset.base64),c=>c.charCodeAt(0)):new Uint8Array(Buffer.from(asset.base64,'base64'));
+          return (/\.pcbdoc$/i.test(path)?altium.convertPcbDoc(bytes,path,{preservePaths:true}):altium.convertSchDoc(bytes,path,{preservePaths:true})).content;
+        }
+        return buffer.file(repository,sha,path,limit,signal);
+      };
       if(type==='rule-report'){
         const path=message.reportPath;
         if(!paths.filePath(file)||!root.KiCadGitHubSessionReader.safePath(path)||!path.endsWith('.json'))throw Error('Invalid repository report path.');
@@ -43,7 +53,7 @@
         // Follow saved Sheetfile references without first crawling unrelated repository folders.
         const listDirectory=async(_repo,_sha,directory)=>{
           const listing=await buffer.directory(repository,sha,directory,signal);
-          return listing.items.filter(item=>item.type==='file'&&/(?:\.kicad_sch|\.sch)$/i.test(item.path)).map(item=>item.path);
+          return listing.items.filter(item=>item.type==='file'&&/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(item.path)).map(item=>item.path);
         };
         // Exact source reads and saved Sheetfile links do not require a usable
         // folder listing. Parent discovery below is optional and reports its own
@@ -51,11 +61,11 @@
         let sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),listDirectory,'github');
         // A leaf may have its parent in a sibling folder. Only that unresolved
         // case needs wider discovery; opening a saved root follows its links first.
-        if(/(?:\.kicad_sch|\.sch)$/i.test(file)&&sources.length===1&&sources[0].path===file){
+        if(/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(file)&&sources.length===1&&sources[0].path===file){
           try{
             const listing=await buffer.inventory(repository,sha,signal);
             const incomplete=listing.warnings?.some(warning=>/incomplete|limited|limit reached/i.test(warning));
-            if(!incomplete)sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),null,'github',async()=>listing.files.map(item=>item.path).filter(path=>/(?:\.kicad_sch|\.sch)$/i.test(path)));
+            if(!incomplete)sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),null,'github',async()=>listing.files.map(item=>item.path).filter(path=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path)));
             else sources[0].discoveryWarning='Parent-sheet discovery is incomplete. Open the saved root sheet to follow its full hierarchy.';
           }catch(error){if(signal?.aborted||/invalid|unsafe|different revision|mismatch/i.test(error.message))throw error;sources[0].discoveryWarning='Parent-sheet discovery is incomplete. Open the saved root sheet to follow its full hierarchy.';}
         }
@@ -85,7 +95,7 @@
       const incomplete=warnings.some(warning=>/incomplete|limited|limit reached/i.test(warning));
       if(type==='repo-model-index')return {paths:incomplete?[]:inventory.files.map(item=>item.path).filter(path=>/\.(step|stp|wrl|vrml|glb)$/i.test(path)),snapshotRef:sha,...(scopedModels?{scopeDirectory:inventory.scopeDirectory}:{}),warnings:incomplete?[...warnings,'Library model matching is disabled for an incomplete inventory; explicit saved paths remain available.']:warnings};
       if(type==='drawing-files'){
-        const drawing=path=>/(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd))$/i.test(path),board=path=>/\.(?:kicad_pcb|brd)$/i.test(path),candidates=new Set(files.map(item=>item.path).filter(drawing));
+        const drawing=path=>/(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc))$/i.test(path),board=path=>/\.(?:kicad_pcb|brd|pcbdoc)$/i.test(path),candidates=new Set(files.map(item=>item.path).filter(drawing));
         // Projects commonly keep their PCB and schematic in sibling folders.
         // Prefer the cheap local inventory; widen once only when it contains no
         // opposite drawing type. These are candidates, never identity matches.

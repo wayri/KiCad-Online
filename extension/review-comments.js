@@ -56,7 +56,7 @@ const KiCadReviewComments = (() => {
   const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
   const REF = /^[A-Za-z0-9._/-]{1,200}$/;
   const ID = /^[A-Za-z0-9_-]{1,100}$/;
-  const PATH = /^[^\\\x00-\x1f\x7f]+\.kicad_(?:sch|pcb)$/i;
+  const PATH = /^[^\\\x00-\x1f\x7f]+\.(?:kicad_(?:sch|pcb)|schdoc|pcbdoc)$/i;
   const SEVERITIES = new Set(severityOptions.map(item=>item.value));
   const STATES = new Set(stateOptions.map(item=>item.value));
   const MENTION = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
@@ -308,9 +308,9 @@ const KiCadReviewComments = (() => {
     for(const [index,row]of [thread,...(Array.isArray(thread.comments)?thread.comments.slice(-200):[])].entries()){
       if(typeof row.body!=='string'||typeof row.url!=='string'||row.url!==base&&!row.url.startsWith(base+'#'))continue;
       let parsed;try{const content=globalThis.KiCadChatContent||(typeof module==='object'&&module.exports?require('./chat-content.js'):null);parsed=content?.content?content.content(row.body,{comments:{fromMarkdown,toMarkdown}}).annotations:fromMarkdown(row.body);}catch{continue;}
-      for(const note of parsed){const a=note.anchor;if((a.provider||'github')!==provider||(a.host||'https://github.com')!==host||a.repository!==scope.repository||a.ref!==scope.ref||a.file!==scope.file)continue;
+      for(const note of parsed){const a=note.anchor;if((a.provider||'github')!==provider||(a.host||'https://github.com')!==host||a.repository.toLowerCase()!==scope.repository.toLowerCase()||a.ref!==scope.ref||a.file!==scope.file)continue;
         const key=row.url+':'+note.id;if(seen.has(key)||notes.length>=500)continue;seen.add(key);
-        const author=typeof row.author==='string'&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/.test(row.author)?row.author:'unknown';
+        const author=typeof row.author==='string'&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}(?:\[bot\])?$/.test(row.author)?row.author:'unknown';
         notes.push({...note,github:{provider,...(provider==='gitlab'?{host}:{}),url:row.url,number:thread.number,state:thread.state,source:thread.kind+(index?(row.replyTo?'-reply':'-comment'):''),author,...(typeof row.createdAt==='string'?{createdAt:row.createdAt}:{}),...(typeof row.updatedAt==='string'?{updatedAt:row.updatedAt}:{})}});
       }
     }return notes;

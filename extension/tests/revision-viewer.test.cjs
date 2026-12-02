@@ -499,10 +499,61 @@ test('BoM schematic companions retain the drawing without mounting an overlappin
 });
 
 
-test('miniature collates repeated sheets with occurrence count and exact parent navigation',async()=>{
+test('miniature collates repeated sheets, expands inline with an expand/hide arrow, and navigates occurrences in place',async()=>{
  const miniEntries=miniatureEntries(3),shared=miniEntries[2];shared.sheet.label='SW8';shared.placements=[{id:'switch-main/sw8',nativePath:'/root/main/sw8',path:shared.sheet.path,parentId:'instance-0',label:'Switch Main / SW8'},{id:'switch-redundant/sw8',nativePath:'/root/redundant/sw8',path:shared.sheet.path,parentId:'instance-1',label:'Switch Redundant / SW8'}];shared.instanceCount=2;
- const v=await revision('',miniEntries.slice(1).map(e=>({path:e.sheet.path,content:'(kicad_sch)'})),{android:true,miniEntries}),mini=v.get('drawingHost').children.find(n=>n.className==='sheet-tree-miniature'),body=mini.children[1],svg=body.children[0],nodes=svg.children.filter(n=>n.attributes.role==='button'),group=nodes.find(n=>n.attributes['data-instance-count']==='2');
- assert.ok(group);assert.match(group.children[1].children.map(n=>n.textContent).join(' '),/SW8 ×2/);assert.match(group.attributes['aria-label'],/2 occurrences/);mini.children[0].children.find(n=>n.id==='maximizeSheetTree').click();group.click();const picker=body.children[0];assert.equal(picker.className,'sheet-tree-instance-picker');assert.equal(mini.classList.contains('maximized'),true);assert.equal(v.calls.followedSheet,undefined);assert.deepEqual(picker.children.slice(2).map(n=>n.textContent),['Switch Main / SW8','Switch Redundant / SW8']);picker.children[3].click();assert.equal(v.calls.followedSheet,shared.sheet.path);assert.equal(v.calls.followedInstance,'/root/redundant/sw8');assert.equal(mini.classList.contains('maximized'),false);assert.equal(body.children[0],svg);v.hide();
+ const v=await revision('',miniEntries.slice(1).map(e=>({path:e.sheet.path,content:'(kicad_sch)'})),{android:true,miniEntries}),mini=v.get('drawingHost').children.find(n=>n.className==='sheet-tree-miniature'),body=mini.children[1];
+ let svg=body.children[0],nodes=svg.children.filter(n=>n.attributes.role==='button'),group=nodes.find(n=>n.attributes['data-instance-count']==='2');
+ assert.ok(group);assert.match(group.children[1].children.map(n=>n.textContent).join(' '),/SW8 ×2/);assert.match(group.attributes['aria-label'],/2 occurrences/);
+ const arrowCollapsed=svg.children.find(n=>n.attributes['data-toggle-instances']===shared.sheet.path);
+ assert.ok(arrowCollapsed,'multi-instance block exposes inline expand/hide arrow');assert.equal(arrowCollapsed.attributes['aria-expanded'],'false');
+ mini.children[0].children.find(n=>n.id==='maximizeSheetTree').click();
+ arrowCollapsed.click();
+ svg=body.children[0];
+ assert.ok(svg.attributes.viewBox,'expanding keeps the SVG minimap rather than replacing it with a separate picker');
+ assert.equal(mini.classList.contains('maximized'),true);assert.equal(v.calls.followedSheet,undefined);
+ const expandedGroup=svg.children.find(n=>n.attributes.role==='button'&&n.attributes['data-instance-count']==='2');
+ assert.ok(Number(expandedGroup.children[0].attributes.height)>64,'card grows inline to hold listed sheets');
+ const arrowExpanded=svg.children.find(n=>n.attributes['data-toggle-instances']===shared.sheet.path);
+ assert.equal(arrowExpanded.attributes['aria-expanded'],'true');
+ const items=svg.children.filter(n=>n.attributes['data-instance-id']);
+ assert.deepEqual(items.map(n=>n.attributes['aria-label']),['Switch Main / SW8','Switch Redundant / SW8']);
+ items[1].click();
+ assert.equal(v.calls.followedSheet,shared.sheet.path);assert.equal(v.calls.followedInstance,'/root/redundant/sw8');assert.equal(mini.classList.contains('maximized'),false);assert.ok(body.children[0].attributes.viewBox);
+ // Clicking the arrow again collapses the listed sheets back to compact 64px height
+ body.children[0].children.find(n=>n.attributes['data-toggle-instances']===shared.sheet.path).click();
+ const collapsedAgain=body.children[0].children.find(n=>n.attributes.role==='button'&&n.attributes['data-instance-count']==='2');
+ assert.equal(Number(collapsedAgain.children[0].attributes.height),64);
+ v.hide();
+});
+
+test('large multi-level block diagrams fold levels and branches while keeping every deeper level visible',async()=>{
+ const deepEntries=[
+  {sheet:{path:'root.kicad_sch',label:'System Root'},placements:[{id:'i-root',path:'root.kicad_sch',parentId:null}]},
+  {sheet:{path:'pwr.kicad_sch',label:'Power Sub'},placements:[{id:'i-pwr',path:'pwr.kicad_sch',parentId:'i-root'}]},
+  {sheet:{path:'afe.kicad_sch',label:'Analog FE'},placements:[{id:'i-afe',path:'afe.kicad_sch',parentId:'i-root'}]},
+  {sheet:{path:'dsp.kicad_sch',label:'Digital DSP'},placements:[{id:'i-dsp',path:'dsp.kicad_sch',parentId:'i-root'}]},
+  {sheet:{path:'buck.kicad_sch',label:'Buck Stage'},placements:[{id:'i-buck',path:'buck.kicad_sch',parentId:'i-pwr'}]},
+  {sheet:{path:'adc.kicad_sch',label:'ADC Core'},placements:[{id:'i-adc',path:'adc.kicad_sch',parentId:'i-afe'}]},
+  {sheet:{path:'cal.kicad_sch',label:'Cal Trim'},placements:[{id:'i-cal',path:'cal.kicad_sch',parentId:'i-adc'}]}
+ ];
+ const v=await revision('',deepEntries.slice(1).map(e=>({path:e.sheet.path,content:'(kicad_sch)'})),{android:true,miniEntries:deepEntries});
+ const mini=v.get('drawingHost').children.find(n=>n.className==='sheet-tree-miniature'),body=mini.children[1],foldBar=mini.children[2].children[4];
+ assert.equal(foldBar.hidden,false);
+ const foldBtn=foldBar.children.find(n=>n.id==='foldSheetTree');assert.equal(foldBtn.textContent,'Fold');
+ foldBtn.click();
+ let svg=body.children[0];
+ const foldedStubs=svg.children.filter(n=>n.attributes['data-folded-level']);
+ assert.deepEqual([...new Set(foldedStubs.map(n=>n.attributes['data-folded-level']))].sort(),['2','3','4'],'folding keeps L2 sibling summary as well as L3 and L4 level stubs visible');
+ // Unfolding L3 via its stub reveals L3 cards while L4 remains visibly represented as a folded level stub
+ foldedStubs.find(n=>n.attributes['data-folded-level']==='3').click();
+ svg=body.children[0];
+ assert.ok(svg.children.some(n=>n.attributes.role==='button'&&n.attributes['aria-description']==='adc.kicad_sch'));
+ assert.ok(svg.children.some(n=>n.attributes['data-folded-level']==='4'));
+ // Clicking Unfold restores all 7 sheets across all 4 levels
+ foldBar.children.find(n=>n.id==='foldSheetTree').click();
+ svg=body.children[0];
+ assert.equal(svg.children.filter(n=>n.attributes.role==='button').length,7);
+ v.hide();
 });
 
 

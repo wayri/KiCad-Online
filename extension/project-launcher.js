@@ -11,7 +11,22 @@
  const getURL=path=>chrome.runtime.getURL(path);
  let busy=false,attempts=0;
  const loading=globalThis.KiCadLoading?.indicator(document.body,{fullscreen:true});
- function localAlternative(){
+ function localAlternative(context){
+  if(context?.kind==='repository'&&typeof chrome?.runtime?.sendMessage==='function'){
+   const connect=document.createElement('button');connect.type='button';connect.className='launch-connect-session';
+   connect.textContent='Open & connect repository session';
+   connect.onclick=async()=>{
+    connect.disabled=true;
+    try{
+     const origin=new URL(context.host||'https://github.com').origin;
+     if(typeof chrome?.permissions?.request==='function')await chrome.permissions.request({origins:[origin+'/*']}).catch(()=>{});
+     const res=await chrome.runtime.sendMessage({type:'connect-repository-session',provider:context.provider||'github',host:origin,repository:context.repository,openTab:true});
+     if(!res?.ok)throw Error(res?.error||'Could not connect repository session.');
+     await load();
+    }catch(err){status.textContent='! '+(err?.message||String(err));connect.disabled=false;}
+   };
+   details.append(connect);
+  }
   const help=document.createElement('span');help.className='launch-access-help';help.textContent='Viewing does not require GitHub/GitLab app authorization. If your organization permits downloads but blocks extension page access, download ZIP from the repository website, extract it, then open that folder here. Files are rendered on this device.';
   const local=document.createElement('a');local.href=chrome.runtime.getURL('local-viewer.html');local.textContent='Open downloaded project folder';local.className='launch-local-alternative';details.append(help);details.append(local);
  }
@@ -29,9 +44,10 @@
   const selected=repositoryProjects&&current&&(file===current||file.replace(/\.[^.]+$/,'')===current.replace(/\.[^.]+$/,''));
   if(selected){link.className+=' current-project';link.setAttribute('aria-current','true');}
   link.href=KiCadProjectLaunch.viewerURL(info,file,getURL);
-  const badge=document.createElement('span');badge.className='project-type-badge';
-  badge.textContent=selected?'Current project':/\.kicad_pro$/i.test(file)?'KiCad project':/\.pro$/i.test(file)?'Legacy project':'Drawing';
-  const name=document.createElement('h2');name.textContent=file.split('/').at(-1).replace(/\.(?:kicad_pro|pro)$/i,'');
+  const altium=/\.(?:prjpcb|schdoc|pcbdoc)$/i.test(file);
+  const badge=document.createElement('span');badge.className='project-type-badge'+(altium?' experimental-badge':'');
+  badge.textContent=selected?'Current project':altium?'Experimental · Altium':/\.kicad_pro$/i.test(file)?'KiCad project':/\.pro$/i.test(file)?'Legacy project':'Drawing';
+  const name=document.createElement('h2');name.textContent=file.split('/').at(-1).replace(/\.(?:kicad_pro|pro|prjpcb)$/i,'');
   const folder=document.createElement('p');folder.className='project-folder';folder.textContent=file.includes('/')?file.slice(0,file.lastIndexOf('/')):'Repository root';
   link.append(badge);link.append(name);link.append(folder);
   return link;
@@ -75,6 +91,8 @@
    const source=query.get('source');
    if(!source){title.textContent='No KiCad project detected';status.textContent=query.get('error')||'Open a GitHub or approved GitLab repository, then click the extension icon. You can also open local files or recent projects above.';return;}
    loading?.show('Finding KiCad projects and Gerbers…');
+   let launchContext=null;
+   try{launchContext=KiCadProjectLaunch.context(source,{ref:query.get('ref'),allowUnresolved:true});}catch{}
    const context=KiCadProjectLaunch.context(source,{ref:query.get('ref'),allowUnresolved:true});
    if(context?.kind!=='repository')throw Error('Open a repository page, then click the extension icon again.');
    status.textContent='Checking '+context.repository+'…';details.textContent=context.source+' · '+(context.ref||'Resolving saved branch metadata');
@@ -93,8 +111,8 @@
    // Successful fallback details belong in DevTools, outside Chrome's extension Errors list.
    if(warnings)console.debug('KiCad Online project discovery:',warnings);
    for(const file of result.projects)KiCadProjectLaunch.viewerURL(info,file,p=>chrome.runtime.getURL(p));
-   const files=result.projects.filter(file=>/\.(?:kicad_pro|pro)$/i.test(file));
-   const standalone=result.projects.filter(file=>!/\.(?:kicad_pro|pro)$/i.test(file)),directories=result.folders||[];
+   const files=result.projects.filter(file=>/\.(?:kicad_pro|pro|prjpcb)$/i.test(file));
+   const standalone=result.projects.filter(file=>!/\.(?:kicad_pro|pro|prjpcb)$/i.test(file)),directories=result.folders||[];
    for(const directory of directories)KiCadProjectLaunch.folderURL(info,directory,getURL);
    const count=result.fabricationCount??0;
    if(!Number.isInteger(count)||count<0||count>1000)throw Error('Invalid fabrication discovery response.');
@@ -110,7 +128,7 @@
    if(result.truncated){retry.hidden=false;details.textContent+=' · Partial listing; additional projects may exist.';}
    if(info.directory)details.textContent+=' / '+info.directory;
    populate(info,files,standalone,directories,repositoryProjects&&files.length?null:gerbers,Boolean(result.truncated));
-  }catch(error){title.textContent='Project discovery unavailable';status.className='error';status.textContent='! '+error.message;localAlternative();retry.hidden=false;}
+  }catch(error){let parsed=null;try{parsed=KiCadProjectLaunch.context(query.get('source')||'',{ref:query.get('ref'),allowUnresolved:true});}catch{}title.textContent='Project discovery unavailable';status.className='error';status.textContent='! '+error.message;localAlternative(parsed);retry.hidden=false;}
   finally{busy=false;loading?.hide();}
  }
  addEventListener('pagehide',()=>loading?.dispose());

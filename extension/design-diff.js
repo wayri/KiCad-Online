@@ -4,7 +4,7 @@
   const MAX_FILE = 8 * 1024 * 1024;
   const MAX_PROJECT = 512 * 1024 * 1024;
   const MAX_MODERN_FILE = 256 * 1024 * 1024;
-  const sourceByteLimit = path => /\.kicad_(pcb|sch)$/i.test(path) ? MAX_MODERN_FILE : MAX_FILE;
+  const sourceByteLimit = path => /\.(?:kicad_(?:pcb|sch)|schdoc|pcbdoc)$/i.test(path) ? MAX_MODERN_FILE : MAX_FILE;
   const MAX_FILES = 128;
   const MAX_RENDER_PRIMITIVES = 1500000;
   const MAX_DEPTH = 96;
@@ -421,7 +421,7 @@
     let total = 0;
     for (const file of files) {
       if (!file || typeof file.path !== "string" || typeof file.content !== "string" ||
-        !/(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd))$/i.test(file.path) || paths.has(file.path)) {
+        !/(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc))$/i.test(file.path) || paths.has(file.path)) {
         throw new Error("Invalid or duplicate KiCad file entry.");
       }
       paths.add(file.path);

@@ -1,7 +1,7 @@
 /* Shared, side-effect-free Git host route parsing. */
 ((root) => {
   "use strict";
-  const filePattern = /(?:\.kicad_(?:sch|pcb|pro|prl|dru|wks)|\.(?:sch|brd|pro|lib|gbr|ger|gerber|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|drl|xln|exc|nc|xnc|gbrjob|html?|json|csv|tsv|txt|wbk|raw|pdf)|(?:^|\/)(?:fp|sym)-lib-table)$/i;
+  const filePattern = /(?:\.kicad_(?:sch|pcb|pro|prl|dru|wks)|\.(?:prjpcb|schdoc|pcbdoc|sch|brd|pro|lib|gbr|ger|gerber|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|drl|xln|exc|nc|xnc|gbrjob|html?|json|csv|tsv|txt|wbk|raw|pdf)|(?:^|\/)(?:fp|sym)-lib-table)$/i;
   const ownerPattern = /^[A-Za-z0-9_.-]+$/;
   const repoPattern = /^[A-Za-z0-9_.-]+$/;
 
@@ -59,12 +59,12 @@
   }
 
   function detectedProjects(entries){
-    const files=[...new Set((Array.isArray(entries)?entries:[]).filter(item=>item?.type==='blob'&&item.mode!=='120000'&&/(?:\.kicad_(?:pro|sch|pcb)|\.(?:sch|brd|pro))$/i.test(item.path||'')&&filePath(item.path)).map(item=>item.path))];
-    const projects=files.filter(file=>/(?:\.kicad_pro|\.pro)$/i.test(file));
+    const files=[...new Set((Array.isArray(entries)?entries:[]).filter(item=>item?.type==='blob'&&item.mode!=='120000'&&/(?:\.kicad_(?:pro|sch|pcb)|\.(?:prjpcb|schdoc|pcbdoc|sch|brd|pro))$/i.test(item.path||'')&&filePath(item.path)).map(item=>item.path))];
+    const projects=files.filter(file=>/(?:\.kicad_pro|\.pro|\.prjpcb)$/i.test(file));
     // Offer standalone drawings only in directories without a saved project.
     const directory=file=>file.includes('/')?file.slice(0,file.lastIndexOf('/')):'';
     const projectDirs=new Set(projects.map(directory));
-    return [...projects,...files.filter(file=>!/(?:\.kicad_pro|\.pro)$/i.test(file)&&!projectDirs.has(directory(file)))].sort((a,b)=>Number(/(?:\.kicad_pro|\.pro)$/i.test(b))-Number(/(?:\.kicad_pro|\.pro)$/i.test(a))||a.split('/').length-b.split('/').length||a.localeCompare(b));
+    return [...projects,...files.filter(file=>!/(?:\.kicad_pro|\.pro|\.prjpcb)$/i.test(file)&&!projectDirs.has(directory(file)))].sort((a,b)=>Number(/(?:\.kicad_pro|\.pro|\.prjpcb)$/i.test(b))-Number(/(?:\.kicad_pro|\.pro|\.prjpcb)$/i.test(a))||a.split('/').length-b.split('/').length||a.localeCompare(b));
   }
 
   function route(url, {gitlabHosts = []} = {}) {

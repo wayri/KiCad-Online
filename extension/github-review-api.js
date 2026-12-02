@@ -25,6 +25,39 @@ const KiCadGitHubReviewApi = (() => {
     if (match) return Object.assign(fail(`Organization SAML SSO authorization is required for this token. Authorize SSO at ${match[1]} — or switch to Browser Session mode / use an org-approved Fine-Grained PAT.`, true), { ssoUrl: match[1] });
     return fail(fallback, true);
   }
+  async function apiAccessError(response, fallback) {
+    const sso = response?.headers?.get?.("x-github-sso") || "";
+    if (/url=https:\/\/github\.com\/orgs\//.test(sso)) return ssoError(response, fallback);
+    if (response && (response.status === 401 || response.status === 403)) {
+      let detail = "";
+      try {
+        if (response.body?.getReader && Number(response.headers?.get?.("content-length") || 0) <= 8192) {
+          const reader = response.body.getReader(), chunks = []; let total = 0;
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              total += value.byteLength;
+              if (total > 8192) { await reader.cancel().catch(() => {}); break; }
+              chunks.push(value);
+            }
+          } finally { reader.releaseLock(); }
+          if (total <= 8192) {
+            const bytes = new Uint8Array(total); let offset = 0;
+            for (const c of chunks) { bytes.set(c, offset); offset += c.byteLength; }
+            detail = JSON.parse(new TextDecoder().decode(bytes))?.message || "";
+          }
+        }
+      } catch {}
+      if (/OAuth App access restrictions/i.test(detail)) {
+        return Object.assign(fail("This organization restricts third-party OAuth Apps (HTTP 403). Switch to Browser Session mode (works with your signed-in GitHub tab) or save an org-approved Fine-Grained Personal Access Token in Settings.", true), { orgOAuthRestricted: true });
+      }
+      if (/Resource not accessible by personal access token/i.test(detail)) {
+        return Object.assign(fail("This Fine-Grained Personal Access Token lacks permission for this action (HTTP 403). Grant Issues: Read and write + Contents: Read for this repository, or switch to Browser Session mode.", true), { fineGrainedScopeMissing: true });
+      }
+    }
+    return ssoError(response, fallback);
+  }
 
   // Chrome keys survive background sleeps in the isolated offscreen worker.
   // Unsupported browsers retain the in-memory background-key fallback.
@@ -328,7 +361,7 @@ const KiCadGitHubReviewApi = (() => {
     } finally { clearTimeout(timeout); }
     if (forkOptions && response.status === 404) return {status:404,data:null};
     if (!response.ok) {
-      if (response.status === 401 || response.status === 403) throw ssoError(response, "GitHub denied access (HTTP " + response.status + "). For private organization repositories that restrict OAuth apps, use Browser Session mode or a Fine-Grained PAT (Contents: Read + Issues: Read & Write).");
+      if (response.status === 401 || response.status === 403) throw await apiAccessError(response, "GitHub denied access (HTTP " + response.status + "). For private organization repositories that restrict OAuth apps, use Browser Session mode or a Fine-Grained PAT (Contents: Read + Issues: Read & Write).");
       if (response.status === 404) throw ssoError(response, "GitHub repository or thread was not found, or private/organization token access is missing.");
       if (response.status === 422 || response.status === 410 || response.status === 400) throw fail("GitHub rejected this issue or discussion request.", true);
       if (response.status === 429) throw fail("GitHub rate limited this request; inspect the thread before retrying.");
@@ -411,7 +444,7 @@ const KiCadGitHubReviewApi = (() => {
       await session.check();
       if(response.status===304&&cached)return JSON.parse(cached.text);
       if (response.status === 429 || response.status === 403 && response.headers?.get?.('x-ratelimit-remaining') === '0') throw fail("GitHub API rate limit reached. Wait before refreshing review comments.", true);
-      if (!response.ok) throw ssoError(response, `GitHub review readback returned HTTP ${response.status}. Check repository, SAML SSO, or organization token access.`);
+      if (!response.ok) throw await apiAccessError(response, `GitHub review readback returned HTTP ${response.status}. Check repository, SAML SSO, or organization token access.`);
       if (Number(response.headers.get("content-length")) > 4 * 1024 * 1024) throw fail("GitHub review response exceeds the 4 MiB limit.", true);
       if (!response.body?.getReader) throw fail("GitHub review response cannot be read safely.", true);
       const reader = response.body.getReader(), chunks = []; let length = 0;
@@ -475,7 +508,7 @@ const KiCadGitHubReviewApi = (() => {
       const id=kind==='issue'?v?.id:v?.databaseId;
       const createdAt=kind==='issue'?v?.created_at:v?.createdAt,updatedAt=kind==='issue'?v?.updated_at:v?.updatedAt;
       const author=kind==='issue'?v?.user:v?.author;
-      if(!v||(!root&&!NUMBER(id))||!timestamp(createdAt)||!timestamp(updatedAt)||author!==null&&!LOGIN.test(author?.login||'')){
+      if(!v||(!root&&!NUMBER(id))||!timestamp(createdAt)||!timestamp(updatedAt)||author!==null&&!authorLogin(author?.login||'')){
         if(root)throw fail('GitHub returned invalid thread provenance.',true);
         warn('Some thread comments had invalid provenance and were omitted.');return null;
       }
@@ -582,7 +615,7 @@ const KiCadGitHubReviewApi = (() => {
     if(action==='edit'&&(typeof message.messageId!=='string'||typeof message.expectedUpdatedAt!=='string')||action==='reply'&&typeof message.replyTo!=='string')throw fail('A verified message and revision are required.',true);
     const note=message.annotation?KiCadReviewComments.validateComment(message.annotation):null;
     if(!note&&message.body.includes('<!-- kicad-review:'))throw fail('Drawing context must use a validated chat annotation.',true);
-    if(note&&(action==='edit'||note.id!==mutation||note.text!==message.body||note.anchor.repository!==repository||note.anchor.ref!==ref||note.anchor.file!==file||note.anchor.provider==='gitlab'||note.threadType!==kind))throw fail('Chat annotation does not match its message and drawing.',true);
+    if(note&&(action==='edit'||note.id!==mutation||note.text!==message.body||note.anchor.repository.toLowerCase()!==repository.toLowerCase()||note.anchor.ref!==ref||note.anchor.file!==file||note.anchor.provider==='gitlab'||note.threadType!==kind))throw fail('Chat annotation does not match its message and drawing.',true);
     const key='github-chat:'+JSON.stringify([repository.toLowerCase(),kind,number,mutation]);
     if(locks.has(key)){try{await locks.get(key);}catch{}return chatMessageWrite(message,expectedLogin);}
     const work=(async()=>{
@@ -656,7 +689,7 @@ const KiCadGitHubReviewApi = (() => {
     const threads=[];
     for(const row of rows){
       const author=kind==='issue'?row?.user:row?.author,updatedAt=kind==='issue'?row?.updated_at:row?.updatedAt;
-      if(!NUMBER(row?.number)||typeof row.title!=='string'||kind==='issue'&&!['open','closed'].includes(row.state)||kind==='discussion'&&typeof row.closed!=='boolean'||author!==null&&!LOGIN.test(author?.login||'')||typeof updatedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(updatedAt)||!Number.isFinite(Date.parse(updatedAt))){if(!warnings.length)warnings.push('Some conversations with invalid provenance were omitted.');continue;}
+      if(!NUMBER(row?.number)||typeof row.title!=='string'||kind==='issue'&&!['open','closed'].includes(row.state)||kind==='discussion'&&typeof row.closed!=='boolean'||author!==null&&!authorLogin(author?.login||'')||typeof updatedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(updatedAt)||!Number.isFinite(Date.parse(updatedAt))){if(!warnings.length)warnings.push('Some conversations with invalid provenance were omitted.');continue;}
       threads.push({kind,number:row.number,title:row.title.slice(0,1024),state:kind==='issue'?row.state:row.closed?'closed':'open',author:author?.login||null,updatedAt,url:`https://github.com/${repository}/${kind==='issue'?'issues':'discussions'}/${row.number}`});
     }
     await session.check();return {threads,hasMore:hasMore&&page<5,...(hasMore&&page<5?{nextPage:page+1,...(kind==='discussion'?{cursor:nextCursor}:{})}:{}),warnings,...(hasMore&&page===5?{truncated:true}:{})};
@@ -780,7 +813,7 @@ const KiCadGitHubReviewApi = (() => {
       try { parsed = KiCadReviewComments.fromMarkdown(item.body); }
       catch { warn('Some Discussion bodies exceeded the annotation size limit and were omitted.'); return; }
       if (!parsed.length) return;
-      if (source !== 'discussion' && !NUMBER(item.databaseId) || !timestamp(item.createdAt) || !timestamp(item.updatedAt) || item.author !== null && !LOGIN.test(item.author?.login || '')) {
+      if (source !== 'discussion' && !NUMBER(item.databaseId) || !timestamp(item.createdAt) || !timestamp(item.updatedAt) || item.author !== null && !authorLogin(item.author?.login || '')) {
         warn('Some Discussion review comments had invalid provenance and were omitted.'); return;
       }
       const url = `https://github.com/${repository}/discussions/${number}` + (source === 'discussion' ? '' : `#discussioncomment-${item.databaseId}`);
@@ -837,6 +870,7 @@ const KiCadGitHubReviewApi = (() => {
   }
 
   const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+  const authorLogin = (value) => typeof value === "string" && (LOGIN.test(value) || value.endsWith("[bot]") && LOGIN.test(value.slice(0, -5)));
   const POLICY_MODES = new Set(["all", "contributors", "collaborators", "allowlist"]);
   function validatePolicy(value) {
     if (!value || typeof value !== "object" || Array.isArray(value) || value.schemaVersion !== 1 ||
@@ -891,7 +925,7 @@ const KiCadGitHubReviewApi = (() => {
         "X-GitHub-Api-Version": "2022-11-28", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal });
       if (response.status === 404) return null;
-      if (response.status !== 200) throw ssoError(response, "GitHub could not verify the repository comment policy.");
+      if (response.status !== 200) throw await apiAccessError(response, "GitHub could not verify the repository comment policy.");
       if (Number(response.headers.get("content-length")) > maxBytes) throw fail("GitHub policy response is too large.", true);
       const text = await response.text();
       if (new TextEncoder().encode(text).length > maxBytes) throw fail("GitHub policy response is too large.", true);
@@ -1042,7 +1076,7 @@ const KiCadGitHubReviewApi = (() => {
   }
   const locks = new Map();
   function checkedAttachment(value, repository, capture) {
-    if (!value || value.provider !== "github" || value.repository !== repository || value.mime !== "image/png" ||
+    if (!value || value.provider !== "github" || typeof value.repository !== "string" || value.repository.toLowerCase() !== repository.toLowerCase() || value.mime !== "image/png" ||
         value.width !== capture.width || value.height !== capture.height || typeof value.url !== "string" ||
         !/^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.url)) {
       throw fail("GitHub did not return a valid screenshot attachment URL.", true);

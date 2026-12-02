@@ -2,10 +2,10 @@
 ((root) => {
   "use strict";
   const repositoryPattern = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/;
-  const filePattern = /(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd))$/i;
+  const filePattern = /(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc))$/i;
   const PROJECT_MAX_BYTES = 512 * 1024 * 1024;
   const PROJECT_MAX_FILES = 128, PARENT_MAX_CANDIDATES = 128, READ_CONCURRENCY = 4;
-  const fileByteLimit = (path) => /\.(wbk|raw|csv|tsv|json|html?|txt|egres|s[1-9][0-9]?p)$/i.test(path) ? 64 * 1024 * 1024 : (/\.kicad_(pcb|sch)$/i.test(path) ? 256 : 8) * 1024 * 1024;
+  const fileByteLimit = (path) => /\.(wbk|raw|csv|tsv|json|html?|txt|egres|s[1-9][0-9]?p)$/i.test(path) ? 64 * 1024 * 1024 : (/\.(?:kicad_(?:pcb|sch)|schdoc|pcbdoc)$/i.test(path) ? 256 : 8) * 1024 * 1024;
 
   function validRepository(value, provider = "github") {
     return typeof value === 'string' && value.length <= 500 && repositoryPattern.test(value) &&
@@ -22,7 +22,7 @@
   }
 
   function childPath(parent, name) {
-    if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch)$/i.test(name) ||
+    if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) ||
         name.startsWith("/") || /[\\\0:]/.test(name)) return null;
     const parts = parent.split("/").slice(0, -1);
     for (const part of name.split("/")) {
@@ -75,12 +75,14 @@
   // must be acyclic and all parent branches must converge on one root.
   function rootSheetPath(files, start) {
     if (files.length > PROJECT_MAX_FILES) return null;
-    const sources = new Map(files.filter(file => /(?:\.kicad_sch|\.sch)$/i.test(file.path)).map(file => [file.path, file.content]));
+    const sources = new Map(files.filter(file => /(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(file.path)).map(file => [file.path, file.content]));
+    const byLower = new Map([...sources.keys()].map(p => [p.toLowerCase(), p]));
     if (!sources.has(start)) return null;
     const parents = new Map([...sources.keys()].map(path => [path, new Set()]));
     for (const [path, content] of sources) for (const name of sheetFiles(content)) {
-      const target = childPath(path, name);
-      if (sources.has(target)) parents.get(target).add(path);
+      const rawTarget = childPath(path, name);
+      const target = rawTarget && (sources.has(rawTarget) ? rawTarget : byLower.get(rawTarget.toLowerCase()));
+      if (target && sources.has(target)) parents.get(target).add(path);
     }
     const state = new Map(), roots = new Set();
     function visit(path) {
@@ -125,7 +127,7 @@
       try { return await work; } finally { inFlight.delete(path); }
     }
     function descendants(path, content) {
-      if (!sheetCache.has(path)) sheetCache.set(path, content === null || !/(?:\.kicad_sch|\.sch)$/i.test(path) ? [] :
+      if (!sheetCache.has(path)) sheetCache.set(path, content === null || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path) ? [] :
         sheetFiles(content).map(name => childPath(path, name)).filter(Boolean));
       return sheetCache.get(path);
     }
@@ -147,7 +149,7 @@
     if (await read(file) === null) throw new Error(`KiCad file was not returned by ${provider === "gitlab" ? "GitLab" : "GitHub"} (HTTP 404): ${repository}, revision ${ref}, path ${file}. The file may be missing or repository access may be unavailable. ${provider === "gitlab" ? "Sign in to the matching GitLab server in extension settings and check your project access." : "Keep this repository open in a signed-in GitHub tab in the same browser profile and complete any organization website sign-in. Project viewing does not require a review-account token."}`);
     let roots = [file];
     let discoveryWarning = null;
-    if (/(?:\.kicad_sch|\.sch)$/i.test(file) && (listDirectory || listSchematics)) {
+    if (/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(file) && (listDirectory || listSchematics)) {
       try {
       const candidates = new Set([file]);
       if (listSchematics) {
@@ -155,7 +157,7 @@
         if (!Array.isArray(listing)) throw new Error("Provider returned an incomplete schematic repository listing.");
         if (listing.length > PARENT_MAX_CANDIDATES) throw new Error("More than 128 parent-sheet candidates; open the project root directly.");
         for (const path of listing) {
-          if (!validPath(path) || !/(?:\.kicad_sch|\.sch)$/i.test(path)) throw new Error("Provider returned an unsafe schematic repository listing.");
+          if (!validPath(path) || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path)) throw new Error("Provider returned an unsafe schematic repository listing.");
           candidates.add(path);
           if (candidates.size > PARENT_MAX_CANDIDATES) throw new Error("More than 128 parent-sheet candidates; open the project root directly.");
         }
@@ -170,7 +172,7 @@
           throw new Error("GitHub returned an incomplete schematic directory listing.");
         }
         for (const path of listing) {
-          if (!validPath(path) || !/(?:\.kicad_sch|\.sch)$/i.test(path) ||
+          if (!validPath(path) || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path) ||
               path.split("/").slice(0, -1).join("/") !== directory) {
             throw new Error("GitHub returned an unsafe schematic directory listing.");
           }

@@ -4,7 +4,7 @@
  const bounded=(value,max)=>typeof value==='string'&&value.length>0&&value.length<=max&&!/[\x00-\x1f\x7f]/.test(value);
  function origin(value){let url;try{url=new URL(value);}catch{throw Error('Enter an HTTPS repository URL.');}if(value.length>300||url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/'||!url.hostname||url.hostname.endsWith('.'))throw Error('Use an exact HTTPS provider origin.');return url.origin;}
  function repository(value,provider){return bounded(value,300)&&/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(value)&&(provider==='gitlab'||value.split('/').length===2)&&value.split('/').every(part=>part!=='.'&&part!=='..');}
- function drawing(value){return bounded(value,500)&&/\.kicad_(sch|pcb|pro)$/i.test(value)&&!value.startsWith('/')&&value.split('/').every(part=>part&&part!=='.'&&part!=='..'&&!/[\\:]/.test(part));}
+ function drawing(value){return bounded(value,500)&&/\.(?:kicad_(?:sch|pcb|pro)|prjpcb|schdoc|pcbdoc)$/i.test(value)&&!value.startsWith('/')&&value.split('/').every(part=>part&&part!=='.'&&part!=='..'&&!/[\\:]/.test(part));}
  function normalize(value){
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid recent project.');
   if(value.kind==='local'){
@@ -13,7 +13,7 @@
   }
   if(value.kind!=='remote'||!['github','gitlab'].includes(value.provider)||!repository(value.repository,value.provider)||! /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(value.ref||'')||!drawing(value.file))throw Error('Invalid saved remote project location.');
   const host=origin(value.host||(value.provider==='github'?'https://github.com':'https://gitlab.com'));if(value.provider==='github'&&host!=='https://github.com'||value.provider==='gitlab'&&['https://github.com','https://api.github.com','https://raw.githubusercontent.com'].includes(host))throw Error('Repository provider does not match its host.');
-  return{kind:'remote',provider:value.provider,host,repository:value.repository,ref:value.ref.toLowerCase(),file:value.file,name:value.file.split('/').at(-1).replace(/\.kicad_(sch|pcb|pro)$/i,'')};
+  return{kind:'remote',provider:value.provider,host,repository:value.repository,ref:value.ref.toLowerCase(),file:value.file,name:value.file.split('/').at(-1).replace(/\.(?:kicad_(?:sch|pcb|pro)|prjpcb|schdoc|pcbdoc)$/i,'')};
  }
  const identity=entry=>JSON.stringify(entry.kind==='local'?['local',entry.localId]:[entry.provider,entry.host,entry.repository.toLowerCase()]);
  function saved(value){const entry=normalize(value);if(!Number.isSafeInteger(value.lastOpened)||value.lastOpened<0||value.lastOpened>8640000000000000)throw Error('Invalid recent access time.');return{...entry,id:identity(entry),lastOpened:value.lastOpened};}
@@ -23,7 +23,7 @@
   const host=origin(url.origin),provider=host==='https://github.com'?'github':'gitlab',parts=url.pathname.replace(/\/$/,'').split('/').slice(1);let repo;try{repo=parts.map(decodeURIComponent).join('/').replace(/\.git$/,'');}catch{throw Error('Invalid repository URL.');}
   if(!repository(repo,provider)||repo.split('/').includes('-'))throw Error('Use the repository root URL, such as https://github.com/owner/project.');return{provider,host,repository:repo,url:host+'/'+repo};
  }
- function viewerURL(entry,getURL){entry=normalize(entry);if(entry.kind==='local')return getURL('local-viewer.html');const page=/\.kicad_pro$/i.test(entry.file)?'project-viewer.html':'browser-viewer.html',query=new URLSearchParams({repository:entry.repository,ref:entry.ref,...(page==='browser-viewer.html'?{head:entry.ref}:{}),file:entry.file,...(entry.provider==='gitlab'?{provider:'gitlab',host:entry.host}:{})});return getURL(page)+'?'+query;}
+ function viewerURL(entry,getURL){entry=normalize(entry);if(entry.kind==='local')return getURL('local-viewer.html');const page=/\.(?:kicad_pro|prjpcb)$/i.test(entry.file)?'project-viewer.html':'browser-viewer.html',query=new URLSearchParams({repository:entry.repository,ref:entry.ref,...(page==='browser-viewer.html'?{head:entry.ref}:{}),file:entry.file,...(entry.provider==='gitlab'?{provider:'gitlab',host:entry.host}:{})});return getURL(page)+'?'+query;}
  function createStore(area,{now=()=>Date.now()}={}){
   if(!area?.get||!area?.set)throw Error('Local extension storage is unavailable.');let queue=Promise.resolve();
   const serialize=work=>{const run=queue.then(work,work);queue=run.catch(()=>{});return run;};

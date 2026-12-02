@@ -285,3 +285,42 @@ test('aggregate group payloads retain identities before allocating terminal evid
  assert.equal(excess.omittedEvidence,0);
  assert.equal(validSelection(excess.selection),true);
 });
+
+test('subsheet KiCad 6-10 PCB paths without rootUuid cross-select parts, pins, and nets in both directions',()=>{
+ const api=require('../paired-review.js'),{buildProject}=require('../design-model.js');
+ const files=[
+  {path:'kero.kicad_sch',content:`(kicad_sch (uuid "root-uuid")
+   (sheet (at 0 0) (size 10 10) (uuid "sheet-mcu") (property "Sheetname" "MCU") (property "Sheetfile" "mcu.kicad_sch"))
+   (sheet (at 0 20) (size 10 10) (uuid "sheet-pwr") (property "Sheetname" "Power") (property "Sheetfile" "pwr.kicad_sch")))`},
+  {path:'mcu.kicad_sch',content:`(kicad_sch (uuid "mcu-file-uuid")
+   (symbol (lib_id "MCU:RP2040") (at 0 0 0) (unit 1) (uuid "sym-u1")
+    (property "Reference" "U1") (property "Footprint" "Package_DFN_QFN:QFN-56")
+    (instances (project "kero" (path "/root-uuid/sheet-mcu" (reference "U1") (unit 1))))))`},
+  {path:'pwr.kicad_sch',content:`(kicad_sch (uuid "pwr-file-uuid")
+   (symbol (lib_id "Regulator:LDO") (at 0 0 0) (unit 1) (uuid "sym-u2")
+    (property "Reference" "U2") (property "Footprint" "Package_TO_SOT_SMD:SOT-23-5")
+    (instances (project "kero" (path "/root-uuid/sheet-pwr" (reference "U2") (unit 1))))))`},
+  {path:'kero.kicad_pcb',content:`(kicad_pcb
+   (footprint "Package_DFN_QFN:QFN-56" (layer "F.Cu") (at 10 10) (uuid "fp-u1") (property "Reference" "U1") (path "/sheet-mcu/sym-u1"))
+   (footprint "Package_TO_SOT_SMD:SOT-23-5" (layer "F.Cu") (at 30 10) (uuid "fp-u2") (property "Reference" "U2") (path "/sheet-pwr/sym-u2")))`}
+ ];
+ const records=buildProject(files).objects;
+ const schObjects=records.filter(o=>o.kind==='symbol'||o.kind==='sheet');
+ const pcbObjects=records.filter(o=>o.kind==='footprint');
+ const symU1=schObjects.find(o=>o.uuid==='sym-u1');
+ const fpU1=pcbObjects.find(o=>o.uuid==='fp-u1');
+ const schSel=api.partSelection(symU1,{objects:schObjects});
+ const pcbSel=api.partSelection(fpU1,{objects:pcbObjects});
+ assert.equal(relatedPart(pcbObjects,schSel).object,fpU1);
+ assert.equal(relatedPart(schObjects,pcbSel).object,symU1);
+
+ const schGndMcu={kind:'schematic',path:'mcu.kicad_sch',name:'GND',names:['GND'],globalNames:['GND'],members:[{kind:'pin',reference:'U1',uuid:'sym-u1',pin:'57'}]};
+ const schGndPwr={kind:'schematic',path:'pwr.kicad_sch',name:'GND',names:['GND'],globalNames:['GND'],members:[{kind:'pin',reference:'U2',uuid:'sym-u2',pin:'2'}]};
+ const pcbGnd={kind:'pcb',path:'kero.kicad_pcb',name:'GND',members:[{kind:'pad',reference:'U1',pad:'57'},{kind:'pad',reference:'U2',pad:'2'}]};
+ assert.equal(relatedNet([pcbGnd],pcbObjects,netSelection(schGndMcu,schObjects)).net,pcbGnd);
+ assert.equal(relatedNet([schGndMcu,schGndPwr],schObjects,netSelection(pcbGnd,pcbObjects),'kero.kicad_sch').net,schGndMcu);
+ assert.equal(relatedNet([schGndMcu,schGndPwr],schObjects,netSelection(pcbGnd,pcbObjects),'pwr.kicad_sch').net,schGndPwr);
+
+ assert.equal(validSelection({kind:'part',path:'Board.SchDoc',reference:'U1',uuid:'altium-u1'}),true);
+ assert.equal(validSelection({kind:'part',path:'Board.PcbDoc',reference:'U1',uuid:'altium-fp1'}),true);
+});

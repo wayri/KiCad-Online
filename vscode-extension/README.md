@@ -56,11 +56,11 @@ Inspect 3D board assemblies (STEP/VRML) and pinned review threads across Dark an
 
 ![Interactive 3D board inspection](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.12.85/04-3d.jpg)
 
-## What's New in 0.20.10
+## What's New in 0.30.0
 
-- **Instant First-Open 3D & Layout Responsiveness:** `5.6×` faster 3D first-frame on 12-layer `BerkeleyLab/Marble` (`13.3 s` → `2.39 s`) via `O(1)` spatial drill-bore indexing, direct `Earcut` substrate extrusion, and lazy hidden inner-plane loading; `11.2×` lower worst-case orbit frame while 3D STEP/VRML models stream in (`0` LongTasks); and faster Layout startup via deferred hidden BoM/ratsnest parsing and single-pass WebGL2 compilation.
-- **Zero 3D Z-Fighting & Hollow Plated Drills:** Deterministic depth ordering across Normal, X-Ray, and Full-Net 3D modes, non-copper drawing-layer pad filtering, open hollow via/THT drill bores, and shaded 3D net-highlight overlays.
-- **Workspace Chrome & Probe Callout Polish:** Flush edge-to-edge sidebars, non-clipping single-row toolbars, floating `Highlighted` HUD pill, isolated 3D split-view bounds, universal outside-click / `Escape` menu dismissal, and accurate 2D/3D Bezier probe callout anchors.
+- **Private & Organization Repository Commenting:** Publish, list and read GitHub/GitLab review conversations on private and organization-managed repositories (SAML SSO, org OAuth restrictions, fine-grained PATs, self-managed GitLab), including a zero-token GitLab Browser Session transport.
+- **Polished Docked Commenting:** Right-dock comments with an inline destination/severity bar, conversation search, one-click **Publish** (`Ctrl+Enter`), **Save local** and **Web ↗** fallback, and `+ Comment` entry points.
+- **Redesigned Top Bar, Icons & Minimap:** Project name and view selectors in the top bar, fixed toolbar slots, redesigned icons, decluttered Setup menu, and a block-diagram minimap with inline multi-instance expansion, hierarchy folding, floating/maximise/fit controls and Layout/3D bulk selection.
 
 ## Compatibility, Limits & Companion Editions
 

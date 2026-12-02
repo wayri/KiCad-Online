@@ -12,7 +12,7 @@
   const caches=new Map();let nextId=0;
   const safePath=path=>typeof path==='string'&&path.length<=1000&&!path.startsWith('/')&&
     !/^[A-Za-z]:/.test(path)&&!/[\\\x00-\x1f\x7f]/.test(path)&&path.split('/').every(p=>p&&p!=='.'&&p!=='..');
-  const drawing=path=>/\.(?:kicad_(?:sch|pcb)|sch)$/i.test(path);
+  const drawing=path=>/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i.test(path);
   const bytes=text=>new TextEncoder().encode(text).byteLength;
   const text=(value,max=500)=>String(value??'').slice(0,max);
   const normalizedScope=scope=>({repository:scope?.repository||'',ref:scope?.ref||'',provider:scope?.provider||'github',host:scope?.host||'https://github.com'});
@@ -76,7 +76,7 @@
     }
     if((input.files||[]).length>LIMITS.drawings||input.totalDrawings>files.length)warnings.add(`Indexed ${files.length} of ${input.totalDrawings??input.files.length} drawings (maximum 128, 64 MiB each, 96 MiB total).`);
     let sheets=[];const netTables=new Map();
-    for(const file of files.filter(f=>/\.kicad_pcb$/i.test(f.path)&&/\(net\s+\d+\s+"/.test(f.content))){
+    for(const file of files.filter(f=>/\.(?:kicad_pcb|pcbdoc)$/i.test(f.path)&&/\(net\s+\d+\s+"/.test(f.content))){
       try{
         const ast=(dependencies.diff||Diff).parse(file.content),table=new Map();
         for(const form of ast){if(Array.isArray(form)&&form[0]==='net'&&typeof form[2]?.quoted==='string')table.set(String(form[1]),form[2].quoted);}
@@ -94,7 +94,7 @@
             detail:text([object.kind,object.properties?.Value].filter(Boolean).join(' · ')),position:object.position,
             uuid:object.uuid,reference:object.reference,objectKind:object.kind};
           if(typeof properties.Net==='string'&&properties.Net)result.netName=properties.Net;
-          if(object.kind==='footprint'&&/\.kicad_pcb$/i.test(object.path))result.canShow3D=true;
+          if(object.kind==='footprint'&&/\.(?:kicad_pcb|pcbdoc)$/i.test(object.path))result.canShow3D=true;
           add(result,{}, {...object,properties});
         }
     }
@@ -130,7 +130,7 @@
               if(!draftsman?.validate)throw Error('Draftsman validation is unavailable.');
               const document=draftsman.validate(parsed);
               if(!sameScope(document.source,input.scope))throw Error('Document belongs to another source revision.');
-              const references=[...new Set([...(document.pages||[]).flatMap(page=>page.items.filter(item=>item.type==='view').map(item=>item.file)),...Object.keys(document.source.hashes||{})])].filter(path=>safePath(path)&&/\.kicad_pcb$/i.test(path));
+              const references=[...new Set([...(document.pages||[]).flatMap(page=>page.items.filter(item=>item.type==='view').map(item=>item.file)),...Object.keys(document.source.hashes||{})])].filter(path=>safePath(path)&&/\.(?:kicad_pcb|pcbdoc)$/i.test(path));
               const sourceFile=references.length===1?references[0]:references.includes(input.scope?.file)?input.scope.file:undefined;
               record={...base,kind:'draft',label:document.title||base.label,view:'draftsman',document,sourceFile};
               parsed=Object.fromEntries(Object.entries(document).filter(([key])=>key!=='source'));
@@ -189,7 +189,7 @@
     const reports=[];let total=0,attempted=0;
     for(const item of (inventory.files||[]).slice(0,LIMITS.inventory)){
       const path=typeof item==='string'?item:item?.path;
-      if(!safePath(path)||!reportPath(path)&&!(options.project&&/\.(?:kicad_pro|pro)$/i.test(path)))continue;
+      if(!safePath(path)||!reportPath(path)&&!(options.project&&/\.(?:kicad_pro|pro|prjpcb)$/i.test(path)))continue;
       if(attempted>=LIMITS.reports){warnings.push('Saved report content is limited to 12 eligible files.');break;}
       if(Number.isFinite(item.size)&&(item.size>LIMITS.reportBytes||item.size+total>LIMITS.reportTotalBytes)){warnings.push(path+': report exceeds the saved-text byte budget.');continue;}
       attempted++;
@@ -205,13 +205,13 @@
     }
     return {reports,warnings};
   }
-  const projectStem=path=>path.replace(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch)$/i,'');
+  const projectStem=path=>path.replace(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|prjpcb|schdoc|pcbdoc)$/i,'');
   const folder=path=>path.split('/').slice(0,-1).join('/');
   function relatedInventory(inventory,paths,anchors){
-    const supported=/\.(?:kicad_pro|pro|wbk|raw|csv|tsv|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl|kicad_wks|kicad_dru|kicad_sym|kicad_mod|step|stp|wrl|glb|svg|png|bmp|jpe?g)$/i;
+    const supported=/\.(?:kicad_pro|pro|prjpcb|wbk|raw|csv|tsv|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl|kicad_wks|kicad_dru|kicad_sym|kicad_mod|step|stp|wrl|glb|svg|png|bmp|jpe?g)$/i;
     const entries=inventory.slice(0,LIMITS.inventory);
     const valid=entries.filter(item=>safePath(item?.path));
-    const projectFile=/\.(?:kicad_pro|pro)$/i;
+    const projectFile=/\.(?:kicad_pro|pro|prjpcb)$/i;
     const stems=new Set(anchors.map(projectStem));
     const ownDirectories=new Set(),otherProjects=new Map();
     for(const {path}of valid){
@@ -254,12 +254,12 @@
     const loadDrawing=path=>{
       if(!inputs.has(path))inputs.set(path,Promise.resolve().then(()=>project.loadDrawing(path)).then(files=>{
         if(!Array.isArray(files)||!files.some(file=>file.path===path))throw Error('Saved drawing unavailable: '+path);
-        const rootPath=!/\.kicad_pcb$/i.test(path)?root.KiCadBrowserData?.rootSheetPath(files,path)||path:path;
+        const rootPath=!/\.(?:kicad_pcb|pcbdoc)$/i.test(path)?root.KiCadBrowserData?.rootSheetPath(files,path)||path:path;
         return {path,rootPath,files};
       }));
       return inputs.get(path);
     };
-    const primary=drawing(entry)?[entry]:[anchor+(/\.pro$/i.test(entry)?'.sch':'.kicad_sch'),anchor+'.kicad_pcb'];
+    const primary=drawing(entry)?[entry]:/\.prjpcb$/i.test(entry)?[anchor+'.SchDoc',anchor+'.schdoc',anchor+'.PcbDoc',anchor+'.pcbdoc']:[anchor+(/\.pro$/i.test(entry)?'.sch':'.kicad_sch'),anchor+'.kicad_pcb'];
     const first=Promise.any(primary.map(loadDrawing));
     const paths=new Set(),anchors=new Set([entry]);
     const buildDrawing=({rootPath,files})=>{
@@ -273,7 +273,7 @@
     const source={pending:true};
     source.core=first.then(buildDrawing,()=>build({scope,snapshotRef,inventory:[{path:entry}],warnings:['Saved drawings are unavailable for this project.']}));
     const drawings=first.then(async selected=>{
-      const stem=projectStem(selected.rootPath),other=/\.kicad_pcb$/i.test(selected.path)?stem+'.kicad_sch':stem+'.kicad_pcb';
+      const stem=projectStem(selected.rootPath),altium=/\.(?:schdoc|pcbdoc)$/i.test(selected.path),other=/\.(?:kicad_pcb|pcbdoc)$/i.test(selected.path)?stem+(altium?'.SchDoc':'.kicad_sch'):stem+(altium?'.PcbDoc':'.kicad_pcb');
       const requested=[...new Set([...primary,other,...(project.openDrawings||[])])].filter(path=>safePath(path)&&drawing(path)&&path!==selected.path);
       const companions=await Promise.allSettled(requested.map(loadDrawing));
       let indexed=await source.core;
@@ -290,7 +290,7 @@
         warnings.push('Related file listing revision did not match the open project.');inventory=null;
       }
       const entries=relatedInventory(inventory?.files||[],paths,[...anchors]).filter(item=>!paths.has(item.path));
-      const settings=entries.filter(item=>/\.(?:kicad_pro|pro)$/i.test(item.path));
+      const settings=entries.filter(item=>/\.(?:kicad_pro|pro|prjpcb)$/i.test(item.path));
       const extra=await loadReports(options,scope,{files:[...settings,...entries.filter(item=>reportPath(item.path))]},snapshotRef);
       return merge(indexed,await build({scope,snapshotRef,inventory:entries,reports:extra.reports,warnings:[...warnings,...extra.warnings]}));
     }).finally(()=>{source.pending=false;});

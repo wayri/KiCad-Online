@@ -2,27 +2,36 @@
 ((root)=>{
 'use strict';
 const local=root.KiCadLocalProject||(typeof require==='function'?require('./local-project.js'):null);
+const getAltium=()=>root.KiCadAltiumImporter||(typeof require==='function'?require('./altium-importer.js'):null);
 const MAX=96*1024*1024,COUNT=2000;
 async function readFiles(entries,{stripFolder=false}={}){
  if(!Array.isArray(entries)||!entries.length||entries.length>COUNT)throw Error('Choose 1–2000 files.');
  let items=entries.map(item=>({file:item.file||item,path:item.path||item.webkitRelativePath||item.name}));
  if(stripFolder&&items.every(i=>typeof i.path==='string'&&i.path.includes('/')&&i.path.split('/')[0]===items[0].path.split('/')[0]))items=items.map(i=>({...i,path:i.path.split('/').slice(1).join('/')}));
- const files=[],assets=[],inventory=[],seen=new Set();let total=0,ignored=0;
+ const altium=getAltium();
+ const files=[],assets=[],inventory=[],seen=new Set();let total=0,ignored=0,projectName='Local project';
  for(const {file,path}of items){
   if(!local.pathOK(path))throw Error('Invalid local path: '+String(path).slice(0,100));
   if(seen.has(path))throw Error('Duplicate selected path: '+path);seen.add(path);
   inventory.push({path,type:'blob'});
+  const isAltium=Boolean(altium?.isAltiumPath?.(path));
   // Keep every selected filename in the tree without reading unsupported bytes.
-  if(!local.textFile(path)&&! /\.(step|stp|wrl|vrml|glb|pdf)$/i.test(path)){ignored++;continue;}
-  if(!Number.isSafeInteger(file.size)||file.size<0||file.size>(local.textFile(path)?local.textFileByteLimit(path):32*1024*1024)||(total+=file.size)>MAX)throw Error('Local imports allow 64 MiB per PCB, 8 MiB per schematic/library, 32 MiB per other file and 96 MiB per project.');
+  if(!isAltium&&!local.textFile(path)&&! /\.(step|stp|wrl|vrml|glb|pdf)$/i.test(path)){ignored++;continue;}
+  const perFileLimit=isAltium?(altium.isAltiumBoard(path)?64*1024*1024:16*1024*1024):(local.textFile(path)?local.textFileByteLimit(path):32*1024*1024);
+  if(!Number.isSafeInteger(file.size)||file.size<0||file.size>perFileLimit||(total+=file.size)>MAX)throw Error('Local imports allow 64 MiB per PCB, 8 MiB per schematic/library, 32 MiB per other file and 96 MiB per project.');
   const buffer=await file.arrayBuffer();if(buffer.byteLength!==file.size)throw Error('File changed while importing: '+path);
   const bytes=new Uint8Array(buffer);
-  if(local.textFile(path)){
+  if(isAltium){
+   if(altium.isAltiumSchematic(path)){const converted=altium.convertSchDoc(bytes,path,{preservePaths:true});files.push({path:converted.path,content:converted.content});}
+   else if(altium.isAltiumBoard(path)){const converted=altium.convertPcbDoc(bytes,path,{preservePaths:true});files.push({path:converted.path,content:converted.content});}
+   else{const content=new TextDecoder('utf-8').decode(bytes);const parsed=altium.parsePrjPcb(content,path);if(parsed?.name&&projectName==='Local project')projectName=parsed.name+' (Experimental · Altium)';files.push({path,content});}
+  }else if(local.textFile(path)){
    let content;try{content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('Source is not UTF-8 text: '+path);}
    files.push({path,content});
   }else {let text='';for(let i=0;i<bytes.length;i+=32768)text+=String.fromCharCode(...bytes.subarray(i,i+32768));assets.push({path,base64:root.btoa(text)});}
  }
- const project=local.validate({id:'imported',name:'Local project',files,assets,repositoryTree:{entries:inventory,truncated:false}});return{project,ignored};
+ if(projectName==='Local project'&&files.some(f=>/\.(?:prjpcb|schdoc|pcbdoc)$/i.test(f.path)))projectName='Altium project (Experimental)';
+ const project=local.validate({id:'imported',name:projectName,files,assets,repositoryTree:{entries:inventory,truncated:false}});return{project,ignored};
 }
 async function dropped(data){
  const entries=[...(data.items||[])].filter(i=>i.kind==='file').map(i=>i.webkitGetAsEntry?.()).filter(Boolean);

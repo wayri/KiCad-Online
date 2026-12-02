@@ -16,6 +16,6 @@ RENDERER_ASSETS += ('ui-foundation.css','analysis-simulation.js','analysis-simul
 RENDERER_ASSETS += ('simulation-workbook.js', 'simulation-workspace.js', 'bom-import.js')
 RENDERER_ASSETS += ('pdf-tools.js','pdf-viewer.html','pdf-viewer.css','pdf-viewer.js')
 VENDOR_ASSETS += _PDF_VENDOR
-RENDERER_ASSETS += ('product-version.js', 'product-info.js', 'chunked-replies.js')
+RENDERER_ASSETS += ('product-version.js', 'product-info.js', 'chunked-replies.js', 'altium-importer.js', 'power-tree.js')
 PUBLIC_ASSETS = (frozenset({'VERSION.txt'}) | frozenset(VIEWER_PAGES) | frozenset(RENDERER_ASSETS) |
                  frozenset('vendor/'+name for name in VENDOR_ASSETS))

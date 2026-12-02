@@ -40,13 +40,27 @@
   function loadOperation(key,label,work,retry){
     const previous=outerLoads.get(key);if(previous)previous.stop('Loading replaced.');
     let row=loadRows.get(key);if(!row){row=element('span');row.className='outer-load-controls';row.setAttribute('role','status');row.setAttribute('aria-live','polite');row.setAttribute('style','order:-1;flex:0 0 auto');loadRows.set(key,row);$('projectTools').append(row);}row.replaceChildren();row.hidden=false;
-    const text=element('span',label+'… '),stop=element('button','Stop loading'),again=element('button','Retry');
-    stop.type=again.type='button';stop.id='outerLoadStop-'+key;again.id='outerLoadRetry-'+key;again.hidden=true;again.addEventListener('click',()=>{row.hidden=true;retry();});row.append(text,stop,again);
+    const text=element('span',label+'… '),stop=element('button','Stop loading'),connectSession=element('button','Open & connect repo tab'),again=element('button','Retry');
+    stop.type=connectSession.type=again.type='button';stop.id='outerLoadStop-'+key;connectSession.id='outerLoadConnect-'+key;again.id='outerLoadRetry-'+key;connectSession.hidden=again.hidden=true;
+    connectSession.addEventListener('click',async()=>{
+      connectSession.disabled=true;
+      try{
+        const targetOrigin=provider==='gitlab'?(request.host||'https://gitlab.com'):'https://github.com';
+        if(typeof chrome?.permissions?.request==='function')await chrome.permissions.request({origins:[targetOrigin+'/*']}).catch(()=>{});
+        const res=await runtimeSend({type:'connect-repository-session',provider,host:targetOrigin,repository:request.headRepository||request.repository,openTab:true});
+        if(!res?.ok)throw Error(res?.error||'Could not connect repository session.');
+        row.hidden=true;retry();
+      }catch(err){text.textContent='! '+(err?.message||String(err))+' ';connectSession.disabled=false;}
+    });
+    again.addEventListener('click',()=>{row.hidden=true;retry();});row.append(text,stop,connectSession,again);
     let cancelled=false,rejectStop;const ids=new Set(),stopped=new Promise((resolve,reject)=>{rejectStop=reject;});
     const state={stop(message='Loading stopped.'){
       if(cancelled)return;cancelled=true;clearTimeout(timer);
       for(const loadId of ids)send({type:'load-cancel',loadId}).catch(()=>{});
-      text.textContent=message+' ';stop.hidden=true;again.hidden=false;rejectStop(Error(message));
+      text.textContent=message+' ';stop.hidden=true;
+      connectSession.hidden=!/website session|Keep this repository open|signed-in tab|Open the matching repository/i.test(message);
+      connectSession.disabled=false;
+      again.hidden=false;rejectStop(Error(message));
     }};
     const timer=setTimeout(()=>state.stop('Loading timed out after 2 minutes.'),120000);timer?.unref?.();
     outerLoads.set(key,state);stop.addEventListener('click',()=>state.stop());
@@ -66,8 +80,16 @@
   let pairedFile=null,crossLinked=true,pairEpoch=0;
   function crossSelectionState(enabled){crossLinked=enabled;$('crossSelectToggle')?.setAttribute('aria-pressed',String(enabled));if(!enabled){pendingSelections.clear();workspaceSelection=null;}}
   const entryFile=request.file;
-  const projectName=String(entryFile||request.repository?.split('/').at(-1)||'Project').split('/').at(-1).replace(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|brd)$/i,'').replace(/[\x00-\x1f\x7f]/g,'').slice(0,200)||'Project';
+  const projectName=String(entryFile||request.repository?.split('/').at(-1)||'Project').split('/').at(-1).replace(/\.(?:kicad_(?:pro|sch|pcb)|prjpcb|schdoc|pcbdoc|pro|sch|brd)$/i,'').replace(/[\x00-\x1f\x7f]/g,'').slice(0,200)||'Project';
   const projectHeading=$('workspaceProjectName');
+  const isAltiumFile=p=>/\.(?:prjpcb|schdoc|pcbdoc)$/i.test(p||'');
+  let altiumBadge=null;
+  function syncAltiumBadge(file){
+    if(!projectHeading?.parentElement)return;
+    const show=isAltiumFile(file)||isAltiumFile(entryFile)||isAltiumFile(pairedFile);
+    if(show&&!altiumBadge){altiumBadge=element('span','Experimental · Altium');altiumBadge.className='mode-badge experimental-badge';projectHeading.insertAdjacentElement('afterend',altiumBadge);}
+    if(altiumBadge)altiumBadge.hidden=!show;
+  }
   function activeWorkspaceFile(){
     if(activeWorkspace==='schematic'&&data.validPath(latestHierarchy?.hierarchy?.active))return latestHierarchy.hierarchy.active;
     if(activeWorkspace==='layout'||drawingMode==='3d')return isBoard(request.file)?request.file:(pairedFile||request.file);
@@ -85,11 +107,12 @@
     const refShort=request.head&&/^[a-f0-9]{12,40}$/i.test(request.head)?request.head.slice(0,12):(request.head||'');
     const repos=[request.repository,request.headRepository&&request.headRepository!==request.repository?request.headRepository:''].filter(Boolean).join(' ← ');
     projectHeading.title=[projectName,file,repos,refShort].filter(Boolean).join(' · ');
+    syncAltiumBadge(file);
   }
-  if(projectHeading){projectHeading.textContent=projectName;const initialBase=String(entryFile||'').split('/').at(-1)||'';if(initialBase&&projectHeading.dataset)projectHeading.dataset.activeFile=initialBase;projectHeading.title=projectName+' · '+(request.repository||'');}
+  if(projectHeading){projectHeading.textContent=projectName;const initialBase=String(entryFile||'').split('/').at(-1)||'';if(initialBase&&projectHeading.dataset)projectHeading.dataset.activeFile=initialBase;projectHeading.title=projectName+' · '+(request.repository||'');syncAltiumBadge(entryFile);}
   function workspaceTitle(mode){const labels={project:'Project',schematic:'Schematic',layout:'Layout','3d':'3D',bom:'BoM',simulation:'Simulation',draftsman:'PrintView',split:'Split view'};document.title=projectName+' · '+(labels[mode]||'Review')+' — KiCad Online';}
 
-  const isDrawing=path=>data.validPath(path),isBoard=path=>/\.kicad_pcb$/i.test(path||'');
+  const isDrawing=path=>data.validPath(path),isBoard=path=>/\.(?:kicad_pcb|pcbdoc)$/i.test(path||'');
   const validEntry=path=>isDrawing(path)||Boolean(globalThis.KiCadGitHub?.filePath(path));
   let activeWorkspace=isDrawing(entryFile)?(isBoard(entryFile)?'layout':'schematic'):'project',inventoryPromise=null,tabEpoch=0,pickerMounted=false,revisionPicker=null,chooserMode='split',latestHierarchy=null,latestHierarchySide=null;
   let workspaceHelpers=null;const tabs=new Map();let bomBrowser=null,bomReturnWorkspace=null,bomModelPromise=null,bomMode='schematic',bomSelection=null,bomAssembly=null,bomAssemblyEpoch=0;
@@ -138,6 +161,7 @@
     if(!side)return;const mode=pendingViewAction;pendingViewAction=null;drawingMode=mode;
     const frame=frames.get(side);
     const selection=crossLinked&&['schematic','layout','3d'].includes(mode)&&workspaceSelection?.frame!==frame?workspaceSelection?.selection:undefined;
+    if(selection)pendingSelections.delete(side);
     frame.contentWindow?.postMessage({type:'kicad-review:command',command:'workspace-view',mode,...(selection?{selection}:{})},origin());
     for(const [key,button]of tabs){button.classList.toggle('active',key===mode);button.setAttribute('aria-pressed',String(key===mode));}
     updateProjectIdentity();
@@ -256,7 +280,7 @@
     status('Finding '+(wantsBoard?'PCB layouts':'schematic root sheets')+'…');
     try{const result=await inventory(()=>chooseWorkspace(name));if(epoch!==tabEpoch)return;
       const choices=result.files.map(file=>file.path).filter(path=>isDrawing(path)&&isBoard(path)===wantsBoard);
-      const stem=entryFile.replace(/\.kicad_[^.]+$/i,'');const matching=choices.filter(path=>path.replace(/\.kicad_[^.]+$/i,'')===stem);
+      const stem=entryFile.replace(/\.(?:kicad_[^.]+|prjpcb|schdoc|pcbdoc|pro|sch)$/i,'');const matching=choices.filter(path=>path.replace(/\.(?:kicad_[^.]+|prjpcb|schdoc|pcbdoc|pro|sch)$/i,'').toLowerCase()===stem.toLowerCase());
       const path=matching.length===1?matching[0]:choices.length===1?choices[0]:null;
       if(path){displayDrawing(path);return;}
       chooserMode='single';const select=$('companionSelect');select.replaceChildren(element('option','Choose '+(wantsBoard?'PCB layout':'schematic')));select.children[0].value='';for(const path of choices){const option=element('option',path);option.value=path;select.append(option);}$('pairChooser').hidden=false;
@@ -267,9 +291,9 @@
   addEventListener('resize',revealWorkspaceTab);
   addEventListener('keydown',event=>{
     if(event.key.toLowerCase()!=='m'||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey||event.defaultPrevented||event.repeat||event.isComposing)return;
-    if(!['schematic','split'].includes(activeWorkspace)||!$('historyWorkspace').hidden)return;
+    if(!['schematic','layout','3d','split'].includes(activeWorkspace)||!$('historyWorkspace').hidden)return;
     if(event.composedPath().some(node=>node?.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(node?.tagName||'')))return;
-    const side=['head','pair'].find(side=>views.has(side)&&frameFile(side)&&!isBoard(frameFile(side)));
+    const side=['head','pair'].find(side=>views.has(side)&&frameFile(side)&&!isBoard(frameFile(side)))||['head','pair'].find(side=>views.has(side)&&frameFile(side));
     if(!side)return;
     event.preventDefault();
     frames.get(side)?.contentWindow?.postMessage({type:'kicad-review:command',command:'sheet-map-shortcut'},origin());
@@ -279,15 +303,17 @@
     globalThis.open(url||chrome.runtime.getURL('dashboard.html'),'_blank','noopener');
   });$('workspaceTabs').append(home);}for(const [name,label,icon]of [['project','Project','folder'],['schematic','Schematic','sheet'],['layout','Layout','board'],['3d','3D','cube'],['bom','BoM','assembly'],['draftsman','PrintView','draftsman'],['simulation','Simulation','analytics'],['history','History','repository']]){const button=element('button');button.type='button';button.title=label;button.setAttribute('aria-label',label+' view');if(name==='history'){button.setAttribute('aria-expanded','false');button.setAttribute('aria-controls','historyWorkspace');button.setAttribute('aria-haspopup','dialog');}if(globalThis.KiCadUIIcons)button.append(KiCadUIIcons.icon(icon));button.append(element('span',label));button.addEventListener('click',()=>{menu.open=false;openWorkspaceView(name);});tabs.set(name,button);if(['project','draftsman'].includes(name)){panel.append(button);}else $('workspaceTabs').append(button);}markWorkspace(activeWorkspace);}
   function projectControl(text,handler){const button=element('button',text);button.type='button';button.addEventListener('click',event=>{if($('workspaceHelpers'))$('workspaceHelpers').open=false;handler(event);});if(workspaceHelpers&&!['Split view','Theme'].includes(text)){workspaceHelpers.append(button);}else $('projectTools').append(button);return button;}
-  function companionValid(path){return data.validPath(path)&&/\.kicad_pcb$/i.test(path)!==/\.kicad_pcb$/i.test(request.file);}
+  function companionValid(path){return data.validPath(path)&&isBoard(path)!==isBoard(request.file);}
   function pairView(mode='both'){
     toolbar.hidden=Boolean(pairedFile);comparison.classList.toggle('single',!pairedFile);comparison.classList.toggle('paired',Boolean(pairedFile));comparison.classList.toggle('focus-pane',Boolean(pairedFile)&&mode!=='both');
-    $('headKind').textContent=/\.kicad_pcb$/i.test(request.file)?'PCB LAYOUT':'SCHEMATIC';$('basePanel').hidden=true;$('headPanel').hidden=mode==='companion';$('pairPanel').hidden=!pairedFile||mode==='main';$('changesPanel').hidden=true;
+    $('headKind').textContent=isBoard(request.file)?'PCB LAYOUT':'SCHEMATIC';$('basePanel').hidden=true;$('headPanel').hidden=mode==='companion';$('pairPanel').hidden=!pairedFile||mode==='main';$('changesPanel').hidden=true;
   }
   function openPair(path,includeInSearch=false){
     if(!companionValid(path)){status('Choose a schematic and a PCB from the same repository revision.',true);return;}
     if(includeInSearch)workspaceSearch?.setCompanion?.(path);
-    pairEpoch++;pairedFile=path;linked=false;manualMode=true;showProject('pair',request.headRepository,request.head,path);$('pairRef').textContent=request.head.slice(0,12);$('pairKind').textContent=/\.kicad_pcb$/i.test(path)?'PCB LAYOUT':'SCHEMATIC';markWorkspace('split');pairView();$('pairControls').hidden=false;$('splitOptions').hidden=false;$('pairChooser').hidden=true;status('Cross-highlight uses saved symbol identities, unique references and unambiguous saved sheet-qualified net names. Cameras remain independent.');
+    pairEpoch++;pairedFile=path;linked=false;manualMode=true;showProject('pair',request.headRepository,request.head,path);
+    if(crossLinked&&workspaceSelection?.selection)pendingSelections.set('pair',workspaceSelection.selection);
+    $('pairRef').textContent=request.head.slice(0,12);$('pairKind').textContent=isBoard(path)?'PCB LAYOUT':'SCHEMATIC';markWorkspace('split');pairView();$('pairControls').hidden=false;$('splitOptions').hidden=false;$('pairChooser').hidden=true;syncAltiumBadge(path);status('Cross-highlight uses saved symbol identities, unique references and unambiguous saved sheet-qualified net names. Cameras remain independent.');
   }
   function pairTools(){
     const split=projectControl('Split view',async()=>{tabEpoch++;if(activeWorkspace==='split'){closeSplit();return;}
@@ -305,7 +331,7 @@
     const detail=element('details'),splitSummary=element('summary');detail.className='split-options';detail.id='splitOptions';detail.hidden=true;if(globalThis.KiCadUIIcons)splitSummary.append(globalThis.KiCadUIIcons.icon('compare'));splitSummary.append(element('span','Split options'));detail.append(splitSummary);const controls=element('span');controls.id='pairControls';controls.hidden=true;detail.append(controls);
     const add=(text,handler)=>{const node=element('button',text);node.type='button';node.addEventListener('click',()=>{if($('workspaceHelpers'))$('workspaceHelpers').open=false;handler();});controls.append(node);return node;};
     const sync=projectControl('Cross-select',()=>{crossSelectionState(!crossLinked);sendCommand('detach-sync',{enabled:crossLinked});});sync.id='crossSelectToggle';sync.setAttribute('aria-pressed','true');sync.title='Toggle cross-selection across schematic, layout and detached views';sync.setAttribute('data-icon','link');
-    add('Both panes',()=>pairView());add(/\.kicad_pcb$/i.test(request.file)?'PCB only':'Schematic only',()=>pairView('main'));add(/\.kicad_pcb$/i.test(request.file)?'Schematic only':'PCB only',()=>pairView('companion'));const stack=add('Stack panes',()=>{comparison.classList.toggle('vertical');});
+    add('Both panes',()=>pairView());add(isBoard(request.file)?'PCB only':'Schematic only',()=>pairView('main'));add(isBoard(request.file)?'Schematic only':'PCB only',()=>pairView('companion'));const stack=add('Stack panes',()=>{comparison.classList.toggle('vertical');});
     function closeSplit(){
       tabEpoch++;pairEpoch++;
       markWorkspace(isBoard(request.file)?'layout':'schematic');
@@ -373,10 +399,10 @@
     if (position && Number.isFinite(position.x) && Number.isFinite(position.y)) {
       query.set("focusX", position.x); query.set("focusY", position.y);
     }
-    viewer.src = `${chrome.runtime.getURL(/\.kicad_pcb$/i.test(file) ? "pcb-viewer.html" : "schematic-viewer.html")}?${query}`;
+    viewer.src = `${chrome.runtime.getURL(isBoard(file) ? "pcb-viewer.html" : "schematic-viewer.html")}?${query}`;
     holder.append(viewer); frames.set(side, viewer);
   }
-  addEventListener('message',event=>{if(event.source===parent&&event.origin===origin()&&event.data?.type==='kicad-review:open-sheet'&&data.validPath(event.data.file)&&/\.kicad_sch$/i.test(event.data.file))frames.get('head')?.contentWindow?.postMessage({type:'kicad-review:command',command:'open-sheet',file:event.data.file},origin());});
+  addEventListener('message',event=>{if(event.source===parent&&event.origin===origin()&&event.data?.type==='kicad-review:open-sheet'&&data.validPath(event.data.file)&&/\.(?:kicad_sch|sch|schdoc)$/i.test(event.data.file))frames.get('head')?.contentWindow?.postMessage({type:'kicad-review:command',command:'open-sheet',file:event.data.file},origin());});
   addEventListener('message',event=>{
     if(event.origin!==origin()||event.source!==$('projectWorkspace').children[0]?.contentWindow)return;
     if(event.data?.type==='kicad-review:project-ready'){if(latestHierarchy)event.source.postMessage(latestHierarchy,origin());return;}

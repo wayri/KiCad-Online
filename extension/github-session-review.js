@@ -4,7 +4,7 @@
  const REPO=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/,LOGIN=/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
  const authorLogin=value=>typeof value==='string'&&(LOGIN.test(value)||value.endsWith('[bot]')&&LOGIN.test(value.slice(0,-5)));
  const section=kind=>kind==='discussion'?'discussions':'issues',categorySlug=value=>typeof value==='string'&&/^[a-z0-9][a-z0-9-]{0,99}$/.test(value)&&value!=='polls';
- function editorPage(location,repository,number,newThread,kind='issue',category){try{const url=new URL(location.href);return url.pathname==='/'+repository+'/'+section(kind)+'/'+(newThread?'new':number)&&(newThread&&kind==='discussion'?categorySlug(category)&&url.searchParams.size===1&&url.searchParams.get('category')===category:!url.search);}catch{return false;}}
+ function editorPage(location,repository,number,newThread,kind='issue',category){try{const url=new URL(location.href);const blankIssue=newThread&&kind==='issue'&&url.searchParams.size===1&&url.searchParams.get('template')==='Blank issue';return url.pathname.toLowerCase()==='/'+repository.toLowerCase()+'/'+section(kind)+'/'+(newThread?'new':number)&&(newThread&&kind==='discussion'?categorySlug(category)&&url.searchParams.size===1&&url.searchParams.get('category')===category:!url.search||blankIssue);}catch{return false;}}
  const integer=n=>Number.isSafeInteger(n)&&n>0,pending=new Map();
  const problem=message=>Object.assign(Error(message),{code:'WEBSITE_REVIEW_UNAVAILABLE'});
  function issueLocation(value,repository,number,comment=false,kind='issue'){
@@ -44,24 +44,24 @@
  function composer(doc,context={},initialPrepare=false){
   const labels=node=>String(node.getAttribute('aria-label')||[...(node.labels||[])].map(n=>n.textContent).join(' ')||(node.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>doc.getElementById(id)?.textContent||'').join(' ')).trim();
   const visible=n=>n.isConnected!==false&&!n.hidden&&!n.closest('[hidden],[aria-hidden="true"]')&&n.getClientRects().length>0;
-  const commentPlaceholder=n=>/^(?:Use Markdown to format your comment|Add a comment|Leave a comment)/i.test(String(n.getAttribute('placeholder')||'').trim());
-  const candidates=[...doc.querySelectorAll('main textarea')].filter(n=>!n.closest('.markdown-body')&&(labels(n)==='Add a comment'||labels(n)==='Markdown value'||commentPlaceholder(n)||n.getAttribute('name')==='comment[body]'&&labels(n)==='Comment'));
+  const commentPlaceholder=n=>/^(?:Use Markdown to format your comment|Add a comment|Leave a comment|Write a comment)/i.test(String(n.getAttribute('placeholder')||'').trim());
+  const candidates=[...doc.querySelectorAll('main textarea')].filter(n=>!n.closest('.markdown-body')&&(['Add a comment','Markdown value','Comment body','Write a comment'].includes(labels(n))||commentPlaceholder(n)||n.getAttribute?.('data-testid')==='markdown-editor-comment-composer'||n.getAttribute('name')==='comment[body]'&&labels(n)==='Comment'));
   const boxes=candidates.filter(n=>!n.disabled&&!n.readOnly&&visible(n));
   if(!candidates.length&&initialPrepare&&context.kind==='issue')throw Object.assign(
    Error('The GitHub comment composer is unavailable. Open the issue on GitHub to post. No comment was sent.'),{code:'WEBSITE_ISSUE_COMPOSER_MISSING'});
   if(boxes.length!==1)throw problem('Open the conversation on GitHub to use its comment composer.');
   const box=boxes[0];
   for(let parent=box.parentElement;parent&&parent.tagName!=='MAIN';parent=parent.parentElement){
-   const buttons=[...parent.querySelectorAll('button')].filter(n=>visible(n)&&!n.closest('.markdown-body')&&/^(?:Comment|Add comment)$/.test(n.textContent.trim())&&n.getAttribute?.('name')!=='comment_and_close');
+   const buttons=[...parent.querySelectorAll('button')].filter(n=>visible(n)&&!n.closest('.markdown-body')&&/^(?:Comment(?:\s*\([^)]*\))?|Add comment)$/.test(n.textContent.replace(/[\u200b-\u200d]/g,'').trim())&&n.getAttribute?.('name')!=='comment_and_close');
    if(buttons.length===1&&parent.querySelectorAll('textarea').length===1){if(context.kind==='discussion')discussionForm(box.form,[box,buttons[0]],context.repository,'/discussions/'+context.number+'/comments');return {box,button:buttons[0]};}
   }
   throw problem('GitHub comment controls changed. Use its website composer; no comment was sent.');
  }
  function newIssueComposer(doc){
   const visible=n=>n.isConnected!==false&&!n.hidden&&!n.closest('[hidden],[aria-hidden="true"]')&&n.getClientRects().length>0;
-  const titles=[...doc.querySelectorAll('main input[aria-label="Add a title"], main input[name="issue[title]"], main input[placeholder="Title"]')].filter(n=>visible(n)&&!n.disabled&&!n.readOnly);
-  const bodies=[...doc.querySelectorAll('main textarea[aria-label="Markdown value"], main textarea[name="issue[body]"], main textarea[placeholder^="Add your description"], main textarea[placeholder^="Leave a comment"]')].filter(n=>visible(n)&&!n.disabled&&!n.readOnly);
-  const buttons=[...doc.querySelectorAll('main button')].filter(n=>visible(n)&&/^(?:Create(?:\s*\([^)]*\))?|Submit new issue)$/.test(n.textContent.replace(/[\u200b-\u200d]/g,'').trim()));
+  const titles=[...doc.querySelectorAll('main input[aria-label="Add a title"], main input[aria-label="Title"], main input[name="issue[title]"], main input[placeholder="Title"], main input[data-testid="issue-title-input"]')].filter(n=>visible(n)&&!n.disabled&&!n.readOnly);
+  const bodies=[...doc.querySelectorAll('main textarea[aria-label="Markdown value"], main textarea[aria-label="Add a description"], main textarea[aria-label="Description"], main textarea[name="issue[body]"], main textarea[placeholder^="Add your description"], main textarea[placeholder^="Leave a comment"], main textarea[placeholder^="Use Markdown"]')].filter(n=>visible(n)&&!n.disabled&&!n.readOnly);
+  const buttons=[...doc.querySelectorAll('main button')].filter(n=>visible(n)&&/^(?:Create(?:\s+issue)?(?:\s*\([^)]*\))?|Submit new issue)$/.test(n.textContent.replace(/[\u200b-\u200d]/g,'').trim()));
   if(titles.length!==1||bodies.length!==1||buttons.length!==1)throw problem('GitHub new-Issue controls changed. No issue was created.');
   return {title:titles[0],box:bodies[0],button:buttons[0]};
  }

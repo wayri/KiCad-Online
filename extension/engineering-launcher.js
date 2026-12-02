@@ -58,12 +58,22 @@
   const make=(tag,text)=>{const n=d.createElement(tag);n.textContent=text;return n;},heading=make('header',''),title=make('h2','Engineering tools'),close=make('button','Close');
   close.type='button';close.onclick=()=>dialog.close();heading.className='bom-manager-heading';heading.append(title,close);
   const body=make('section','');body.className='bom-manager-controls';const status=make('p','');status.setAttribute('role','status');
-  for(const [label,page]of [['Compare designs / CSV BoMs','comparison-viewer.html'],['PDF viewer','pdf-viewer.html'],['Gerber viewer & analyzer','gerber-viewer.html'],['Import BoM / iBOM','bom-viewer.html'],['Engineering calculators','calculator-viewer.html']]){
+  const inReviewWorkspace=Boolean(d.getElementById?.('bomPane')||d.getElementById?.('bomWorkspace'));
+  const entries=[
+   ['Compare designs / CSV BoMs','comparison-viewer.html'],
+   ['PDF viewer','pdf-viewer.html'],
+   ['Gerber viewer & analyzer','gerber-viewer.html'],
+   ...(!inReviewWorkspace?[['Import BoM / iBOM','bom-viewer.html']]:[]),
+   ['Engineering calculators','calculator-viewer.html']
+  ];
+  for(const [label,page]of entries){
    const button=make('button',label);button.type='button';button.onclick=()=>{try{const target={...source};if(page==='bom-viewer.html'&&source.file)target.sourceFile=source.file;if(page==='pdf-viewer.html'&&!/\.pdf$/i.test(target.file||'')||page==='gerber-viewer.html'&&!/\.(gbr|ger|gerber|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|drl|xln)$/i.test(target.file||'')||page==='bom-viewer.html'&&!/\.(json|csv|tsv|html?)$/i.test(target.file||''))delete target.file;open(page,target);dialog.close();}catch(e){status.textContent=e.message;}};body.append(button);
   }
-  body.append(make('p','For simulation plots and overlays, select a saved results report in the project tree. Supported reports retain their source revision.'));
-  if(source.file&&/\.(json|csv|tsv|wbk|raw|txt|html?|egres|s[1-9][0-9]?p)$/i.test(source.file)){
-   const button=make('button','Open selected results report');button.type='button';button.onclick=()=>{try{open('analysis-viewer.html',source);dialog.close();}catch(e){status.textContent=e.message;}};body.append(button);
+  if(!inReviewWorkspace){
+   body.append(make('p','For simulation plots and overlays, select a saved results report in the project tree. Supported reports retain their source revision.'));
+   if(source.file&&/\.(json|csv|tsv|wbk|raw|txt|html?|egres|s[1-9][0-9]?p)$/i.test(source.file)){
+    const button=make('button','Open selected results report');button.type='button';button.onclick=()=>{try{open('analysis-viewer.html',source);dialog.close();}catch(e){status.textContent=e.message;}};body.append(button);
+   }
   }
   dialog.append(heading,body,status);dialog.addEventListener('close',()=>dialog.remove(),{once:true});d.body.append(dialog);dialog.showModal();return dialog;
  }

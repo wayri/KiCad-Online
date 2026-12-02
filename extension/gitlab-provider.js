@@ -77,7 +77,17 @@
     }catch(error){if(error.name==='AbortError')throw Error(signal?.aborted?'Project loading cancelled.':'GitLab retrieval timed out.');throw error;}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
   async function json(url){const result=await response(url);if(!result)throw new Error('GitLab resource was not found or access is unavailable.');return {...result,value:JSON.parse(new TextDecoder().decode(result.bytes))};}
-  async function file(repository,ref,path,maxBytes=Infinity){scope(repository,ref,path);const result=await response(`${endpoint(repository)}/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(ref)}`,Math.min(root.KiCadBrowserData.fileByteLimit(path),maxBytes));return result?new TextDecoder().decode(result.bytes):null;}
+  async function file(repository,ref,path,maxBytes=Infinity){
+    scope(repository,ref,path);
+    const result=await response(`${endpoint(repository)}/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(ref)}`,Math.min(root.KiCadBrowserData.fileByteLimit(path),maxBytes));
+    if(!result)return null;
+    if(/\.(?:schdoc|pcbdoc)$/i.test(path)){
+      const altium=root.KiCadAltiumImporter||(typeof require==='function'?require('./altium-importer.js'):null);
+      if(!altium)throw Error('Experimental Altium importer is unavailable; reload the extension.');
+      return (/\.pcbdoc$/i.test(path)?altium.convertPcbDoc(result.bytes,path,{preservePaths:true}):altium.convertSchDoc(result.bytes,path,{preservePaths:true})).content;
+    }
+    return new TextDecoder().decode(result.bytes);
+  }
   async function resolve(repository,ref,path){scope(repository,ref,path);const {value}=await json(`${endpoint(repository)}/commits/${encodeURIComponent(ref)}`);if(!SHA.test(value?.id)||SHA.test(ref)&&value.id.toLowerCase()!==ref.toLowerCase())throw new Error('GitLab did not resolve the requested immutable revision.');return {repository,ref,sha:value.id.toLowerCase()};}
   async function tree(repository,ref,directory='',recursive=true){
     if(directory&&!validPath(directory))throw new Error('Invalid GitLab directory.');
@@ -90,18 +100,18 @@
     if(more)warnings.push('GitLab tree discovery stopped at 1000 entries; the project listing may be incomplete.');
     return {entries:entries.filter(item=>item?.type==='blob'&&item.mode!=='120000'&&validPath(item.path)),warnings};
   }
-  async function directory(repository,ref,path,includeBoards=false){const result=await tree(repository,ref,path,false);if(result.warnings.length)throw new Error(result.warnings[0]);return result.entries.filter(item=>(includeBoards?/\.(?:kicad_(?:sch|pcb)|sch)$/i:/\.(?:kicad_sch|sch)$/i).test(item.path)&&item.path.split('/').slice(0,-1).join('/')===path).map(item=>item.path);}
+  async function directory(repository,ref,path,includeBoards=false){const result=await tree(repository,ref,path,false);if(result.warnings.length)throw new Error(result.warnings[0]);return result.entries.filter(item=>(includeBoards?/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i:/\.(?:kicad_sch|sch|schdoc)$/i).test(item.path)&&item.path.split('/').slice(0,-1).join('/')===path).map(item=>item.path);}
   async function schematics(repository,ref){
     if(!validRepository(repository)||!SHA.test(ref||''))throw new Error('A pinned GitLab commit is required for schematic discovery.');
     const listing=await tree(repository,ref);if(listing.warnings.length)throw new Error(listing.warnings[0]);
-    const files=listing.entries.filter(item=>/\.(?:kicad_sch|sch)$/i.test(item.path)).map(item=>item.path);
+    const files=listing.entries.filter(item=>/\.(?:kicad_sch|sch|schdoc)$/i.test(item.path)).map(item=>item.path);
     if(files.length>root.KiCadBrowserData.PROJECT_MAX_FILES)throw new Error('More than 128 parent-sheet candidates; open the project root directly.');
     return files.sort();
   }
   async function inventory(repository,ref,path){
     scope(repository,ref,path);
     const snapshot=await resolve(repository,ref,path);
-    const directory=/\.(?:kicad_pro|pro)$/i.test(path)?path.split('/').slice(0,-1).join('/'):'';
+    const directory=/\.(?:kicad_pro|pro|prjpcb)$/i.test(path)?path.split('/').slice(0,-1).join('/'):'';
     const listing=await tree(repository,snapshot.sha,directory);
     const files=listing.entries.filter(item=>root.KiCadGitHub.filePath(item.path)&&(!directory||item.path.startsWith(directory+'/')));
     return {files:files.sort((a,b)=>a.path.localeCompare(b.path)).map(item=>({path:item.path,size:0})),snapshotRef:snapshot.sha,warnings:listing.warnings};

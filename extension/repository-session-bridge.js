@@ -47,6 +47,12 @@
    if(reviewLoads>=2){reply({ok:false,error:'Wait for the current website review request.'});return false;}reviewLoads++;
    Promise.resolve().then(()=>root.KiCadGitHubSessionReview.create().dispatch(message)).then(result=>reply({ok:true,result}),error=>{const known=['WEBSITE_REVIEW_UNAVAILABLE','WEBSITE_REVIEW_UNCERTAIN','WEBSITE_ISSUE_COMPOSER_MISSING'].includes(error?.code);reply({ok:false,error:known?String(error.message).slice(0,500):'GitHub website review access is unavailable. Keep the matching signed-in repository tab open.',...(known?{code:error.code}:{})});}).finally(()=>{reviewLoads--;});return true;
   }
+  if(message.type==='gitlab-session-review'&&location.origin!=='https://github.com'&&location.protocol==='https:'){
+   if(['prepare','verify','commit','prepare-create','verify-create','commit-create'].includes(message.action)&&![root.chrome.runtime.getURL('background.js'),root.chrome.runtime.getURL('_generated_background_page.html')].includes(sender.url))return false;
+   if(!root.KiCadGitLabSessionReview){reply({ok:false,error:'Reload this GitLab project tab and reconnect.'});return false;}
+   if(reviewLoads>=2){reply({ok:false,error:'Wait for the current GitLab website review request.'});return false;}reviewLoads++;
+   Promise.resolve().then(()=>root.KiCadGitLabSessionReview.create().dispatch(message)).then(result=>reply({ok:true,result}),error=>{const known=['WEBSITE_REVIEW_UNAVAILABLE','WEBSITE_REVIEW_UNCERTAIN','WEBSITE_ISSUE_COMPOSER_MISSING'].includes(error?.code);reply({ok:false,error:known?String(error.message).slice(0,500):'GitLab website review access is unavailable. Keep the matching signed-in GitLab project tab open.',...(known?{code:error.code}:{})});}).finally(()=>{reviewLoads--;});return true;
+  }
   const reader=message.type==='github-session-read'&&location.origin==='https://github.com'?root.KiCadGitHubSessionReader:message.type==='gitlab-session-read'&&location.origin!=='https://github.com'?root.KiCadGitLabSessionReader:null;
   if(!reader)return false;const id=message.requestId,bytes=message.limit??8*1024*1024;
   if(id!==undefined&&(typeof id!=='string'||!/^load-[a-f0-9]{32}$/.test(id)||loads.has(id))||loads.size>=4||!Number.isInteger(bytes)||bytes<1||bytes>256*1024*1024||(reservedBytes+bytes>128*1024*1024&&!(reservedBytes===0&&bytes<=256*1024*1024))){reply({ok:false,error:'Invalid repository read identifier or request budget.'});return false;}

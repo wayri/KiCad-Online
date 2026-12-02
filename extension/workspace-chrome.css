@@ -118,7 +118,7 @@ body[data-workspace-chrome].vscode-high-contrast,body[data-workspace-chrome].vsc
 body[data-workspace-chrome] #frameControls .workspace-mode-switch{width:auto;min-width:54px;display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:0 0 auto;min-height:30px;height:30px;padding:4px 9px;font-size:11px;border:1px solid var(--line);background:transparent}
 body[data-workspace-chrome] #frameControls .workspace-mode-switch[hidden]{display:none}
 body[data-workspace-chrome] #frameControls .workspace-mode-switch[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
-body[data-workspace-chrome]:has(#mode3d[aria-pressed=true]) #frameControls .tool-group:has(#fitDrawing){display:none}
+body[data-workspace-chrome]:not([data-unified-dock=true]):has(#mode3d[aria-pressed=true]) #frameControls .tool-group:has(#fitDrawing){display:none}
 body[data-workspace-chrome] .workspace-tools-menu .workspace-quick-tools{grid-template-columns:repeat(4,minmax(0,1fr))}
 body[data-workspace-chrome] .workspace-tools-menu .compatibility-button{margin-top:5px;border-top:1px solid var(--line);padding-top:8px;color:var(--muted);font-size:11px}
 body[data-workspace-chrome] #drawingTools{gap:4px;padding-block:6px}
@@ -181,7 +181,7 @@ body[data-workspace-chrome] #drawingTools .button-label{display:none}
 @media(pointer:coarse){body[data-workspace-chrome] #drawingTools button{padding:13px}}
 
 @media(pointer:fine){
- body[data-workspace-chrome] #frameControls :is(#focusView,#terminalNumbersButton,#toggleCommentMarkers,.workspace-view-options){width:calc(28px * var(--ui-scale,1));min-width:calc(28px * var(--ui-scale,1));flex:0 0 calc(28px * var(--ui-scale,1));height:calc(28px * var(--ui-scale,1));min-height:calc(28px * var(--ui-scale,1));padding:5px}
+ body[data-workspace-chrome] #frameControls :is(#focusView,#terminalNumbersButton,#toggleCommentMarkers,#quickCommentButton,.workspace-view-options){width:calc(28px * var(--ui-scale,1));min-width:calc(28px * var(--ui-scale,1));flex:0 0 calc(28px * var(--ui-scale,1));height:calc(28px * var(--ui-scale,1));min-height:calc(28px * var(--ui-scale,1));padding:5px}
  body[data-workspace-chrome] #frameControls .workspace-mode-switch{width:auto;min-width:calc(52px * var(--ui-scale,1));flex:0 0 auto;height:calc(28px * var(--ui-scale,1));min-height:calc(28px * var(--ui-scale,1));padding:4px 9px}
  body[data-workspace-chrome] #frameControls #netQuickViews{height:calc(28px * var(--ui-scale,1));min-height:calc(28px * var(--ui-scale,1));padding:4px 8px;font-size:calc(11px * var(--ui-scale,1))}
 }
@@ -204,17 +204,16 @@ body[data-workspace-chrome] #frameControls .quick-variant #variantSelect{width:a
  body[data-workspace-chrome] #frameControls .workspace-search-holder:empty{display:none}
  body[data-workspace-chrome] #frameControls .workspace-search-holder{flex:0 1 clamp(150px,18vw,260px);min-width:120px;margin-inline:0}
 }
-@media(min-width:840px) and (pointer:fine){
- body[data-workspace-chrome]:not([data-bom-companion=true]) #frameControls>.workspace-highlight-bar{position:fixed;top:46px;left:calc(50% - var(--tool-strip-width,42px) / 2);transform:translateX(-50%);z-index:15;width:max-content;max-width:calc(100vw - 120px);flex:none;flex-wrap:nowrap;border:1px solid var(--line);border-radius:999px;padding:3px 6px 3px 12px;gap:6px;background:color-mix(in srgb,var(--panel) 95%,transparent);backdrop-filter:blur(8px);box-shadow:0 6px 22px #0005}
- body[data-workspace-chrome]:not([data-bom-companion=true]):has(#threePane:not([hidden])) #frameControls>.workspace-highlight-bar{top:88px}
- body[data-workspace-chrome]:not([data-bom-companion=true]):has(:is(#designInspector,#commentsSidebar):not([hidden])):not(:has(#designNavigator:not([hidden]))) #frameControls>.workspace-highlight-bar{left:calc(50% - 175px);max-width:calc(100vw - 440px)}
- body[data-workspace-chrome]:not([data-bom-companion=true]):has(#designNavigator:not([hidden])):not(:has(:is(#designInspector,#commentsSidebar):not([hidden]))) #frameControls>.workspace-highlight-bar{left:calc(50% + 145px);max-width:calc(100vw - 420px)}
- body[data-workspace-chrome]:not([data-bom-companion=true]):has(#designNavigator:not([hidden])):has(:is(#designInspector,#commentsSidebar):not([hidden])) #frameControls>.workspace-highlight-bar{max-width:calc(100vw - 720px)}
- body[data-workspace-chrome]:not([data-bom-companion=true]) #frameControls>.workspace-highlight-bar .workspace-highlight-chips{flex:0 1 auto;flex-wrap:nowrap;overflow:hidden}
- body[data-workspace-chrome]:not([data-bom-companion=true]) #frameControls>.workspace-highlight-bar .workspace-highlight-chip{white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis;padding:2px 8px;border-radius:999px}
- body[data-workspace-chrome]:not([data-bom-companion=true]) #frameControls>.workspace-highlight-bar>button{min-height:24px;height:24px;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line);background:var(--raised)}
- body[data-workspace-chrome]:not([data-bom-companion=true]) #frameControls>.workspace-highlight-bar>button:hover:not(:disabled){background:var(--hover);border-color:var(--accent)}
-}
+/* Highlight bar docks cleanly inside #highlightBarSlot in the right side panel; never overlaps #frameControls. */
+body[data-workspace-chrome] #highlightBarSlot:empty,body[data-workspace-chrome] #highlightBarSlot:not(:has(.workspace-highlight-bar:not([hidden]))){display:none}
+body[data-workspace-chrome] #highlightBarSlot{flex:0 0 auto;padding:6px 10px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--selected) 36%,var(--panel))}
+body[data-workspace-chrome] #highlightBarSlot .workspace-highlight-bar{position:static;inset:auto;transform:none;width:100%;max-width:100%;border:0;padding:0;gap:5px;background:transparent;box-shadow:none}
+body[data-workspace-chrome] #highlightBarSlot .workspace-highlight-chips{flex:1 1 100%;max-height:68px;overflow-y:auto;gap:4px}
+body[data-workspace-chrome] #highlightBarSlot .workspace-highlight-chip{font-size:11px;padding:2px 7px;border-radius:6px}
+body[data-workspace-chrome] #highlightBarSlot .workspace-highlight-bar>button{min-height:24px;height:24px;padding:2px 8px;border-radius:6px;font-size:11px;border:1px solid var(--line);background:var(--raised)}
+body[data-workspace-chrome] #highlightBarSlot .workspace-highlight-bar>button.workspace-highlight-dp,
+body[data-workspace-chrome] #highlightBarSlot .workspace-highlight-bar>button.workspace-highlight-comment{background:var(--selected);color:var(--accent);border-color:var(--accent);font-weight:600}
+body[data-workspace-chrome] #highlightBarSlot .workspace-highlight-bar>button:hover:not(:disabled){background:var(--hover);border-color:var(--accent)}
 body[data-workspace-chrome] #designInspector .kicad-field-table th:first-child{width:26%}
 
 /* Review header actions contain readable labels, unlike icon-only ribbons. */
@@ -390,3 +389,807 @@ body[data-workspace-chrome] #extraReviewControls :is(.variant-icon,#highlightCon
 }
 body[data-workspace-chrome] .sidebar-dock .dock-tab>.ui-icon{display:block;width:calc(16px * var(--ui-scale,1));height:calc(16px * var(--ui-scale,1));flex:none}
 body[data-workspace-chrome] .sidebar-dock .dock-tab :is(.sr-only,.button-label,.mobile-sidebar-label){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+
+
+/* Unified top toolbar, left sheet-only tree, always-visible right dock, net hover bubble, power tree, and docked minimap. */
+body[data-workspace-chrome][data-unified-dock=true] #drawingTools,
+body[data-workspace-chrome][data-unified-dock=true] #reviewWorkspace>.sidebar-dock,
+body[data-workspace-chrome][data-unified-dock=true] :is(#partsButton,#propertiesButton,#commentsButton,#mainLayerBrowser,#reviewToolsButton,#netQuickViews,#closeNavigator,#closeInspector,#closeComments,#pinNavigator,#pinInspector,#pinComments,#floatComments,#extraReviewControls,#ruleWindow,#floatingLayerBar),
+body[data-workspace-chrome][data-unified-dock=true] #designNavigator>.navigator-tabs,
+body[data-workspace-chrome][data-unified-dock=true] #designNavigator>.sidebar-resize-handle,
+body[data-workspace-chrome][data-unified-dock=true] #designInspector>.inspector-tabs,
+body[data-workspace-chrome][data-unified-dock=true] #designInspector>.sidebar-heading,
+body[data-workspace-chrome][data-unified-dock=true] #designInspector>.sidebar-resize-handle,
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar>.sidebar-heading,
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar>.sidebar-resize-handle,
+body[data-workspace-chrome][data-unified-dock=true] #viewerSettings #closeSettings{
+  display:none!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .tool-group:not(:has(> :not([hidden]))){
+  display:none!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #reviewWorkspace{
+  --tool-strip-width:0px!important;
+  --pinned-left-width:0px!important;
+  --pinned-right-width:0px!important;
+  display:flex!important;
+  flex-direction:row!important;
+  align-items:stretch!important;
+  padding:0!important;
+  min-height:0;
+  overflow:hidden;
+}
+body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused) #designNavigator:not([hidden]){
+  position:relative!important;
+  inset:auto!important;
+  flex:0 0 clamp(236px,17vw,284px);
+  width:clamp(236px,17vw,284px)!important;
+  max-width:308px;
+  height:auto!important;
+  border:0!important;
+  border-right:1px solid var(--line)!important;
+  border-radius:0!important;
+  box-shadow:none!important;
+  display:flex!important;
+  flex-direction:column;
+  overflow:hidden;
+  z-index:2;
+}
+body[data-workspace-chrome][data-unified-dock=true] #designNavigator[hidden],
+body[data-workspace-chrome][data-unified-dock=true].drawing-focused :is(#designNavigator,#designInspector,#standaloneTopBar){
+  display:none!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #drawingHost{
+  flex:1 1 0%!important;
+  min-width:0!important;
+  min-height:0!important;
+  position:relative;
+}
+body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused) #designInspector{
+  position:relative!important;
+  inset:auto!important;
+  flex:0 0 clamp(308px,24vw,364px);
+  width:clamp(308px,24vw,364px)!important;
+  max-width:410px;
+  height:auto!important;
+  border:0!important;
+  border-left:1px solid var(--line)!important;
+  border-radius:0!important;
+  box-shadow:none!important;
+  display:flex!important;
+  flex-direction:column;
+  overflow:hidden;
+  z-index:2;
+}
+@media(max-width:860px){
+  body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused) #designNavigator:not([hidden]){flex-basis:196px;width:196px!important}
+  body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused) #designInspector{flex-basis:276px;width:276px!important}
+}
+
+/* Standalone Row 1 Header + Fixed-Slot Row 2 CAD Toolbar */
+.standalone-top-bar{
+  display:grid;
+  grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;
+  align-items:center;
+  gap:10px;
+  min-height:calc(40px * var(--ui-scale,1));
+  padding:4px 10px;
+  background:var(--panel);
+  border-bottom:1px solid var(--line);
+  flex:0 0 auto;
+}
+.standalone-brand-cluster,.standalone-nav-cluster,.standalone-action-cluster{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+}
+.standalone-brand{
+  font-size:calc(12.5px * var(--ui-scale,1));
+  font-weight:700;
+  color:var(--text);
+  white-space:nowrap;
+  padding-inline-end:6px;
+}
+.standalone-brand-cluster #openProjectDashboard{
+  height:calc(28px * var(--ui-scale,1));
+  min-height:calc(28px * var(--ui-scale,1));
+  padding:0 9px;
+  font-size:calc(11.5px * var(--ui-scale,1));
+  border:1px solid var(--line);
+  background:var(--raised);
+  color:var(--text);
+}
+.standalone-nav-cluster{justify-content:flex-start;overflow-x:auto;scrollbar-width:none}
+.standalone-nav-cluster::-webkit-scrollbar{display:none}
+.standalone-action-cluster{justify-content:flex-end;margin-left:auto}
+.standalone-action-cluster button{
+  width:calc(30px * var(--ui-scale,1));
+  min-width:calc(30px * var(--ui-scale,1));
+  height:calc(30px * var(--ui-scale,1));
+  min-height:calc(30px * var(--ui-scale,1));
+  padding:0;
+  border:1px solid transparent;
+  background:transparent;
+}
+.standalone-action-cluster button .button-label{display:none}
+
+/* Unified Row 2 (#frameControls): Fixed icon & readout slots on left, Search anchored right */
+body[data-workspace-chrome][data-unified-dock=true] #frameControls{
+  display:flex!important;
+  align-items:center!important;
+  flex-wrap:nowrap!important;
+  gap:6px!important;
+  min-height:calc(38px * var(--ui-scale,1));
+  padding:4px 10px!important;
+  overflow-x:auto;
+  overflow-y:visible;
+  scrollbar-width:none;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls::-webkit-scrollbar{display:none}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .drawing-title,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #focusView,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #reviewToolsButton,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #mode3d,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #viewOppositeDrawing,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #highlightDifferentialPair{
+  display:none!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .frame-actions{
+  order:10;
+  display:inline-flex!important;
+  align-items:center!important;
+  flex-wrap:nowrap!important;
+  gap:6px!important;
+  flex:0 0 auto!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #viewScale{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:calc(52px * var(--ui-scale,1))!important;
+  min-width:calc(52px * var(--ui-scale,1))!important;
+  flex:0 0 calc(52px * var(--ui-scale,1))!important;
+  text-align:center;
+  font-variant-numeric:tabular-nums;
+  font-size:calc(11px * var(--ui-scale,1));
+  color:var(--text);
+  white-space:nowrap;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-viewport-group,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-inspect-group,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-context-group{
+  display:inline-flex;
+  align-items:center;
+  flex-wrap:nowrap;
+  gap:2px;
+  padding:2px 4px;
+  flex:0 0 auto;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-context-group:not(:has(> :not([hidden]))){
+  display:none!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-inspect-group #selectionMode{
+  width:calc(118px * var(--ui-scale,1))!important;
+  min-width:calc(118px * var(--ui-scale,1))!important;
+  flex:0 0 calc(118px * var(--ui-scale,1))!important;
+  height:calc(26px * var(--ui-scale,1));
+  min-height:calc(26px * var(--ui-scale,1));
+  border-radius:5px;
+  border:1px solid var(--line);
+  background:var(--control);
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-inspect-group button:has(.ui-icon){
+  width:calc(28px * var(--ui-scale,1))!important;
+  min-width:calc(28px * var(--ui-scale,1))!important;
+  flex:0 0 calc(28px * var(--ui-scale,1))!important;
+  height:calc(26px * var(--ui-scale,1))!important;
+  min-height:calc(26px * var(--ui-scale,1))!important;
+  padding:4px!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-inspect-group button:has(.ui-icon) .button-label,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-inspect-group #netQuickViews:has(.ui-icon) span:not(.ui-icon){
+  position:absolute!important;
+  clip-path:inset(50%)!important;
+  width:1px!important;
+  height:1px!important;
+  overflow:hidden!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #allSheetPagesButton,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #ratsnestToggle,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #schematicVariablesButton{
+  width:auto!important;
+  min-width:0!important;
+  height:calc(26px * var(--ui-scale,1))!important;
+  min-height:calc(26px * var(--ui-scale,1))!important;
+  padding:0 8px!important;
+  font-size:calc(11px * var(--ui-scale,1));
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #allSheetPagesButton .button-label,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #ratsnestToggle .button-label,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #schematicVariablesButton .button-label{
+  display:inline!important;
+  position:static!important;
+  clip-path:none!important;
+  width:auto!important;
+  height:auto!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .top-sheet-navigation{
+  order:32;
+  flex:0 0 auto;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .top-sheet-navigation #sheetLabel>span,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .top-sheet-navigation #sheetLabel{
+  font-size:0;
+  gap:0;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .top-sheet-navigation #sheetSelect{
+  font-size:calc(11.5px * var(--ui-scale,1));
+  width:calc(154px * var(--ui-scale,1))!important;
+  min-width:calc(154px * var(--ui-scale,1))!important;
+  max-width:calc(154px * var(--ui-scale,1))!important;
+  height:calc(28px * var(--ui-scale,1))!important;
+  min-height:calc(28px * var(--ui-scale,1))!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .sheet-instance-select{
+  order:34;
+  width:calc(138px * var(--ui-scale,1));
+  flex:0 0 auto;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .quick-variant{
+  order:36;
+  flex:0 0 auto;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-search-holder,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .universal-search{
+  order:85!important;
+  margin-left:auto!important;
+  margin-right:0!important;
+  flex:0 1 clamp(210px,22vw,310px)!important;
+  min-width:170px!important;
+  max-width:320px!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-project-search-popup{
+  right:0!important;
+  left:auto!important;
+}
+body[data-workspace-chrome] #highlightDifferentialPair{
+  width:auto!important;
+  min-width:0!important;
+  height:calc(26px * var(--ui-scale,1));
+  min-height:calc(26px * var(--ui-scale,1));
+  padding:0 9px!important;
+  border-radius:6px;
+  border:1px solid var(--accent)!important;
+  background:var(--selected)!important;
+  color:var(--accent)!important;
+  font-size:11px;
+  font-weight:650;
+  white-space:nowrap;
+}
+body[data-workspace-chrome] #highlightDifferentialPair[hidden]{display:none!important}
+body[data-workspace-chrome] #highlightDifferentialPair:hover:not(:disabled){
+  background:color-mix(in srgb,var(--accent) 22%,var(--selected))!important;
+  color:var(--text)!important;
+}
+.altium-experimental-badge{
+  display:inline-flex!important;
+  align-items:center;
+  justify-content:center;
+  flex:0 0 auto;
+  height:24px!important;
+  min-height:24px!important;
+  width:auto!important;
+  min-width:0!important;
+  padding:0 9px!important;
+  border-radius:999px!important;
+  font-size:11px!important;
+  line-height:1!important;
+  white-space:nowrap!important;
+  background:rgba(245,158,11,0.14)!important;
+  color:#fbbf24!important;
+  border:1px solid rgba(245,158,11,0.45)!important;
+  font-weight:650!important;
+}
+body[data-ui-theme=light] .altium-experimental-badge,[data-theme=light] .altium-experimental-badge{
+  background:rgba(217,119,6,0.12)!important;
+  color:#b45309!important;
+  border-color:rgba(217,119,6,0.4)!important;
+}
+
+/* Clean Left Sheet Hierarchy Browser */
+body[data-workspace-chrome][data-unified-dock=true] #designNavigator>#sheetsPane{
+  display:flex!important;
+  flex-direction:column;
+  flex:1 1 0%;
+  min-height:0;
+  padding:8px;
+  gap:6px;
+  overflow:hidden;
+}
+body[data-workspace-chrome][data-unified-dock=true] #sheetsPane .sheet-navigation{display:none!important}
+body[data-workspace-chrome][data-unified-dock=true] #sheetsPane #sheetSearch{
+  min-height:28px;
+  height:28px;
+  padding:4px 8px;
+  font-size:11.5px;
+}
+body[data-workspace-chrome][data-unified-dock=true] #sheetsPane #sheetCount{
+  margin:0;
+  font-size:10.5px;
+  color:var(--muted);
+}
+body[data-workspace-chrome][data-unified-dock=true] #sheetsPane #sheetList{
+  flex:1 1 0%;
+  min-height:0;
+  overflow-y:auto;
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+}
+body[data-workspace-chrome][data-unified-dock=true] .sheet-tree-controls{
+  display:flex;
+  gap:4px;
+  margin-bottom:4px;
+}
+body[data-workspace-chrome][data-unified-dock=true] .sheet-tree-controls button{
+  flex:1 1 0%;
+  min-height:24px;
+  height:24px;
+  padding:0 6px;
+  font-size:10.5px;
+  background:transparent;
+  border:1px solid var(--line);
+  color:var(--muted);
+}
+body[data-workspace-chrome][data-unified-dock=true] .sheet-row{
+  display:flex;
+  align-items:center;
+  gap:2px;
+  min-height:28px;
+}
+body[data-workspace-chrome][data-unified-dock=true] .sheet-toggle{
+  flex:0 0 16px;
+  width:16px;
+  min-width:16px;
+  height:22px;
+  min-height:22px;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:var(--muted);
+  font-size:11px;
+}
+body[data-workspace-chrome][data-unified-dock=true] .sheet-open{
+  flex:1 1 auto;
+  min-width:0;
+  display:inline-flex;
+  align-items:center;
+  justify-content:flex-start;
+  gap:7px;
+  padding:4px 7px;
+  min-height:27px;
+  border:1px solid transparent;
+  border-radius:6px;
+  background:transparent;
+  text-align:left;
+}
+body[data-workspace-chrome][data-unified-dock=true] .sheet-open.selected{
+  background:var(--selected);
+  color:var(--selected-ink);
+  border-color:color-mix(in srgb,var(--accent) 52%,var(--line));
+  font-weight:600;
+}
+body[data-workspace-chrome][data-unified-dock=true] .sheet-page-num{
+  flex:0 0 auto;
+  min-width:20px;
+  height:18px;
+  padding:0 5px;
+  display:inline-grid;
+  place-items:center;
+  border-radius:4px;
+  font-size:10.5px;
+  font-weight:650;
+  font-variant-numeric:tabular-nums;
+  background:var(--raised);
+  color:var(--muted);
+  border:1px solid var(--line);
+}
+body[data-workspace-chrome][data-unified-dock=true] .sheet-open.selected .sheet-page-num{
+  background:color-mix(in srgb,var(--accent) 18%,var(--selected));
+  color:var(--accent);
+  border-color:color-mix(in srgb,var(--accent) 45%,transparent);
+}
+body[data-workspace-chrome][data-unified-dock=true] .sheet-name{
+  flex:1 1 auto;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font-size:12px;
+}
+body[data-workspace-chrome][data-unified-dock=true] .sheet-net-badge{
+  flex:0 0 auto;
+  margin-left:auto;
+  color:var(--accent);
+  font-size:10px;
+}
+
+/* Bottom-right Layers button (Layout only) & Layout Net Hover Cursor Bubble */
+body[data-workspace-chrome][data-unified-dock=true] #floatingLayerSelector{
+  position:absolute;
+  right:14px;
+  bottom:14px;
+  z-index:9;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  min-height:32px;
+  height:32px;
+  padding:0 12px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:color-mix(in srgb,var(--panel) 92%,transparent);
+  backdrop-filter:blur(8px);
+  color:var(--text);
+  font-size:12px;
+  font-weight:600;
+  box-shadow:0 4px 16px #0005;
+}
+body[data-workspace-chrome][data-unified-dock=true] #floatingLayerSelector[hidden]{display:none!important}
+body[data-workspace-chrome][data-unified-dock=true] #floatingLayerSelector:hover{border-color:var(--accent);background:var(--hover)}
+.net-hover-bubble{
+  position:absolute;
+  z-index:30;
+  pointer-events:none;
+  display:inline-flex;
+  align-items:baseline;
+  gap:8px;
+  max-width:min(460px,calc(100% - 16px));
+  padding:5px 10px;
+  border-radius:7px;
+  border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line));
+  background:color-mix(in srgb,var(--panel) 96%,#000);
+  color:var(--text);
+  box-shadow:0 8px 24px #0006;
+  font-size:12px;
+  line-height:1.35;
+}
+body[data-ui-theme=light] .net-hover-bubble,[data-theme=light] .net-hover-bubble{
+  background:color-mix(in srgb,var(--panel) 97%,#fff);
+  box-shadow:0 6px 20px rgba(15,23,42,0.16);
+}
+.net-hover-bubble[hidden]{display:none!important}
+.net-hover-name{
+  font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;
+  font-weight:650;
+  color:var(--accent);
+  overflow-wrap:anywhere;
+  white-space:normal;
+}
+.net-hover-meta{
+  font-size:10.5px;
+  color:var(--muted);
+  white-space:nowrap;
+}
+
+/* Right Side Panel Tabs, Subtabs, Docked Ruler, Setup & Docked Minimap */
+.right-dock-tabs{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(40px,1fr));
+  align-items:stretch;
+  gap:1px;
+  padding:4px;
+  border-bottom:1px solid var(--line);
+  background:var(--surface);
+  flex:0 0 auto;
+}
+body[data-workspace-chrome] .right-dock-tab{
+  position:relative;
+  flex-direction:column!important;
+  justify-content:center;
+  align-items:center;
+  min-width:0!important;
+  min-height:38px;
+  height:38px;
+  padding:3px 1px!important;
+  gap:2px!important;
+  font-size:10px!important;
+  letter-spacing:-.01em;
+  line-height:1.1;
+  font-weight:600;
+  border-radius:6px;
+  border:1px solid transparent;
+  background:transparent;
+  color:var(--muted);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+body[data-workspace-chrome] .right-dock-tab[data-count]::after{
+  content:attr(data-count);
+  position:absolute;
+  top:2px;
+  right:2px;
+  min-width:13px;
+  height:13px;
+  padding:0 3px;
+  border-radius:999px;
+  background:var(--accent);
+  color:#0c201b;
+  font-size:8.5px;
+  font-weight:800;
+  line-height:13px;
+  text-align:center;
+}
+body[data-ui-theme=light][data-workspace-chrome] .right-dock-tab[data-count]::after{
+  color:#ffffff;
+}
+.right-dock-tab[hidden]{display:none!important}
+.right-dock-tab .ui-icon{width:15px;height:15px;flex:0 0 15px}
+.right-dock-tab[aria-selected=true]{
+  background:var(--selected);
+  color:var(--selected-ink);
+  border-color:color-mix(in srgb,var(--accent) 55%,var(--line));
+}
+.right-dock-subtabs{
+  display:flex;
+  flex-wrap:wrap;
+  gap:3px;
+  padding:6px 8px;
+  border-bottom:1px solid var(--line);
+  background:var(--panel);
+  position:sticky;
+  top:0;
+  z-index:2;
+}
+.right-dock-subtab{
+  flex:1 1 auto;
+  min-height:25px;
+  height:25px;
+  padding:0 7px;
+  gap:4px;
+  font-size:11px;
+  border-radius:5px;
+  border:1px solid transparent;
+  background:var(--raised);
+  color:var(--muted);
+}
+.right-dock-subtab .ui-icon{width:13px;height:13px;flex:0 0 13px}
+.right-dock-subtab[aria-selected=true]{
+  background:var(--selected);
+  color:var(--selected-ink);
+  border-color:var(--accent);
+}
+body[data-workspace-chrome][data-unified-dock=true] #rulerDockSlot:not(:has(#rulerControls:not([hidden]))){display:none}
+body[data-workspace-chrome][data-unified-dock=true] #rulerDockSlot #rulerControls{
+  position:static!important;
+  inset:auto!important;
+  width:100%!important;
+  max-width:100%!important;
+  margin:0!important;
+  padding:8px 10px;
+  border:0;
+  border-bottom:1px solid var(--line);
+  border-radius:0;
+  background:var(--raised);
+  box-shadow:none;
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+body[data-workspace-chrome][data-unified-dock=true] #designInspector>:is(#propertiesPane,#explorerContainer,#layersContainer,#powerPane,#setupContainer):not([hidden]){
+  flex:1 1 0%;
+  min-height:0;
+  overflow-y:auto;
+}
+body[data-workspace-chrome][data-unified-dock=true] #designInspector>#propertiesPane:not([hidden]),
+body[data-workspace-chrome][data-unified-dock=true] #designInspector>#powerPane:not([hidden]),
+body[data-workspace-chrome][data-unified-dock=true] #designInspector>#setupContainer:not([hidden]){
+  padding:10px 12px;
+}
+body[data-workspace-chrome][data-unified-dock=true] #designInspector>#explorerContainer:not([hidden]){
+  padding:0;
+}
+body[data-workspace-chrome][data-unified-dock=true] #layersContainer:not([hidden]){
+  padding:8px 10px;
+}
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer>:is(#viewerSettings,#highlightControls,#variantBar,#diagnostics,.setup-bench-tools){
+  position:static!important;
+  inset:auto!important;
+  width:100%!important;
+  max-width:100%!important;
+  margin:0 0 12px!important;
+  padding:10px!important;
+  border:1px solid var(--line)!important;
+  border-radius:8px!important;
+  background:var(--raised)!important;
+  box-shadow:none!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer>:is(#viewerSettings,#highlightControls,#variantBar,#diagnostics,.setup-bench-tools)[hidden]{
+  display:none!important;
+}
+/* Suppress controls inside Setup that duplicate top-bar toggles, view tabs, or docked highlight actions */
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #viewerSettings #closeSettings,
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #viewerSettings label:has(#showTerminalNumbers),
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #viewerSettings #netNamesSetting,
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #viewerSettings:not([data-display-preset="custom"]) label:has(#uiTheme),
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #viewerSettings:not([data-display-preset="custom"]) label:has(#drawingTheme),
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #highlightControls :is([data-icon="net"],#fitHighlights,#clearHighlights,#unselect,#previousConnection,#nextConnection,#highlightSummary,.review-option-actions),
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #variantBar>label:not(:has(select)),
+body[data-workspace-chrome][data-unified-dock=true] .setup-bench-grid button:is([hidden],[disabled],[data-context-hidden="true"]){
+  display:none!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #viewerSettings{
+  display:grid!important;
+  gap:8px;
+  overflow-x:hidden!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #viewerSettings label:not(.check){
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr)!important;
+  align-items:stretch!important;
+  gap:4px!important;
+  font-size:11.5px;
+}
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #viewerSettings .settings-grid{
+  display:grid!important;
+  grid-template-columns:repeat(2,minmax(0,1fr))!important;
+  gap:8px!important;
+}
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer :is(#viewerSettings,#highlightControls) :is(select,input:not([type=checkbox]):not([type=radio])){
+  width:100%!important;
+  min-width:0!important;
+  max-width:100%!important;
+  box-sizing:border-box;
+}
+body[data-workspace-chrome][data-unified-dock=true] #setupContainer #highlightControls{
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr)!important;
+  gap:8px;
+}
+.setup-bench-tools h3{margin:0 0 8px;font-size:12px;font-weight:650}
+.setup-bench-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:8px}
+.setup-bench-grid button,.setup-about-btn{
+  width:100%;
+  min-height:30px;
+  padding:5px 8px;
+  justify-content:flex-start;
+  text-align:left;
+  font-size:11.5px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  background:var(--panel);
+}
+.setup-bench-grid button .button-label{
+  display:inline!important;
+  position:static!important;
+  clip-path:none!important;
+  width:auto!important;
+  height:auto!important;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.setup-bench-grid button .ui-icon,.setup-about-btn .ui-icon{width:15px;height:15px;flex:0 0 15px;color:var(--muted)}
+
+/* Docked Comments inside Right Side Panel */
+body[data-workspace-chrome][data-unified-dock=true] #designInspector>#commentsSidebar:not([hidden]){
+  position:static!important;
+  inset:auto!important;
+  transform:none!important;
+  width:100%!important;
+  max-width:none!important;
+  height:auto!important;
+  flex:1 1 0%;
+  min-height:0;
+  border:0!important;
+  box-shadow:none!important;
+  display:flex!important;
+  flex-direction:column;
+  overflow:hidden;
+}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar[hidden]{display:none!important}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note{
+  border:1px solid var(--line);
+  border-left:3px solid var(--accent);
+  border-radius:8px;
+  background:var(--raised);
+  padding:9px 11px;
+  margin-bottom:7px;
+  display:grid;
+  gap:5px;
+}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note.severity-critical{border-left-color:#ef4444}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note.severity-major{border-left-color:#f97316}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note.severity-minor{border-left-color:#eab308}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note h3{margin:0;font-size:12.5px;font-weight:650;line-height:1.35}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note p{margin:0;font-size:12px;line-height:1.45;color:var(--text)}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar .note-more-actions{position:relative;margin-left:auto}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar .note-more-actions>summary{list-style:none;cursor:pointer;min-width:26px;height:26px;display:grid;place-items:center;border-radius:5px;border:1px solid transparent;color:var(--muted)}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar .note-more-actions>summary::-webkit-details-marker{display:none}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar .note-more-actions>summary:hover{background:var(--hover);color:var(--text);border-color:var(--line)}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar .note-more-actions[open]>div{
+  position:static;
+  margin-top:6px;
+  padding:6px;
+  border-radius:6px;
+  border:1px solid var(--line);
+  background:var(--panel);
+  display:grid;
+  gap:4px;
+}
+
+/* Bus Unfold & Power Tree */
+.bus-highlight-all-btn{width:100%;margin-bottom:6px;min-height:28px;font-size:11.5px;border-color:var(--accent)!important;background:var(--selected)!important;color:var(--selected-ink)!important}
+.bus-signal-list{display:grid;gap:3px;max-height:260px;overflow-y:auto}
+.bus-signal-row{width:100%;display:flex!important;align-items:center;justify-content:space-between!important;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--raised);font-size:11.5px}
+.bus-signal-row.selected{background:var(--selected);border-color:var(--accent)}
+.bus-signal-row small{color:var(--muted);font-size:10.5px}
+.power-tree-root{display:grid;gap:10px}
+.power-tree-header h3{margin:0;font-size:14px;font-weight:650}
+.power-tree-summary{margin:2px 0 0;font-size:11.5px;color:var(--muted)}
+.power-tree-section{display:grid;gap:6px}
+.power-tree-section h4{margin:4px 0 2px;font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.power-tree-card-list,.power-tree-stage-list{display:grid;gap:6px}
+.power-rail-card,.power-stage-card{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised);display:grid;gap:5px}
+.power-rail-card.selected{border-color:var(--accent);background:color-mix(in srgb,var(--selected) 55%,var(--raised))}
+.power-rail-card-top,.power-stage-flow{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.power-rail-voltage{margin-left:auto;padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:650;background:var(--selected);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 45%,transparent)}
+.power-rail-meta,.power-stage-meta{font-size:11px;color:var(--muted)}
+.power-rail-chips{display:flex;flex-wrap:wrap;gap:4px}
+.power-tree-rail-btn,.power-tree-part-btn{min-height:24px;padding:2px 7px;font-size:11px;border-radius:5px;border:1px solid var(--line);background:var(--panel)}
+.power-tree-rail-btn{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-weight:600;color:var(--accent)}
+.power-stage-arrow{color:var(--muted);font-weight:700}
+
+/* Left-Most Docked & Floating Block-Diagram Minimap */
+.left-minimap-dock{
+  flex:0 0 auto;
+  border-top:1px solid var(--line);
+  background:var(--surface);
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+}
+.left-minimap-dock:empty,.left-minimap-dock[hidden]{display:none!important}
+.left-minimap-reopen{
+  margin:6px 8px;
+  min-height:26px;
+  height:26px;
+  font-size:11px;
+  border:1px solid var(--line);
+  background:var(--raised);
+  color:var(--muted);
+  border-radius:6px;
+}
+.left-minimap-reopen:hover{color:var(--text);border-color:var(--accent)}
+.left-minimap-dock>.sheet-tree-miniature:not(.maximized){
+  position:static!important;
+  inset:auto!important;
+  width:100%!important;
+  max-width:100%!important;
+  max-height:none!important;
+  border:0!important;
+  border-radius:0!important;
+  box-shadow:none!important;
+}
+.left-minimap-dock>.sheet-tree-miniature:not(.maximized) .sheet-tree-miniature-body{
+  max-height:210px;
+}
+body[data-workspace-chrome] #drawingHost>.sheet-tree-miniature{
+  z-index:16!important;
+}
+body[data-workspace-chrome] #drawingHost>.sheet-tree-miniature.is-floating:not(.maximized){
+  width:min(352px,calc(100% - 24px));
+  box-shadow:0 12px 34px #0007;
+}
+body[data-workspace-chrome] #drawingHost>.sheet-tree-miniature.maximized{
+  position:absolute!important;
+  inset:10px!important;
+  width:auto!important;
+  height:auto!important;
+  max-width:none!important;
+  max-height:none!important;
+  z-index:28!important;
+  box-shadow:0 16px 48px #0008!important;
+}

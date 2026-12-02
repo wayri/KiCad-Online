@@ -57,7 +57,8 @@
   const capturePreview=make('img','chat-capture-preview');capturePreview.id='chatCapturePreview';capturePreview.alt='Attached screenshot preview';capturePreview.hidden=true;capturePreview.style.maxWidth='min(100%, 240px)';capturePreview.style.objectFit='contain';
   const removeCapture=button('Remove screenshot',()=>{const state=currentDraft();releaseCapturePreview(state);state.capture=null;state.capturePending=false;state.captureTicket=(state.captureTicket||0)+1;changed();syncComposer();},'chat-remove-capture');removeCapture.hidden=true;
   append(contextRow,attach,remove);const annotationLevels=make('div','chat-annotation-level');annotationLevels.hidden=true;append(annotationLevels,severity,stateSelect);
-  const actions=make('div','chat-compose-actions'),save=button('Save local draft',()=>saveDraft(),'chat-save-draft'),send=button('Send',()=>sendMessage(),'chat-send'),status=make('p','chat-status');status.setAttribute('role','status');
+  const actions=make('div','chat-compose-actions'),save=button('Save local draft',()=>saveDraft(),'chat-save-draft'),webOpen=button('Open on '+(options.provider==='gitlab'?'GitLab':'GitHub')+' ↗',()=>openOnWeb(),'chat-web-open'),send=button('Send',()=>sendMessage(),'chat-send'),status=make('p','chat-status');status.setAttribute('role','status');
+  webOpen.hidden=typeof options.onOpenWebComposer!=='function';webOpen.title='Copy message Markdown and open this conversation on '+(options.provider==='gitlab'?'GitLab':'GitHub');
   const formatToggle=button('Aa',()=>{formatTools.hidden=!formatTools.hidden;formatToggle.setAttribute('aria-expanded',String(!formatTools.hidden));closeMenus();input.focus();},'chat-format-toggle');formatToggle.title='Formatting';formatToggle.setAttribute('aria-label','Formatting');formatToggle.setAttribute('aria-expanded','false');formatToggle.setAttribute('aria-controls','chatFormatting');
   const formatTools=make('div','chat-format-tools');formatTools.id='chatFormatting';formatTools.hidden=true;formatTools.setAttribute('role','toolbar');formatTools.setAttribute('aria-label','Message formatting');
   for(const [label,name,prefix,suffix]of [['B','Bold','**','**'],['I','Italic','_','_'],['</>','Code','`','`'],['≡','Bulleted list','- ','']]){const tool=button(label,()=>{if(input.disabled)return;const start=input.selectionStart??input.value.length,end=input.selectionEnd??start,selected=input.value.slice(start,end)||'text';input.value=input.value.slice(0,start)+prefix+selected+suffix+input.value.slice(end);input.setSelectionRange?.(start+prefix.length,start+prefix.length+selected.length);changed();input.focus();},'chat-format-tool');tool.title=name;tool.setAttribute('aria-label',name);tool.onpointerdown=event=>event.preventDefault();formatTools.append(tool);}
@@ -71,7 +72,7 @@
   const captureStrip=make('div','chat-capture-strip');append(captureStrip,capturePreview,captureHint,removeCapture);captureStrip.hidden=true;
   const addToProjectButton=button('+ Project',()=>{closeOptions();options.onAddToProject?.(thread);},'chat-add-project');addToProjectButton.hidden=true;addToProjectButton.title='Add this issue to a GitHub Project board';
   const peopleBar=make('div','chat-people-bar');peopleBar.hidden=true;peopleBar.setAttribute('aria-label','Quick participant filter');
-  searchToggle.textContent='Search messages';close.textContent='Close conversation';append(optionsMenu,meta,threadState,addToProjectButton,searchToggle,refresh,settings,account,autoLabel,pin,close);append(actions,send);const composerBody=make('div','chat-composer-body');append(composerBody,target,contextHint,annotationLevels,composeTools,formatTools,input,mentionList,captureStrip);append(composer,composerBody,actions,status);append(shell,header,peopleBar,find,optionsMenu,list,jump,composer);container.replaceChildren(shell);
+  searchToggle.textContent='Search messages';close.textContent='Close conversation';append(optionsMenu,meta,threadState,addToProjectButton,searchToggle,refresh,settings,account,autoLabel,pin,close);append(actions,...(typeof options.onOpenWebComposer==='function'?[webOpen,send]:[send]));const composerBody=make('div','chat-composer-body');append(composerBody,target,contextHint,annotationLevels,composeTools,formatTools,input,mentionList,captureStrip);append(composer,composerBody,actions,status);append(shell,header,peopleBar,find,optionsMenu,list,jump,composer);container.replaceChildren(shell);
   const participantSummary=make('small','chat-participant-summary'),headerDetail=make('div','chat-header-detail');participantSummary.onclick=()=>{if(peopleBar.children.length)peopleBar.hidden=!peopleBar.hidden;};append(headerDetail,participantSummary,syncStatus);heading.append(headerDetail);optionsMenu.append(participants,providerLink);
   const keyboardHint=make('small','chat-keyboard-hint',options.enterToSend===true?'Enter to review · Shift+Enter for a new line':'Ctrl+Enter to review · Enter for a new line');keyboardHint.id='chatKeyboardHint';input.setAttribute('aria-describedby',keyboardHint.id);input.setAttribute('aria-autocomplete','list');composer.append(keyboardHint);
   const drafts=new Map(),seen=new Map(),acceptedRows=new Map(),messageMenus=new Set();let thread=null,key=null,filters={},disposed=false,sending=false,saving=false,stateChanging=false,readTicket=0,readPromise=null,readScopeKey=null,autoTimer=null,autoFailures=0,autoEpoch=0,mentionTicket=0,mentionTimer=null,mentionRows=[],mentionActive=-1,newCount=0,highlightAuthors=new Set();
@@ -95,11 +96,11 @@
   const dirty=state=>!!state&&(!!state.text.trim()||!!state.capture||!!state.capturePending||!!state.annotation);
   function releaseCapturePreview(state){if(state?.capturePreviewUrl){try{(h.URL||root.URL)?.revokeObjectURL?.(state.capturePreviewUrl);}catch{}delete state.capturePreviewUrl;}}
   function startCapturePreview(state,blob){releaseCapturePreview(state);if(!['image/png','image/jpeg','image/webp'].includes(blob.type)||blob.size>8*1024*1024)return;try{state.capturePreviewUrl=(h.URL||root.URL)?.createObjectURL?.(blob);}catch{}}
-  function message(text,error=false,githubIssue=''){
+  function message(text,error=false,issueUrl=''){
    status.textContent=String(text||'').slice(0,1000);
    status.className='chat-status'+(error?' error':'');
-   if(githubIssue){
-    const link=make('a','','Open issue on GitHub');link.href=githubIssue;link.target='_blank';link.rel='noopener noreferrer';status.append(' ',link);
+   if(issueUrl){
+    const link=make('a','','Open issue on '+(options.provider==='gitlab'?'GitLab':'GitHub'));link.href=issueUrl;link.target='_blank';link.rel='noopener noreferrer';status.append(' ',link);
    }
   }
   function placeMenu(menu,anchor){
@@ -137,9 +138,23 @@
    const preview=state.capturePreviewUrl||state.capture?.dataUrl;captureStrip.hidden=captureHint.hidden=!preview;captureHint.textContent=state.capturePending?'Preparing screenshot…':state.capture?'Screenshot · '+state.capture.width+' × '+state.capture.height:'';
    capturePreview.hidden=removeCapture.hidden=!preview;if(preview){capturePreview.src=preview;}else capturePreview.removeAttribute('src');
    send.textContent=state.action==='edit'?'Save ↑':'Send ↑';send.title=(state.action==='edit'?'Review and save edit':'Review and send')+(options.enterToSend===true?' (Enter)':' (Ctrl+Enter)');send.setAttribute('aria-label',state.action==='edit'?'Review and save edit':'Review and send');const allowed=state.action==='create'?thread?.capabilities?.create:state.action==='reply'?thread?.capabilities?.reply:thread?.capabilities?.edit;
-   input.disabled=!allowed||sending||saving||stateChanging;send.disabled=input.disabled||!!state.capturePending;attach.disabled=state.action==='edit'||sending||saving||stateChanging||!allowed;attachImageButton.disabled=imageInput.disabled=attach.disabled||!!state.capturePending;save.disabled=sending||saving||stateChanging||!!state.capturePending;account.hidden=!options.onAccount;
+   input.disabled=!allowed||sending||saving||stateChanging;send.disabled=input.disabled||!!state.capturePending;webOpen.hidden=typeof options.onOpenWebComposer!=='function';webOpen.disabled=sending||saving||stateChanging||!thread;attach.disabled=state.action==='edit'||sending||saving||stateChanging||!allowed;attachImageButton.disabled=imageInput.disabled=attach.disabled||!!state.capturePending;save.disabled=sending||saving||stateChanging||!!state.capturePending;account.hidden=!options.onAccount;
    for(const node of [cancelTarget,remove,removeCapture,severity,stateSelect,mentionSource,formatToggle,...formatTools.children])node.disabled=sending||saving||stateChanging||node===formatToggle&&!allowed;
-   if(!allowed)message('Conversation is read-only until your account and repository permissions are verified.');
+   if(!allowed)message(typeof options.onOpenWebComposer==='function'?'Conversation is read-only until your account and repository permissions are verified · or click Open on '+(options.provider==='gitlab'?'GitLab':'GitHub')+' ↗.':'Conversation is read-only until your account and repository permissions are verified.');
+  }
+  async function openOnWeb(){
+   if(typeof options.onOpenWebComposer!=='function'||!thread||sending||saving||stateChanging)return;
+   const state=currentDraft();if(state)state.text=input.value;
+   let body=state?.text?.trim()||'';
+   try{
+    if(state?.annotation){
+     const note=comments.validateComment({...state.annotation,id:state.mutation||mutationId(),text:body||'Drawing context',mentions:composeApi.extractMentions(body,options.provider||'github'),threadType:thread.kind,...(state.capture?{capture:state.capture}:{})});
+     const {capture,...metadata}=note;body=comments.toMarkdown(metadata);
+    }
+    if(state?.action==='reply'&&state.reply?.url&&body)body='> Reply to ['+(state.reply.author||'message')+']('+state.reply.url+')\n\n'+body;
+    await options.onOpenWebComposer({thread:{kind:thread.kind,number:thread.number,url:thread.url},body});
+    message(body?'Markdown copied · opened '+(options.provider==='gitlab'?'GitLab':'GitHub')+' conversation in a new tab.':'Opened '+(options.provider==='gitlab'?'GitLab':'GitHub')+' conversation in a new tab.');
+   }catch(error){message(error.message||'Could not open website conversation.',true);}
   }
   function resetTarget(){const state=currentDraft();if(!state)return;if(state.action==='edit'){const prior=state.priorDraft||{text:'',annotation:null,capture:null};Object.assign(state,prior);input.value=state.text;}state.action='create';state.reply=null;state.priorDraft=null;changed();syncComposer();input.focus();}
   function closeMentions(){mentionTicket++;if(mentionTimer)cancelTimer(mentionTimer);mentionTimer=null;mentionList.hidden=true;mentionRows=[];mentionActive=-1;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');}
@@ -200,7 +215,7 @@
     const receipt=await options.request('chat-message-write',{...payload,confirmedSend:true});sent=true;releaseCapturePreview(state);Object.assign(state,blank());if(key===scopeKey&&scopeIdentity()===scopeIdentity(payload))acceptMessage(receipt,payload,state);if(key===scopeKey){syncComposer();message('Message sent. Refreshing conversation…');}
     if(key===scopeKey&&scopeIdentity()===scopeIdentity(payload)&&conversationVisible()){if(readPromise)await readPromise;if(disposed||key!==scopeKey||scopeIdentity()!==scopeIdentity(payload))return;if(!await readCurrent(true))throw Error('Refresh failed after posting.');message(receipt?.receiptWarning||'Message sent.');}
    }catch(error){if(!disposed&&key===scopeKey){
-    const issue=options.provider!=='gitlab'&&targetThread.kind==='issue'?contentApi.safeUrl(thread.url):'';
+    const issue=targetThread.kind==='issue'||targetThread.kind==='discussion'?contentApi.safeUrl(thread.url):'';
     message(sent?'Message sent. Use Refresh to update the conversation.':(error.message||'Sending failed.')+' Your draft is kept.',!sent,issue);
    }}
    finally{sending=false;if(!disposed)syncComposer();}

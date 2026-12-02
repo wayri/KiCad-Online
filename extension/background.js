@@ -1,6 +1,6 @@
 "use strict";
 
-importScripts("chunked-replies.js", "gerber-renderer.js", "repository-sessions.js", "github-website-reviews.js", "github-website-history.js", "github-website-pulls.js", "github-session-reader.js", "github-project-buffer.js", "github-project-view.js", "draftsman-model.js", "draftsman-export.js", "draftsman-repository.js", "managed-policy.js", "parsing.js", "project-launch.js", "legacy-kicad.js", "browser-data.js", "review-comments.js", "review-file-store.js", "credential-vault.js", "provider-oauth.js", "revision-fork.js", "github-review-api.js", "gitlab-provider.js", "gitlab-review-api.js", "gitlab-hosts.js", "mention-users.js", "environment-diagnostics.js", "project-recents.js", "native-kicad.js");
+importScripts("chunked-replies.js", "gerber-renderer.js", "altium-importer.js", "repository-sessions.js", "github-website-reviews.js", "gitlab-website-reviews.js", "github-website-history.js", "github-website-pulls.js", "github-session-reader.js", "github-project-buffer.js", "github-project-view.js", "draftsman-model.js", "draftsman-export.js", "draftsman-repository.js", "managed-policy.js", "parsing.js", "project-launch.js", "legacy-kicad.js", "browser-data.js", "review-comments.js", "review-file-store.js", "credential-vault.js", "provider-oauth.js", "revision-fork.js", "github-review-api.js", "gitlab-provider.js", "gitlab-review-api.js", "gitlab-hosts.js", "mention-users.js", "environment-diagnostics.js", "project-recents.js", "native-kicad.js");
 globalThis.KiCadManagedPolicy?.installFetch();
 
 let mentionService=null;
@@ -14,8 +14,54 @@ let projectRecentStore=null;
 function recents(){const api=globalThis.KiCadProjectRecents||(typeof require==='function'?require('./project-recents.js'):null);if(!api)throw Error('Project history is unavailable. Reload the extension.');return projectRecentStore||=(api.createStore(chrome.storage.local));}
 function recentSnapshot(result,sha){if(Array.isArray(result)&&SHA.test(sha||''))Object.defineProperty(result,'recentSnapshotRef',{value:sha.toLowerCase()});return result;}
 function dashboardSender(sender){return sender?.id===chrome.runtime.id&&(sender.frameId??0)===0&&sender.url?.split(/[?#]/,1)[0]===chrome.runtime.getURL('dashboard.html');}
-function localWorkspaceSender(sender){return sender?.id===chrome.runtime.id&&(sender.frameId??0)===0&&sender.url?.split(/[?#]/,1)[0]===chrome.runtime.getURL('local-viewer.html');}
+function localWorkspaceSender(sender){return sender?.id===chrome.runtime.id&&(sender.frameId??0)===0&&[chrome.runtime.getURL('local-viewer.html'),chrome.runtime.getURL('dashboard.html')].includes(sender.url?.split(/[?#]/,1)[0]);}
 async function recentHostAllowed(entry){if(entry.provider==='gitlab'&&!(globalThis.KiCadGitLabHosts?await KiCadGitLabHosts.allowed(entry.host):entry.host==='https://gitlab.com'))throw Error('Configure and grant access to this GitLab server in Settings first.');}
+async function bindOpenRepositoryTab(provider,host,repository,ensureSession=false){
+  const injectAndBind=async tab=>{
+    if(!Number.isInteger(tab?.id)||typeof tab.url!=='string')return null;
+    try{
+      const firefox=chrome.runtime.getManifest?.()?.browser_specific_settings?.gecko;
+      const files=[...(firefox?['firefox/browser-api.js']:[]),'chunked-replies.js','parsing.js',...(provider==='github'?['github-website-history.js','github-website-pulls.js','github-session-reader.js','github-session-review.js']:['gitlab-session-reader.js','gitlab-session-review.js']),'repository-session-bridge.js'];
+      await chrome.scripting?.executeScript?.({target:{tabId:tab.id,frameIds:[0]},files});
+    }catch{}
+    try{
+      const u=new URL(tab.url),canonical={...tab,url:host+'/'+repository+u.pathname.slice(repository.length+1)};
+      await repositorySessions().remember(canonical,{provider,host,repository},false);
+      return tab;
+    }catch{return null;}
+  };
+  const matchesRepo=tab=>{
+    if(!Number.isInteger(tab?.id)||typeof tab.url!=='string')return false;
+    try{
+      const u=new URL(tab.url);if(u.origin!==host||u.username||u.password)return false;
+      const low=u.pathname.toLowerCase(),target='/'+repository.toLowerCase();
+      return low===target||low.startsWith(target+'/');
+    }catch{return false;}
+  };
+  if(chrome.tabs?.query){
+    try{
+      const found=await chrome.tabs.query({url:[`${host}/*`]});
+      for(const tab of found||[]){
+        if(!matchesRepo(tab))continue;
+        const bound=await injectAndBind(tab);
+        if(bound)return bound;
+      }
+    }catch{}
+  }
+  if(ensureSession===true&&chrome.tabs?.create){
+    try{
+      const created=await chrome.tabs.create({url:`${host}/${repository}`,active:false});
+      let live=created;
+      for(let i=0;i<80;i++){
+        try{if(chrome.tabs.get)live=await chrome.tabs.get(created.id);if(matchesRepo(live)&&live.status==='complete')break;}catch{break;}
+        await new Promise(r=>setTimeout(r,100));
+      }
+      if(!live?.url)live={...created,url:`${host}/${repository}`};
+      return await injectAndBind(live);
+    }catch{}
+  }
+  return null;
+}
 async function dashboardDispatch(message,sender){
  if(message.type==='project-recents-record-local'){
   if(!localWorkspaceSender(sender))throw Error('Only the local workspace can record imported project names.');
@@ -32,12 +78,16 @@ async function dashboardDispatch(message,sender){
   let context;try{context=KiCadProjectLaunch.context(message.url,{allowUnresolved:true});}catch{context=null;}
   if(!context){const api=globalThis.KiCadProjectRecents||(typeof require==='function'?require('./project-recents.js'):null),entry=api.parseURL(message.url);context={kind:'repository',provider:entry.provider,host:entry.host,repository:entry.repository,source:entry.url,ref:'HEAD'};}
   await recentHostAllowed(context);
+  await bindOpenRepositoryTab(context.provider||'github',context.host||'https://github.com',context.repository,message.ensureSession===true);
   const url=context.kind==='drawing'?KiCadProjectLaunch.viewerURL(context,context.file,p=>chrome.runtime.getURL(p)):chrome.runtime.getURL('project-launcher.html')+'?'+new URLSearchParams({source:context.source,...(context.ref?{ref:context.ref}:{})});
   await chrome.tabs.create({url});return{opened:true,workspace:true};
  }
  if(message.type==='dashboard-open-recent'){
   const entry=(await recents().list()).find(item=>item.id===message.id);if(!entry)throw Error('This recent project is no longer in local history.');
-  if(entry.kind==='remote'){await globalThis.KiCadManagedPolicy?.assertNetwork();await recentHostAllowed(entry);}
+  if(entry.kind==='remote'){
+   await globalThis.KiCadManagedPolicy?.assertNetwork();await recentHostAllowed(entry);
+   await bindOpenRepositoryTab(entry.provider||'github',entry.host||'https://github.com',entry.repository,message.ensureSession===true);
+  }
   const api=globalThis.KiCadProjectRecents||(typeof require==='function'?require('./project-recents.js'):null);await chrome.tabs.create({url:api.viewerURL(entry,name=>chrome.runtime.getURL(name))});return{opened:true,requiresFiles:entry.kind==='local'};
  }
  throw Error('Unsupported dashboard operation.');
@@ -86,7 +136,12 @@ async function githubSessionRead(repository,ref,action,path='',limit=8*1024*1024
     const read=()=>sessionLoadMessage(tab.id,{type:'github-session-read',repository,ref,action,path,limit:Math.min(limit,action==='file'?256*1024*1024:32*1024*1024)},signal);
     let reply;try{reply=await read();}catch{
       checkLoad(signal);
-      if(!tab.bound||!await repositorySessions().recover(tab.id,'github','https://github.com',repository))continue;
+      let recovered=tab.bound&&await repositorySessions().recover(tab.id,'github','https://github.com',repository);
+      if(!recovered&&!tab.bound&&tab.url&&chrome.scripting?.executeScript&&await chrome.permissions?.contains?.({origins:['https://github.com/*']}).catch(()=>false)){
+        const bound=await bindOpenRepositoryTab('github','https://github.com',repository,false);
+        recovered=Boolean(bound);
+      }
+      if(!recovered)continue;
       checkLoad(signal);try{reply=await read();}catch{checkLoad(signal);continue;}
     }
     if(!reply?.ok){if(typeof reply?.error==='string'){
@@ -100,7 +155,7 @@ async function githubSessionRead(repository,ref,action,path='',limit=8*1024*1024
     if(action==='policy') {
       if(ref!=='HEAD'||path!==''||!SHA.test(result?.sha||'')||!['default','repository'].includes(result?.source)||result.source==='default'&&result.content!==undefined||result.source==='repository'&&(typeof result.content!=='string'||new TextEncoder().encode(result.content).length>128*1024))throw Error('Invalid default-branch comment policy response.');
     }else if(action==='context') {
-      if(result?.repository!==repository||!KiCadBrowserData.validRef(result?.ref)||!KiCadGitHubSessionReader.safePath(result?.directory,true)||!SHA.test(result?.sha||'')||!Array.isArray(result?.items)||result.items.length>1000)throw Error('Invalid GitHub website context response.');
+      if(!sameRepositoryName(result?.repository,repository)||!KiCadBrowserData.validRef(result?.ref)||!KiCadGitHubSessionReader.safePath(result?.directory,true)||!SHA.test(result?.sha||'')||!Array.isArray(result?.items)||result.items.length>1000)throw Error('Invalid GitHub website context response.');
     }else if(action==='pull') {
       return KiCadGitHubWebsitePulls.validatePull(result,repository,Number(path));
     }else if(action==='pulls') {
@@ -316,7 +371,7 @@ async function githubDirectory(repository, ref, directory, includeBoards = false
     throw new Error("GitHub returned an incomplete schematic directory listing.");
   }
   return listing.filter((item) => item?.type === "file" && typeof item.path === "string" &&
-    (includeBoards ? /\.kicad_(?:sch|pcb)$/i : /\.kicad_sch$/i).test(item.path))
+    (includeBoards ? /\.(?:kicad_(?:sch|pcb)|schdoc|pcbdoc)$/i : /\.(?:kicad_sch|schdoc)$/i).test(item.path))
     .map((item) => item.path);
 }
 
@@ -583,7 +638,7 @@ async function openViewerWindow(repository, ref, file, pairedFile) {
   if (!KiCadBrowserData.validRepository(repository) || !KiCadBrowserData.validRef(ref) ||
       !KiCadBrowserData.validPath(file)) throw new Error("Invalid GitHub drawing location.");
   if (pairedFile !== undefined && (!KiCadBrowserData.validPath(pairedFile) ||
-      /\.kicad_pcb$/i.test(pairedFile) === /\.kicad_pcb$/i.test(file))) {
+      /\.(?:kicad_pcb|pcbdoc)$/i.test(pairedFile) === /\.(?:kicad_pcb|pcbdoc)$/i.test(file))) {
     throw new Error("Paired drawing must be the opposite KiCad file type in this repository.");
   }
   const query = new URLSearchParams({ repository, head: ref, file, ...(pairedFile ? { pairedFile } : {}) });
@@ -798,9 +853,9 @@ async function comparisonRead(message, sender) {
   const oldFile = page.searchParams.get('oldFile') || file;
   const companion = [file, oldFile].some(path => {
     if (typeof path !== 'string') return false;
-    const stem = path.replace(/\.(?:kicad_sch|kicad_pcb|sch)$/i, '');
-    return stem !== path && [stem + '.kicad_sch', stem + '.kicad_pcb', stem + '.sch']
-      .includes(message.file);
+    const stem = path.replace(/\.(?:kicad_sch|kicad_pcb|sch|schdoc|pcbdoc)$/i, '');
+    return stem !== path && [stem + '.kicad_sch', stem + '.kicad_pcb', stem + '.sch', stem + '.SchDoc', stem + '.PcbDoc', stem + '.schdoc', stem + '.pcbdoc']
+      .some(candidate => candidate.toLowerCase() === String(message.file || '').toLowerCase());
   });
   if (!['github', 'gitlab'].includes(provider) || message.provider !== provider ||
       message.host !== host || message.repository !== repository ||
@@ -869,9 +924,16 @@ async function assertWebsiteCommentPolicy(repository,login){
  const result=await websiteCommentPolicyStatus(repository,login);if(!result.allowed)throw Error(result.reason);return result;
 }
 function websiteReviews(){return websiteReviewsInstance||=KiCadGitHubWebsiteReviews.create({call:websiteReviewCall,storage:chrome.storage.local,assertWrites:()=>KiCadManagedPolicy.assertWrites(),assertPolicy:assertWebsiteCommentPolicy,reserve:()=>KiCadReviewComments.reservePublication(chrome.storage.local,JSON.stringify(['github','website-session']),Date.now()),comments:KiCadReviewComments,apiIssueReply:KiCadGitHubReviewApi.chatMessageWrite});}
+function sameRepositoryName(a,b){return typeof a==='string'&&typeof b==='string'&&a.length>0&&a.toLowerCase()===b.toLowerCase();}
+function viewerRepositoryAllowed(page,repository){return sameRepositoryName(page?.searchParams?.get('repository'),repository)||sameRepositoryName(page?.searchParams?.get('pullRepository'),repository);}
 function ownedWebsiteReviewSender(sender,repository){
  if(!sessionReviewSender(sender)&&!viewerSender(sender))return false;
- try{const own=new URL(chrome.runtime.getURL('')),page=new URL(sender.url),parent=new URL(sender.tab?.url||sender.url);return parent.protocol===own.protocol&&parent.host===own.host&&page.searchParams.get('repository')===repository;}catch{return false;}
+ try{
+  const own=new URL(chrome.runtime.getURL('')),page=new URL(sender.url),parent=new URL(sender.tab?.url||sender.url);
+  const ownParent=parent.protocol===own.protocol&&parent.host===own.host;
+  const allowedInline=!sessionReviewSender(sender)&&(sender.frameId??0)>0&&repositorySessions().frameAllowed(sender);
+  return (ownParent||allowedInline)&&viewerRepositoryAllowed(page,repository);
+ }catch{return false;}
 }
 async function websiteReview(message,sender){
  if(!ownedWebsiteReviewSender(sender,message.repository))throw Error('Website reviews require the matching owned extension project page.');
@@ -998,13 +1060,14 @@ async function openCommentDraft(value, options = {}) {
     const body=KiCadReviewComments.toMarkdown({...metadata,...(capture?{capture}:{} )})+(attachments?.length?'\n\nAttachments are saved locally. Attach them manually on the provider website.':'');
     const title='KiCad review: '+note.text.split(/\r?\n/)[0].slice(0,180);
     let url=host+'/'+repository+(number?(provider==='gitlab'?'/-/issues/':destination==='discussion'?'/discussions/':destination==='pull-request'?'/pull/':'/issues/')+number:provider==='gitlab'?'/-/work_items/new':destination==='discussion'?'/discussions/new':'/issues/new');
+    let classicIssueUrl=provider==='gitlab'&&!number&&destination==='issue'?host+'/'+repository+'/-/issues/new':null;
     let prefilled=false;
     if(!number&&destination==='issue'){
       // Official website composers accept URL-encoded title/body; keep long drafts in the copy field.
       const query=provider==='gitlab'?'issue[title]='+encodeURIComponent(title)+'&issue[description]='+encodeURIComponent(body):'title='+encodeURIComponent(title)+'&body='+encodeURIComponent(body);
-      if((url+'?'+query).length<=7500){url+='?'+query;prefilled=true;}
+      if((url+'?'+query).length<=7500){url+='?'+query;if(classicIssueUrl)classicIssueUrl+='?'+query;prefilled=true;}
     }
-    return {url,body,prefilled,destination,repository};
+    return {url,...(classicIssueUrl?{classicIssueUrl}:{}),body,prefilled,destination,repository};
   }
   const body = KiCadReviewComments.toMarkdown(note);
   const title = `[${KiCadReviewComments.severityInfo(note.severity).label}] KiCad review: ${note.anchor.file}`;
@@ -1090,7 +1153,7 @@ async function githubAnnotations(request) {
       notes.push({ ...note, github: meta });
     }
   };
-  const author = (item) => /^[A-Za-z0-9-]{1,39}$/.test(item?.user?.login || "") ? item.user.login : "unknown";
+  const author = (item) => /^[A-Za-z0-9-]{1,39}(?:\[bot\])?$/.test(item?.user?.login || "") ? item.user.login : "unknown";
   const times=item=>{const values={};for(const [source,key]of [['created_at','createdAt'],['updated_at','updatedAt']])if(typeof item?.[source]==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(item[source])&&Number.isFinite(Date.parse(item[source])))values[key]=item[source];return values;};
   const issueMeta = new Map();
   const readIssue = (item) => {
@@ -1168,7 +1231,7 @@ async function openFromAction(tab) {
   let page;try{page=new URL(tab.url);}catch{return open({});}
   if(page.protocol!=='https:'||page.origin!=='https://github.com'&&!(await globalThis.KiCadGitLabHosts?.allowed(page.origin)))return open({});
   if(chrome.scripting?.executeScript){
-    try{const firefox=chrome.runtime.getManifest?.()?.browser_specific_settings?.gecko;await chrome.scripting.executeScript({target:{tabId:tab.id},files:[...(firefox?['firefox/browser-api.js']:[]),'chunked-replies.js','parsing.js','github-website-history.js','github-website-pulls.js','github-session-reader.js','github-session-review.js','gitlab-session-reader.js','repository-session-bridge.js']});}
+    try{const firefox=chrome.runtime.getManifest?.()?.browser_specific_settings?.gecko;await chrome.scripting.executeScript({target:{tabId:tab.id},files:[...(firefox?['firefox/browser-api.js']:[]),'chunked-replies.js','parsing.js','github-website-history.js','github-website-pulls.js','github-session-reader.js','github-session-review.js','gitlab-session-reader.js','gitlab-session-review.js','repository-session-bridge.js']});}
     catch{return open({error:'Browser site access was not granted or is blocked by policy. Click the extension on the repository tab again, or use Open local files.'});}
   }
   let hint;try{hint=await chrome.tabs.sendMessage(tab.id,{type:'projectLaunchContext'},{frameId:0});}catch{}
@@ -1224,7 +1287,7 @@ async function gitlabAnnotations(scope){
   const number=Number(scope.number||scope.issueNumber||scope.threadNumber);
   if(!Number.isSafeInteger(number)||number<1)return {notes,warnings:['Enter an existing GitLab issue number to read its review notes.']};
   const issueUrl=normalized.host+'/'+normalized.repository+'/-/issues/'+number;
-  const add=(text,record,isNote=false)=>{for(const note of KiCadReviewComments.fromMarkdown(text||''))if(note.anchor.provider==='gitlab'&&note.anchor.host===normalized.host&&note.anchor.repository===normalized.repository&&note.anchor.ref===normalized.ref&&note.anchor.file===normalized.file&&notes.length<100){
+  const add=(text,record,isNote=false)=>{for(const note of KiCadReviewComments.fromMarkdown(text||''))if(note.anchor.provider==='gitlab'&&note.anchor.host===normalized.host&&sameRepositoryName(note.anchor.repository,normalized.repository)&&note.anchor.ref===normalized.ref&&note.anchor.file===normalized.file&&notes.length<100){
     const sourceId=isNote?Number(record.id):0;
     if(isNote&&(!Number.isSafeInteger(sourceId)||sourceId<1))continue;
     if(note.attachments?.length){const attachments=note.attachments.filter(a=>a.projectId===projectId);if(attachments.length!==note.attachments.length&&!warnings.includes('Some screenshot attachments could not be bound to this GitLab issue project and were omitted.'))warnings.push('Some screenshot attachments could not be bound to this GitLab issue project and were omitted.');if(attachments.length)note.attachments=attachments;else delete note.attachments;}
@@ -1232,7 +1295,7 @@ async function gitlabAnnotations(scope){
     notes.push(note);
   }};
   const thread=await KiCadGitLabReviewApi.readThread({...normalized,kind:'issue',number,includeCapabilities:false,sessionRead:scope.sessionRead||null});
-  if(thread?.number!==number||thread.repository!==normalized.repository||thread.host!==normalized.host||!Number.isSafeInteger(thread.projectId)||thread.projectId<1)throw Error('GitLab review thread identity could not be verified.');
+  if(thread?.number!==number||!sameRepositoryName(thread.repository,normalized.repository)||thread.host!==normalized.host||!Number.isSafeInteger(thread.projectId)||thread.projectId<1)throw Error('GitLab review thread identity could not be verified.');
   projectId=thread.projectId;
   add(thread.body,{state:thread.state,author:{username:thread.author}},false);
   for(const record of thread.comments||[])add(record.body,{...record,state:thread.state,author:{username:record.author}},true);
@@ -1241,16 +1304,27 @@ async function gitlabAnnotations(scope){
 }
 async function gitlabSessionResponse(host,contextRepository,url,limit,signal) {
   if(globalThis.KiCadGitLabHosts?!await KiCadGitLabHosts.allowed(host):host!=='https://gitlab.com')throw Object.assign(Error('GitLab host permission is no longer available.'),{definitive:true});
-  const target=new URL(url),match=target.pathname.match(/^\/api\/v4\/projects\/([^/]+)/);
-  if(target.origin!==host||!match)throw Object.assign(Error('Invalid GitLab session endpoint.'),{definitive:true});
-  const project=decodeURIComponent(match[1]),repository=/^[1-9][0-9]*$/.test(project)?contextRepository:project;
+  const target=new URL(url),isCurrentUser=target.pathname==='/api/v4/user',match=isCurrentUser?null:target.pathname.match(/^\/api\/v4\/projects\/([^/]+)/);
+  if(target.origin!==host||(!isCurrentUser&&!match))throw Object.assign(Error('Invalid GitLab session endpoint.'),{definitive:true});
+  const project=isCurrentUser?'':decodeURIComponent(match[1]),repository=isCurrentUser||/^[1-9][0-9]*$/.test(project)?contextRepository:project;
   if(!globalThis.KiCadGitLabProvider.forHost(host).validRepository(repository))return null;
   const tabs=await repositorySessions().candidates('gitlab',host,repository);
   limit=Math.min(limit,256*1024*1024);
   let sessionError=null;
+  const basePath='/'+repository.toLowerCase();
   for(const tab of tabs) {
-    if(!tab.bound){let page;try{page=new URL(tab.url);}catch{continue;}if(page.origin!==host||!(page.pathname===`/${repository}`||page.pathname.startsWith(`/${repository}/-/`)))continue;}
-    let reply;try{reply=await sessionLoadMessage(tab.id,{type:'gitlab-session-read',host,repository,url,limit},signal);}catch{checkLoad(signal);continue;}
+    if(!tab.bound){let page;try{page=new URL(tab.url);}catch{continue;}const low=page.pathname.toLowerCase();if(page.origin!==host||page.username||page.password||!(low===basePath||low.startsWith(basePath+'/-/')||low.startsWith(basePath+'/')))continue;}
+    const sendRead=()=>sessionLoadMessage(tab.id,{type:'gitlab-session-read',host,repository,url,limit},signal);
+    let reply;try{reply=await sendRead();}catch{
+      checkLoad(signal);
+      let recovered=tab.bound&&await repositorySessions().recover(tab.id,'gitlab',host,repository);
+      if(!recovered&&!tab.bound&&tab.url&&chrome.scripting?.executeScript&&await chrome.permissions?.contains?.({origins:[host+'/*']}).catch(()=>false)){
+        const bound=await bindOpenRepositoryTab('gitlab',host,repository,false);
+        recovered=Boolean(bound);
+      }
+      if(!recovered)continue;
+      checkLoad(signal);try{reply=await sendRead();}catch{checkLoad(signal);continue;}
+    }
     if(!reply?.ok){if(typeof reply?.error==='string')sessionError=Object.assign(Error(reply.error.slice(0,1000)),{...(['GITLAB_SAML_REQUIRED','GITLAB_LOGIN_REQUIRED','GITLAB_UNEXPECTED_HTML','MANAGED_POLICY'].includes(reply.code)?{code:reply.code}:{})});continue;}
     if(globalThis.KiCadGitLabHosts?!await KiCadGitLabHosts.allowed(host):host!=='https://gitlab.com')throw Object.assign(Error('GitLab host permission was removed during retrieval.'),{definitive:true});
     const result=reply.result;if(result===null)return null;
@@ -1259,6 +1333,41 @@ async function gitlabSessionResponse(host,contextRepository,url,limit,signal) {
     return {bytes:Uint8Array.from(binary,c=>c.charCodeAt(0)),next:result.next,link:result.link};
   }
   if(sessionError)throw sessionError;return null;
+}
+
+let gitlabWebsiteReviewTransport=null,gitlabWebsiteReviewsInstance=null;
+function gitlabWebsiteReviewsApi(){
+  const api=globalThis.KiCadGitLabWebsiteReviews||(typeof require==='function'?require('./gitlab-website-reviews.js'):null);
+  if(!api)throw Error('GitLab website reviews are unavailable. Reload the extension.');
+  return api;
+}
+async function gitlabWebsiteReviewCall(message){
+  const host=message.host||'https://gitlab.com';
+  if(globalThis.KiCadGitLabHosts?!await KiCadGitLabHosts.allowed(host):host!=='https://gitlab.com')throw Error('Configure and grant access to this GitLab host first.');
+  const validRepo=globalThis.KiCadGitLabProvider?.forHost(host)?.validRepository(message.repository);
+  if(!validRepo||!['mentions','prepare','verify','commit','prepare-create','verify-create','commit-create','lease-inspect'].includes(message.action))throw Error('Invalid GitLab website review request.');
+  if(['prepare','verify','commit','prepare-create','verify-create','commit-create'].includes(message.action))await KiCadManagedPolicy.assertWrites();else await globalThis.KiCadManagedPolicy?.assertNetwork();
+  gitlabWebsiteReviewTransport ||= gitlabWebsiteReviewsApi().createTabTransport({
+    api:chrome,
+    sessions:repositorySessions(),
+    assertWrites:()=>KiCadManagedPolicy.assertWrites(),
+    allowedHost:h=>globalThis.KiCadGitLabHosts?KiCadGitLabHosts.allowed(h):Promise.resolve(h==='https://gitlab.com')
+  });
+  return gitlabWebsiteReviewTransport.invoke({...message,host});
+}
+function gitlabWebsiteReviews(){
+  return gitlabWebsiteReviewsInstance ||= gitlabWebsiteReviewsApi().create({
+    call:gitlabWebsiteReviewCall,
+    storage:chrome.storage.local,
+    assertWrites:()=>KiCadManagedPolicy.assertWrites(),
+    assertPolicy:async(host,repository)=>{
+      const res=await globalThis.KiCadGitLabReviewApi.commentPolicyStatus(host,repository,null,{sessionOnly:true,sessionRead:(url,limit)=>gitlabSessionResponse(host,repository,url,limit)});
+      if(!res.allowed)throw Error(res.reason);
+      return res;
+    },
+    reserve:host=>KiCadReviewComments.reservePublication(chrome.storage.local,JSON.stringify(['gitlab',host,'website-session']),Date.now()),
+    comments:KiCadReviewComments
+  });
 }
 
 async function gitlabDispatch(message, sender,signal) {
@@ -1339,7 +1448,7 @@ async function gitlabDispatch(message, sender,signal) {
       if(!api.validRepository(repository)||!KiCadBrowserData.validRef(ref)||!KiCadGitHub.filePath(file))throw new Error('Invalid GitLab viewer location.');
       const project=message.type==='open-project-overview';
       if(!project&&!KiCadBrowserData.validPath(file))throw new Error('Invalid drawing file.');
-      if(message.pairedFile!==undefined&&(!KiCadBrowserData.validPath(message.pairedFile)||/\.kicad_pcb$/i.test(message.pairedFile)===/\.kicad_pcb$/i.test(file)))throw new Error('Paired drawing must be the opposite file type.');
+      if(message.pairedFile!==undefined&&(!KiCadBrowserData.validPath(message.pairedFile)||/\.(?:kicad_pcb|pcbdoc)$/i.test(message.pairedFile)===/\.(?:kicad_pcb|pcbdoc)$/i.test(file)))throw new Error('Paired drawing must be the opposite file type.');
       const query=new URLSearchParams({provider:'gitlab',host,repository,...(project?{ref}:{head:ref}),file,...(message.pairedFile?{pairedFile:message.pairedFile}:{})});
       const window=await chrome.windows.create({url:chrome.runtime.getURL(project?'project-viewer.html':'browser-viewer.html')+'?'+query,type:'popup',state:'maximized'});
       return {windowId:window?.id??null};
@@ -1353,20 +1462,62 @@ async function gitlabDispatch(message, sender,signal) {
     case 'comment-delete': return commentDelete({...message,provider:'gitlab',host},message.id);
     case 'comment-store-status': return {connected:false,provider:'gitlab',localOnly:true};
     case 'github-auth-status': return auth.authStatus(host);
-    case 'comment-mention-users': return mentionUsers({...message,provider:'gitlab',host});
-    case 'comment-policy-status': return auth.commentPolicyStatus(host,repository);
+    case 'comment-mention-users':
+    case 'comment-policy-status':
     case 'comment-publish':
-    case 'github-publish-comment': return auth.publish({...message,host,destination:message.discussion?'discussion':message.destination});
-    case 'github-thread-read': return auth.readThread({...message,provider:'gitlab',host,sessionRead:(url,limit)=>gitlabSessionResponse(host,repository,url,limit,signal)});
-    case 'chat-thread-state': return auth.chatThreadState({...message,provider:'gitlab',host});
-    case 'chat-message-write': return auth.chatMessageWrite({...message,provider:'gitlab',host});
+    case 'github-publish-comment':
+    case 'github-thread-read':
+    case 'chat-thread-state':
+    case 'chat-message-write':
+    case 'chat-thread-list':
+    case 'comment-remote-list':
+    case 'github-annotations': {
+      const reviewRepo=repository||message.comment?.anchor?.repository||message.scope?.repository;
+      const sessionRead=(url,limit)=>gitlabSessionResponse(host,reviewRepo||repository,url,limit,signal);
+      if(message.reviewTransport==='website-session'){
+        let hasGitLabBinding=Boolean(reviewRepo&&api.validRepository(reviewRepo))&&(await repositorySessions().candidates('gitlab',host,reviewRepo)).some(t=>t.bound);
+        if(!hasGitLabBinding&&reviewRepo&&api.validRepository(reviewRepo)&&viewerSender(sender)&&viewerRepositoryAllowed(new URL(sender.url),reviewRepo)){
+          const bound=await bindOpenRepositoryTab('gitlab',host,reviewRepo,false);
+          if(bound)hasGitLabBinding=true;
+        }
+        const tokenConfigured=(await auth.authStatus?.(host).catch(()=>({configured:false})))?.configured===true;
+        const canAutoFallback=message.autoApiFallback===true&&!hasGitLabBinding&&tokenConfigured;
+        if(!canAutoFallback){
+          if(message.type==='comment-mention-users'){
+            if(!hasGitLabBinding)return {users:[],warnings:['Reconnect the GitLab project tab for member suggestions.']};
+            return gitlabWebsiteReviewCall({host,repository:reviewRepo,action:'mentions',query:message.query??''});
+          }
+          if(message.type==='comment-policy-status'){
+            if(!hasGitLabBinding)throw Error(`The GitLab website session is no longer connected. Open ${host}/${reviewRepo} and click Reconnect; no API account was used.`);
+            return auth.commentPolicyStatus(host,reviewRepo,null,{sessionOnly:true,sessionRead});
+          }
+          if(message.type==='chat-thread-state')throw Error(`Open the issue on ${host} to change its state with your website account.`);
+          if(message.type==='comment-publish'||message.type==='github-publish-comment'){
+            if(!ownedWebsiteReviewSender(sender,reviewRepo))throw Error('Website-session Send requires the matching extension viewer.');
+            if(!hasGitLabBinding)throw Error(`The GitLab website session is no longer connected. Open ${host}/${reviewRepo} and click Reconnect; no API account was used.`);
+            return gitlabWebsiteReviews().publish({...message,host,repository:reviewRepo,destination:message.discussion?'discussion':message.destination});
+          }
+          if(message.type==='chat-message-write'){
+            if(!ownedWebsiteReviewSender(sender,reviewRepo))throw Error('Website-session Send requires the matching extension viewer.');
+            if(!hasGitLabBinding)throw Error(`The GitLab website session is no longer connected. Open ${host}/${reviewRepo} and click Reconnect; no API account was used.`);
+            return gitlabWebsiteReviews().chat({...message,host,repository:reviewRepo},{readThread:req=>auth.readThread({...req,provider:'gitlab',host,reviewTransport:'website-session',sessionRead})});
+          }
+          if(!hasGitLabBinding)throw Error(`The GitLab website session is no longer connected. Open ${host}/${reviewRepo} and click Reconnect; no API account was used.`);
+        }
+      }
+      if(message.type==='comment-mention-users')return mentionUsers({...message,provider:'gitlab',host});
+      if(message.type==='comment-policy-status')return auth.commentPolicyStatus(host,repository,null,{sessionRead});
+      if(message.type==='comment-publish'||message.type==='github-publish-comment')return auth.publish({...message,host,destination:message.discussion?'discussion':message.destination});
+      if(message.type==='github-thread-read')return auth.readThread({...message,provider:'gitlab',host,sessionRead});
+      if(message.type==='chat-thread-state')return auth.chatThreadState({...message,provider:'gitlab',host});
+      if(message.type==='chat-message-write')return auth.chatMessageWrite({...message,provider:'gitlab',host});
+      if(message.type==='chat-thread-list')return auth.chatThreadList({...message,provider:'gitlab',host,sessionRead});
+      return gitlabAnnotations({...message,host,sessionRead});
+    }
     case 'work-board-list': return auth.boardList({...message,provider:'gitlab',host});
     case 'work-board-read': return auth.boardRead({...message,provider:'gitlab',host});
     case 'work-board-move': return auth.boardMove({...message,provider:'gitlab',host});
-    case 'chat-thread-list': return auth.chatThreadList({...message,provider:'gitlab',host,sessionRead:(url,limit)=>gitlabSessionResponse(host,repository,url,limit,signal)});
     case 'chat-reaction': throw new Error('Chat reactions are not supported by this provider bridge.');
-    case 'comment-remote-list':
-    case 'github-annotations': return gitlabAnnotations({...message,host,sessionRead:(url,limit)=>gitlabSessionResponse(host,repository,url,limit,signal)});
     case 'open-options': await chrome.runtime.openOptionsPage();return {opened:true};
     default: throw new Error('Unsupported GitLab operation.');
   }
@@ -1446,7 +1597,7 @@ async function repositoryDetection(message,sender){
     const projects=KiCadGitHub.detectedProjects(entries),fabricationCount=Math.min(1000,countRepositoryFabrication(entries));
     return {repository:revision.repository,ref:revision.kind==='commit'?revision.ref:head,sha:head,headRepository,...(pullNumber?{pullNumber,pullRepository:revision.repository}:{}),projects,fabricationCount,folders:catalogueFolders(entries,''),truncated:catalogue.truncated,warnings:[...new Set([...warning,...catalogue.warnings])]};
   }
-  if(!route||route.repository!==message.repository||(route.provider||'github')!==(message.provider||'github')||(route.host||'https://github.com')!==host)throw Error('Repository discovery does not match the host page.');
+  if(!route||!sameRepositoryName(route.repository,message.repository)||(route.provider||'github')!==(message.provider||'github')||(route.host||'https://github.com')!==host)throw Error('Repository discovery does not match the host page.');
   let ref=message.ref,contextSnapshot=null;
   if(!ref&&route.tail&&(!message.provider||message.provider==='github')){const context=await projectBuffer().context(launcher?message.source:sender.url);ref=context.ref;contextSnapshot=context.sha;}
   if(!KiCadBrowserData.validRef(ref)||(!route.tail&&ref!=='HEAD')||route.tail&&!(route.tail.join('/')===ref||route.tail.join('/').startsWith(ref+'/')))throw Error('Repository branch does not match the host page.');
@@ -1510,14 +1661,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if(!optionsSender(sender))throw Error('Only extension settings can inspect administrator policy.');
       return KiCadManagedPolicy.read();
     }
-    if(launcherSender(sender)&&message.type!=='repository-detect')throw Error('The project launcher only discovers repository projects.');
+    if(launcherSender(sender)&&!['repository-detect','connect-repository-session'].includes(message.type))throw Error('The project launcher only discovers repository projects.');
     await globalThis.KiCadManagedPolicy?.authorize(message);
     if(message.type==='native-kicad-open')return nativeKiCad().open(message,sender);
     if(message.type==='repository-detect')return repositoryDetection(message,sender);
     if(message.type==='revision-pulls'){
       if(!viewerSender(sender)||message.provider&&message.provider!=='github')throw Error('PR discovery requires an owned GitHub viewer.');
-      const page=new URL(sender.url),allowed=[page.searchParams.get('repository'),page.searchParams.get('pullRepository')];
-      if(!allowed.includes(message.repository)||!validRepository(message.repository))throw Error('PR discovery must match the displayed repository.');
+      const page=new URL(sender.url);
+      if(!viewerRepositoryAllowed(page,message.repository)||!validRepository(message.repository))throw Error('PR discovery must match the displayed repository.');
       const result=await githubSessionRead(message.repository,'HEAD','pulls');if(!result)throw Error('Keep this repository website session open to browse pull requests.');return result;
     }
 
@@ -1565,7 +1716,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
      return chrome.tabs.create({url:chrome.runtime.getURL('session-reviews.html')+'?'+params});
     }
     if(message.type==='connect-repository-session'){
-     if(!viewerSender(sender))throw Error('Only extension viewers can connect a repository website session.');
+     if(!viewerSender(sender)&&!launcherSender(sender))throw Error('Only extension viewers can connect a repository website session.');
      const provider=message.provider==='gitlab'?'gitlab':'github';
      const host=provider==='gitlab'?(message.host||'https://gitlab.com'):'https://github.com';
      if(provider==='gitlab'&&(!globalThis.KiCadGitLabHosts||!await KiCadGitLabHosts.allowed(host)))throw Error('Configure and grant access to this GitLab host first.');
@@ -1573,7 +1724,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
      const validRepo=provider==='gitlab'?globalThis.KiCadGitLabProvider?.forHost(host)?.validRepository(repository):validRepository(repository);
      if(!validRepo)throw Error('Invalid repository for website session connection.');
      const viewerUrl=new URL(sender.url);
-     if(viewerUrl.searchParams.get('repository')!==repository||(viewerUrl.searchParams.get('provider')||'github')!==provider)throw Error('Repository session request does not match this viewer.');
+     const expectedRepo=launcherSender(sender)?KiCadProjectLaunch.context(viewerUrl.searchParams.get('source')||'',{allowUnresolved:true})?.repository:viewerUrl.searchParams.get('repository');
+     const expectedProvider=launcherSender(sender)?(KiCadProjectLaunch.context(viewerUrl.searchParams.get('source')||'',{allowUnresolved:true})?.provider||'github'):(viewerUrl.searchParams.get('provider')||'github');
+     const repoMatches=launcherSender(sender)?sameRepositoryName(expectedRepo,repository):viewerRepositoryAllowed(viewerUrl,repository);
+     if(!repoMatches||expectedProvider!==provider)throw Error('Repository session request does not match this viewer.');
      const matchTab=tab=>{
       if(!tab?.url||!Number.isInteger(tab.id))return false;
       try{const page=new URL(tab.url);if(page.origin!==host||page.username||page.password)return false;
@@ -1605,9 +1759,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if(message.provider==='gitlab'){const host=message.host||'https://gitlab.com';if(senderOrigin?.startsWith('https://')&&senderOrigin!==host)throw new Error('GitLab host does not match the sender.');return gitlabDispatch(message,sender);}
     if(message.comment?.anchor?.provider==='gitlab')throw new Error('GitLab annotations must use the GitLab provider.');
     const websiteTypes=new Set(['github-thread-read','chat-thread-list','chat-message-write','chat-thread-state','comment-mention-users','github-annotations','comment-policy-status','github-publish-comment','github-recover-publication','github-discussion-categories','work-board-list','work-board-read']),reviewRepository=message.pullRepository||message.repository||message.scope?.repository||message.comment?.anchor?.repository;
-    const reviewIntentKey=JSON.stringify([sender.tab?.id??sender.url,reviewRepository]);
+    const reviewIntentKey=JSON.stringify([sender.tab?.id??sender.url,String(reviewRepository||'').toLowerCase()]);
     let hasReviewBinding=websiteTypes.has(message.type)&&validRepository(reviewRepository)&&(await repositorySessions().candidates('github','https://github.com',reviewRepository)).some(tab=>tab.bound);
-    if(!hasReviewBinding&&message.autoApiFallback===true&&websiteTypes.has(message.type)&&validRepository(reviewRepository)&&viewerSender(sender)&&new URL(sender.url).searchParams.get('repository')===reviewRepository){
+    if(!hasReviewBinding&&websiteTypes.has(message.type)&&validRepository(reviewRepository)&&viewerSender(sender)&&viewerRepositoryAllowed(new URL(sender.url),reviewRepository)&&(message.autoApiFallback===true||message.reviewTransport==='website-session')){
       for(const candidate of await repositorySessions().candidates('github','https://github.com',reviewRepository)){
         const live=candidate?.url?candidate:(Number.isInteger(candidate?.id)&&chrome.tabs?.get?await chrome.tabs.get(candidate.id).catch(()=>null):null);
         if(!live?.url||!Number.isInteger(live.id))continue;
@@ -1627,7 +1781,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if(websiteTypes.has(message.type)&&websiteReviewIntent){
       if(!viewerSender(sender)||!validRepository(reviewRepository))throw Error('Website reviews require a repository viewer.');
       const repository=reviewRepository;
-      if(new URL(sender.url).searchParams.get('repository')!==repository)throw Error('Website review repository does not match this viewer.');
+      if(!viewerRepositoryAllowed(new URL(sender.url),repository))throw Error('Website review repository does not match this viewer.');
       if(message.type==='comment-mention-users'){
        if(!hasReviewBinding)return {users:[],warnings:['Reconnect the repository tab for contributor suggestions.']};
        if(message.source&&!['repository','organization'].includes(message.source))return {users:[],warnings:['Website suggestions cover repository contributors and organization members.']};
@@ -1660,7 +1814,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if(!ownedWebsiteReviewSender(sender,repository))throw Error('Website-session Send requires the matching standalone extension viewer.');
       if(message.type==='chat-message-write')return websiteReviews().chat(message);
       const args=KiCadGitHubReviewApi.publishArgs(message);
-      if(args.repository!==repository)throw Error('Review destination does not match this website session.');
+      if(!sameRepositoryName(args.repository,repository))throw Error('Review destination does not match this website session.');
       if(!['issue','new-issue','discussion','new-discussion'].includes(args.destination))throw Error('Choose an Issue or Discussion destination.');
       if(message.type==='github-recover-publication'){
        const kind=args.destination.includes('discussion')?'discussion':'issue',result=await websiteReviews().recoverPublication({repository,kind,clientMutationId:args.note.id,number:args.number,recoveryNumber:message.recoveryNumber,newThread:args.destination.startsWith('new-')},args.destination==='issue'?async()=>{
@@ -1739,18 +1893,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'work-board-add': {
         if (!viewerSender(sender)) throw new Error('Only extension viewers can access work boards.');
         if (message.type === 'work-board-read' && String(message.boardId || '').startsWith('web:')) {
-          if (!hasReviewBinding || new URL(sender.url).searchParams.get('repository') !== reviewRepository) throw new Error('Open this repository on GitHub to view this Project board.');
+          if (!hasReviewBinding || !viewerRepositoryAllowed(new URL(sender.url), reviewRepository)) throw new Error('Open this repository on GitHub to view this Project board.');
           return websiteReviewCall({ repository: reviewRepository, action: 'projects-read', boardId: message.boardId });
         }
         try {
           const res = await KiCadGitHubReviewApi[{'work-board-list':'boardList','work-board-read':'boardRead','work-board-move':'boardMove','work-board-add':'boardAdd'}[message.type]](message);
-          if (message.type === 'work-board-list' && !res?.boards?.length && hasReviewBinding && new URL(sender.url).searchParams.get('repository') === reviewRepository) {
+          if (message.type === 'work-board-list' && !res?.boards?.length && hasReviewBinding && viewerRepositoryAllowed(new URL(sender.url), reviewRepository)) {
             const webRes = await websiteReviewCall({ repository: reviewRepository, action: 'projects-list' }).catch(() => null);
             if (webRes?.boards?.length) return webRes;
           }
           return res;
         } catch (err) {
-          if (message.type === 'work-board-list' && hasReviewBinding && new URL(sender.url).searchParams.get('repository') === reviewRepository) {
+          if (message.type === 'work-board-list' && hasReviewBinding && viewerRepositoryAllowed(new URL(sender.url), reviewRepository)) {
             return websiteReviewCall({ repository: reviewRepository, action: 'projects-list' });
           }
           throw err;

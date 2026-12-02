@@ -38,6 +38,7 @@ ASSETS += ('draftsman-model.js','draftsman-mechanical.js','draftsman-snap.js','d
 ASSETS += ('overview-routing.js','comment-focus.js','comment-change-delta.js')
 ASSETS += ('startup-health.js','revision-actions.js','revision-fork.js','analysis-simulation.js','analysis-simulation.css')
 ASSETS += ('section-pages.js','section-pages.css','board-setup-ui.js','board-setup-ui.css','mobile-sidebar.js','mobile-sidebar.css','testpoint-tools.css','sheet-hierarchy-links.js','responsive-controls.js','phone-polish.css')
+ASSETS += ('power-tree.js','altium-importer.js')
 HOST_FILES = ('git-history-tree.js', 'remote-collaboration.js', 'conflict-host.js', 'package.json', 'extension.js', 'webview-bridge.js', 'README.md', 'GUIDE.md', 'icon.png', 'LICENSE.txt')
 README_IMAGES = ('images/schematic-review.jpg', 'images/pcb-inspection.jpg',
                  'images/assembly-bom.jpg', 'images/visual-merge-conflict.jpg',

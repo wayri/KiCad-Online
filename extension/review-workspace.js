@@ -53,18 +53,65 @@
     return matches.length===1?matches[0]:null;
   }
   function differentialPartner(nets,net){
-    const opposite={'+':'-','-':'+',P:'N',N:'P'};
-    const names=entry=>entry.kind==='schematic'?entry.names||[]:[entry.name];
-    const complements=new Set();
-    for(const name of names(net)){
-      if(typeof name!=='string')continue;
-      // Preserve the saved namespace and any lane number after the polarity.
-      const suffix=/([+PN-])([0-9_]*)$/.exec(name);
-      if(suffix&&suffix.index>0&&suffix.index>name.lastIndexOf('/'))complements.add(name.slice(0,suffix.index)+opposite[suffix[1]]+suffix[2]);
+    if(!net||!Array.isArray(nets))return null;
+    const namesOf=entry=>[...new Set([entry?.name,...(Array.isArray(entry?.names)?entry.names:[]),...(Array.isArray(entry?.globalNames)?entry.globalNames:[])].filter(v=>typeof v==='string'&&v.length>0))];
+    const swapCase=(target,sample)=>sample===sample.toLowerCase()?target.toLowerCase():sample[0]===sample[0].toUpperCase()&&sample.slice(1)===sample.slice(1).toLowerCase()?target[0].toUpperCase()+target.slice(1).toLowerCase():target.toUpperCase();
+    const exactComplements=new Set(),foldedComplements=new Set();
+    const addCandidate=value=>{if(value){exactComplements.add(value);foldedComplements.add(value.toLowerCase());}};
+    const wordPairs=[['DP','DM'],['DM','DP'],['DP','DN'],['DN','DP'],['POS','NEG'],['NEG','POS'],['CANH','CANL'],['CANL','CANH'],['CAN_H','CAN_L'],['CAN_L','CAN_H']];
+    for(const raw of namesOf(net)){
+      const slash=raw.lastIndexOf('/'),ns=slash>=0?raw.slice(0,slash+1):'',leaf=raw.slice(slash+1);
+      if(!leaf)continue;
+      const signMatch=/^(.+?)([+-])([0-9A-Za-z_.-]*)$/.exec(leaf);
+      if(signMatch){addCandidate(ns+signMatch[1]+(signMatch[2]==='+'?'-':'+')+signMatch[3]);}
+      for(const [from,to]of wordPairs){
+        const re=new RegExp(`^(.*?(?:^|[_./-]|\\d))(${from})((?:[_./-][0-9A-Za-z]+|[0-9])*)$`,'i');
+        const m=re.exec(leaf)||new RegExp(`^(${from})([0-9_.-]*)$`,'i').exec(leaf);
+        if(m){
+          if(m.length===4)addCandidate(ns+m[1]+swapCase(to,m[2])+m[3]);
+          else addCandidate(ns+swapCase(to,m[1])+m[2]);
+        }
+      }
+      const pnSep=/^(.+?[_./-])([PNpn])((?:[_./-][0-9A-Za-z]+|[0-9])*)$/.exec(leaf);
+      if(pnSep){const ch=pnSep[2],opp=ch==='p'?'n':ch==='n'?'p':ch==='P'?'N':'P';addCandidate(ns+pnSep[1]+opp+pnSep[3]);}
+      const pnStem=/^(.*?(?:TX|RX|CLK|CK|DATA|DAT|DO|DI|DIFF|LVDS|TMDS|HDMI|MIPI|DSI|CSI|USB|ETH|MDI|SGMII|QSGMII|PCIE|SATA|SERDES|LANE|CH|OUT|IN|SIG|PAIR|D|A|B)[0-9]*)([PNpn])([0-9]*(?:[_./-][0-9A-Za-z]+)?)$/i.exec(leaf);
+      if(pnStem){const ch=pnStem[2],opp=ch==='p'?'n':ch==='n'?'p':ch==='P'?'N':'P';addCandidate(ns+pnStem[1]+opp+pnStem[3]);}
+      const pnEnd=/^(.+[A-Za-z0-9])([PN])([0-9_]*)$/.exec(leaf);
+      if(pnEnd){addCandidate(ns+pnEnd[1]+(pnEnd[2]==='P'?'N':'P')+pnEnd[3]);}
     }
-    if(!complements.size)return null;
-    const matches=nets.filter(candidate=>candidate.id!==net.id&&candidate.path===net.path&&candidate.kind===net.kind&&names(candidate).some(name=>complements.has(name)));
-    return matches.length===1?matches[0]:null;
+    if(!foldedComplements.size)return null;
+    const pool=nets.filter(candidate=>candidate.id!==net.id&&candidate.path===net.path&&candidate.kind===net.kind);
+    const exact=pool.filter(candidate=>namesOf(candidate).some(name=>exactComplements.has(name)));
+    if(exact.length===1)return exact[0];
+    const folded=pool.filter(candidate=>namesOf(candidate).some(name=>foldedComplements.has(name.toLowerCase())));
+    return folded.length===1?folded[0]:null;
+  }
+  function parseBusLabel(raw){
+    const s=String(raw??'').trim();if(!s||s.length>256)return null;
+    const cleaned=s.replace(/~\{([^}]*)\}/g,'$1');
+    const range=/^(.+?)\[(\d+)(?:\.\.|:)(\d+)\]$/.exec(cleaned);
+    if(range){
+      const prefix=range[1].trim(),a=Number(range[2]),b=Number(range[3]);
+      if(!prefix||!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||Math.abs(b-a)>256)return null;
+      const step=a<=b?1:-1,members=[];
+      for(let i=a;;i+=step){members.push(`${prefix}${i}`);if(i===b)break;}
+      return {busName:s,prefix,members};
+    }
+    if(s.includes('${'))return null;
+    const group=/^([^~]*?)\{([^}]+)\}$/.exec(s);
+    if(group&&!group[1].endsWith('~')&&!group[1].endsWith('$')){
+      const rawPrefix=group[1].trim(),prefix=rawPrefix?rawPrefix.replace(/[._-]+$/,'')+'_':'';
+      const tokens=group[2].trim().split(/[\s,]+/).map(t=>t.trim()).filter(Boolean).slice(0,256);
+      if(!tokens.length||(tokens.length===1&&!/\[\d+(?:\.\.|:)\d+\]/.test(tokens[0])))return null;
+      const members=[];
+      for(const tok of tokens){
+        const sub=parseBusLabel(tok);
+        if(sub)for(const m of sub.members)members.push(prefix?`${prefix}${m}`:m);
+        else members.push(prefix?`${prefix}${tok}`:tok);
+      }
+      return {busName:s,prefix:rawPrefix,members:members.slice(0,256)};
+    }
+    return null;
   }
 
   function touchNetIndex(nets, path) {
@@ -159,7 +206,7 @@
     for(const index of order){const candidates=[...parents[index]].filter(p=>resolved.has(p)).sort((a,b)=>depth[b]-depth[a]||compare(a,b));if(candidates.length)tree[candidates[0]].push(index);else roots.push(index);}
     // A corrupt file-level cycle is displayed as independent pages, never hidden.
     entries.forEach((_,index)=>{if(!resolved.has(index)){roots.push(index);depth[index]=0;}});
-    const gap=24,widths=entries.map(e=>e.design.page?.width||297),heights=entries.map(e=>e.design.page?.height||210);
+    const gap=24,rankGap=64,widths=entries.map(e=>e.design.page?.width||297),heights=entries.map(e=>e.design.page?.height||210);
     const span=[...widths],childWidth=entries.map(()=>0);
     for(const index of [...order].reverse()){
       tree[index].sort((a,b)=>{
@@ -184,22 +231,30 @@
     let y=36;
     for(const row of ranks.filter(Boolean)){
       for(const index of row)positions[index].y=y;
-      y+=Math.max(...row.map(index=>heights[index]))+64;
+      y+=Math.max(...row.map(index=>heights[index]))+rankGap;
     }
     return {positions,width:width||297,height:ranks.length?y-20:210};
   }
   function composeSheetOverview(entries,links=[],dark=false) {
     const primitives=[],pages=[],highlighted=[];
+    const isMini=entries.length>0&&entries.every(e=>Boolean(e.miniatureCard)||(e.design.page?.width===192&&e.design.page?.height===64&&!(e.design.primitives?.length)));
     const layout=sheetOverviewLayout(entries);
     entries.forEach((entry,index)=>{
       const {x,y}=layout.positions[index],w=entry.design.page?.width||297,h=entry.design.page?.height||210;
       const shift=p=>({...p,x:p.x+x,y:p.y+y});
       const instanceCount=entry.instanceCount||1;
+      if(!isMini){
+        primitives.push({type:'polyline',points:[{x:x+1.8,y:y+h+1.4},{x:x+w+1.4,y:y+h+1.4},{x:x+w+1.4,y:y+1.8}],color:dark?'#0b141a':'#cbd5e1',width:2.2,pick:false});
+      }
       // A reused source is rendered once; backing pages show its placements.
       for(let depth=Math.min(3,instanceCount-1);depth>0;depth--){const offset=depth*3;primitives.push({type:'polygon',points:[{x:x+offset,y:y+offset},{x:x+w+offset,y:y+offset},{x:x+w+offset,y:y+h+offset},{x:x+offset,y:y+h+offset}],color:dark?'#344958':'#d4dfe8',fill:true,stroke:false,pick:false});}
-      const background={type:'polygon',points:[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}],color:dark?'#192a34':'#fff',fill:true,stroke:false,pick:false};
-      const shortName=String(entry.label||entry.path).split(/[\\/]/).at(-1).replace(/\.kicad_sch$/i,'');
-      primitives.push(background,{type:'text',kind:'overview-title',x,y:y-22,text:shortName+(instanceCount>1?` ×${instanceCount}`:''),size:4,minPixelSize:12,maxTextWidth:w,minDisplayWidthPx:120,bold:true,align:'left',color:dark?'#dbe7ed':'#172d3b',pick:false});
+      const background={type:'polygon',points:[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}],color:dark?'#192a34':'#ffffff',fill:true,stroke:false,pick:false};
+      const shortName=String(entry.label||entry.path).split(/[\\/]/).at(-1).replace(/\.(?:kicad_sch|sch|schdoc)$/i,'');
+      const showPageOrdinal=!isMini&&!root.KiCadAndroidRuntime&&Boolean(root.document?.body?.hasAttribute?.('data-workspace-chrome'));
+      const cardTitle=showPageOrdinal?`${index+1} · ${shortName}`:shortName;
+      primitives.push(background);
+      if(!isMini)primitives.push({type:'polyline',points:[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h},{x,y}],color:dark?'#355064':'#b8c7d6',width:.45,pick:false});
+      primitives.push({type:'text',kind:'overview-title',x,y:y-22,text:cardTitle+(instanceCount>1?` ×${instanceCount}`:''),size:4.2,minPixelSize:12,maxTextWidth:w,minDisplayWidthPx:120,bold:true,align:'left',color:dark?'#e5eff5':'#132938',pick:false});
       if(entry.instanceLabel)primitives.push({type:'text',kind:'overview-subtitle',x,y:y-6,text:entry.instanceLabel+(entry.totalInstanceCount>instanceCount?` · ${instanceCount} of ${entry.totalInstanceCount} connected`:''),size:2.5,minPixelSize:10,maxTextWidth:w,minDisplayWidthPx:240,align:'left',color:dark?'#a9bdca':'#536779',pick:false});
       const selected=new Set(entry.groups.flatMap(g=>g.primitives||[]));
       for(const [sourceIndex,source] of entry.design.primitives.entries()){
@@ -405,9 +460,9 @@
     const collaboration=root.KiCadVSCodeContext?.collaboration;
     const KiCadReviewComments=collaboration?.provider==='gitlab'?root.KiCadReviewComments.forWorkspace({repository,ref,file:rootFile},{...collaboration,file:collaboration.prefix?collaboration.prefix+'/'+rootFile:rootFile}):root.KiCadReviewComments;
     const provider=collaboration?.provider||options.provider||'github',providerName=provider==='gitlab'?'GitLab':'GitHub',host=provider==='gitlab'?KiCadReviewComments.normalizeScope({provider:'gitlab',host:collaboration?.host||options.host||'https://gitlab.com',repository,ref,file:rootFile}).host:'https://github.com',providerContext=provider==='gitlab'?{provider,host}:{}, remoteAvailable=['github','gitlab'].includes(provider)&&(root.KiCadAndroidRuntime?root.KiCadAndroidOnline===true:Boolean(collaboration)||!root.KiCadVSCodeContext&&!root.KiCadLocalRuntime);
-    const browserSessionEligible=provider==='github'&&!root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime&&!root.KiCadLocalRuntime;
+    const browserSessionEligible=['github','gitlab'].includes(provider)&&!root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime&&!root.KiCadLocalRuntime;
     let activeReviewTransport=browserSessionEligible?'website-session':null,tokenConfigured=false,transportManuallySet=false,discussionsUnavailable=false;
-    const directTransportTypes=new Set(['github-auth-status','connect-repository-session','open-options','work-board-list','work-board-read','work-board-move','work-board-add']);
+    const directTransportTypes=new Set(['github-auth-status','gitlab-auth-status','connect-repository-session','open-options','work-board-list','work-board-read','work-board-move','work-board-add']);
     const request = async (type, extra = {}) => { const transportExtra=activeReviewTransport&&!directTransportTypes.has(type)&&extra.reviewTransport===undefined?{reviewTransport:activeReviewTransport,...(activeReviewTransport==='website-session'&&!transportManuallySet?{autoApiFallback:true}:{})}:{}; const reply = await runtimeSend({type,...transportExtra, ...extra,...providerContext}); if(reply?.accessIssue)root.KiCadStartupHealth?.showAccessIssue(reply.accessIssue); if (!reply?.ok) throw new Error(reply?.error || "The extension could not complete this request."); return reply.result; };
     let config = null, model = options.initialModel||KiCadDesignModel.buildProject(files), objects = KiCadDesignModel.applyVariant(model, "default");
     let pointerWorld=null,bomManager=null,bomSelectedId=null;
@@ -507,7 +562,7 @@
     // Move the shared template's existing controls, retaining their IDs and handlers.
     // This also applies to project, paired and VS Code viewers without copied markup.
     const workspaceElement=$("reviewWorkspace"), sidebarState={properties:false,comments:false,navigator:false};
-    const sidebarWidths={properties:300,comments:340,navigator:260};let activeSidebar="properties",commentTab="view",commentCategory="all";
+    const sidebarWidths={properties:300,comments:340,navigator:260};let activeSidebar="properties",commentTab="view",commentCategory="all",rightDockApi=null,selectedBus=null;
     const sectionState=new Map(),resizeCleanups=[],pinnedSidebars=new Set(),dockButtons=new Map(),hideTimers=new Map(),hoveredSidebars=new Set(),hoverPreview=new Set(),draggingSidebars=new Set();let dockDisposed=false;
     function collapsible(title,nodes,open=true,key=title){
       const details=make("details");details.className="sidebar-section";details.setAttribute("data-section-key",key);details.open=sectionState.has(key)?sectionState.get(key):open;
@@ -632,7 +687,7 @@
       rulePosition.x=Math.max(0,Math.min(area.width-width,rulePosition.x));rulePosition.y=Math.max(0,Math.min(area.height-height,rulePosition.y));
       ruleWindow.style.left=rulePosition.x+'px';ruleWindow.style.top=rulePosition.y+'px';
     }
-    function showRuleWindow(){restoreFocusView();ruleWindow.hidden=false;$('rulesPane').hidden=false;ruleWindow.classList.remove('minimized');ruleToggle.textContent='Minimize';ruleButton.setAttribute('aria-expanded','true');placeRuleWindow();navigation?.renderRules();ruleHeader.focus();}
+    function showRuleWindow(){restoreFocusView();if(rightDockApi){$('rulesPane').hidden=false;navigation?.renderRules();rightDockApi.activate('explorer','rules');return;}ruleWindow.hidden=false;$('rulesPane').hidden=false;ruleWindow.classList.remove('minimized');ruleToggle.textContent='Minimize';ruleButton.setAttribute('aria-expanded','true');placeRuleWindow();navigation?.renderRules();ruleHeader.focus();}
     ruleHeader.addEventListener('pointerdown',event=>{if(event.button!==0||event.target?.closest?.('button'))return;event.preventDefault();ruleDrag={id:event.pointerId,x:event.clientX,y:event.clientY,position:{...rulePosition}};ruleHeader.setPointerCapture?.(event.pointerId);});
     ruleHeader.addEventListener('pointermove',event=>{if(!ruleDrag||event.pointerId!==ruleDrag.id)return;rulePosition={x:ruleDrag.position.x+event.clientX-ruleDrag.x,y:ruleDrag.position.y+event.clientY-ruleDrag.y};placeRuleWindow();});
     const stopRuleDrag=()=>{ruleDrag=null;};for(const type of ['pointerup','pointercancel','lostpointercapture'])ruleHeader.addEventListener(type,stopRuleDrag);
@@ -678,8 +733,19 @@
     const captureControls=$("commentEditor").querySelector?.('.capture-controls');if(captureControls)$("commentEditor").insertBefore(collapsible("Drawing screenshot",[captureControls],false,'comment-capture'),$("commentPublishSettings"));
     // Keep the legacy field IDs for drafts and transport, with a compact composer.
     const composeTop=make('div');composeTop.id='commentComposeTop';composeTop.className='comment-compose-top';
-    const destinationBadge=button('New issue',()=>reviewPost(true));destinationBadge.className='comment-destination-badge';destinationBadge.setAttribute('aria-label','Choose comment destination');composeTop.append(destinationBadge);
-    const composeBox=$('commentText');composeBox.placeholder='Write a comment…';composeBox.rows=3;composeBox.setAttribute('aria-label','Comment');
+    const destinationBadge=button('New issue',()=>{if(rightDockApi&&!inlinePublishBar.hidden){inlineDestinationSelect.focus?.();return;}reviewPost(true);});destinationBadge.className='comment-destination-badge';destinationBadge.setAttribute('aria-label','Choose comment destination');composeTop.append(destinationBadge);
+    const inlinePublishBar=make('div');inlinePublishBar.id='commentInlinePublishBar';inlinePublishBar.className='comment-inline-publish-bar';inlinePublishBar.hidden=true;
+    const inlineDestinationSelect=make('select');inlineDestinationSelect.id='inlineDestinationSelect';inlineDestinationSelect.setAttribute('aria-label','Publish destination');
+    const inlineThreadNumber=make('input');inlineThreadNumber.id='inlineThreadNumber';inlineThreadNumber.type='number';inlineThreadNumber.min='1';inlineThreadNumber.step='1';inlineThreadNumber.placeholder='#';inlineThreadNumber.setAttribute('aria-label','Existing issue or discussion number');inlineThreadNumber.hidden=true;
+    const inlineSeveritySelect=make('select');inlineSeveritySelect.id='inlineSeveritySelect';inlineSeveritySelect.setAttribute('aria-label','Comment severity');
+    for(const opt of KiCadReviewComments.severityOptions){const o=make('option',opt.label);o.value=opt.value;inlineSeveritySelect.append(o);}
+    inlineSeveritySelect.value='info';
+    inlinePublishBar.append(inlineDestinationSelect,inlineThreadNumber,inlineSeveritySelect);
+    let syncInlinePublishControls=()=>{};
+    const inlineTermsRow=make('div');inlineTermsRow.className='comment-inline-terms';inlineTermsRow.hidden=true;
+    const inlineTermsBtn=button('Terms',()=>showTerms());inlineTermsBtn.className='quiet-button comment-terms-link';
+    inlineTermsRow.append(make('small','Follows repository & content rules · '),inlineTermsBtn);
+    const composeBox=$('commentText');composeBox.placeholder='Write a comment… (@mention teammates, Ctrl+Enter to publish)';composeBox.rows=3;composeBox.setAttribute('aria-label','Comment');
     $('commentText').setAttribute('aria-controls','inlineMentionSuggestions');$('commentText').setAttribute('aria-autocomplete','list');$('commentText').setAttribute('aria-expanded','false');
     const inlineMentions=make('div');inlineMentions.id='inlineMentionSuggestions';inlineMentions.className='inline-mention-suggestions';inlineMentions.setAttribute('role','listbox');inlineMentions.setAttribute('aria-label','Mention suggestions');inlineMentions.hidden=true;
     const legacyFields=make('div');legacyFields.hidden=true;const titleLabel=$('editorTitleLabel');const composerExtras=collapsible('Review options',[...['commentSeverity','commentState','commentTags'].map(id=>$(id).closest?.('label')||$(id)),$('editorAccount'),$('editorPreview')],false,'composer-options');composerExtras.id='commentComposerOptions';legacyFields.append(metadata,peopleGroup,titleLabel,$('editorThreadType').closest?.('label')||$('editorThreadType'),composerExtras);if(!remoteAvailable){destinationBadge.hidden=true;composeTop.append(composerExtras);}
@@ -694,8 +760,9 @@
     for(const [label,name,prefix,suffix]of [['B','Bold','**','**'],['I','Italic','_','_'],['</>','Code','`','`'],['≡','Bulleted list','- ','']]){const format=button(label,()=>{const box=$('commentText'),start=box.selectionStart??box.value.length,end=box.selectionEnd??start,selected=box.value.slice(start,end)||'text';box.value=box.value.slice(0,start)+prefix+selected+suffix+box.value.slice(end);box.setSelectionRange?.(start+prefix.length,start+prefix.length+selected.length);$('editorTitle').value=root.KiCadCommentCompose?.titleFromText(box.value)||'';box.focus();});format.title=name;format.setAttribute('aria-label',name);format.onpointerdown=event=>event.preventDefault();composerFormats.append(format);}
     const draftTools=make('div');draftTools.className='comment-draft-tools';draftTools.append($('saveComment'),$('cancelComment'));
     composeTop.append(drawingTools,composerFormatToggle,draftTools);
-    publishSettings.replaceChildren($('postComment'));postRow.append($('commentAnchor'),publishSettings);
-    $('commentEditor').replaceChildren(composeTop,composerFormats,composeBox,inlineMentions,composerImagePreview,postRow,markdownPreview,legacyFields);
+    const quickWebComposer=button('Web ↗',()=>quickOpenWebComposer?.());quickWebComposer.id='commentQuickWebComposer';quickWebComposer.className='quiet-button comment-quick-web';quickWebComposer.hidden=!websiteHandoffAvailable;quickWebComposer.title=`Save draft, copy Markdown and open ${providerName} web composer`;quickWebComposer.setAttribute('aria-label',`Open ${providerName} web composer`);
+    publishSettings.replaceChildren(quickWebComposer,$('postComment'));postRow.append($('commentAnchor'),publishSettings);
+    $('commentEditor').replaceChildren(composeTop,inlinePublishBar,composerFormats,composeBox,inlineMentions,composerImagePreview,postRow,inlineTermsRow,markdownPreview,legacyFields);
     const threadReader=make('section');threadReader.id='commentThreadReader';threadReader.className='comment-thread-reader';threadReader.hidden=!remoteAvailable;
     const threadControls=make('div');threadControls.className='thread-read-controls';
     const threadKind=make('select');threadKind.id='commentThreadKind';threadKind.setAttribute('aria-label','Read thread type');for(const [value,label]of (provider==='gitlab'?[['issue','Issue']]:[['issue','Issue'],['discussion','Discussion']])){const option=make('option',label);option.value=value;threadKind.append(option);}threadKind.value='issue';
@@ -712,6 +779,8 @@
     const conversationCatalog=make('section');conversationCatalog.id='commentConversationCatalog';conversationCatalog.className='chat-catalog';
     $('commentsPane').classList.toggle('conversation-ui',remoteAvailable);commentSettings.append(storageGroup,collaborationGroup);
     const conversationSearch=make('input');conversationSearch.type='search';conversationSearch.placeholder='Find a conversation';conversationSearch.setAttribute('aria-label','Find a conversation');
+    const inlineConversationSearch=make('input');inlineConversationSearch.id='inlineConversationSearch';inlineConversationSearch.className='chat-inline-search';inlineConversationSearch.type='search';inlineConversationSearch.placeholder='Search issues, #number or @author…';inlineConversationSearch.setAttribute('aria-label','Search conversations and notes');inlineConversationSearch.hidden=true;
+    inlineConversationSearch.oninput=()=>{conversationSearch.value=inlineConversationSearch.value;$('commentSearch').value=inlineConversationSearch.value;unreadCursor=-1;renderConversations();renderComments();draw();};
     const conversationRows=make('div');conversationRows.className='chat-conversation-list';
     let conversationItems=[],conversationPage=1,conversationCursor=null,conversationHasMore=false,conversationTicket=0,conversationLoaded=false;
     const browseConversations=button('Refresh conversations',()=>{catalogMore.open=false;return loadConversations(false);}),moreConversations=button('Load more',()=>loadConversations(true));moreConversations.hidden=true;
@@ -725,21 +794,25 @@
     const syncStatePills=(value=$('stateFilter').value||'all')=>{const normalized=['resolved','wont-fix'].includes(value)?'closed':value;for(const [key,btn]of statePillMap)btn.setAttribute('aria-pressed',String(key===normalized));};
     for(const [value,label]of [['all','All'],['open','Open'],['closed','Resolved']]){const pill=button(label,()=>{catalogState.value=value;$('stateFilter').value=value;syncStatePills(value);unreadCursor=-1;renderConversations();renderComments();draw();});pill.className='chat-catalog-state-pill';pill.setAttribute('aria-pressed',String(value==='all'));statePillMap.set(value,pill);statePills.append(pill);}
     catalogState.onchange=()=>{$('stateFilter').value=catalogState.value;syncStatePills(catalogState.value);unreadCursor=-1;renderConversations();renderComments();draw();};catalogActions.append(statePills,catalogKind,catalogState,newConversation,catalogMore);
-    conversationCatalog.append(catalogActions,conversationRows,moreConversations);threadReader.insertBefore(conversationCatalog,threadControls);
+    conversationCatalog.append(catalogActions,inlineConversationSearch,conversationRows,moreConversations);threadReader.insertBefore(conversationCatalog,threadControls);
     const manualThread=make('details');manualThread.className='chat-open-number';manualThread.append(make('summary','# Jump to issue'),threadControls);catalogMenu.append(manualThread);
     const commentDiagnostics=collapsible('Diagnostics',[threadStatus],false,'comment-diagnostics');commentDiagnostics.id='commentDiagnostics';commentSettings.append(commentDiagnostics);
     const threadNotice=make('div');threadNotice.id='commentLoadNotice';threadNotice.className='comment-load-notice';threadNotice.hidden=true;threadNotice.setAttribute('role','status');const threadNoticeText=make('span');
-    const reconnectTabButton=button('Reconnect tab',async()=>{reconnectTabButton.disabled=true;try{await request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true});showThreadNotice('');if(loadedThread)await readThread(loadedThread.kind,loadedThread.number,{refresh:true,history:false});else{await loadConversations(false);annotationSync?.refresh();}}catch(err){threadStatus.textContent=err.message;showThreadNotice('Couldn’t reconnect session.',err.message);}finally{reconnectTabButton.disabled=false;}});reconnectTabButton.hidden=true;
-    const switchSsoSessionButton=button('Use Browser Session (SSO)',async()=>{setReviewTransport('website-session',true);try{await request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true});}catch{}showThreadNotice('');if(loadedThread)await readThread(loadedThread.kind,loadedThread.number,{refresh:true,history:false});else{await loadConversations(false);annotationSync?.refresh();}});switchSsoSessionButton.hidden=true;
+    async function ensureProviderHostAccess(){
+      if(typeof chrome?.permissions?.request!=='function')return;
+      try{const origin=new URL(host||'https://github.com').origin;if(origin.startsWith('https://'))await chrome.permissions.request({origins:[origin+'/*']});}catch{}
+    }
+    const reconnectTabButton=button('Reconnect tab',async()=>{reconnectTabButton.disabled=true;try{await ensureProviderHostAccess();await request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true});showThreadNotice('');if(loadedThread)await readThread(loadedThread.kind,loadedThread.number,{refresh:true,history:false});else{await loadConversations(false);annotationSync?.refresh();}}catch(err){threadStatus.textContent=err.message;showThreadNotice('Couldn’t reconnect session.',err.message);}finally{reconnectTabButton.disabled=false;}});reconnectTabButton.hidden=true;
+    const switchSsoSessionButton=button('Use Browser Session (SSO)',async()=>{await ensureProviderHostAccess();setReviewTransport('website-session',true);try{await request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true});}catch{}showThreadNotice('');if(loadedThread)await readThread(loadedThread.kind,loadedThread.number,{refresh:true,history:false});else{await loadConversations(false);annotationSync?.refresh();}});switchSsoSessionButton.hidden=true;
     const threadNoticeDetails=button('Details',()=>{commentSettings.hidden=false;commentGear.setAttribute('aria-expanded','true');commentDiagnostics.open=true;threadStatus.focus?.();});
     threadNotice.append(threadNoticeText,reconnectTabButton,switchSsoSessionButton,threadNoticeDetails);threadReader.insertBefore(threadNotice,threadMessages);
     function showThreadNotice(message='',detailText=threadStatus.textContent||''){
       threadNoticeText.textContent=message;threadNotice.hidden=!message;
       const combined=(message+' '+detailText);
-      reconnectTabButton.hidden=!message||!websiteHandoffAvailable||!/no longer connected|Reopen this repository|Open https:\/\//i.test(combined);
-      switchSsoSessionButton.hidden=!message||!browserSessionEligible||activeReviewTransport!=='api'||!/SAML SSO|OAuth App|HTTP 403|HTTP 404/i.test(combined);
+      reconnectTabButton.hidden=!message||!websiteHandoffAvailable||!/no longer connected|Reopen this repository|Keep the matching|Open this GitLab|Open https:\/\/|website session/i.test(combined);
+      switchSsoSessionButton.hidden=!message||!browserSessionEligible||activeReviewTransport!=='api'||!/SAML|SSO|OAuth App|HTTP 401|HTTP 403|HTTP 404|Sign in to this GitLab/i.test(combined);
     }
-    let apiThreadStateHandler=null;
+    let apiThreadStateHandler=null,quickOpenWebComposer=null;
     function setReviewTransport(mode,manual=false){
       if(!browserSessionEligible||!['api','website-session'].includes(mode))return;
       if(manual)transportManuallySet=true;
@@ -747,12 +820,12 @@
       transportModeButton.textContent=mode==='api'?'Token API':'Session';
       transportModeButton.setAttribute('data-transport',mode);
       transportModeButton.setAttribute('aria-pressed',String(mode==='api'));
-      transportModeButton.title=mode==='api'?'Using GitHub Token API (ETag-cached). Click to switch to zero-API Browser Session (SSO).':(tokenConfigured?'Zero-API Browser Session first (falls back to Token API only if repo tab is closed). Click to switch to Token API.':'Zero-API Browser Session (uses open GitHub tab, SAML SSO friendly). Click to connect a Fine-Grained Token if needed.');
+      transportModeButton.title=mode==='api'?`Using ${providerName} Token API. Click to switch to zero-token Browser Session (SSO/private-repo friendly).`:(tokenConfigured?`Zero-token Browser Session first (falls back to Token API only if repo tab is closed). Click to switch to ${providerName} Token API.`:`Zero-token Browser Session (uses open ${providerName} tab, SAML SSO & org friendly). Click to connect an API token if needed.`);
     }
     async function syncReviewTransport(){
       if(!browserSessionEligible)return false;
       try{
-        const reply=await runtimeSend({type:'github-auth-status'});
+        const reply=await runtimeSend(provider==='gitlab'?{type:'gitlab-auth-status',provider:'gitlab',host}:{type:'github-auth-status'});
         tokenConfigured=Boolean(reply?.ok&&reply.result?.configured);
         if(!tokenConfigured&&activeReviewTransport==='api')setReviewTransport('website-session',false);
         else setReviewTransport(activeReviewTransport||'website-session',false);
@@ -766,7 +839,7 @@
       if(hasToken){setReviewTransport('api',true);if(sidebarState.comments)void loadConversations(false);}
       else request('open-options').catch(()=>{});
     };
-    if(browserSessionEligible){setReviewTransport('website-session',false);if(chrome.storage?.session)void syncReviewTransport();const onAuthSessionChange=(changes,area)=>{if(area==='session'&&'github-review-token' in (changes||{})){transportManuallySet=false;void syncReviewTransport();}};chrome.storage?.onChanged?.addListener?.(onAuthSessionChange);resizeCleanups.push(()=>chrome.storage?.onChanged?.removeListener?.(onAuthSessionChange));}
+    if(browserSessionEligible){setReviewTransport('website-session',false);if(chrome.storage?.session)void syncReviewTransport();const onAuthSessionChange=(changes,area)=>{if(area==='session'&&('github-review-token' in (changes||{})||'gitlab-review-vault-v1' in (changes||{}))){transportManuallySet=false;void syncReviewTransport();}};chrome.storage?.onChanged?.addListener?.(onAuthSessionChange);resizeCleanups.push(()=>chrome.storage?.onChanged?.removeListener?.(onAuthSessionChange));}
     function trackedPeopleKey(){return 'kivi:tracked-people:'+JSON.stringify([provider,host,options.pullRepository||repository]);}
     function trackedPeopleList(){try{const raw=JSON.parse(localStorage.getItem(trackedPeopleKey())||'[]');return Array.isArray(raw)?raw.filter(v=>typeof v==='string'&&v.length<=100).slice(0,100):[];}catch{return[];}}
     function saveTrackedPeople(list){try{localStorage.setItem(trackedPeopleKey(),JSON.stringify([...new Set(list.map(v=>v.toLowerCase()))].slice(0,100)));}catch{}}
@@ -845,6 +918,7 @@
       }
       if(!conversationRows.children.length)conversationRows.append(make('p',conversationItems.length||trackedPersonFilter?'No matches.':'No conversations yet.'));
       moreConversations.hidden=!conversationHasMore;
+      rightDockApi?.setCommentCount?.(allNotes().length||conversationItems.length);
     }
     const conversationPagination=new Map();
     async function loadConversations(more,propagateErrors=false){const ticket=++conversationTicket,target=scope(),kind=catalogKind.value,page=more?conversationPage+1:1,kinds=kind==='all'?(discussionsUnavailable?['issue']:['issue','discussion']):[kind];browseConversations.disabled=moreConversations.disabled=true;if(!conversationLoaded){threadStatus.classList.toggle('error',false);threadStatus.textContent='Loading conversations…';}if(!more)conversationPagination.clear();try{const results=await Promise.allSettled(kinds.filter(type=>!more||conversationPagination.get(type)?.hasMore).map(async type=>{const cursor=more?conversationPagination.get(type)?.cursor:null;return{kind:type,...await request('chat-thread-list',{...target,repository:options.pullRepository||repository,kind:type,page,...(cursor?{cursor}:{})})};}));if(ticket!==conversationTicket||target.file!==currentFile())return;const accepted=results.filter(result=>result.status==='fulfilled').map(result=>result.value),failed=results.filter(result=>result.status==='rejected');if(kind==='all'&&failed.some(f=>/Discussions? (?:are |is )?(?:unavailable|disabled)/i.test(f.reason?.message||'')))discussionsUnavailable=true;if(!accepted.length&&failed.length)throw failed[0].reason;conversationLoaded=true;for(const result of accepted)conversationPagination.set(result.kind,{cursor:result.cursor||null,hasMore:!!result.hasMore&&result.pagination!=='website-only'});conversationItems=[...new Map((more?conversationItems:[]).concat(accepted.flatMap(result=>result.threads||[])).map(item=>[item.kind+':'+item.number,item])).values()].sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))).slice(0,100);rememberPeople(conversationItems.filter(i=>i.author).map(i=>({login:i.author,role:'Issue author'})));for(const item of conversationItems)reviewThreadStates.remember(providerStateScope(),item);renderComments();draw();conversationPage=page;conversationHasMore=[...conversationPagination.values()].some(value=>value.hasMore)&&page<5&&conversationItems.length<100;renderConversations();if(!peopleTrackerPanel.hidden)renderPeopleTracker();showThreadNotice();threadStatus.classList.toggle('error',failed.length>0);threadStatus.textContent=[...accepted.flatMap(result=>result.warnings||[]),...failed.map(result=>result.reason?.message||'Some conversations could not be loaded.')].join(' ');}catch(error){if(ticket===conversationTicket){threadStatus.classList.toggle('error',true);threadStatus.textContent=error.message;showThreadNotice('Couldn’t load conversations.',error.message);}if(propagateErrors)throw error;}finally{if(ticket===conversationTicket)browseConversations.disabled=moreConversations.disabled=false;}}
@@ -891,7 +965,7 @@
 
     const chatScope=()=>({...scope(),...providerContext,repository:repository==="local/workspace"?repository:options.pullRepository||repository});
     async function saveChatDraft(note){const value=KiCadReviewComments.validateComment(note);const target=scope(value.anchor.file);if((value.anchor.provider||'github')!==(target.provider||'github')||(value.anchor.host||'https://github.com')!==(target.host||'https://github.com')||value.anchor.repository!==target.repository||value.anchor.ref!==target.ref||!files.some(file=>file.path===value.anchor.file))throw Error('The source for this draft is no longer loaded. Return to that project before saving.');await request('comment-save',{comment:value});await refreshComments();options.onCommentsChanged?.();}
-    function confirmChatSend(details){if(localStorage.getItem(rulesKey)===contentRulesVersion)return Promise.resolve(true);return new Promise(resolve=>{const dialog=make('dialog');dialog.className='comment-post-review chat-send-review';dialog.setAttribute('aria-label','Review message destination');const header=make('header'),body=make('section'),actions=make('footer'),status=make('p');body.className='android-sheet-content';status.setAttribute('role','status');let done=false;const finish=value=>{if(done)return;done=true;dialog.close?.();dialog.remove();resolve(value);};header.append(make('strong',details.action==='edit'?'Review message edit':'Review message'),button('Close',()=>finish(false)));body.append(make('p',`${providerName} · ${collaboration?.repository||options.pullRepository||repository}`),make('strong',`${details.thread.kind==='discussion'?'Discussion':'Issue'} #${details.thread.number}: ${details.thread.title}`),make('p',details.action==='edit'?'Update your existing message.':details.replyTo?'Reply to @'+(details.replyTo.author||'deleted user')+'.':'Post a new message in this conversation.'),make('small',details.hasContext?'Includes the attached drawing location'+(details.hasCapture?' and screenshot.':'.'):'Text message.'));
+    function confirmChatSend(details){if(rightDockApi){try{localStorage.setItem(rulesKey,contentRulesVersion);}catch{}return Promise.resolve(true);}if(localStorage.getItem(rulesKey)===contentRulesVersion)return Promise.resolve(true);return new Promise(resolve=>{const dialog=make('dialog');dialog.className='comment-post-review chat-send-review';dialog.setAttribute('aria-label','Review message destination');const header=make('header'),body=make('section'),actions=make('footer'),status=make('p');body.className='android-sheet-content';status.setAttribute('role','status');let done=false;const finish=value=>{if(done)return;done=true;dialog.close?.();dialog.remove();resolve(value);};header.append(make('strong',details.action==='edit'?'Review message edit':'Review message'),button('Close',()=>finish(false)));body.append(make('p',`${providerName} · ${collaboration?.repository||options.pullRepository||repository}`),make('strong',`${details.thread.kind==='discussion'?'Discussion':'Issue'} #${details.thread.number}: ${details.thread.title}`),make('p',details.action==='edit'?'Update your existing message.':details.replyTo?'Reply to @'+(details.replyTo.author||'deleted user')+'.':'Post a new message in this conversation.'),make('small',details.hasContext?'Includes the attached drawing location'+(details.hasCapture?' and screenshot.':'.'):'Text message.'));
       const label=make('label'),accepted=make('input');accepted.type='checkbox';accepted.checked=localStorage.getItem(rulesKey)===contentRulesVersion;label.className='content-rules-acceptance';label.append(accepted,make('span',' I agree to the Terms of Service and content rules.'));body.append(button('Read Terms & disclaimers',showTerms),label,status);actions.append(button('Cancel',()=>finish(false)),button(details.action==='edit'?'Save edit':'Send message',()=>{if(!accepted.checked){status.textContent='Accept the Terms and content rules before sending.';return;}try{localStorage.setItem(rulesKey,contentRulesVersion);finish(true);}catch{status.textContent='Unable to save Terms acceptance. Nothing sent.';}}));dialog.append(header,body,actions);dialog.addEventListener('cancel',event=>{event.preventDefault();finish(false);});dialog.addEventListener('click',event=>{if(event.target===dialog)finish(false);});document.body.append(dialog);dialog.showModal?dialog.showModal():dialog.open=true;});}
     let locatedComment=null,selectedCommentId=null;
     const commentFocus=root.KiCadCommentFocus?.create({host:$('drawingHost'),document,project:a=>{
@@ -936,9 +1010,9 @@
     async function highlightCommentChange(note){
       if(!root.KiCadCommentChangeDelta||!commentDelta)throw Error('Change highlighting is unavailable.');
       const a=KiCadReviewComments.normalizeAnchor(note.anchor);
-      if(/\.kicad_pcb$/i.test(a.file)!==pcb)throw Error('Open '+a.file+' in its matching '+(pcb?'schematic':'PCB')+' viewer to highlight changes.');
+      if(/\.(?:kicad_pcb|pcbdoc)$/i.test(a.file)!==pcb)throw Error('Open '+a.file+' in its matching '+(pcb?'schematic':'PCB')+' viewer to highlight changes.');
       if(!files.some(f=>f.path===a.file))throw Error('Comment file '+a.file+' is not in the loaded project.');
-      for(const name of Object.keys(sidebarState))if(narrowPanels.matches||!pinnedSidebars.has(name))hideSidebar(name);
+      if(!rightDockApi)for(const name of Object.keys(sidebarState))if(narrowPanels.matches||!pinnedSidebars.has(name))hideSidebar(name);
       if(a.file!==currentFile())openSheet(a.file);
       commentStatus('Loading revision '+String(a.ref).slice(0,8)+' for scoped diff…');
       const [beforeSource,afterSource]=await Promise.all([
@@ -989,12 +1063,12 @@
     function locateChatAnchor(value,label='Comment location'){
       let a;try{a=KiCadReviewComments.normalizeAnchor(value);}catch{return false;}
       const target=scope(a.file);
-      if((a.provider||'github')!==(target.provider||'github')||(a.host||'https://github.com')!==(target.host||'https://github.com')||a.repository!==target.repository||a.ref!==target.ref||!files.some(file=>file.path===a.file)||/\.kicad_pcb$/i.test(a.file)!==pcb)return false;
+      if((a.provider||'github')!==(target.provider||'github')||(a.host||'https://github.com')!==(target.host||'https://github.com')||a.repository!==target.repository||a.ref!==target.ref||!files.some(file=>file.path===a.file)||/\.(?:kicad_pcb|pcbdoc)$/i.test(a.file)!==pcb)return false;
       let object=null,net=null;
       if(a.kind==='net'&&a.netName){const matches=netModel.nets.filter(n=>n.path===a.file&&n.name===a.netName);if(matches.length===1)net=matches[0];else if(!a.position&&!a.area)return false;}
       else if(a.uuid||a.objectId){const matches=objects.filter(o=>o.path===a.file&&(a.uuid?o.uuid===a.uuid:o.id===a.objectId));if(matches.length===1)object=matches[0];else if(!a.position&&!a.area)return false;}
       if(scene&&a.file!==currentFile())return false;
-      for(const name of Object.keys(sidebarState))if(narrowPanels.matches||!pinnedSidebars.has(name))hideSidebar(name);
+      if(!rightDockApi)for(const name of Object.keys(sidebarState))if(narrowPanels.matches||!pinnedSidebars.has(name))hideSidebar(name);
       if(a.file!==currentFile())openSheet(a.file);
       if(net)selectNet(net,false,false,false,false);
       if(object)selectObject(object,true,false,false,false,false,false);
@@ -1015,8 +1089,13 @@
     }
     function confirmThreadState({thread,state}){return new Promise(resolve=>{const dialog=make('dialog'),header=make('header'),body=make('section'),footer=make('footer'),verb=state==='closed'?'Close':'Reopen';dialog.className='comment-post-review chat-send-review';dialog.setAttribute('aria-label','Review thread state change');let done=false;const finish=value=>{if(done)return;done=true;dialog.close?.();dialog.remove();resolve(value);};header.append(make('strong',verb+' '+thread.kind+' #'+thread.number),button('Close',()=>finish(false)));body.append(make('p',providerName+' · '+(collaboration?.repository||options.pullRepository||repository)),make('strong',thread.title||''),make('p','This changes the provider thread for everyone with access.'));footer.append(button('Cancel',()=>finish(false)),button(verb+' '+thread.kind,()=>finish(true)));dialog.append(header,body,footer);dialog.addEventListener('cancel',event=>{event.preventDefault();finish(false);});dialog.addEventListener('click',event=>{if(event.target===dialog)finish(false);});document.body.append(dialog);dialog.showModal();});}
     function commentTagSuggestions({query='' }={}){return root.KiCadCommentCompose.rankSuggestions([...new Set([...notes,...remoteNotes].flatMap(note=>note.tags||[]))],query,'tag');}
-    apiThreadStateHandler=async details=>{if(activeReviewTransport==='website-session')throw Error('Connect a GitHub token in Settings or open the issue on GitHub to change its state.');if(!remoteAvailable||details.confirmed!==true)throw Error('Confirm the provider thread change first.');if(localStorage.getItem(rulesKey)!==contentRulesVersion)throw Error('Accept the Terms and content rules before changing provider threads.');const snapshot=chatScope(),policy=await request('comment-policy-status',snapshot);if(!policy.allowed)throw Error(policy.reason||'Remote thread changes are disabled.');if(JSON.stringify(chatScope())!==JSON.stringify(snapshot))throw Error('The source project changed. Review the thread again.');const result=await request('chat-thread-state',{...snapshot,...details,thread:{kind:details.thread.kind,number:details.thread.number}});if(!reviewStatesDisposed&&result?.state===details.state&&result.kind===details.thread.kind&&result.number===details.thread.number){reviewThreadStates.remember(providerStateScope(),{...details.thread,...result});conversationItems=conversationItems.map(item=>item.kind===details.thread.kind&&item.number===details.thread.number?{...item,state:result.state,updatedAt:result.updatedAt}:item);if(loadedThread?.kind===details.thread.kind&&loadedThread.number===details.thread.number)loadedThread={...loadedThread,state:result.state,updatedAt:result.updatedAt};renderComments();renderConversations();draw();}return result;};
-    if(remoteAvailable&&root.KiCadChatPanel){chatPanel=root.KiCadChatPanel.mount({document,host:root,container:threadMessages,provider,repository:options.pullRepository||repository,comments:KiCadReviewComments,request,getScope:chatScope,enterToSend:true,autoRefreshMs:12000,browserSession:activeReviewTransport==='website-session',onTags:commentTagSuggestions,onPeople:rememberPeople,
+    apiThreadStateHandler=async details=>{if(activeReviewTransport==='website-session')throw Error(`Connect a ${providerName} token in Settings or open the issue on ${providerName} to change its state.`);if(!remoteAvailable||details.confirmed!==true)throw Error('Confirm the provider thread change first.');if(localStorage.getItem(rulesKey)!==contentRulesVersion)throw Error('Accept the Terms and content rules before changing provider threads.');const snapshot=chatScope(),policy=await request('comment-policy-status',snapshot);if(!policy.allowed)throw Error(policy.reason||'Remote thread changes are disabled.');if(JSON.stringify(chatScope())!==JSON.stringify(snapshot))throw Error('The source project changed. Review the thread again.');const result=await request('chat-thread-state',{...snapshot,...details,thread:{kind:details.thread.kind,number:details.thread.number}});if(!reviewStatesDisposed&&result?.state===details.state&&result.kind===details.thread.kind&&result.number===details.thread.number){reviewThreadStates.remember(providerStateScope(),{...details.thread,...result});conversationItems=conversationItems.map(item=>item.kind===details.thread.kind&&item.number===details.thread.number?{...item,state:result.state,updatedAt:result.updatedAt}:item);if(loadedThread?.kind===details.thread.kind&&loadedThread.number===details.thread.number)loadedThread={...loadedThread,state:result.state,updatedAt:result.updatedAt};renderComments();renderConversations();draw();}return result;};
+    const openChatWebComposer=websiteHandoffAvailable?async({thread:target,body})=>{
+      const targetUrl=safeContentURL(target?.url)||(provider==='gitlab'?`${host}/${options.pullRepository||repository}/-/issues/${target.number}`:`https://github.com/${options.pullRepository||repository}/${target.kind==='discussion'?'discussions':'issues'}/${target.number}#issuecomment-new`);
+      if(body&&root.navigator?.clipboard?.writeText){try{await root.navigator.clipboard.writeText(body);}catch{}}
+      const link=make('a');link.href=targetUrl;link.target='_blank';link.rel='noopener noreferrer';document.body.append(link);link.click();link.remove();
+    }:undefined;
+    if(remoteAvailable&&root.KiCadChatPanel){chatPanel=root.KiCadChatPanel.mount({document,host:root,container:threadMessages,provider,repository:options.pullRepository||repository,comments:KiCadReviewComments,request,getScope:chatScope,enterToSend:true,autoRefreshMs:12000,browserSession:activeReviewTransport==='website-session',onTags:commentTagSuggestions,onPeople:rememberPeople,onOpenWebComposer:openChatWebComposer,
       onAddToProject:provider!=='gitlab'&&root.KiCadWorkBoardPanel?async targetThread=>{if(!targetThread?.number||!boardRegion)return;navigateComments({page:'catalog',category:commentCategory});boardRegion.hidden=false;projectsToggleButton.setAttribute('aria-pressed','true');const panel=ensureWorkBoard();await panel?.ready;panel?.prefillIssue?.(targetThread.number);await panel?.addIssue?.(targetThread.number);}:undefined,
       workspaceProvider:collaboration?.provider==='gitlab'?providerContext:undefined,
       createAnnotation:(text,{id,severity,state,capture})=>{if(repository!=='local/workspace'&&options.pullRepository&&options.pullRepository!==repository)throw Error('This conversation is in the base repository while the drawing is from a fork. Send text here, or attach context in the source repository.');return KiCadReviewComments.validateComment({id,createdAt:new Date().toISOString(),text,severity,state,threadType:loadedThread?.kind||'issue',anchor:anchor(),...(capture?{capture}:{})});},
@@ -1057,6 +1136,14 @@
     function cancelAutoHide(name){clearTimeout(hideTimers.get(name));hideTimers.delete(name);}
     let sidebarLayoutWidth=0;
     function layoutSidebars(){
+      if(rightDockApi){
+        workspaceElement.classList.toggle('docked-sidebars',true);
+        workspaceElement.classList.toggle('sidebar-overlays',false);
+        workspaceElement.classList.toggle('two-sidebars',false);
+        rightDockApi.syncVisibility?.();
+        panelSpaceStatus.hidden=true;
+        return;
+      }
       const width=workspaceElement.getBoundingClientRect().width||root.innerWidth||800;
       const height=workspaceElement.getBoundingClientRect().height||600;
       if(width<900&&sidebarLayoutWidth>=900){
@@ -1090,12 +1177,12 @@
     }
     function activatePane(name){for(const other of Object.keys(sidebarState))if(other!==name&&!pinnedSidebars.has(other)&&!(other==='comments'&&commentsFloating))hideSidebar(other);}
     let bomDirty=true;
-    function showNavigator(open=true){if(open)activatePane('navigator');cancelAutoHide('navigator');sidebarState.navigator=open;if(open)activeSidebar='navigator';layoutSidebars();if(open&&navigatorTab==='bom'&&bomDirty)renderBom(true);}
-    function hideSidebar(name){cancelAutoHide(name);sidebarState[name]=false;if(activeSidebar===name)activeSidebar=Object.keys(sidebarState).find(key=>sidebarState[key])||'properties';layoutSidebars();}
-    function hideInspector(){hideSidebar('properties');hideSidebar('comments');}
+    function showNavigator(open=true){if(rightDockApi){rightDockApi.syncNavigator?.(open,navigatorTab);if(open&&navigatorTab==='bom'&&bomDirty)renderBom(true);return;}if(open)activatePane('navigator');cancelAutoHide('navigator');sidebarState.navigator=open;if(open)activeSidebar='navigator';layoutSidebars();if(open&&navigatorTab==='bom'&&bomDirty)renderBom(true);}
+    function hideSidebar(name){if(rightDockApi)return;cancelAutoHide(name);sidebarState[name]=false;if(activeSidebar===name)activeSidebar=Object.keys(sidebarState).find(key=>sidebarState[key])||'properties';layoutSidebars();}
+    function hideInspector(){if(rightDockApi)return;hideSidebar('properties');hideSidebar('comments');}
     let crossSelectionDepth=0;
     function withCrossSelection(update){crossSelectionDepth++;try{return update();}finally{crossSelectionDepth--;}}
-    function inspector(pane,tab){if(pane==='properties'&&crossSelectionDepth&&!pinnedSidebars.has('properties'))return;restoreFocusView();const name=pane==='properties'?'properties':'comments';activatePane(name);cancelAutoHide(name);sidebarState[name]=true;activeSidebar=name;if(tab)showCommentTab(tab);if(pane==='github'){showCommentTab('view');commentSettings.hidden=false;collaborationGroup.open=true;}layoutSidebars();if(name==='comments')annotationSync?.visibilityChanged();if(name==='comments'&&commentTab==='view'&&remoteAvailable&&!loadedThread&&!conversationLoaded&&!browseConversations.disabled){void loadConversations(false);}}
+    function inspector(pane,tab){if(rightDockApi){restoreFocusView();const isComments=pane!=='properties';sidebarState.comments=isComments;sidebarState.properties=!isComments;if(tab)showCommentTab(tab);if(pane==='github'){showCommentTab('view');commentSettings.hidden=false;collaborationGroup.open=true;}rightDockApi.activate(isComments?'comments':'inspect');if(isComments){annotationSync?.visibilityChanged();if(commentTab==='view'&&remoteAvailable&&!loadedThread&&!conversationLoaded&&!browseConversations.disabled)void loadConversations(false);}return;}if(pane==='properties'&&crossSelectionDepth&&!pinnedSidebars.has('properties'))return;restoreFocusView();const name=pane==='properties'?'properties':'comments';activatePane(name);cancelAutoHide(name);sidebarState[name]=true;activeSidebar=name;if(tab)showCommentTab(tab);if(pane==='github'){showCommentTab('view');commentSettings.hidden=false;collaborationGroup.open=true;}layoutSidebars();if(name==='comments')annotationSync?.visibilityChanged();if(name==='comments'&&commentTab==='view'&&remoteAvailable&&!loadedThread&&!conversationLoaded&&!browseConversations.disabled){void loadConversations(false);}}
     function autoHide(name){
       if(dockDisposed)return;cancelAutoHide(name);if(pinnedSidebars.has(name)||name==='comments'&&commentsFloating)return;
       hideTimers.set(name,setTimeout(()=>{hideTimers.delete(name);const panel=$(paneIds[name]);if(!pinnedSidebars.has(name)&&!hoveredSidebars.has(name)&&!draggingSidebars.has(name)&&!panel.contains(document.activeElement))hideSidebar(name);},350));
@@ -1115,7 +1202,7 @@
         panel.addEventListener('pointerenter',event=>{if(event.pointerType&&event.pointerType!=='mouse')return;hoveredSidebars.add(name);cancelAutoHide(name);});panel.addEventListener('pointerleave',event=>{if(event.pointerType&&event.pointerType!=='mouse')return;hoverPreview.delete(name);hoveredSidebars.delete(name);autoHide(name);});panel.addEventListener('pointerdown',()=>cancelAutoHide(name));panel.addEventListener('wheel',()=>cancelAutoHide(name),{passive:true});panel.addEventListener('scroll',()=>cancelAutoHide(name),true);panel.addEventListener('focusin',()=>cancelAutoHide(name));panel.addEventListener('focusout',()=>autoHide(name));
       }
     }
-    const hideUnpinned=event=>{if($('commentPins').contains(event.target))return;if(Object.values(paneIds).some(id=>$(id).contains(event.target))||[...dockButtons.values()].some(tab=>tab.contains(event.target)))return;for(const name of Object.keys(sidebarState))if(!pinnedSidebars.has(name)&&!(name==='comments'&&commentsFloating))hideSidebar(name);};
+    const hideUnpinned=event=>{if(rightDockApi)return;if($('commentPins').contains(event.target))return;if(Object.values(paneIds).some(id=>$(id).contains(event.target))||[...dockButtons.values()].some(tab=>tab.contains(event.target)))return;for(const name of Object.keys(sidebarState))if(!pinnedSidebars.has(name)&&!(name==='comments'&&commentsFloating))hideSidebar(name);};
     $('drawingHost').addEventListener('pointerdown',hideUnpinned);resizeCleanups.push(()=>{dockDisposed=true;for(const name of hideTimers.keys())cancelAutoHide(name);$('drawingHost').removeEventListener('pointerdown',hideUnpinned);});
     function resizeSidebar(name,panel,edge){
       const handle=make("div");handle.className="sidebar-resizer "+edge;handle.tabIndex=0;handle.setAttribute("role","separator");handle.setAttribute("aria-orientation","vertical");handle.setAttribute("aria-label",`Resize ${name} sidebar`);handle.setAttribute("aria-valuemin","220");handle.setAttribute("aria-valuemax","560");panel.append(handle);
@@ -1211,18 +1298,212 @@
         }
       }
     }
+    let busIndexCache=null;
+    function segDist(pt,a,b){
+      if(!pt||!a||!b)return Infinity;
+      const dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;
+      if(!len2)return Math.hypot(pt.x-a.x,pt.y-a.y);
+      const t=Math.max(0,Math.min(1,((pt.x-a.x)*dx+(pt.y-a.y)*dy)/len2));
+      return Math.hypot(pt.x-(a.x+t*dx),pt.y-(a.y+t*dy));
+    }
+    function primSegments(p){
+      const pts=Array.isArray(p?.points)&&p.points.length>=2?p.points:(p?.start&&p?.end?[p.start,p.end]:null);
+      if(!pts)return [];
+      const out=[];
+      for(let i=1;i<pts.length;i++)if(Number.isFinite(pts[i-1]?.x)&&Number.isFinite(pts[i]?.x))out.push([pts[i-1],pts[i]]);
+      return out;
+    }
+    function sheetBusIndex(path){
+      if(pcb||!path)return {groups:[],byUuid:new Map(),byPrimitive:new WeakMap(),byNetId:new Map()};
+      const design=getCanvas()?.design;
+      if(busIndexCache?.model===netModel&&busIndexCache.design===design&&busIndexCache.path===path)return busIndexCache.value;
+      const prims=Array.isArray(design?.primitives)?design.primitives:[];
+      const busPrims=prims.filter(p=>(p.electricalKind||p.kind)==='bus').slice(0,1024);
+      const entryPrims=prims.filter(p=>(p.electricalKind||p.kind)==='bus_entry').slice(0,1024);
+      const busSegs=busPrims.map(p=>primSegments(p));
+      const parent=busPrims.map((_,i)=>i);
+      const find=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
+      const union=(a,b)=>{a=find(a);b=find(b);if(a!==b)parent[b]=a;};
+      for(let i=0;i<busPrims.length;i++){
+        for(let j=i+1;j<busPrims.length;j++){
+          let touch=false;
+          for(const [a0,a1]of busSegs[i]){
+            for(const [b0,b1]of busSegs[j]){
+              if(segDist(a0,b0,b1)<=.08||segDist(a1,b0,b1)<=.08||segDist(b0,a0,a1)<=.08||segDist(b1,a0,a1)<=.08){touch=true;break;}
+            }
+            if(touch)break;
+          }
+          if(touch)union(i,j);
+        }
+      }
+      const islands=new Map();
+      for(let i=0;i<busPrims.length;i++){
+        const rootIdx=find(i);
+        if(!islands.has(rootIdx))islands.set(rootIdx,{prims:[busPrims[i]],segs:[...busSegs[i]],entries:[],labels:[],parsed:[],tappedNets:new Set()});
+        else{const isl=islands.get(rootIdx);isl.prims.push(busPrims[i]);isl.segs.push(...busSegs[i]);}
+      }
+      const localNets=netModel.nets.filter(n=>n.path===path&&n.kind==='schematic');
+      const netTouchesPoint=(net,pt)=>{
+        for(const np of net.primitives||[]){
+          if(np.connectPoint&&Math.hypot(np.connectPoint.x-pt.x,np.connectPoint.y-pt.y)<=.12)return true;
+          for(const [s0,s1]of primSegments(np))if(segDist(pt,s0,s1)<=.12)return true;
+        }
+        return false;
+      };
+      for(const ep of entryPrims){
+        const seg=primSegments(ep)[0];if(!seg)continue;
+        const [e0,e1]=seg;
+        for(const isl of islands.values()){
+          const hit0=isl.segs.some(([a,b])=>segDist(e0,a,b)<=.12),hit1=isl.segs.some(([a,b])=>segDist(e1,a,b)<=.12);
+          if(!hit0&&!hit1)continue;
+          isl.entries.push(ep);
+          const tapPt=hit0&&!hit1?e1:hit1&&!hit0?e0:null;
+          for(const pt of tapPt?[tapPt]:[e0,e1]){
+            for(const n of localNets)if(netTouchesPoint(n,pt))isl.tappedNets.add(n);
+          }
+        }
+      }
+      const labelObjects=objects.filter(o=>o.path===path&&['label','global_label','hierarchical_label','sheet_pin'].includes(o.kind));
+      const standalone=[];
+      for(const lo of labelObjects){
+        const raw=lo.properties?.Text||lo.label||'';
+        const parsed=parseBusLabel(raw);
+        if(!parsed)continue;
+        const lPrims=lo.uuid?primitivesForUuids(prims,[lo.uuid]):[];
+        const pt=lo.position||lPrims[0]?.connectPoint||lPrims[0];
+        let attached=false;
+        if(pt&&Number.isFinite(pt.x)&&Number.isFinite(pt.y)){
+          for(const isl of islands.values()){
+            if(isl.segs.some(([a,b])=>segDist(pt,a,b)<=.35)){
+              isl.labels.push(lo,...lPrims);isl.parsed.push(parsed);attached=true;
+            }
+          }
+        }
+        if(!attached)standalone.push({name:parsed.busName,members:parsed.members,prims:[...lPrims],uuids:new Set([lo.uuid].filter(Boolean)),tappedNets:new Set()});
+      }
+      for(const p of prims){
+        if(!['label','global_label','hierarchical_label','sheet-pin'].includes(p.electricalKind||p.kind))continue;
+        const parsed=parseBusLabel(p.text||p.name||'');if(!parsed)continue;
+        const pt=p.connectPoint||(Number.isFinite(p.x)?{x:p.x,y:p.y}:null);
+        let attached=false;
+        if(pt){
+          for(const isl of islands.values()){
+            if(isl.segs.some(([a,b])=>segDist(pt,a,b)<=.35)){
+              if(!isl.labels.includes(p))isl.labels.push(p);
+              if(!isl.parsed.some(item=>item.busName===parsed.busName))isl.parsed.push(parsed);
+              attached=true;
+            }
+          }
+        }
+        if(!attached&&!standalone.some(s=>s.name===parsed.busName)){
+          standalone.push({name:parsed.busName,members:parsed.members,prims:[p],uuids:new Set([p.uuid,p.pinUuid].filter(Boolean)),tappedNets:new Set()});
+        }
+      }
+      const groups=[],byUuid=new Map(),byPrimitive=new WeakMap(),byNetId=new Map();
+      let ordinal=0;
+      const finalizeGroup=(name,members,groupPrims,extraUuids,tapped)=>{
+        const uniqMembers=[...new Set(members)];
+        const memberFold=new Set(uniqMembers.map(m=>m.replace(/^\/+/,'').toLowerCase()));
+        const netSet=new Set(tapped);
+        for(const n of localNets){
+          if(parseBusLabel(n.name)&&!n.members?.some(m=>m.kind==='pin'||m.kind==='wire'))continue;
+          const names=[n.name,...(n.names||[]),...(n.globalNames||[])].filter(Boolean);
+          if(names.some(nm=>{const clean=nm.replace(/^\/+/,'').toLowerCase(),leaf=nm.slice(nm.lastIndexOf('/')+1).toLowerCase();return memberFold.has(clean)||memberFold.has(leaf);})){
+            netSet.add(n);
+          }
+        }
+        for(const n of netSet)if(!parseBusLabel(n.name)){const leaf=n.name.slice(n.name.lastIndexOf('/')+1);if(leaf&&!memberFold.has(leaf.toLowerCase())){uniqMembers.push(leaf);memberFold.add(leaf.toLowerCase());}}
+        const uuids=new Set(extraUuids);
+        const cleanPrims=[...new Set(groupPrims.filter(Boolean))];
+        for(const gp of cleanPrims){if(gp.uuid)uuids.add(gp.uuid);if(gp.pinUuid)uuids.add(gp.pinUuid);}
+        const busObjects=objects.filter(o=>o.path===path&&o.uuid&&uuids.has(o.uuid));
+        const pos=cleanPrims[0]?.points?.[0]||cleanPrims[0]?.start||(Number.isFinite(cleanPrims[0]?.x)?{x:cleanPrims[0].x,y:cleanPrims[0].y}:busObjects[0]?.position||null);
+        const grp={id:`${path}/bus:${++ordinal}:${name}`,path,kind:'bus',name,busName:name,members:uniqMembers,nets:[...netSet],primitives:cleanPrims,uuids,objects:busObjects,position:pos};
+        groups.push(grp);
+        for(const id of uuids)if(!byUuid.has(id))byUuid.set(id,grp);
+        for(const gp of cleanPrims)if(typeof gp==='object')byPrimitive.set(gp,grp);
+        for(const n of grp.nets){if(!byNetId.has(n.id))byNetId.set(n.id,[]);byNetId.get(n.id).push(grp);}
+      };
+      for(const isl of islands.values()){
+        const names=isl.parsed.map(p=>p.busName);
+        const members=isl.parsed.flatMap(p=>p.members);
+        const fallbackName=names[0]||(isl.tappedNets.size?`Bus (${[...isl.tappedNets].slice(0,3).map(netDisplayName).join(', ')}${isl.tappedNets.size>3?'…':''})`:`Bus #${ordinal+1}`);
+        const primList=[...isl.prims,...isl.entries,...isl.labels.filter(x=>x&&!x.properties)];
+        const uuids=isl.labels.filter(x=>x?.uuid).map(x=>x.uuid);
+        finalizeGroup(fallbackName,members,primList,uuids,isl.tappedNets);
+      }
+      for(const st of standalone)finalizeGroup(st.name,st.members,st.prims,st.uuids,st.tappedNets);
+      const value={groups,byUuid,byPrimitive,byNetId};
+      busIndexCache={model:netModel,design,path,value};
+      return value;
+    }
+    function selectBus(busGroup,multi=false){
+      if(!busGroup)return false;
+      selectedPin=null;selected=null;nativePick=null;followedNet=null;activeConnection=null;connectionCursor=-1;
+      if(!multi){pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=null;}
+      selectedBus=busGroup;
+      $('selectionStatus').textContent=`${busGroup.name} · bus (${busGroup.members.length} signals, ${busGroup.nets.length} wired on sheet)`;
+      updateHighlights();properties();renderNets();renderObjects();
+      if(!root.KiCadAndroidRuntime)inspector('properties');
+      return true;
+    }
     function properties(){return keepPropertiesView(renderProperties);}
     function renderProperties() {
       const terminal=selectedPin||(selected?.kind==='pad'?{reference:selected.reference,pinNumber:selected.properties.Number,primitives:(getCanvas()?.primitives||[]).filter(p=>p.uuid===selected.uuid)}:null);
       const terminalReference=terminal?.reference||selected?.reference||selected?.label||'',terminalName=terminal&&terminal.pinNumber!=null?terminalReference+'.'+terminal.pinNumber:null;
+      const activeBus=!pcb?(selectedBus?.path===currentFile()?selectedBus:(selected?.uuid?sheetBusIndex(selected.path).byUuid.get(selected.uuid):null)):null;
       try {
       $("propertyList").replaceChildren();$("selectionSummary").replaceChildren();$("netMemberList").replaceChildren();$("netMembers").hidden=true;$("selectObjectNet").hidden=true;
-      $("selectedName").textContent=selectedNet?netDisplayName(selectedNet):terminalName||selected?.label||"Select an object";
-      $("selectedKind").textContent=selectedNet?`${selectedNet.kind==="pcb"?"PCB net":"Sheet network"} · ${selectedNet.path}`:terminalName?`${pcb?"Pad":"Pin"} ${terminal.pinNumber} of ${terminalReference} · ${selected.path}`:selected?`${selected.kind} · ${selected.path}`:"Click a component, copper item or net to inspect it.";
-      $("focusSelected").disabled=!selectedNet&&!selected?.position;$("openSelectedSheet").hidden=selected?.kind!=="sheet"||Boolean(selectedNet);$("commentSelected").disabled=false;
-      setSelectionIcon(selectedNet?"net":iconFor(selected?.kind));
+      $("selectedName").textContent=activeBus&&!selectedNet?activeBus.name:selectedNet?netDisplayName(selectedNet):terminalName||selected?.label||"Select an object";
+      $("selectedKind").textContent=activeBus&&!selectedNet?`Bus · ${activeBus.path}`:selectedNet?`${selectedNet.kind==="pcb"?"PCB net":"Sheet network"} · ${selectedNet.path}`:terminalName?`${pcb?"Pad":"Pin"} ${terminal.pinNumber} of ${terminalReference} · ${selected.path}`:selected?`${selected.kind} · ${selected.path}`:"Click a component, copper item, bus or net to inspect it.";
+      $("focusSelected").disabled=!selectedNet&&!selected?.position&&!activeBus?.position;$("openSelectedSheet").hidden=selected?.kind!=="sheet"||Boolean(selectedNet);$("commentSelected").disabled=false;
+      setSelectionIcon(activeBus&&!selectedNet?"net":selectedNet?"net":iconFor(selected?.kind));
       const chip=(text,className="")=>{const span=make("span",text);span.className="summary-chip "+className;$("selectionSummary").append(span);};
       if(pcb){const total=root.KiCadNetModel?.selectedTrackLength?.([...highlightObjects,...(selected?[selected]:[])]);if(total&&(total.count>1||total.omitted))propertySection('Selected traces',{'Segments / arcs':total.count,'Total length':total.lengthMm.toFixed(3)+' mm',...(total.omitted?{'Length unavailable':total.omitted}: {})});}
+      if(activeBus&&!selectedNet){
+        chip(`${activeBus.members.length} signal${activeBus.members.length===1?'':'s'}`);
+        chip(`${activeBus.nets.length} wired on sheet`);
+        nativePropertyTable({"Bus":activeBus.name,"Signals":String(activeBus.members.length),"Wired on sheet":String(activeBus.nets.length),"File":activeBus.path});
+        const busSection=collapsible(`Bus signals (${activeBus.members.length||activeBus.nets.length})`,[],true,'property:bus-signals');
+        busSection.className='property-group sidebar-section bus-signals-section';
+        if(activeBus.nets.length){
+          const highlightAll=button(`Highlight all wired signals (${activeBus.nets.length})`,()=>{
+            pinnedNets.clear();for(const n of activeBus.nets)if(pinnedNets.size<200)pinnedNets.set(n.id,n);
+            selectedBus=activeBus;selectedNet=null;updateHighlights();renderNets();emitHighlightGroup();
+          });
+          highlightAll.className='bus-highlight-all-btn';
+          busSection.append(highlightAll);
+        }
+        const signalList=make('div');signalList.className='bus-signal-list';
+        const netByFold=new Map();
+        for(const n of activeBus.nets){
+          for(const nm of [n.name,...(n.names||[]),...(n.globalNames||[])].filter(Boolean)){
+            netByFold.set(nm.replace(/^\/+/,'').toLowerCase(),n);
+            netByFold.set(nm.slice(nm.lastIndexOf('/')+1).toLowerCase(),n);
+          }
+        }
+        const namesToShow=activeBus.members.length?activeBus.members:activeBus.nets.map(netDisplayName);
+        for(const sigName of namesToShow.slice(0,256)){
+          const key=sigName.replace(/^\/+/,'').toLowerCase();
+          const matchedNet=netByFold.get(key)||activeBus.nets.find(n=>netDisplayName(n)===sigName)||null;
+          const pinCount=matchedNet?matchedNet.members.filter(m=>m.kind==='pin').length:0;
+          const row=button('',event=>{
+            if(!matchedNet){notice(`${sigName} is declared in ${activeBus.name} but has no separate wire tapped on this sheet.`);return;}
+            const addMulti=Boolean($('multiHighlight').checked||event?.ctrlKey||event?.metaKey||event?.shiftKey);
+            selectedBus=activeBus;
+            selectNet(matchedNet,!scene,true,addMulti,true);
+          });
+          row.className='net-sheet-link bus-signal-row'+(matchedNet?' is-wired':' is-unwired')+(matchedNet&&(selectedNet?.id===matchedNet.id||pinnedNets.has(matchedNet.id))?' selected':'');
+          row.disabled=!matchedNet;
+          row.title=matchedNet?`Highlight ${netDisplayName(matchedNet)} (${pinCount} pin${pinCount===1?'':'s'})`:`${sigName} · declared in bus range, not tapped on this sheet`;
+          row.append(make('strong',sigName),make('small',matchedNet?` · ${pinCount} pin${pinCount===1?'':'s'}`:' · declared only'));
+          signalList.append(row);
+        }
+        if(!namesToShow.length)signalList.append(make('p','No named bus member signals found on this bus segment.'));
+        busSection.append(signalList);
+        $('propertyList').append(busSection);
+        return;
+      }
       if(selectedNet){
         nativePropertyTable({"Net":netDisplayName(selectedNet),"Code":selectedNet.code,"File":selectedNet.path});
         const matchingSheets=selectedNet.kind!=="pcb"?netSheetMatches(selectedNet===followedNet?undefined:[selectedNet]):null;
@@ -1296,9 +1577,26 @@
       }
       } finally {filterProperties();}
     }
+    const busExplorerBox=make('div');busExplorerBox.id='busExplorerBox';busExplorerBox.className='bus-explorer-box';busExplorerBox.hidden=true;$('netsPane').insertBefore(busExplorerBox,$('netList'));
     let netRows=null;
     function renderNets(){
       const list=$("netList"),highlighted=new Set(highlightedNets().map(n=>n.id));const query=$("netSearch").value.trim().toLowerCase(),path=currentFile()||rootFile;
+      if(!pcb){
+        const buses=sheetBusIndex(path).groups.filter(b=>!query||`${b.name} ${b.members.join(' ')}`.toLowerCase().includes(query));
+        busExplorerBox.hidden=!buses.length;
+        busExplorerBox.replaceChildren();
+        if(buses.length){
+          const sec=collapsible(`Buses (${buses.length})`,[],true,'explorer:buses');
+          for(const b of buses.slice(0,100)){
+            const bRow=button('',()=>selectBus(b));
+            bRow.className='object-row net-row bus-explorer-row'+(selectedBus?.id===b.id?' selected':'');
+            const copy=make('span');copy.className='row-copy';
+            copy.append(make('strong',b.name),make('small',`${b.members.length} signals · ${b.nets.length} wired`));
+            bRow.append(copy);sec.append(bRow);
+          }
+          busExplorerBox.append(sec);
+        }
+      }else busExplorerBox.hidden=true;
       const press=(row,net)=>{
         const active=selectedNet?.id===net.id||highlighted.has(net.id);
         const value=String(active);
@@ -1349,12 +1647,228 @@
       if(selectedNet&&selectedNet!==followedNet)sources.set(selectedNet.id,selectedNet);
       return [...sources.values()];
     }
+    let companionSchematic=null,boardDerivedHierarchyCache=null,blockInventoryCache=null;
+    const isGroundNetName=raw=>{
+      const leaf=String(raw||'').replace(/^\/+/,'').split('/').at(-1)||'';
+      return /^(?:gnd|agnd|dgnd|pgnd|cgnd|sgnd|hgnd|vss|avss|dvss|0v|earth|chassis|gnda|gndd|pwr_gnd)$/i.test(leaf);
+    };
+    function boardFpSheetMeta(fp){
+      const rawFile=String(fp?.properties?.Sheetfile||fp?.properties?.['Sheet file']||'').trim().replace(/\\/g,'/');
+      const rawName=String(fp?.properties?.Sheetname||fp?.properties?.['Sheet name']||'').trim().replace(/^\/+|\/+$/g,'');
+      const tpath=root.KiCadPairedReview?.tstampPath?.(fp)||'';
+      const segs=tpath.split('/').filter(Boolean);
+      const sheetUuid=segs.length>=2?segs[segs.length-2]:null;
+      const cleanFile=rawFile.split('/').at(-1)||'';
+      const path=cleanFile||(rawName?rawName+'.kicad_sch':rootFile);
+      const label=rawName||(cleanFile?cleanFile.replace(/\.(?:kicad_sch|sch|schdoc)$/i,''):rootFile.split('/').at(-1).replace(/\.(?:kicad_pcb|pcbdoc|brd)$/i,''));
+      return {path,label:label||path,sheetUuid};
+    }
+    function deriveBoardSheetEntries(){
+      if(boardDerivedHierarchyCache?.objects===objects)return boardDerivedHierarchyCache.value;
+      const fps=objects.filter(o=>o.path===(currentFile()||rootFile)&&o.kind==='footprint'&&!o.parentId);
+      const sheetMap=new Map(),links=[];
+      const rootKey=rootFile;
+      const rootLabel=rootFile.split('/').at(-1).replace(/\.(?:kicad_pcb|pcbdoc|brd)$/i,'')||'Board';
+      for(const fp of fps){
+        const meta=boardFpSheetMeta(fp);
+        if(!sheetMap.has(meta.path))sheetMap.set(meta.path,{path:meta.path,label:meta.label,kind:'schematic',sheetUuids:new Set()});
+        if(meta.sheetUuid)sheetMap.get(meta.path).sheetUuids.add(meta.sheetUuid);
+      }
+      if(!sheetMap.size)sheetMap.set(rootKey,{path:rootKey,label:rootLabel,kind:'schematic',sheetUuids:new Set()});
+      const sheets=[...sheetMap.values()];
+      if(sheets.length>1){
+        const primary=sheets.find(s=>s.path===rootKey)||sheets.find(s=>/^(?:root|main|top)\b/i.test(s.label))||sheets[0];
+        let linkIdx=0;
+        for(const s of sheets){
+          if(s===primary)continue;
+          const uuids=s.sheetUuids.size?[...s.sheetUuids]:[`board-sheet-${++linkIdx}`];
+          for(const uid of uuids){
+            links.push({id:`board-link:${uid}`,uuid:uid,kind:'sheet',path:primary.path,label:s.label,properties:{Sheetfile:s.path,Sheetname:s.label}});
+          }
+        }
+      }
+      const value={files:[],sheets:sheets.map(({path,label,kind})=>({path,label,kind})),links,derivedFromBoard:true};
+      boardDerivedHierarchyCache={objects,value};
+      return value;
+    }
+    function effectiveSheetHierarchy(){
+      if(!pcb)return {files,sheets:model.sheets.filter(s=>s.kind==='schematic'),links:objects.filter(o=>o.kind==='sheet'),derivedFromBoard:false};
+      if(companionSchematic)return {files:companionSchematic.files,sheets:companionSchematic.model.sheets.filter(s=>s.kind==='schematic'),links:companionSchematic.objects.filter(o=>o.kind==='sheet'),derivedFromBoard:false};
+      return deriveBoardSheetEntries();
+    }
+    function setCompanionSchematic(data){
+      if(!data?.model){companionSchematic=null;}
+      else{
+        companionSchematic={
+          files:Array.isArray(data.files)?data.files:[],
+          model:data.model,
+          objects:KiCadDesignModel.applyVariant(data.model,variant),
+          netModel:data.netModel||{nets:[],warnings:[]}
+        };
+      }
+      sheetOccurrenceCache=null;
+      blockInventoryCache=null;
+      rightDockApi?.syncVisibility?.();
+      renderSheets();
+      options.onOverviewHighlights?.();
+    }
     function sheetPlacements(){
-      if(sheetOccurrenceCache?.model!==model||sheetOccurrenceCache.objects!==objects){
-        const entries=sheetOverviewEntries(model.sheets.filter(s=>s.kind==='schematic'),objects.filter(o=>o.kind==='sheet')).filter(entry=>entry.sheet);
-        sheetOccurrenceCache={model,objects,entries:new Map(entries.map(e=>[e.sheet.path,e])),placements:entries.flatMap(e=>e.placements)};
+      const hier=effectiveSheetHierarchy();
+      if(sheetOccurrenceCache?.sheets!==hier.sheets||sheetOccurrenceCache.links!==hier.links){
+        const entries=sheetOverviewEntries(hier.sheets,hier.links).filter(entry=>entry.sheet);
+        sheetOccurrenceCache={sheets:hier.sheets,links:hier.links,entries:new Map(entries.map(e=>[e.sheet.path,e])),placements:entries.flatMap(e=>e.placements)};
       }
       return sheetOccurrenceCache;
+    }
+    function getBlockInventory(sheetPath,occurrence=null){
+      refreshNets();
+      const occKey=occurrence?String(occurrence.id||occurrence.nativePath||occurrence.sheetId||''):'';
+      const cacheKey=JSON.stringify([sheetPath,occKey]);
+      if(!blockInventoryCache||blockInventoryCache.objects!==objects||blockInventoryCache.netModel!==netModel||blockInventoryCache.companion!==companionSchematic){
+        blockInventoryCache={objects,netModel,companion:companionSchematic,entries:new Map()};
+      }
+      if(blockInventoryCache.entries.has(cacheKey))return blockInventoryCache.entries.get(cacheKey);
+      let parts=[],allNets=[];
+      if(!pcb){
+        parts=objects.filter(o=>o.path===sheetPath&&o.kind==='symbol'&&!o.parentId&&!String(o.reference||'').startsWith('#'));
+        allNets=netModel.nets.filter(n=>n.path===sheetPath);
+      }else{
+        const boardPath=currentFile()||rootFile;
+        const boardFps=objects.filter(o=>o.path===boardPath&&o.kind==='footprint'&&!o.parentId);
+        if(companionSchematic){
+          const schSyms=companionSchematic.objects.filter(o=>o.path===sheetPath&&o.kind==='symbol'&&!o.parentId&&!String(o.reference||'').startsWith('#'));
+          const symUuids=new Set(schSyms.map(s=>s.uuid).filter(Boolean));
+          if(occurrence){
+            const occNative=occurrence.nativePath||null;
+            const occSheetId=occurrence.sheetId||(occNative?occNative.split('/').filter(Boolean).at(-1):null);
+            const occRefs=new Set(),occFullPaths=new Set();
+            const isSingleSheet=companionSchematic.objects.filter(o=>o.kind==='sheet'&&sheetTarget(o)===sheetPath).length<=1;
+            for(const sym of schSyms){
+              const sp=root.KiCadPairedReview?.symbolPaths?.(sym)||[];
+              const matched=sp.filter(item=>occNative
+                ?(item.path===occNative+'/'+sym.uuid||root.KiCadPairedReview?.sameInstancePath?.(item.path,occNative+'/'+sym.uuid,sym.association?.rootUuid))
+                :(occSheetId?item.path.includes('/'+occSheetId+'/'):false));
+              for(const m of matched){
+                if(m.reference&&!m.reference.startsWith('#'))occRefs.add(m.reference);
+                if(m.path)occFullPaths.add(m.path);
+              }
+              if(!sp.length&&isSingleSheet&&sym.reference&&!sym.reference.startsWith('#'))occRefs.add(sym.reference);
+            }
+            const rootUuid=schSyms.find(s=>s.association?.rootUuid)?.association?.rootUuid||'';
+            parts=boardFps.filter(fp=>{
+              const fpPath=root.KiCadPairedReview?.tstampPath?.(fp)||'';
+              const fpSymUuid=root.KiCadPairedReview?.symbolUuid?.(fp)||symbolUuidFromPath(fp)||'';
+              if(fpPath){
+                if(occFullPaths.has(fpPath))return true;
+                if(occNative&&(fpPath.startsWith(occNative+'/')||(rootUuid&&('/'+rootUuid+fpPath).startsWith(occNative+'/'))))return true;
+                if(occSheetId&&fpPath.includes('/'+occSheetId+'/')&&(!symUuids.size||symUuids.has(fpSymUuid)))return true;
+              }
+              return Boolean(fp.reference&&occRefs.has(fp.reference));
+            });
+          }else{
+            const symRefs=new Set();
+            for(const sym of schSyms){
+              if(sym.reference&&!sym.reference.startsWith('#'))symRefs.add(sym.reference);
+              for(const m of root.KiCadPairedReview?.symbolPaths?.(sym)||[]){
+                if(m.reference&&!m.reference.startsWith('#'))symRefs.add(m.reference);
+              }
+            }
+            const sheetBase=String(sheetPath||'').split('/').at(-1).toLowerCase();
+            parts=boardFps.filter(fp=>{
+              const fpSymUuid=root.KiCadPairedReview?.symbolUuid?.(fp)||symbolUuidFromPath(fp)||'';
+              if(fpSymUuid&&symUuids.has(fpSymUuid))return true;
+              if(fp.reference&&symRefs.has(fp.reference))return true;
+              const fpSheet=String(fp.properties?.Sheetfile||fp.properties?.['Sheet file']||'').replace(/\\/g,'/').split('/').at(-1).toLowerCase();
+              return Boolean(fpSheet&&fpSheet===sheetBase);
+            });
+          }
+        }else{
+          const occSheetId=occurrence?.sheetId||null;
+          parts=boardFps.filter(fp=>{
+            const meta=boardFpSheetMeta(fp);
+            if(meta.path!==sheetPath)return false;
+            if(occSheetId&&meta.sheetUuid&&meta.sheetUuid!==occSheetId)return false;
+            return true;
+          });
+        }
+        const netSet=new Map();
+        for(const fp of parts){
+          for(const n of netsForObject(fp))if(!netSet.has(n.id))netSet.set(n.id,n);
+        }
+        if(!netSet.size&&companionSchematic?.netModel?.nets?.length&&root.KiCadPairedReview?.relatedNet){
+          for(const sn of companionSchematic.netModel.nets.filter(n=>n.path===sheetPath)){
+            const sel=root.KiCadPairedReview.netSelection?.(sn,companionSchematic.objects,{instancePath:occurrence?.nativePath});
+            const rel=sel&&root.KiCadPairedReview.relatedNet(netModel.nets,objects,sel,boardPath);
+            if(rel?.net&&!netSet.has(rel.net.id))netSet.set(rel.net.id,rel.net);
+          }
+        }
+        allNets=[...netSet.values()];
+      }
+      const nonGroundNets=allNets.filter(n=>!isGroundNetName(n.name));
+      const signalNets=nonGroundNets.length?nonGroundNets:allNets;
+      const result={parts,allNets,signalNets,partCount:parts.length,netCount:signalNets.length};
+      blockInventoryCache.entries.set(cacheKey,result);
+      return result;
+    }
+    function selectBlockItems(sheetPath,opts={}){
+      const target=opts.target==='nets'?'nets':'parts';
+      const occurrence=opts.occurrence||null;
+      const additive=Boolean(opts.additive||$('multiHighlight')?.checked);
+      const includeGround=Boolean(opts.includeGround);
+      const shouldFit=opts.fit!==false;
+      if(!pcb&&files.some(f=>f.path===sheetPath&&/\.(?:kicad_sch|sch|schdoc)$/i.test(f.path))){
+        const wantInst=occurrence?.nativePath||'';
+        const curInst=options.getSheetInstance?.(sheetPath)||'';
+        if(currentFile()!==sheetPath||(wantInst&&wantInst!==curInst)){
+          openSheet(sheetPath,undefined,wantInst?{instancePath:wantInst}:{});
+          refreshNets();
+          blockInventoryCache=null;
+        }
+      }
+      const inv=getBlockInventory(sheetPath,occurrence);
+      const chosenParts=inv.parts.slice(0,500);
+      const chosenNets=(includeGround?inv.allNets:inv.signalNets).slice(0,200);
+      const blockTitle=String(occurrence?.label||effectiveSheetHierarchy().sheets.find(s=>s.path===sheetPath)?.label||sheetPath||'Block').replace(/\.(?:kicad_sch|sch|schdoc|kicad_pcb|pcbdoc)$/i,'');
+      if(target==='parts'){
+        if(!chosenParts.length){notice(`No saved components matched block "${blockTitle}" in this view.`);return false;}
+        selectedPin=null;selectedBus=null;selectedNet=null;activeConnection=null;connectionCursor=-1;
+        if(!additive){pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];}
+        const merged=new Map(highlightObjects.map(o=>[o.id,o]));
+        for(const p of chosenParts)if(merged.size<500)merged.set(p.id,p);
+        highlightObjects=[...merged.values()];
+        selected=highlightObjects.length===1?highlightObjects[0]:null;
+        updateHighlights();renderObjects();renderNets();properties();navigation?.renderSearch();emitHighlightGroup();
+        $('selectionStatus').textContent=`Block ${blockTitle}: ${chosenParts.length} component${chosenParts.length===1?'':'s'} highlighted`;
+        if(shouldFit)fitSelection();
+        draw();
+        return true;
+      }
+      if(!chosenNets.length){notice(`No saved nets matched block "${blockTitle}" in this view.`);return false;}
+      selectedPin=null;selected=null;selectedBus=null;activeConnection=null;connectionCursor=-1;
+      if(!additive){pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=null;}
+      for(const n of chosenNets)if(pinnedNets.size<200)pinnedNets.set(n.id,n);
+      selectedNet=chosenNets.length===1?chosenNets[0]:null;
+      updateHighlights();renderNets();renderObjects();properties();navigation?.renderSearch();emitHighlightGroup();
+      $('selectionStatus').textContent=`Block ${blockTitle}: ${chosenNets.length} net${chosenNets.length===1?'':'s'} highlighted`;
+      if(shouldFit)fitSelection();
+      draw();
+      return true;
+    }
+    function pcbHighlightedSheetMatches(){
+      const result=new Map();
+      if(!pcb)return result;
+      const hiPartIds=new Set(highlightObjects.map(o=>o.id));
+      if(selected?.kind==='footprint')hiPartIds.add(selected.id);
+      const activeNets=highlightedNets();
+      const hiNetIds=new Set(activeNets.map(n=>n.id));
+      if(!hiPartIds.size&&!hiNetIds.size)return result;
+      for(const s of effectiveSheetHierarchy().sheets){
+        const inv=getBlockInventory(s.path,null);
+        const matchingNets=inv.allNets.filter(n=>hiNetIds.has(n.id));
+        const hasPart=inv.parts.some(p=>hiPartIds.has(p.id));
+        if(matchingNets.length||hasPart)result.set(s.path,matchingNets);
+      }
+      return result;
     }
     function localSchematicNets(){
       const path=currentFile(),nativePath=options.getSheetInstance?.(path),graph=overviewConnectivity();
@@ -1412,9 +1926,9 @@
     }
     function publishHierarchy(){if(pcb)return;const snapshot={sheets:model.sheets.filter(s=>s.kind==='schematic').map(s=>({path:s.path,label:s.label})),links:objects.filter(o=>o.kind==='sheet').slice(0,512).map(o=>({path:o.path,label:o.label,properties:{Sheetfile:o.properties?.Sheetfile??o.properties?.['Sheet file']}})),active:currentFile(),highlighted:[...netSheetMatches().keys()]};const signature=JSON.stringify(snapshot);if(signature!==hierarchySignature){hierarchySignature=signature;options.onHierarchy?.(snapshot);}}
     let localHighlightFit=false,sheetHighlightSignature='',highlightMenuActions=null,highlightMenuConnections=null;
-    const differentialOffer=button('Highlight DP?',highlightDifferentialPair);
+    const differentialOffer=button('Highlight DP',highlightDifferentialPair);
     differentialOffer.id='highlightDifferentialPair';differentialOffer.className='differential-pair-offer';differentialOffer.hidden=true;
-    $('drawingHost').append(differentialOffer);
+    ($('frameControls')?.querySelector?.('.frame-actions')||$('frameControls')||$('drawingHost')).append(differentialOffer);
     resizeCleanups.push(()=>differentialOffer.remove());
 
     function offeredDifferentialPair(nets){
@@ -1438,19 +1952,25 @@
       differentialOffer.hidden=!differentialPair;
       if(differentialPair){
         differentialOffer.setAttribute('data-view3d',String(Boolean(scene)));
-        differentialOffer.title='Highlight '+differentialPair.map(netDisplayName).join(' and ');
+        differentialOffer.title='Highlight differential pair: '+differentialPair.map(netDisplayName).join(' and ');
       }
       const dnp=dnpHighlight?objects.filter(o=>o.path===path&&['symbol','footprint'].includes(o.kind)&&o.populated===false):[];
       const testpoints=testpointHighlight?testpointsForPath(path).slice(0,200):[];
       const currentPart=!selectedPin&&selected?.path===path&&['symbol','footprint','pad'].includes(selected.kind)?[selected.kind==='pad'?objects.find(o=>o.path===path&&o.id===selected.parentId)||selected:selected]:[];const parts=[...new Map([...highlightObjects.filter(o=>o.path===path),...currentPart,...dnp,...testpoints].map(o=>[o.id,o])).values()],ids=new Set(parts.map(o=>o.uuid).filter(Boolean)),primitives=ids.size?primitivesForUuids(canvas?.primitives||[],ids):[];
       if(selected?.path===path&&!['symbol','footprint','pad'].includes(selected.kind)&&selected.uuid)for(const p of primitivesForUuids(canvas?.primitives||[],[selected.uuid]))if((p.pinUuid||p.uuid)===selected.uuid&&!primitives.includes(p))primitives.push(p);
+      if(!pcb){
+        const busIdx=sheetBusIndex(path),busPrimSet=new Set(primitives);
+        const addBusPrims=grp=>{for(const bp of grp.primitives||[])if(!busPrimSet.has(bp)){busPrimSet.add(bp);primitives.push(bp);}};
+        if(selectedBus?.path===path)addBusPrims(selectedBus);
+        for(const n of nets)if(n.path===path)for(const grp of busIdx.byNetId.get(n.id)||[])addBusPrims(grp);
+      }
       const terminals=selectedPin?.path===path?selectedPin.primitives:[];
       const groups=[...nets,...(primitives.length?[{primitives}]:[]),...(terminals.length?[{primitives:terminals}]:[])],mode=highlightMode();
       if(scene?.setSelection){const picked=[...parts,...(!selectedPin&&selected?.path===path?[selected]:[])];const selection={references:[...new Set(picked.map(o=>o.reference).filter(Boolean))],uuids:[...new Set([...picked.map(o=>o.uuid),...(selectedPin?.sceneId?[selectedPin.sceneId]:terminals.map(p=>p.uuid))].filter(Boolean))],netCodes:nets.map(n=>n.code).filter(n=>Number.isSafeInteger(n)||typeof n==='string'&&/^[0-9]+$/.test(n)),netNames:nets.map(n=>n.name)};
         if(scene.setSelectionPresentation)scene.setSelectionPresentation(selection,{color:netHighlightColor,dim:mode!=='bright'});
         else{scene.setNetHighlightColor?.(netHighlightColor);scene.setSelectionDim?.(mode!=='bright');scene.setSelection(selection);}}
       if(canvas?.setNetHighlights)canvas.setNetHighlights(groups,{mode,selectionColor:parts.length&&!nets.length&&!terminals.length?'source':pcb&&netHighlightColor==='layer'?'layer':'accent'});else canvas?.setNetHighlight(groups[0]||null,{isolate:mode==='isolate'});
-      if($('populationHighlight')){$('populationHighlight').hidden=!pcb;$('populationHighlight').setAttribute('aria-pressed',String(dnpHighlight));$('populationHighlight').title=`${dnpHighlight?'Hide':'Highlight'} DNP / DNI · ${objects.filter(o=>o.path===path&&['symbol','footprint'].includes(o.kind)&&o.populated===false).length} in selected assembly`;}
+      if($('populationHighlight')){const keepSlot=Boolean(document.body?.hasAttribute?.('data-workspace-chrome'));$('populationHighlight').hidden=keepSlot?false:!pcb;if(keepSlot)$('populationHighlight').disabled=!pcb||Boolean(scene);$('populationHighlight').setAttribute('aria-pressed',String(dnpHighlight));$('populationHighlight').title=`${dnpHighlight?'Hide':'Highlight'} DNP / DNI · ${objects.filter(o=>o.path===path&&['symbol','footprint'].includes(o.kind)&&o.populated===false).length} in selected assembly`;}
       const testpointToggle=$('highlightTestpoints');if(testpointToggle){const count=testpointsForPath(path).length;testpointToggle.setAttribute('aria-pressed',String(testpointHighlight));testpointToggle.title=`${testpointHighlight?'Hide':'Highlight'} testpoints · ${count} on this drawing`+(count>200?' (first 200 highlighted)':'');}
       const retained=pinnedNets.size>nets.length||highlightObjects.some(object=>object.path!==path);
       const counts=[];
@@ -1462,12 +1982,13 @@
       if(highlightMenuActions)highlightMenuActions.hidden=!groups.length&&!retained&&!selected&&!dnpHighlight&&!testpointHighlight&&!pinnedClasses.size;
       if(highlightMenuConnections)highlightMenuConnections.hidden=!nets.some(net=>net.members.some(member=>member.position&&['pin','pad'].includes(member.kind)));
       localHighlightFit=Boolean(groups.length);syncHighlightFitAvailability(root.KiCadSheetOverview?.isOpen?.()?Boolean(highlightObjects.length||pinnedNets.size||selectedNet):undefined);
-      root.KiCadWorkspaceChrome?.updateHighlights?.(document,{nets:(pcb?[...new Map([...pinnedNets.values(),...nets].map(net=>[net.id,net])).values()]:nets.length?nets:netHighlightSources()).map(net=>({id:net.id,name:netDisplayName(net)})),objectCount:parts.length+highlightObjects.filter(object=>object.path!==path).length+(terminals.length?1:0),canFit:!$('fitHighlights').disabled,fit:()=>$('fitHighlights').click(),clear:clearHighlights});
-      if(!pcb){
-        const matching=netSheetMatches(),signature=JSON.stringify([...matching].map(([file,nets])=>[file,nets.map(net=>[net.id,netDisplayName(net)])]));
-        if(signature!==sheetHighlightSignature){
-          sheetHighlightSignature=signature;
-          renderSheets();
+      root.KiCadWorkspaceChrome?.updateHighlights?.(document,{nets:(pcb?[...new Map([...pinnedNets.values(),...nets].map(net=>[net.id,net])).values()]:nets.length?nets:netHighlightSources()).map(net=>({id:net.id,name:netDisplayName(net)})),objectCount:parts.length+highlightObjects.filter(object=>object.path!==path).length+(terminals.length?1:0)+(selectedBus?.path===path&&!nets.length?1:0),canFit:!$('fitHighlights').disabled,fit:()=>$('fitHighlights').click(),clear:clearHighlights,dpOffer:differentialPair?{label:'Highlight DP',title:'Highlight '+differentialPair.map(netDisplayName).join(' and '),action:highlightDifferentialPair}:null});
+      const matching=pcb?pcbHighlightedSheetMatches():netSheetMatches();
+      const signature=JSON.stringify([...matching].map(([file,nets])=>[file,nets.map(net=>[net.id,netDisplayName(net)])]));
+      if(signature!==sheetHighlightSignature){
+        sheetHighlightSignature=signature;
+        renderSheets();
+        if(!pcb){
           for(const row of document.querySelectorAll('.project-file-tree-row[data-path]')){
             const active=matching.has(row.dataset.path);row.classList.toggle('net-occurrence',active);row.setAttribute('aria-description',active?'Contains highlighted net':'');
           }
@@ -1522,22 +2043,22 @@
       const shared=root.KiCadPairedReview.groupSelection([...items.values()]);if(shared.omittedItems)notice(`${shared.omittedItems} selections exceed the shared selection budget.`);publishSelection(shared.selection);
     }
     function highlightSheet(path,sheetObject=null,multi=$('multiHighlight').checked){
-      const loaded=new Set(files.filter(f=>/\.(?:kicad_sch|sch)$/i.test(f.path)).map(f=>f.path)),paths=new Set();const pending=[path];
+      const loaded=new Set(files.filter(f=>/\.(?:kicad_sch|sch|schdoc)$/i.test(f.path)).map(f=>f.path)),paths=new Set();const pending=[path];
       while(pending.length&&paths.size<200){const next=pending.shift();if(!loaded.has(next)||paths.has(next))continue;paths.add(next);for(const link of objects)if(link.kind==='sheet'&&link.path===next){const target=sheetTarget(link);if(target&&!paths.has(target))pending.push(target);}}
       if(!paths.size){notice('This sheet file is not loaded. Open the project hierarchy before highlighting it.');return;}
       const members=objects.filter(o=>paths.has(o.path)).sort((a,b)=>Number(!['symbol','footprint'].includes(a.kind))-Number(!['symbol','footprint'].includes(b.kind)));if(sheetObject)members.unshift(sheetObject);
-      if(!multi){pinnedNets.clear();pinnedClasses.clear();selectedNet=null;highlightObjects=[];}
+      if(!multi){pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedBus=null;highlightObjects=[];}
       const unique=new Map(highlightObjects.map(o=>[o.id,o]));for(const object of members)if(unique.size<200)unique.set(object.id,object);highlightObjects=[...unique.values()];
       updateHighlights();renderObjects();navigation?.renderSearch();emitHighlightGroup();notice(`Sheet group: ${paths.size} loaded sheets, ${highlightObjects.length} objects${members.length>200?' (200-object limit)':''}. Reused sheets share a saved file view.`);
     }
     function clearSelection(){simulationNet=null;scene?.setAnchor?.(null);simulationView?.hide();
       if(selectedNet&&selectedNet!==followedNet)pinnedNets.set(selectedNet.id,selectedNet);
-      selected=null;selectedPin=null;nativePick=null;selectedNet=null;dismissTouchPicker();
+      selected=null;selectedPin=null;nativePick=null;selectedNet=null;selectedBus=null;dismissTouchPicker();
       const canvas=getCanvas();if(canvas){canvas.selected=null;canvas.hover=null;}
       $("selectionStatus").textContent="Select a part to inspect its properties.";
       properties();renderObjects();renderNets();updateHighlights();navigation?.renderSearch();emitHighlightGroup();draw();
     }
-    function clearHighlights(){simulationNet=null;scene?.setAnchor?.(null);simulationView?.hide();selectedPin=null;selected=null;nativePick=null;followedNet=null;dismissTouchPicker();const canvas=getCanvas();if(canvas){canvas.selected=null;canvas.hover=null;}publishSelection({kind:'group',items:[]});dnpHighlight=testpointHighlight=false;$("highlightDnp").checked=false;$("populationHighlight")?.setAttribute("aria-pressed","false");pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=null;connectionCursor=-1;activeConnection=null;canvas?.setNetHighlight(null);$("selectionStatus").textContent="Select a part to inspect its properties.";renderNets();renderNetClasses();renderObjects();properties();updateHighlights();navigation?.renderSearch();draw();}
+    function clearHighlights(){simulationNet=null;scene?.setAnchor?.(null);simulationView?.hide();selectedPin=null;selected=null;nativePick=null;followedNet=null;selectedBus=null;dismissTouchPicker();const canvas=getCanvas();if(canvas){canvas.selected=null;canvas.hover=null;}publishSelection({kind:'group',items:[]});dnpHighlight=testpointHighlight=false;$("highlightDnp").checked=false;$("populationHighlight")?.setAttribute("aria-pressed","false");pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=null;connectionCursor=-1;activeConnection=null;canvas?.setNetHighlight(null);$("selectionStatus").textContent="Select a part to inspect its properties.";renderNets();renderNetClasses();renderObjects();properties();updateHighlights();navigation?.renderSearch();draw();}
     function resolveBusGroup(busObj){
       const path=busObj.path||currentFile(),ids=new Set(busObj.netIds||[]);
       const memberFold=new Set((busObj.busMembers||[]).map(m=>String(m).replace(/^\/+/,'').toLowerCase()));
@@ -1550,7 +2071,7 @@
       const expandAll=Boolean(multi||groupAll);
       const derived=local.filter(o=>['net','netclass','bus','variable'].includes(o.kind));
       const parts=local.filter(o=>!['net','netclass','bus','variable'].includes(o.kind));
-      if(!multi){highlightObjects=expandAll?parts.slice(0,200):(local[0]&&!['net','netclass','bus','variable'].includes(local[0].kind)?[local[0]]:[]);pinnedNets.clear();pinnedClasses.clear();selectedNet=null;}
+      if(!multi){highlightObjects=expandAll?parts.slice(0,200):(local[0]&&!['net','netclass','bus','variable'].includes(local[0].kind)?[local[0]]:[]);pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedBus=null;}
       else{const map=new Map(highlightObjects.map(o=>[o.id,o]));for(const o of parts)map.set(o.id,o);highlightObjects=[...map.values()].slice(0,200);}
       const objMap=new Map(highlightObjects.map(o=>[o.id,o]));
       for(const item of expandAll?derived:derived.filter(o=>o===local[0])){
@@ -1566,9 +2087,11 @@
     function selectSearchObject(object,multi,event,move=true){
       multi=Boolean(multi||event?.ctrlKey||event?.metaKey||event?.shiftKey);
       if(object.kind==='sheet'){selectObject(object,true,true,false,multi,true);highlightSheet(sheetTarget(object),object,multi);return;}
-      if(/\.kicad_pcb$/i.test(object.path)!==pcb){request(root.KiCadVSCodeContext?'open-project-drawing':'open-viewer-window',{repository,ref,file:object.path}).catch(error=>notice(error.message));notice(`Opening ${object.path} in another viewer; this result belongs to the other drawing type.`);return;}
+      if(/\.(?:kicad_pcb|pcbdoc)$/i.test(object.path)!==pcb){request(root.KiCadVSCodeContext?'open-project-drawing':'open-viewer-window',{repository,ref,file:object.path}).catch(error=>notice(error.message));notice(`Opening ${object.path} in another viewer; this result belongs to the other drawing type.`);return;}
       if(object.kind==='bus'){
         if(object.path!==currentFile())openSheet(object.path);
+        const busIdx=sheetBusIndex(object.path),exactBus=busIdx.groups.find(g=>g.name===object.busName)||(object.uuid?busIdx.byUuid.get(object.uuid):null);
+        if(exactBus){selectBus(exactBus,multi);if(move&&exactBus.position)focusDrawingGeometry(exactBus.primitives,exactBus.position);navigation?.renderSearch();return;}
         const {nets,busObjs}=resolveBusGroup(object);
         if(!multi){pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=null;}
         for(const net of nets)if(pinnedNets.size<200)pinnedNets.set(net.id,net);
@@ -1662,10 +2185,10 @@
         if(Number.isFinite(origin?.x)&&Number.isFinite(origin?.y))netOrigins.set(net,{x:origin.x,y:origin.y});else netOrigins.delete(net);
       }
       if(net&&multi){if(selectedNet&&selectedNet!==followedNet&&!pinnedNets.has(selectedNet.id)&&pinnedNets.size<200)pinnedNets.set(selectedNet.id,selectedNet);if(toggle&&pinnedNets.has(net.id)){pinnedNets.delete(net.id);selectedNet=null;}else{if(pinnedNets.size>=200){notice('At most 200 networks can be highlighted.');return;}pinnedNets.set(net.id,net);selectedNet=net;}}
-      else{pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=net;}
+      else{pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=net;if(!selectedBus||!selectedBus.nets?.some(n=>n.id===net?.id))selectedBus=null;}
       followedNet=null;selected=null;nativePick=null;connectionCursor=-1;activeConnection=null;
       if(selectedNet&&move)focusNet(selectedNet,false);
-      updateHighlights();$('selectionStatus').textContent=selectedNet?`${netDisplayName(selectedNet)} · ${selectedNet.kind==='pcb'?'PCB net':'sheet network'}`:'Net highlight cleared';properties();renderNets();renderObjects();if(selectedNet){if(inspect)inspector('properties');if(!multi)publishSelection(root.KiCadPairedReview.netSelection(selectedNet,objects,{instancePath:options.getSheetInstance?.(selectedNet.path)}));}if(multi)emitHighlightGroup();showSimulation(selectedNet);
+      updateHighlights();$('selectionStatus').textContent=selectedNet?`${netDisplayName(selectedNet)} · ${selectedNet.kind==='pcb'?'PCB net':'sheet network'}`:'Net highlight cleared';properties();renderNets();renderObjects();if(!powerPane.hidden)renderPowerTree();if(selectedNet){if(inspect)inspector('properties');if(!multi)publishSelection(root.KiCadPairedReview.netSelection(selectedNet,objects,{instancePath:options.getSheetInstance?.(selectedNet.path)}));}if(multi)emitHighlightGroup();showSimulation(selectedNet);
     }
     let netColorsEnabled=false,netColorCache=null,netColorTicket=0,netColorDisposed=false,netColorSnapshot=ref;
     const netColorKey=JSON.stringify(['net-class-colors',provider,host,repository,rootFile]);
@@ -1679,7 +2202,7 @@
     function updateNetColorToggle(){netColorButton.setAttribute('aria-pressed',String(netColorsEnabled));netColorButton.textContent=netColorsEnabled?'Net colors: on':'Net colors';netColorButton.title=classConfig?'Use saved '+(pcb?'PCB':'schematic')+' net-class colors; selection highlights take precedence':'Load the project’s saved net-class colors';}
     async function loadNetColors(path){
       const ticket=++netColorTicket;netColorButton.disabled=true;netColorButton.textContent='Loading net colors…';
-      try{let snapshot=netColorSnapshot;if(!path){const inventory=await request('project-inventory',{repository,ref,file:rootFile});if(netColorDisposed||ticket!==netColorTicket)return;snapshot=inventory.snapshotRef||ref;netColorSnapshot=snapshot;const choices=(inventory.files||[]).filter(file=>/\.kicad_pro$/i.test(file.path));const exact=rootFile.replace(/\.kicad_(?:sch|pcb)$/i,'.kicad_pro'),matches=choices.filter(file=>file.path===exact);if(matches.length===1)path=matches[0].path;else if(choices.length===1)path=choices[0].path;else if(choices.length){netColorProject.replaceChildren();for(const file of choices){const option=make('option',file.path);option.value=file.path;netColorProject.append(option);}netColorProject.hidden=false;notice('Choose the project settings file for net-class colors.');return;}else throw new Error('No .kicad_pro settings file is available at this revision.');}
+      try{let snapshot=netColorSnapshot;if(!path){const inventory=await request('project-inventory',{repository,ref,file:rootFile});if(netColorDisposed||ticket!==netColorTicket)return;snapshot=inventory.snapshotRef||ref;netColorSnapshot=snapshot;const choices=(inventory.files||[]).filter(file=>/\.(?:kicad_pro|prjpcb)$/i.test(file.path));const exact=rootFile.replace(/\.(?:kicad_(?:sch|pcb)|schdoc|pcbdoc)$/i,'.kicad_pro'),matches=choices.filter(file=>file.path===exact);if(matches.length===1)path=matches[0].path;else if(choices.length===1)path=choices[0].path;else if(choices.length){netColorProject.replaceChildren();for(const file of choices){const option=make('option',file.path);option.value=file.path;netColorProject.append(option);}netColorProject.hidden=false;notice('Choose the project settings file for net-class colors.');return;}else throw new Error('No .kicad_pro settings file is available at this revision.');}
         const file=await request('project-file',{repository,ref:snapshot,file:path});if(netColorDisposed||ticket!==netColorTicket)return;const config=root.KiCadProjectSearch.parseNetClasses(file.content);navigation?.setClasses(config);if(!navigation){classConfig=config;applyNetColors();}netColorProject.hidden=true;notice('Net-class colors loaded from '+path+'. '+(config.warnings||[]).join(' '));getCanvas()?.draw();
       }catch(error){if(!netColorDisposed&&ticket===netColorTicket)notice('Net-class colors unavailable: '+error.message);}finally{if(!netColorDisposed&&ticket===netColorTicket){netColorButton.disabled=false;updateNetColorToggle();}}
     }
@@ -1716,12 +2239,12 @@
         pinnedNets=new Map([...pinnedNets.values()].map(remapSource).filter(Boolean).map(net=>[net.id,net]));
         return;
       }
-      dismissTouchPicker();getCanvas()?.setNetNames?.(netModel.nets.filter(net=>net.path===currentFile()).map(net=>({...net,name:netDisplayName(net)})));selectedNet=null;activeConnection=null;getCanvas()?.setNetHighlight(null);renderNets();renderNetClasses();applyNetColors();updateHighlights();}
+      dismissTouchPicker();getCanvas()?.setNetNames?.(netModel.nets.filter(net=>net.path===currentFile()).map(net=>({...net,name:netDisplayName(net)})));selectedNet=null;activeConnection=null;getCanvas()?.setNetHighlight(null);renderNets();renderNetClasses();applyNetColors();updateHighlights();if(!powerPane?.hidden)renderPowerTree(true);}
     function navigate(tab){if(tab==='rules'){showRuleWindow();return;}navigatorTab=tab;for(const name of ["files","parts","sheets","nets","layers","search","bom"]){$(name+"Pane").hidden=name!==tab;$("nav"+name[0].toUpperCase()+name.slice(1)).setAttribute("aria-selected",String(name===tab));}showNavigator(true);if(tab==="files")loadProjectFiles();if(tab==="bom")renderBom(true);if(tab==="search")navigation?.renderSearch();if(tab==="rules")navigation?.renderRules();if(tab==="sheets")renderSheets();if(tab==="nets"){renderNets();$("netHelp").textContent=pcb?"Select a net to highlight its copper and inspect connections.":"Select a net to highlight it and mark matching sheets. Saved global labels and instance-scoped sheet pins link loaded sheets. Hidden power pins and buses are not resolved.";}}
     function selectObject(object, native = false, move = false, fromScene = false, retainHighlights = false, silent = false, inspect = true) {
       if(options.bomCompanion)inspect=false;
       const sheetNets=object?.kind==='sheet'?netHighlightSources():[];
-      selectedPin=null;
+      selectedPin=null;if(!object||!['bus','bus_entry'].includes(object.kind))selectedBus=null;
       selectedNet=null;activeConnection=null;if(!retainHighlights&&!$("multiHighlight").checked){pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];}getCanvas()?.setNetHighlight(null);
       for(const net of sheetNets)pinnedNets.set(net.id,net);
       selected = object; nativePick = native ? null : nativePick;renderNets();
@@ -1763,7 +2286,7 @@
         const primitive=geometry[0],object=(primitive.kind==='sheet-pin'?null:resolveObject(objects,selection.path,{uuid:selection.uuid}))||{id:'geometry:'+selection.uuid,path:selection.path,uuid:selection.uuid,kind:primitive.kind||primitive.type,label:primitive.kind||primitive.type,properties:{Layer:primitive.layer||''},position:primitive.padCenter||primitive.start||primitive.points?.[0]||null};
         selectObject(object,true,false,Boolean(scene),false,true);return true;
       }
-      const same=item=>/\.kicad_pcb$/i.test(item.path)===pcb;
+      const same=item=>/\.(?:kicad_pcb|pcbdoc)$/i.test(item.path)===pcb;
       const part=item=>{const uuid=item.kind==='pin'?item.ownerUuid:item.uuid;const matches=objects.filter(o=>o.path===item.path&&!o.parentId&&o.kind===(pcb?'footprint':'symbol')&&(uuid?o.uuid===uuid:o.reference===item.reference));return matches.length===1?matches[0]:null;};
       const net=item=>{const matches=netModel.nets.filter(n=>n.path===item.path&&(n.name===item.netName||n.names?.includes(item.netName)));return matches.length===1?matches[0]:null;};
       if(selection.kind==='group'){
@@ -1788,7 +2311,7 @@
       if(selection?.kind==='object')return applyWindowSelection(selection);
       if(selection?.kind==='pin'){
         if(!root.KiCadPairedReview?.validSelection(selection))return false;
-        const fromSchematic=/\.(?:kicad_sch|sch)$/i.test(selection.path),part={kind:'part',path:selection.path,reference:selection.reference,...(fromSchematic?{uuid:selection.ownerUuid||selection.uuid}:selection.symbolUuid?{symbolUuid:selection.symbolUuid}:{})};
+        const fromSchematic=/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path),part={kind:'part',path:selection.path,reference:selection.reference,...(fromSchematic?{uuid:selection.ownerUuid||selection.uuid}:selection.symbolUuid?{symbolUuid:selection.symbolUuid}:{})};
         if(selection.tstampPath)part.tstampPath=selection.tstampPath;if(selection.rootUuid)part.rootUuid=selection.rootUuid;if(selection.unitPaths)part.unitPaths=selection.unitPaths;
         const parent=root.KiCadPairedReview.relatedPart(objects,part);if(!parent.object){notice(parent.error);return false;}
         if(parent.object.path!==currentFile())openSheet(parent.object.path);
@@ -1799,7 +2322,7 @@
 
       if(selection?.kind==='group'){
         if(!root.KiCadPairedReview?.validSelection(selection))return false;
-        if(selection.items.every(item=>/\.kicad_pcb$/i.test(item.path)===pcb))return applyWindowSelectionState(selection);
+        if(selection.items.every(item=>/\.(?:kicad_pcb|pcbdoc)$/i.test(item.path)===pcb))return applyWindowSelectionState(selection);
         const result=root.KiCadPairedReview?.relatedGroup?.(objects,netModel.nets,selection,currentFile()||rootFile);
         if(!result)return false;
         const matched=[...result.objects,...result.nets],path=matched.some(o=>o.path===currentFile())?currentFile():matched[0]?.path;
@@ -1818,7 +2341,7 @@
       }
       // BoM and same-surface panes carry an exact saved object, not a request
       // to map to the opposite schematic/PCB representation.
-      const sameSurface=root.KiCadPairedReview?.validSelection(selection)&&selection.kind==='part'&&selection.uuid&&(pcb?/\.kicad_pcb$/i.test(selection.path):/\.kicad_sch$/i.test(selection.path))
+      const sameSurface=root.KiCadPairedReview?.validSelection(selection)&&selection.kind==='part'&&selection.uuid&&(pcb?/\.(?:kicad_pcb|pcbdoc)$/i.test(selection.path):/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path))
         ?objects.filter(object=>object.path===selection.path&&object.uuid===selection.uuid&&object.reference===selection.reference&&object.kind===(pcb?'footprint':'symbol')):[];
       const result = sameSurface.length===1?{object:sameSurface[0]}:root.KiCadPairedReview?.relatedPart?.(objects,selection) || relatedFallback(objects,selection);
       if (!result?.object) { notice(result?.error || "The related part could not be found unambiguously."); return false; }
@@ -1869,7 +2392,7 @@
     function homeSheet(){const home=rootSheetPath(rootFile,objects,files);if(home){followSheet(home);pointerWorld=null;}else{navigate('sheets');notice('The loaded hierarchy has no unambiguous root sheet. Choose a sheet in the navigator.');}}
     function followSheet(path,netId,context){return keepPropertiesView(()=>navigateToSheet(path,netId,context));}
     function navigateToSheet(path,netId,context){
-      if(!files.some(f=>f.path===path&&/\.(?:kicad_sch|sch)$/i.test(path)))return false;
+      if(!files.some(f=>f.path===path&&/\.(?:kicad_sch|sch|schdoc)$/i.test(path)))return false;
       // Keep the original seeds even when this occurrence has no connected net.
       if(selectedNet?.kind==='schematic'&&selectedNet!==followedNet)pinnedNets.set(selectedNet.id,selectedNet);
       if(netId&&!context){
@@ -1879,7 +2402,7 @@
         const matching=placements.filter(placement=>matches?.some(match=>match.instanceId===placement.id));
         if(matching.length===1&&matching[0].nativePath&&matching[0].nativePath!==current)context={instancePath:matching[0].nativePath};
       }
-      selected=selectedPin=nativePick=selectedNet=followedNet=null;
+      selected=selectedPin=nativePick=selectedNet=followedNet=selectedBus=null;
       highlightObjects=[];pinnedClasses.clear();connectionCursor=-1;activeConnection=null;
       const canvas=getCanvas();if(canvas){canvas.selected=null;canvas.hover=null;}
       openSheet(path,undefined,context);
@@ -1896,42 +2419,64 @@
     }
     function renderSheets(){updateSheetNavigation();
       const list=$("sheetList");list.replaceChildren();
-      const query=$("sheetSearch").value.trim(),sheets=model.sheets.filter(s=>s.kind==='schematic'),links=objects.filter(o=>o.kind==='sheet');
+      const chromeMode=Boolean(document.body?.hasAttribute?.('data-workspace-chrome'));
+      const hier=effectiveSheetHierarchy();
+      const query=$("sheetSearch").value.trim(),sheets=hier.sheets,links=hier.links;
       const occurrenceEntries=sheetPlacements().entries;
-      const entries=sheetEntries(sheets,links,query,collapsedSheets),toggles=new Map(),netSheets=netSheetMatches(),home=rootSheetPath(rootFile,objects,files),pages=savedSheetPages(files,links,home,parseVariableSource);
+      const entries=sheetEntries(sheets,links,query,collapsedSheets),toggles=new Map(),netSheets=pcb?pcbHighlightedSheetMatches():netSheetMatches(),home=rootSheetPath(hier.sheets[0]?.path||rootFile,links,hier.files.length?hier.files:files),pages=savedSheetPages(hier.files.length?hier.files:files,links,home,parseVariableSource);
       const controls=make('div');controls.className='sheet-tree-controls';
       const expand=button('Expand all',()=>{collapsedSheets.clear();renderSheets();});
       const collapse=button('Collapse all',()=>{expandedSheetOccurrences.clear();for(const sheet of sheets)collapsedSheets.add(sheet.path);renderSheets();});
       expand.disabled=collapse.disabled=Boolean(query)||!links.length;controls.append(expand,collapse);list.append(controls);
       const rows=make('div');rows.className='sheet-tree';rows.setAttribute('role','list');rows.setAttribute('aria-label','Schematic sheet hierarchy');list.append(rows);
+      let fallbackPage=0;
       for(const entry of entries){
-        const row=make('div');row.className='sheet-row';row.style.paddingLeft=Math.min(entry.depth,12)*12+'px';row.setAttribute('role','listitem');
+        const row=make('div');row.className='sheet-row';row.style.paddingLeft=Math.min(entry.depth,12)*(chromeMode?14:12)+'px';row.setAttribute('role','listitem');
         if(entry.unavailable){
           const missing=button(entry.link.label||entry.target.split('/').pop(),()=>selectObject(entry.link,true,true));missing.className='sheet-open sheet-missing';missing.title=`${entry.target} — referenced file was not loaded. Locate its sheet symbol.`;missing.setAttribute('aria-label',`${missing.textContent}, file unavailable. Locate sheet symbol`);
           const mark=make('span','!');mark.className='sheet-status';const spacer=make('span');spacer.className='sheet-toggle';row.append(spacer,missing,mark);rows.append(row);continue;
         }
+        fallbackPage++;
         const {sheet,parents,hasChildren}=entry;
         const toggle=button(hasChildren?(collapsedSheets.has(sheet.path)&&!query?'▸':'▾'):'',()=>{if(collapsedSheets.has(sheet.path))collapsedSheets.delete(sheet.path);else collapsedSheets.add(sheet.path);renderSheets().get(sheet.path)?.focus();});
         toggle.className='sheet-toggle';if(hasChildren)toggle.setAttribute('aria-label',(collapsedSheets.has(sheet.path)?'Expand ':'Collapse ')+(sheet.label||sheet.path)+' child sheets');toggle.disabled=!hasChildren||Boolean(query);toggle.title=hasChildren?`${collapsedSheets.has(sheet.path)?'Expand':'Collapse'} ${sheet.label||sheet.path.split('/').pop()}`:'';
         if(hasChildren)toggle.setAttribute('aria-expanded',String(!collapsedSheets.has(sheet.path)||Boolean(query)));toggles.set(sheet.path,toggle);
-        const active=sheet.path===currentFile(),open=button('',event=>{if(event?.ctrlKey||event?.metaKey)highlightSheet(sheet.path,null,true);else followSheet(sheet.path);});open.className='sheet-open'+(active?' selected':'')+(netSheets.has(sheet.path)?' net-sheet-match':'');open.setAttribute('aria-current',active?'page':'false');open.title=sheet.path;open.setAttribute('aria-description','Ctrl/⌘-click to add this sheet and its children to highlights without leaving the current drawing');
-        const icon=make('span');icon.className='sheet-icon';if(root.KiCadUIIcons)icon.append(root.KiCadUIIcons.icon('sheet'));else icon.textContent='▤';
-        const name=make('span',sheet.label||sheet.path.split('/').pop());name.className='sheet-name';open.append(icon,name);const annotations=[];if(sheet.path===home){const badge=make('span','Root');badge.className='sheet-badge';badge.title='Root sheet';open.append(badge);annotations.push('root sheet');}const numbers=[...(pages.get(sheet.path)||[])];if(numbers.length){const badge=make('span',numbers.length>1?numbers[0]+' +'+(numbers.length-1):numbers.join(', '));badge.className='sheet-badge';badge.title=(numbers.length===1?'Saved sheet page: ':'Saved sheet pages: ')+numbers.join(', ');open.append(badge);annotations.push(badge.title);}if(annotations.length)open.setAttribute('aria-label',(sheet.label||sheet.path.split('/').pop())+' · '+annotations.join(' · ')+(netSheets.has(sheet.path)?' · highlighted net present':''));if(netSheets.has(sheet.path)){const badge=make('span','●');badge.className='sheet-net-badge';badge.title='Highlighted net: '+netSheets.get(sheet.path).map(netDisplayName).join(', ');open.append(badge);if(!annotations.length)open.setAttribute('aria-label',`${sheet.label} · highlighted net present`);}row.append(toggle,open);
-        const source=make('a','↗');source.className='sheet-source';source.title=`Open source: ${sheet.path}`;source.setAttribute('aria-label',source.title);source.href=(provider==='gitlab'?`${host}/${repository}/-/blob/`:`https://github.com/${repository}/blob/`)+encodeURIComponent(ref)+'/'+sheet.path.split('/').map(encodeURIComponent).join('/');source.target='_blank';source.rel='noopener noreferrer';
+        const active=!pcb&&sheet.path===currentFile(),open=button('',event=>{if(pcb){selectBlockItems(sheet.path,{target:event?.altKey?'nets':'parts',additive:Boolean(event?.ctrlKey||event?.metaKey||event?.shiftKey)});return;}if(event?.ctrlKey||event?.metaKey)highlightSheet(sheet.path,null,true);else followSheet(sheet.path);});open.className='sheet-open'+(active?' selected':'')+(netSheets.has(sheet.path)?' net-sheet-match':'');open.setAttribute('aria-current',active?'page':'false');open.title=pcb?`${sheet.path} · Click to highlight block components on board (Alt+click for nets)`:sheet.path;open.setAttribute('aria-description',pcb?'Click to select block components in Layout/3D':('Ctrl/⌘-click to add this sheet and its children to highlights without leaving the current drawing'));
+        const numbers=[...(pages.get(sheet.path)||[])];
+        const name=make('span',sheet.label||sheet.path.split('/').pop());name.className='sheet-name';
+        const annotations=[];
+        if(chromeMode){
+          const pageText=numbers.length?(numbers.length>1?numbers[0]+'+'+(numbers.length-1):numbers[0]):String(fallbackPage);
+          const pageNum=make('span',pageText);pageNum.className='sheet-page-num';pageNum.title=numbers.length?((numbers.length===1?'Saved sheet page: ':'Saved sheet pages: ')+numbers.join(', ')):'Page '+pageText;
+          open.append(pageNum,name);
+          annotations.push(pageNum.title);
+        }else{
+          const icon=make('span');icon.className='sheet-icon';if(root.KiCadUIIcons)icon.append(root.KiCadUIIcons.icon('sheet'));else icon.textContent='▤';
+          open.append(icon,name);
+          if(sheet.path===home){const badge=make('span','Root');badge.className='sheet-badge';badge.title='Root sheet';open.append(badge);annotations.push('root sheet');}
+          if(numbers.length){const badge=make('span',numbers.length>1?numbers[0]+' +'+(numbers.length-1):numbers.join(', '));badge.className='sheet-badge';badge.title=(numbers.length===1?'Saved sheet page: ':'Saved sheet pages: ')+numbers.join(', ');open.append(badge);annotations.push(badge.title);}
+        }
+        if(annotations.length)open.setAttribute('aria-label',(sheet.label||sheet.path.split('/').pop())+' · '+annotations.join(' · ')+(netSheets.has(sheet.path)?' · highlighted net present':''));
+        if(netSheets.has(sheet.path)){const badge=make('span','●');badge.className='sheet-net-badge';badge.title='Highlighted in block: '+(netSheets.get(sheet.path).map(netDisplayName).join(', ')||'selected components');open.append(badge);if(!annotations.length)open.setAttribute('aria-label',`${sheet.label} · highlighted net present`);}
+        row.append(toggle,open);
         const occurrences=occurrenceEntries.get(sheet.path)?.placements||[];
-        if(occurrences.length>1){const expanded=expandedSheetOccurrences.has(sheet.path),instances=button(`${occurrences.length} instances ${expanded?'▾':'▸'}`,()=>{if(expandedSheetOccurrences.has(sheet.path))expandedSheetOccurrences.delete(sheet.path);else expandedSheetOccurrences.add(sheet.path);renderSheets().get('occurrences:'+sheet.path)?.focus();});toggles.set('occurrences:'+sheet.path,instances);instances.setAttribute('aria-controls','sheet-occurrences-'+encodeURIComponent(sheet.path));instances.className='sheet-occurrences-toggle';instances.setAttribute('aria-expanded',String(expanded));instances.setAttribute('aria-label',`${expanded?'Hide':'Show'} ${occurrences.length} occurrences of ${sheet.label}`);row.append(instances);}
-        else for(const parent of parents.slice(0,1)){const locate=button('◎',()=>selectObject(parent,true,true));locate.className='sheet-locate';locate.title=`Locate ${parent.label||'sheet symbol'} in ${parent.path}`;locate.setAttribute('aria-label',locate.title);row.append(locate);}
-
-        row.append(source);
+        if(occurrences.length>1){const expanded=expandedSheetOccurrences.has(sheet.path),instances=button(`${occurrences.length}× ${expanded?'▾':'▸'}`,()=>{if(expandedSheetOccurrences.has(sheet.path))expandedSheetOccurrences.delete(sheet.path);else expandedSheetOccurrences.add(sheet.path);renderSheets().get('occurrences:'+sheet.path)?.focus();});toggles.set('occurrences:'+sheet.path,instances);instances.setAttribute('aria-controls','sheet-occurrences-'+encodeURIComponent(sheet.path));instances.className='sheet-occurrences-toggle';instances.setAttribute('aria-expanded',String(expanded));instances.setAttribute('aria-label',`${expanded?'Hide':'Show'} ${occurrences.length} occurrences of ${sheet.label}`);if(!chromeMode)instances.textContent=`${occurrences.length} instances ${expanded?'▾':'▸'}`;row.append(instances);}
+        else if(!chromeMode)for(const parent of parents.slice(0,1)){const locate=button('◎',()=>selectObject(parent,true,true));locate.className='sheet-locate';locate.title=`Locate ${parent.label||'sheet symbol'} in ${parent.path}`;locate.setAttribute('aria-label',locate.title);row.append(locate);}
+        if(!chromeMode){
+          const source=make('a','↗');source.className='sheet-source';source.title=`Open source: ${sheet.path}`;source.setAttribute('aria-label',source.title);source.href=(provider==='gitlab'?`${host}/${repository}/-/blob/`:`https://github.com/${repository}/blob/`)+encodeURIComponent(ref)+'/'+sheet.path.split('/').map(encodeURIComponent).join('/');source.target='_blank';source.rel='noopener noreferrer';
+          row.append(source);
+        }
         rows.append(row);
         if(occurrences.length>1&&expandedSheetOccurrences.has(sheet.path)){
-          const group=make('div');group.className='sheet-occurrence-list';group.id='sheet-occurrences-'+encodeURIComponent(sheet.path);group.style.marginLeft=Math.min(entry.depth+1,13)*12+18+'px';group.setAttribute('role','group');group.setAttribute('aria-label',sheet.label+' occurrences');
-          for(const placement of occurrences){const occurrence=button(placement.label,()=>followSheet(sheet.path,undefined,{instancePath:placement.nativePath||undefined}));occurrence.className='sheet-occurrence';occurrence.title=placement.label;occurrence.setAttribute('data-instance-id',placement.id);occurrence.setAttribute('aria-current',active&&options.getSheetInstance?.(sheet.path)===placement.nativePath?'page':'false');group.append(occurrence);}rows.append(group);
+          const group=make('div');group.className='sheet-occurrence-list';group.id='sheet-occurrences-'+encodeURIComponent(sheet.path);group.style.marginLeft=Math.min(entry.depth+1,13)*(chromeMode?14:12)+18+'px';group.setAttribute('role','group');group.setAttribute('aria-label',sheet.label+' occurrences');
+          for(const placement of occurrences){const occurrence=button(placement.label,ev=>{if(pcb)selectBlockItems(sheet.path,{target:ev?.altKey?'nets':'parts',occurrence:placement,additive:Boolean(ev?.ctrlKey||ev?.metaKey||ev?.shiftKey)});else followSheet(sheet.path,undefined,{instancePath:placement.nativePath||undefined});});occurrence.className='sheet-occurrence';occurrence.title=placement.label;occurrence.setAttribute('data-instance-id',placement.id);occurrence.setAttribute('aria-current',active&&options.getSheetInstance?.(sheet.path)===placement.nativePath?'page':'false');group.append(occurrence);}rows.append(group);
         }
       }
       if(!entries.length)rows.append(make('p','No matching sheets.'));
-      $("sheetCount").textContent=query?`${entries.filter(entry=>!entry.unavailable).length} matching sheets and ancestors`:`${sheets.length} loaded sheets`;
-      $("sheetHelp").textContent=netSheets.size?`● Highlighted net appears in ${netSheets.size} loaded sheets. Select a marked sheet to follow it.`:'Click to open · Ctrl/⌘-click to add sheet groups to highlights · ◎ locate in parent';$("sheetHelp").title=sheets.length===1?'Only one schematic is loaded. Parent discovery is limited to the same repository directory.':'Reused sheets share a file view; instance-specific connectivity is not resolved.';
+      $("sheetCount").textContent=query?`${entries.filter(entry=>!entry.unavailable).length} matching sheets`:`${sheets.length} sheet${sheets.length===1?'':'s'}`;
+      $("sheetHelp").textContent=netSheets.size?`● Highlighted items appear in ${netSheets.size} block${netSheets.size===1?'':'s'}.`:(chromeMode?'':'Click to open · Ctrl/⌘-click to add sheet groups to highlights · ◎ locate in parent');
+      $("sheetHelp").hidden=Boolean(chromeMode&&!netSheets.size);
+      $("sheetHelp").title=sheets.length===1?'Only one schematic is loaded. Parent discovery is limited to the same repository directory.':'Reused sheets share a file view; instance-specific connectivity is not resolved.';
       publishHierarchy();return toggles;
     }
     function boardAnalytics(){
@@ -1990,6 +2535,8 @@
       $("variantSelect").replaceChildren();
       for (const item of model.variants) { const option = make("option", item.name); option.value = item.id; $("variantSelect").append(option); }
       $("variantSelect").value = variant;
+      if(companionSchematic)companionSchematic.objects=KiCadDesignModel.applyVariant(companionSchematic.model,variant);
+      blockInventoryCache=null;
       const parts = objects.filter((item) => ["symbol","footprint"].includes(item.kind));
       $("variantSummary").textContent = `${parts.filter((item) => item.populated).length} fitted · ${parts.filter((item) => !item.populated).length} DNP${variant === "default" ? "" : " · assembly overlay"}`;
       notice([...model.warnings,...files.map(f=>f.discoveryWarning).filter(Boolean)].join(" "));
@@ -2112,11 +2659,12 @@
         const knownUnsent=/\b(?:nothing was posted|no (?:comment was sent|issue was created|discussion was created))\b/i.test(explanation);
         commentStatus(explanation+(/\bdraft\b/i.test(explanation)?'':' Your draft is saved.'),true);
         if(knownUnsent&&recoveryNumber===null)action.parentElement?.querySelector('.publication-recovery')?.remove();
-        if(websiteHandoffAvailable&&/\b(?:sign in|signed out|token|account|composer is unavailable|no longer connected|SAML SSO|OAuth App|HTTP 403)\b/i.test(explanation)&&action.parentElement&&!action.parentElement.querySelector('.publication-fallback')){
+        if(websiteHandoffAvailable&&/\b(?:sign in|signed out|token|account|composer|no longer connected|Keep the matching|Open this GitLab|SAML|SSO|OAuth|HTTP 401|HTTP 403|HTTP 404|Contents read|Require authentication|policy)\b/i.test(explanation)&&action.parentElement&&!action.parentElement.querySelector('.publication-fallback')){
           const bar=make('div');bar.className='publication-fallback inspector-actions';
-          if(/no longer connected|Reopen this repository/i.test(explanation))bar.append(button('Reconnect repo tab',()=>{bar.remove();void request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true}).then(()=>reviewPost()).catch(err=>commentStatus(err.message,true));}));
-          if(browserSessionEligible&&activeReviewTransport==='api'&&/SAML SSO|OAuth App|HTTP 403/i.test(explanation))bar.append(button('Use Browser Session (SSO)',()=>{bar.remove();setReviewTransport('website-session',true);void request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true}).catch(()=>{}).then(()=>reviewPost());}));
-          bar.append(button(`Open ${providerName} composer`,()=>{bar.remove();void prepareWebsiteHandoff();}),button('Settings',()=>{request('open-options').catch(()=>{});}));
+          if(/no longer connected|Reopen this repository|Keep the matching|Open this GitLab|website session/i.test(explanation))bar.append(button('Connect repo tab & Post',async()=>{bar.remove();await ensureProviderHostAccess();void request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true}).then(()=>reviewPost()).catch(err=>commentStatus(err.message,true));}));
+          if(browserSessionEligible&&activeReviewTransport==='api'&&/SAML|SSO|OAuth|HTTP 401|HTTP 403|HTTP 404|Contents read|Sign in to this GitLab/i.test(explanation))bar.append(button('Use Browser Session (SSO)',async()=>{bar.remove();await ensureProviderHostAccess();setReviewTransport('website-session',true);void request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true}).catch(()=>{}).then(()=>reviewPost());}));
+          if(note.capture&&/Require authentication to view media files|screenshot/i.test(explanation))bar.append(button('Post without upload (keep PNG)',()=>{bar.remove();if(editor){delete editor.capture;capturePreview();}const textOnly={...note};delete textOnly.capture;void publishNote(textOnly,action,publication,null);}));
+          bar.append(button(`Open ${providerName} composer ↗`,()=>{bar.remove();void (quickOpenWebComposer?quickOpenWebComposer():prepareWebsiteHandoff());}),button('Settings',()=>{request('open-options').catch(()=>{});}));
           action.parentElement.append(bar);
         }
         if(!knownUnsent&&provider==='github'&&recoveryMessage&&recoveryNumber===null&&action.parentElement&&!action.parentElement.querySelector('.publication-recovery')){
@@ -2183,14 +2731,16 @@
         }
         if(!note.github&&!note.remoteRefs?.length){for(const [state,label] of [["open","Open"],["closed","Close"],["skipped","Skip"],["resolved","Resolve"]])if((note.state||"open")!==state)actions.append(button(label,()=>setNoteState(note,state)));}
         if(note.github||note.remoteRefs?.length)actions.append(button(commentState(note)==='skipped'?'Follow issue state':'Skip review',()=>setNoteState(note,commentState(note)==='skipped'?'open':'skipped')));
-        if(!note.github&&!note.remoteRefs?.length&&remoteAvailable){actions.append(button(`Choose ${providerName} destination`,()=>inspector("github")));const publish=button(`Publish to ${providerName}`,()=>{try{assertNoteDestination(note);const destination=$('commentDestination').value,number=$('threadNumber').value,category=$('discussionCategory').value;editComment(note);$('editorDestination').value=destination;$('editorThreadNumber').value=number;$('editorCategory').value=category;editorDestinationChanged();reviewPost();}catch(error){commentStatus(error.message,true);}});publish.className="github-publish-action";publish.disabled=policyStatus?.allowed===false;if(publish.disabled)publish.title=policyStatus.reason||"Repository comment policy restricts publishing.";actions.append(publish);}
+        if(!note.github&&!note.remoteRefs?.length&&remoteAvailable){if(!rightDockApi)actions.append(button(`Choose ${providerName} destination`,()=>inspector("github")));const publish=button(`Publish to ${providerName}`,()=>{try{if(rightDockApi){try{localStorage.setItem(rulesKey,contentRulesVersion);}catch{}}else assertNoteDestination(note);const destination=$('commentDestination').value,number=$('threadNumber').value,category=$('discussionCategory').value;editComment(note);$('editorDestination').value=destination;$('editorThreadNumber').value=number;$('editorCategory').value=category;editorDestinationChanged();reviewPost();}catch(error){commentStatus(error.message,true);}});publish.className="github-publish-action";publish.disabled=policyStatus?.allowed===false;if(publish.disabled)publish.title=policyStatus.reason||"Repository comment policy restricts publishing.";actions.append(publish);}
         if(!note.github){if(note.tags?.length)card.append(make("small",`Tags: ${note.tags.join(", ")}`));for(const ref of note.remoteRefs||[]){const link=make("a",`${ref.kind} #${ref.number}`);link.href=ref.url;link.target="_blank";link.rel="noopener noreferrer";card.append(link);if(remoteAvailable)card.append(button('View thread',()=>readThread(ref.kind==='discussion'?'discussion':'issue',ref.number)));}}
         if(note.capture){const image=make('img');image.src=note.capture.dataUrl;image.alt='Captured drawing area for this annotation';card.append(image);const download=make('a','Download screenshot');download.href=note.capture.dataUrl;download.download=`kicad-review-${note.id}.png`;actions.append(download);}
         else for(const attachment of note.attachments||[]){const image=make('img');image.src=attachment.url;image.alt='Published drawing screenshot';image.loading='lazy';image.referrerPolicy='no-referrer';card.append(image);}
-        const more=make('details'),toggle=make('summary','⋯'),moreBody=make('div');more.className='note-more-actions';more.open=openNoteMenus.has(note.id);toggle.setAttribute('aria-label','More comment actions');more.append(toggle,moreBody);const details=make('details'),noteDetails=make('div');noteDetails.className='note-metadata';details.append(make('summary','Details'),noteDetails);for(const item of [...card.children])if(['SMALL','STRONG'].includes(item.tagName))noteDetails.append(item);if(noteDetails.children.length)moreBody.append(details);for(const action of [...actions.children])if(!['Go to','Highlight change','View thread','Reply','Edit'].includes(action.textContent))moreBody.append(action);actions.append(more);card.append(actions);$("commentList").append(card);
+        const primaryKeep=new Set(['Go to','Highlight change','View thread','Reply','Edit',...(rightDockApi?[`Publish to ${providerName}`]:[])]);
+        const more=make('details'),toggle=make('summary','⋯'),moreBody=make('div');more.className='note-more-actions';more.open=openNoteMenus.has(note.id);toggle.setAttribute('aria-label','More comment actions');more.append(toggle,moreBody);const details=make('details'),noteDetails=make('div');noteDetails.className='note-metadata';details.append(make('summary','Details'),noteDetails);for(const item of [...card.children])if(['SMALL','STRONG'].includes(item.tagName))noteDetails.append(item);if(noteDetails.children.length)moreBody.append(details);for(const action of [...actions.children])if(!primaryKeep.has(action.textContent))moreBody.append(action);actions.append(more);card.append(actions);$("commentList").append(card);
       }
       if(!shown.length)$("commentList").append(make("p","No annotations match these filters."));
       if(Number.isFinite(noteScroll))noteList.scrollTop=noteScroll;
+      rightDockApi?.setCommentCount?.(allNotes().length||conversationItems.length);
       const linked=$("githubThreadList");linked.replaceChildren();const urls=new Set();
       for(const note of allNotes().filter(note=>!isBlocked(note.github?.author)).filter(note=>commentCategory==='all'||KiCadReviewComments.commentType(note)===commentCategory))for(const thread of [...(note.remoteRefs||[]),...(note.github?[{url:note.github.url,kind:note.github.source,number:note.github.number}]:[])]){
         if(!thread.url||urls.has(thread.url))continue;urls.add(thread.url);const row=make("article");row.className="note";
@@ -2476,6 +3026,11 @@
       const hits=canvas.query(at,touch?14:5),terminalPick=event.shiftKey&&!event.ctrlKey&&!event.metaKey;
       const isLabel=p=>p&&(p.powerSymbol||['label','global_label','hierarchical_label','sheet-pin'].includes(p.electricalKind||p.kind));
       const flag=hits[0],flagKind=flag?.electricalKind||flag?.kind,isFlag=isLabel(flag),flagOnly=terminalPick&&isFlag;
+      if(!pcb&&!terminalPick&&!event.altKey&&['all','net'].includes(selectionMode.value)){
+        const busIdx=sheetBusIndex(path),findBus=p=>p&&(busIdx.byPrimitive.get(p)||(p.uuid?busIdx.byUuid.get(p.uuid):null));
+        const topBus=findBus(hits[0])||(!isFlag?hits.map(findBus).find(Boolean):null);
+        if(topBus){selectBus(topBus,Boolean($('multiHighlight').checked||event.ctrlKey||event.metaKey));return true;}
+      }
       if(isFlag&&!terminalPick&&!event.altKey&&['all','net'].includes(selectionMode.value)){const targets=canvas.pickDistance?hits.filter(p=>isLabel(p)&&canvas.pickDistance(p,at)<=.65):[flag],candidates=touchNetCandidates(targets.length?targets:[flag],touchIndex);if(candidates.length===1){selectNet(candidates[0].net,false,true,Boolean($('multiHighlight').checked||event.ctrlKey||event.metaKey),false,null,at);return true;}}
       if(flagOnly){const uuid=flagKind==='sheet-pin'?flag.pinUuid:flag.ownerUuid||flag.uuid;const canonical=uuid?{kind:'object',path,uuid}:null;if(canonical&&applyWindowSelection(canonical))publishSelection(canonical);return true;}
       const multi=Boolean(!terminalPick&&($('multiHighlight').checked||event.ctrlKey||event.metaKey));
@@ -2508,6 +3063,9 @@
       if(root.KiCadResponsiveControls?.place)root.KiCadResponsiveControls.place(picker,{x:event.clientX,y:event.clientY});else{const box=picker.getBoundingClientRect();picker.style.left=Math.max(8,Math.min(event.clientX+12,root.innerWidth-box.width-8))+'px';picker.style.top=Math.max(8,Math.min(event.clientY+12,root.innerHeight-box.height-8))+'px';}
       picker.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();dismissTouchPicker();canvas.canvas.focus();}});picker.querySelector('button')?.focus({preventScroll:true});return true;
     }
+    const netHoverBubble=make('div');netHoverBubble.id='netHoverBubble';netHoverBubble.className='net-hover-bubble';netHoverBubble.hidden=true;netHoverBubble.setAttribute('aria-hidden','true');$('drawingHost')?.append(netHoverBubble);
+    let lastHoverBubbleSig='';
+    resizeCleanups.push(()=>netHoverBubble.remove());
     function attachCanvas(canvas) {
       canvas?.setSelectionMode?.($('selectionMode')?.value||'all');
       applyObjectVisibility();
@@ -2515,7 +3073,7 @@
       attach?.dispose();
       canvas.touchNetPick=event=>touchNetPick(canvas,event);canvas.dismissTouchPicker=dismissTouchPicker;
       let measureTouch=null,suppressTouchClickUntil=0,touchAborted=false;const measurementTouches=new Set();const lens=root.KiCadTouchCanvas?.magnifier?.(canvas);
-      const selection = (event) => {if(programmaticPick)return;event.preventDefault?.();nativePick=event.detail?.item;if(navigatorTab==="nets"){const primitive=canvas.selected,net=netForPrimitive(netModel,currentFile(),primitive);if(net){selectNet(net);return;}}const object=resolveObject(objects,currentFile(),nativePick);if(object&&($("multiHighlight").checked||event.detail?.multi))selectSearchObject(object,true,undefined,false);else selectObject(object);};
+      const selection = (event) => {if(programmaticPick)return;event.preventDefault?.();nativePick=event.detail?.item;if(!pcb){const busIdx=sheetBusIndex(currentFile()),prim=canvas.selected,grp=(prim&&busIdx.byPrimitive.get(prim))||(nativePick?.uuid&&busIdx.byUuid.get(nativePick.uuid));if(grp){selectBus(grp,Boolean($("multiHighlight").checked||event.detail?.multi));return;}}if(navigatorTab==="nets"){const primitive=canvas.selected,net=netForPrimitive(netModel,currentFile(),primitive);if(net){selectNet(net);return;}}const object=resolveObject(objects,currentFile(),nativePick);if(object&&($("multiHighlight").checked||event.detail?.multi))selectSearchObject(object,true,undefined,false);else selectObject(object);};
       const pick = (event) => {
         if(Date.now()<suppressTouchClickUntil){event.preventDefault();event.stopImmediatePropagation();return;}
         if(ignoreClick){ignoreClick=false;event.preventDefault();event.stopImmediatePropagation();return;}
@@ -2541,6 +3099,7 @@
         hoverEvent=null;
         if(hoverFrame!==null){root.cancelAnimationFrame?.(hoverFrame);hoverFrame=null;}
         canvas.setHoverNet?.(null);
+        netHoverBubble.hidden=true;
         clearPartHover();
         if(canvas.canvas.style.cursor)canvas.canvas.style.cursor='';
         if(canvas.canvas.title)canvas.canvas.title='';
@@ -2554,7 +3113,7 @@
           const latest=hoverEvent;hoverEvent=null;
           if(!latest||measureMode||commentMode||scene||canvas.isMoving?.()){clearHover();return;}
           const links=drawingLinks(latest);
-          const at=point(latest);let net=null;
+          const at=point(latest);let net=null,hoverCopper=null,bubbleNet=null;
           if(options.onBomHover){
             const hit=!links.length&&at?canvas.query?.(at,4,p=>Boolean(p.ownerUuid||p.reference&&p.uuid),{ignoreSelectionMode:true})?.[0]:null;
             const id=hit?.ownerUuid||hit?.uuid||null;
@@ -2570,10 +3129,41 @@
             if(at&&touchIndex.size){
               const hit=canvas.query?.(at,4,p=>touchIndex.has(p)&&p.kind!=='zone'&&p.kind!=='zone-outline')?.[0];
               const connected=touchIndex.get(hit);
-              if(connected?.length===1)net=connected[0];
+              if(connected?.length===1){net=connected[0];hoverCopper=hit;bubbleNet=net;}
+            }
+          }
+          if(pcb&&!links.length&&at&&!bubbleNet){
+            updateTouchIndex(currentFile());
+            if(touchIndex?.size){
+              hoverCopper=canvas.query?.(at,4,p=>touchIndex.has(p)&&p.kind!=='zone'&&p.kind!=='zone-outline',{ignoreSelectionMode:true})?.[0]
+                ||canvas.query?.(at,2,p=>touchIndex.has(p)&&p.kind==='zone',{ignoreSelectionMode:true})?.[0]||null;
+              const connected=hoverCopper?touchIndex.get(hoverCopper):null;
+              if(connected?.length===1)bubbleNet=connected[0];
+              else if(hoverCopper?.netName)bubbleNet={name:hoverCopper.netName,kind:'pcb'};
             }
           }
           canvas.setHoverNet?.(net);
+          if(pcb&&bubbleNet&&!links.length){
+            const fullName=netDisplayName(bubbleNet)||bubbleNet.name||'(unconnected)';
+            const padRef=hoverCopper?.kind==='pad'&&hoverCopper.reference?`${hoverCopper.reference}.${hoverCopper.pinNumber??hoverCopper.name??''}`:'';
+            const layerTag=hoverCopper?.layer&&!hoverCopper.layer.includes('*')?hoverCopper.layer:'';
+            const meta=[padRef,layerTag].filter(Boolean).join(' · ');
+            const sig=fullName+'\n'+meta;
+            if(lastHoverBubbleSig!==sig){
+              lastHoverBubbleSig=sig;
+              netHoverBubble.replaceChildren(Object.assign(make('strong',fullName),{className:'net-hover-name'}));
+              if(meta)netHoverBubble.append(Object.assign(make('span',meta),{className:'net-hover-meta'}));
+            }
+            const hostRect=$('drawingHost')?.getBoundingClientRect?.();
+            if(hostRect&&hostRect.width>0&&hostRect.height>0){
+              netHoverBubble.hidden=false;
+              const bw=netHoverBubble.offsetWidth||160,bh=netHoverBubble.offsetHeight||28;
+              netHoverBubble.style.left=Math.max(8,Math.min(latest.clientX-hostRect.left+14,hostRect.width-bw-8))+'px';
+              netHoverBubble.style.top=Math.max(8,Math.min(latest.clientY-hostRect.top+14,hostRect.height-bh-8))+'px';
+            }
+          }else{
+            netHoverBubble.hidden=true;
+          }
           const cursor=links.length?'pointer':'';
           const title=links.length?links.map(link=>link.kind==='sheet'?'Go to page '+link.page:link.target).join('\n').slice(0,300):'';
           if(canvas.canvas.style.cursor!==cursor)canvas.canvas.style.cursor=cursor;
@@ -2602,11 +3192,40 @@
     const selectionMode=make('select');selectionMode.id='selectionMode';selectionMode.setAttribute('aria-label','Selection mode');selectionMode.title='Select parts, nets, or smart selection of both';
     for(const [value,label]of [['all','All (smart)'],['part','Part'],['net','Net'],['pin','Pin / pad']]){const option=make('option',label);option.value=value;selectionMode.append(option);}
     selectionMode.value='all';selectionMode.onchange=()=>{dismissTouchPicker();getCanvas()?.setSelectionMode?.(selectionMode.value);scene?.setSelectionMode?.(selectionMode.value);};$('frameControls').append(selectionMode);
+    const powerPane=make('section');powerPane.id='powerPane';powerPane.className='navigator-pane power-tree-pane';powerPane.hidden=true;powerPane.setAttribute('aria-label','Extracted power tree');$('designInspector')?.append(powerPane);
+    resizeCleanups.push(()=>powerPane.remove());
+    let powerTreeCache=null;
+    function renderPowerTree(force=false){
+      if(!root.KiCadPowerTree?.extract||!root.KiCadPowerTree?.renderPanel)return;
+      if(!force&&powerPane.hidden)return;
+      refreshNets();
+      if(!powerTreeCache||powerTreeCache.objects!==objects||powerTreeCache.netModel!==netModel){
+        powerTreeCache={objects,netModel,tree:root.KiCadPowerTree.extract({objects,nets:netModel.nets,files})};
+      }
+      root.KiCadPowerTree.renderPanel(powerPane,powerTreeCache.tree,{
+        selectedNetName:selectedNet?netDisplayName(selectedNet):'',
+        onSelectRail:railName=>{
+          const fold=String(railName||'').replace(/^\/+/,'').toLowerCase();
+          const matchNet=n=>[n.name,netDisplayName(n),...(n.names||[]),...(n.globalNames||[])].filter(Boolean).some(nm=>nm===railName||nm.replace(/^\/+/,'').toLowerCase()===fold);
+          const target=netModel.nets.find(n=>n.path===currentFile()&&matchNet(n))||netModel.nets.find(matchNet);
+          if(!target){notice(`Rail ${railName} has no wired net geometry on loaded sheets.`);return;}
+          if(target.path!==currentFile())openSheet(target.path);
+          const live=netModel.nets.find(n=>n.id===target.id)||netModel.nets.find(n=>n.path===currentFile()&&matchNet(n))||target;
+          selectNet(live,!scene,false,false,false);
+        },
+        onSelectPart:ref=>{
+          const part=objects.find(o=>o.path===currentFile()&&o.reference===ref&&['symbol','footprint'].includes(o.kind))
+            ||objects.find(o=>o.reference===ref&&['symbol','footprint'].includes(o.kind));
+          if(part)selectObject(part,true,true,false,false,false,false);
+          else notice(`Component ${ref} is not present in loaded drawings.`);
+        }
+      });
+    }
     const filesPane=make('section'),filesTab=button('Files',()=>navigate('files')),projectFileSearch=make('input'),projectFileStatus=make('p'),projectFileTree=make('div');filesPane.id='filesPane';filesPane.className='navigator-pane';filesPane.hidden=true;filesTab.id='navFiles';filesTab.setAttribute('role','tab');filesTab.setAttribute('aria-selected','false');filesTab.setAttribute('data-icon','folder');$('navParts').parentElement.insertBefore(filesTab,$('navParts'));projectFileSearch.type='search';projectFileSearch.placeholder='Find project file…';projectFileSearch.setAttribute('aria-label','Find project file');projectFileTree.className='project-files-tree';projectFileTree.setAttribute('aria-label','Project directory tree');projectFileStatus.className='hint';filesPane.append(projectFileSearch,projectFileStatus,projectFileTree);$('designNavigator').append(filesPane);let projectFilePaths=files.map(f=>f.path),projectFilesLoaded=false,projectFilesDisposed=false;const projectFolders=new Map();
     function renderProjectFiles(){
       const query=projectFileSearch.value.trim().toLowerCase(),paths=[...new Set(projectFilePaths)].filter(path=>typeof path==='string'&&path.length<=2048&&path[0]!=='/'&&![...path].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===92||c.charCodeAt(0)===127)&&path.split('/').every(p=>p&&p!=='.'&&p!=='..')&&(!query||path.toLowerCase().includes(query))).sort(),tree={folders:new Map(),files:[]};
       for(const path of paths.slice(0,1000)){const parts=path.split('/'),name=parts.pop();let cursor=tree;for(const part of parts){if(!cursor.folders.has(part))cursor.folders.set(part,{folders:new Map(),files:[]});cursor=cursor.folders.get(part);}cursor.files.push({path,name});}
-      projectFileTree.replaceChildren();const render=(node,parent,prefix='')=>{for(const [name,child]of node.folders){const key=prefix+name+'/',details=make('details'),summary=make('summary',name);details.open=Boolean(query)||projectFolders.get(key)!==false;details.ontoggle=()=>{if(!query)projectFolders.set(key,details.open);};details.append(summary);render(child,details,key);parent.append(details);}for(const item of node.files){const current=item.path===currentFile(),supported=/\.(kicad_(sch|pcb|pro)|sch|pro|csv|tsv|wbk|raw|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl)$/i.test(item.path),action=button(item.name,async()=>{try{if(files.some(f=>f.path===item.path)&&/\.(?:kicad_sch|sch)$/i.test(item.path)){followSheet(item.path);renderProjectFiles();return;}await request(root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime?(/\.(?:kicad_(?:sch|pcb)|sch)$/i.test(item.path)?'open-project-drawing':'open-project-file'):'open-viewer-window',{repository,ref,file:item.path});}catch(error){projectFileStatus.textContent=error.message;}});action.className='project-file-tree-row';action.setAttribute('data-path',item.path);action.classList.toggle('net-occurrence',netSheetMatches().has(item.path));action.title=item.path+(supported?'':' · source asset');action.disabled=!supported;action.setAttribute('aria-current',current?'page':'false');parent.append(action);}};render(tree,projectFileTree);projectFileStatus.textContent=paths.length+' project files'+(paths.length>1000?' · first 1,000 shown':'');
+      projectFileTree.replaceChildren();const render=(node,parent,prefix='')=>{for(const [name,child]of node.folders){const key=prefix+name+'/',details=make('details'),summary=make('summary',name);details.open=Boolean(query)||projectFolders.get(key)!==false;details.ontoggle=()=>{if(!query)projectFolders.set(key,details.open);};details.append(summary);render(child,details,key);parent.append(details);}for(const item of node.files){const current=item.path===currentFile(),supported=/\.(kicad_(sch|pcb|pro)|sch|pro|prjpcb|schdoc|pcbdoc|csv|tsv|wbk|raw|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl)$/i.test(item.path),action=button(item.name,async()=>{try{if(files.some(f=>f.path===item.path)&&/\.(?:kicad_sch|sch|schdoc)$/i.test(item.path)){followSheet(item.path);renderProjectFiles();return;}await request(root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime?(/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i.test(item.path)?'open-project-drawing':'open-project-file'):'open-viewer-window',{repository,ref,file:item.path});}catch(error){projectFileStatus.textContent=error.message;}});action.className='project-file-tree-row';action.setAttribute('data-path',item.path);action.classList.toggle('net-occurrence',netSheetMatches().has(item.path));action.title=item.path+(supported?'':' · source asset');action.disabled=!supported;action.setAttribute('aria-current',current?'page':'false');parent.append(action);}};render(tree,projectFileTree);projectFileStatus.textContent=paths.length+' project files'+(paths.length>1000?' · first 1,000 shown':'');
     }
     async function loadProjectFiles(){renderProjectFiles();if(projectFilesLoaded)return;projectFilesLoaded=true;try{const inventory=await request('project-inventory',{repository,ref,file:rootFile});if(projectFilesDisposed)return;projectFilePaths=[...projectFilePaths,...(inventory.files||[]).map(f=>f.path)];renderProjectFiles();}catch(error){if(!projectFilesDisposed)projectFileStatus.textContent=error.message;}}
     projectFileSearch.oninput=renderProjectFiles;
@@ -2649,7 +3268,7 @@
       if(save){objectVisibilityEdited=true;chrome.storage?.local?.set({[objectVisibilityKey]:objectVisibility}).catch(error=>notice(error.message));}
     }
     for(const [side,label]of [['all','Both'],['top','Top'],['bottom','Bottom']]){const control=button(label,()=>{objectVisibility={...objectVisibility,side};applyObjectVisibility(true);});control.id='objectSide-'+side;control.setAttribute('aria-label',side==='all'?'Show both sides':'Show '+side+' side');objectSides.set(side,control);sideControls.append(control);}
-    const glyphs={arcs:'M4 18a8 8 0 0 1 16 0',pads:'M5 5h14v14H5z M9 9h6v6H9z',vias:'M12 3a6 6 0 1 0 0 12 6 6 0 0 0 0-12 M12 15v6',tracks:'M4 19l5-5 5-4 6-6 M3 17l4 4 M18 2l4 4',texts:'M5 20 12 4l7 16 M8 14h8',fills:'M4 4h16v16H4z M5 5l14 14 M5 11l8 8 M11 5l8 8',polygons:'m12 3 9 7-4 11H7L3 10z',regions:'M4 4h16v16H4z M8 8h8v8H8z',graphics:'M4 18 9 5l11 14z',bodies:'m12 3 9 5v9l-9 5-9-5V8z M3 8l9 5 9-5 M12 13v9',dimensions:'M4 5v14 M20 5v14 M4 12h16 M8 9l-4 3 4 3 M16 9l4 3-4 3',rooms:'M3 3h18v18H3z M3 12h9V3 M12 12h9'};
+    const glyphs={arcs:'M4 17a8 8 0 0 1 16 0 M4 15.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z M20 15.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',pads:'M6 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',vias:'M12 5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z M12 9a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',tracks:'M4 18h5l6-12h5 M4 16.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z M20 4.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',texts:'M4 6V4h16v2 M12 4v16 M8.5 20h7',fills:'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M5 12l7-7 M5 18l13-13 M11 20l9-9',polygons:'m12 3.5 8.5 6.2-3.2 10.3H6.7L3.5 9.7z',regions:'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M8.5 8.5h7v7h-7z',graphics:'M4 18.5 9.5 5.5 20 18.5z',bodies:'M12 2.5 20.5 7.2v9.6L12 21.5 3.5 16.8V7.2z M3.5 7.2 12 12l8.5-4.8 M12 12v9.5',dimensions:'M4 5v14 M20 5v14 M4 12h16 M7.5 9 4 12l3.5 3 M16.5 9 20 12l-3.5 3',rooms:'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M3 12h9V4 M12 12h9'};
     objectRows.className='object-visibility-rows';
     for(const type of objectTypes){const row=make('label'),check=make('input'),icon=document.createElementNS('http://www.w3.org/2000/svg','svg'),path=document.createElementNS('http://www.w3.org/2000/svg','path');check.type='checkbox';check.id='objectVisibility-'+type.id;check.checked=true;check.setAttribute('aria-label','Show '+type.label.toLowerCase());check.onchange=()=>{const hidden=new Set(objectVisibility.hiddenTypes);check.checked?hidden.delete(type.id):hidden.add(type.id);objectVisibility={...objectVisibility,hiddenTypes:[...hidden]};applyObjectVisibility(true);};icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');path.setAttribute('d',glyphs[type.id]||glyphs.graphics);icon.append(path);row.append(check,icon,make('span',type.label));objectChecks.set(type.id,{check,row});objectRows.append(row);}
     objectMaster.onchange=()=>{const hidden=new Set(objectVisibility.hiddenTypes);for(const [id,value]of objectChecks)if(!value.check.disabled)objectMaster.checked?hidden.delete(id):hidden.add(id);objectVisibility={...objectVisibility,hiddenTypes:[...hidden]};applyObjectVisibility(true);};
@@ -2664,7 +3283,7 @@
     let searchTimer=null,searchRows=[],searchActive=-1,lastUniversalMatches=[];
     const highlightGroupBtn=button('Highlight group',event=>{if(!lastUniversalMatches.length)return;highlightSearchObjects(lastUniversalMatches,Boolean($('multiHighlight').checked||event?.ctrlKey||event?.metaKey||event?.shiftKey),true);closeSearch();});highlightGroupBtn.id='universalHighlightGroup';highlightGroupBtn.hidden=true;
     function closeSearch(){searchPopup.hidden=true;searchInput.setAttribute('aria-expanded','false');searchInput.removeAttribute?.('aria-activedescendant');}
-    function positionSearch(){const box=searchInput.getBoundingClientRect();searchPopup.style.left=`${Math.max(4,Math.min(box.left,root.innerWidth-360))}px`;searchPopup.style.top=`${(box.bottom??box.top+30)+4}px`;}
+    function positionSearch(){const box=searchInput.getBoundingClientRect(),vw=root.innerWidth||800,pw=Math.min(440,vw-8),preferRight=box.right>vw*.55;searchPopup.style.left=`${Math.max(4,Math.min(preferRight?box.right-pw:box.left,vw-pw-4))}px`;searchPopup.style.top=`${(box.bottom??box.top+30)+4}px`;}
     function activeSearch(index){searchActive=index;searchRows.forEach((row,i)=>row.setAttribute('aria-selected',String(i===index)));if(index>=0){searchInput.setAttribute('aria-activedescendant',searchRows[index].id);searchRows[index].scrollIntoView?.({block:'nearest'});}}
     function renderUniversalSearch(result,query){
       searchInput.value=query;if(searchPopup.hidden&&document.activeElement!==searchInput)return;searchList.replaceChildren();searchRows=[];searchActive=-1;searchInput.removeAttribute?.('aria-activedescendant');
@@ -2704,7 +3323,7 @@
     const repositionViewOptions=()=>{positionViewOptions();root.requestAnimationFrame?.(positionViewOptions);};root.addEventListener?.('resize',repositionViewOptions);resizeCleanups.push(()=>root.removeEventListener?.('resize',repositionViewOptions));
     const updateReviewToolsHint=()=>{const hasNotes=!$("diagnostics").hidden;const caption=hasNotes?'View options · notes':'View options';if(root.KiCadUIIcons)root.KiCadUIIcons.label(controlsButton,caption);else controlsButton.textContent=caption;controlsButton.title='View options, object visibility, assembly variants and highlights'+(hasNotes?' · '+$("diagnosticCount").textContent:'');};
     const reviewToolsObserver=root.MutationObserver?new root.MutationObserver(updateReviewToolsHint):null;reviewToolsObserver?.observe($("diagnostics"),{attributes:true,childList:true,subtree:true,characterData:true});updateReviewToolsHint();
-    const companionValid=path=>typeof path==='string'&&KiCadBrowserData.validPath(path)&&/\.kicad_pcb$/i.test(path)!==pcb;
+    const companionValid=path=>typeof path==='string'&&KiCadBrowserData.validPath(path)&&/\.(?:kicad_pcb|pcbdoc)$/i.test(path)!==pcb;
     const companionChooser=make("div");companionChooser.id="companionChooser";companionChooser.hidden=true;const companionSelect=make("select");companionSelect.id="oppositeDrawingSelect";companionSelect.setAttribute("aria-label",pcb?"Choose schematic drawing":"Choose PCB layout");
     const companionMessage=make("p");companionMessage.className="hint";
     const openCompanion=async path=>{if(!companionValid(path))throw new Error("Choose a saved drawing of the opposite type.");await request(root.KiCadVSCodeContext?"open-project-drawing":"open-viewer-window",{repository,ref,file:path});companionChooser.hidden=true;};
@@ -2734,7 +3353,7 @@
     $("commentsButton").onclick=()=>commentsSidebar.hidden?inspector("comments"):hideSidebar("comments");
     $("showProperties").onclick=()=>inspector("properties");$("showComments").onclick=()=>inspector("comments","view");$("showGitHub").onclick=()=>inspector("github");$("closeInspector").onclick=()=>hideSidebar("properties");
     $("partSearch").oninput=renderObjects;$("objectFilter").onchange=renderObjects;$("allSheets").onchange=renderObjects;
-    $("focusSelected").onclick=()=>{if(selectedNet)focusNet(selectedNet);else if(selectedPin&&selected)selectTerminal(selected,selectedPin.pinNumber,selectedPin.primitives,true,false);else if(selected)selectObject(selected,true,true);};$("openSelectedSheet").onclick=()=>openSubsheet();
+    $("focusSelected").onclick=()=>{if(selectedNet)focusNet(selectedNet);else if(selectedPin&&selected)selectTerminal(selected,selectedPin.pinNumber,selectedPin.primitives,true,false);else if(selected)selectObject(selected,true,true);else if(selectedBus)focusDrawingGeometry(selectedBus.primitives,selectedBus.position);};$("openSelectedSheet").onclick=()=>openSubsheet();
     $("commentSelected").onclick=()=>editComment(null,selectedNet?anchor(selectedNet.members.find(m=>m.position)?.position,{path:selectedNet.path,id:selectedNet.id,kind:"net",reference:selectedNet.name.slice(0,100)}):null);$("newComment").onclick=()=>editComment();
     function destinationChanged(){const value=$("commentDestination").value;$("githubCommentType").value=provider==='gitlab'?$("githubCommentType").value:value.includes("discussion")?"discussion":"issue";$("threadNumberLabel").hidden=!value.startsWith("existing-");for(const id of ["discussionCategoryLabel","loadCategories"])$(id).hidden=value!=="discussion";$("threadNumber").placeholder=value.includes("discussion")?"Discussion number":"Issue number";if(remoteAvailable&&provider==='github'&&value==='discussion')void loadDiscussionCategories('settings');}
     const targetRepository=collaboration?.repository||options.pullRepository||repository;
@@ -2781,7 +3400,44 @@
       $("editorDestination").replaceChildren();for(const[value,label]of choices){const item=make("option",label);item.value=value;$("editorDestination").append(item);}$("editorDestination").value=choices.some(item=>item[0]===selected)?selected:choices[0][0];
       if(!preserve&&!selected)$("editorThreadNumber").value=$("threadNumber").value;editorDestinationChanged();
     }
-    function editorDestinationChanged(){const value=$("editorDestination").value;$("editorNumberLabel").hidden=!value.startsWith("existing-");$("editorTitleLabel").hidden=true;$("editorCategoryLabel").hidden=$("editorLoadCategories").hidden=value!=="discussion";$("editorThreadNumber").placeholder=value.includes("discussion")?"Discussion number":"Issue number";destinationBadge.textContent=value.startsWith('existing-')?'Reply to '+(value.includes('discussion')?'discussion':'issue')+' #'+($('editorThreadNumber').value||'…'):value==='discussion'?'New discussion':value==='pull-request'?'This pull request':'New issue';destinationBadge.title=providerName+' · '+targetRepository+' · Change destination and review options';if(remoteAvailable&&provider==='github'&&value==='discussion')void loadDiscussionCategories('editor');}
+    const inlineDestinations=provider==='gitlab'?[
+      ['issue','New issue','issue','issue'],
+      ['existing-issue','Existing issue #','issue','existing-issue']
+    ]:[
+      ['issue','New issue','issue','issue'],
+      ['existing-issue','Existing issue #','issue','existing-issue'],
+      ['discussion','New discussion','discussion','discussion'],
+      ['existing-discussion','Existing discussion #','discussion','existing-discussion'],
+      ...(options.pullNumber?[['pull-request',`This PR #${options.pullNumber}`,'issue','pull-request']]:[])
+    ];
+    for(const [val,label]of inlineDestinations){const o=make('option',label);o.value=val;inlineDestinationSelect.append(o);}
+    syncInlinePublishControls=()=>{
+      const curDest=$('editorDestination').value||'issue';
+      if(inlineDestinations.some(([v])=>v===curDest))inlineDestinationSelect.value=curDest;
+      inlineThreadNumber.hidden=!curDest.startsWith('existing-');
+      inlineThreadNumber.placeholder=curDest.includes('discussion')?'Disc #':'Issue #';
+      if(inlineThreadNumber.value!==$('editorThreadNumber').value)inlineThreadNumber.value=$('editorThreadNumber').value||'';
+      inlineSeveritySelect.value=$('commentSeverity').value||'info';
+      inlineSeveritySelect.className='comment-choice severity-'+inlineSeveritySelect.value;
+      if(rightDockApi){
+        const postLabel=curDest.startsWith('existing-')?`Reply #${$('editorThreadNumber').value||'…'}`:`Publish`;
+        const lbl=$('postComment')?.querySelector?.('.button-label');
+        if(lbl)lbl.textContent=postLabel;else if($('postComment'))$('postComment').textContent=postLabel;
+        if($('postComment'))$('postComment').title=`Publish to ${providerName} (Ctrl+Enter)`;
+      }
+    };
+    inlineDestinationSelect.onchange=()=>{
+      const picked=inlineDestinations.find(d=>d[0]===inlineDestinationSelect.value);
+      if(!picked)return;
+      const [,label,type,destVal]=picked;
+      $('editorThreadType').value=type;if(editor)editor.threadType=type;$('githubCommentType').value=type;
+      const opt=make('option',label);opt.value=destVal;$('editorDestination').replaceChildren(opt);$('editorDestination').value=destVal;
+      editorDestinationChanged();colorCommentControls();
+      if(destVal.startsWith('existing-'))inlineThreadNumber.focus?.();
+    };
+    inlineThreadNumber.oninput=()=>{$('editorThreadNumber').value=inlineThreadNumber.value;editorDestinationChanged();};
+    inlineSeveritySelect.onchange=()=>{$('commentSeverity').value=inlineSeveritySelect.value;colorCommentControls();syncInlinePublishControls();};
+    function editorDestinationChanged(){const value=$("editorDestination").value;$("editorNumberLabel").hidden=!value.startsWith("existing-");$("editorTitleLabel").hidden=true;$("editorCategoryLabel").hidden=$("editorLoadCategories").hidden=value!=="discussion";$("editorThreadNumber").placeholder=value.includes("discussion")?"Discussion number":"Issue number";destinationBadge.textContent=value.startsWith('existing-')?'Reply to '+(value.includes('discussion')?'discussion':'issue')+' #'+($('editorThreadNumber').value||'…'):value==='discussion'?'New discussion':value==='pull-request'?'This pull request':'New issue';destinationBadge.title=providerName+' · '+targetRepository+' · Change destination and review options';syncInlinePublishControls();if(remoteAvailable&&provider==='github'&&value==='discussion')void loadDiscussionCategories('editor');}
     const websiteHandoff=button('Export draft for '+providerName+' website',prepareWebsiteHandoff);websiteHandoff.id='commentWebsiteHandoff';websiteHandoff.title='Manual draft export. This does not publish a comment.';websiteHandoff.hidden=!websiteHandoffAvailable;composerExtras.append(websiteHandoff);
     async function prepareWebsiteHandoff(){
       if(!websiteHandoffAvailable){commentStatus('Website handoff is available in the browser extension viewer.',true);return;}
@@ -2798,23 +3454,62 @@
         editor=saved;editorBaseline=JSON.stringify(KiCadReviewComments.validateComment(saved));
         const prepared=await request('open-comment-draft',draft);
         if(editor!==saved||JSON.stringify(scope())!==source)throw Error('The source or draft changed. Open the saved draft again.');
-        const url=new URL(prepared.url);if(url.origin!==host||url.username||url.password||!url.pathname.startsWith('/'+targetRepository+'/'))throw Error('Unexpected website draft URL.');
+        const url=new URL(prepared.url);if(url.origin!==host||url.username||url.password||!url.pathname.toLowerCase().startsWith('/'+targetRepository.toLowerCase()+'/'))throw Error('Unexpected website draft URL.');
         document.getElementById('commentWebsiteReview')?.remove();
         const dialog=make('dialog');dialog.className='comment-post-review';dialog.id='commentWebsiteReview';dialog.setAttribute('aria-label','Website comment handoff');
         const text=make('textarea');text.id='websiteCommentMarkdown';text.value=prepared.body;text.readOnly=true;text.rows=12;text.style.width='100%';text.style.boxSizing='border-box';text.setAttribute('aria-label','Complete comment Markdown to copy');
         const status=make('p','Draft saved locally. Nothing has been posted. Screenshots and attachments are not uploaded; attach them manually on the website. Website posting uses your browser website session. In-viewer reading and sync still require provider API access; a website post is not confirmed here.');status.id='websiteCommentStatus';status.setAttribute('role','status');
         const copy=button('Copy Markdown',async()=>{try{if(!root.navigator?.clipboard?.writeText)throw Error('Clipboard unavailable');await root.navigator.clipboard.writeText(text.value);status.textContent='Markdown copied. Paste it on the website and submit there. Nothing posted here.';}catch{text.focus();text.select?.();status.textContent='Select and copy the Markdown below, then paste it on the website.';}});copy.id='copyWebsiteComment';
         const open=make('a',prepared.prefilled?'Open prefilled website composer':'Open website and paste Markdown');open.id='openWebsiteComment';open.href=url.href;open.target='_blank';open.rel='noopener noreferrer';
-        dialog.append(make('strong','Continue on '+providerName+' website'),status,make('p',prepared.prefilled?'The new issue text is included in the link. Review it and submit on the website.':'Copy the complete Markdown, open the website, then paste and submit it there.'),copy,text,open,button('Close',()=>{dialog.close?.();dialog.remove();}));document.body.append(dialog);if(dialog.showModal)dialog.showModal();else dialog.open=true;
+        const classicUrl=(()=>{try{const c=prepared.classicIssueUrl&&new URL(prepared.classicIssueUrl);return c&&c.origin===host&&!c.username&&!c.password&&c.pathname.toLowerCase().startsWith('/'+targetRepository.toLowerCase()+'/')?c.href:null;}catch{return null;}})();
+        const classicLink=classicUrl&&classicUrl!==url.href?(()=>{const a=make('a','Open classic GitLab issue form');a.href=classicUrl;a.target='_blank';a.rel='noopener noreferrer';return a;})():null;
+        dialog.append(make('strong','Continue on '+providerName+' website'),status,make('p',prepared.prefilled?'The new issue text is included in the link. Review it and submit on the website.':'Copy the complete Markdown, open the website, then paste and submit it there.'),copy,text,open,...(classicLink?[classicLink]:[]),button('Close',()=>{dialog.close?.();dialog.remove();}));document.body.append(dialog);if(dialog.showModal)dialog.showModal();else dialog.open=true;
         commentStatus('Local draft saved. Nothing published; submit the exported text on the website.');
         notes=KiCadReviewComments.mergeAnnotations(notes,[saved]);renderComments();draw();
       }catch(error){commentStatus(error.message,true);}finally{websiteHandoff.disabled=false;}
     }
+    quickOpenWebComposer=async()=>{
+      if(!websiteHandoffAvailable||pasteBusy||quickWebComposer.disabled)return;
+      const active=editor,source=JSON.stringify(scope());quickWebComposer.disabled=true;
+      try{
+        const saved=editorNote(),value=$('editorDestination').value,number=Number($('editorThreadNumber').value);
+        if(value.startsWith('existing-')&&(!Number.isSafeInteger(number)||number<=0))throw Error('Enter a positive '+providerName+' thread number.');
+        const draft={websiteHandoff:true,comment:collaboration?{...saved,anchor:{...saved.anchor,repository:collaboration.repository,ref:collaboration.ref,file:collaboration.prefix?collaboration.prefix+'/'+saved.anchor.file:saved.anchor.file}}:saved,targetRepository};
+        if(value.startsWith('existing-'))Object.assign(draft,{targetType:value.slice(9),targetNumber:number});
+        else Object.assign(draft,{destination:value,...(value==='pull-request'?{pullNumber:options.pullNumber,pullRepository:targetRepository}:{})});
+        await request('comment-save',{comment:saved,...(active.updatedAt?{expectedUpdatedAt:active.updatedAt}:{})});
+        if(editor!==active||JSON.stringify(scope())!==source)throw Error('The source or draft changed. Open the saved draft again.');
+        editor=saved;editorBaseline=JSON.stringify(KiCadReviewComments.validateComment(saved));
+        const prepared=await request('open-comment-draft',draft);
+        const launchUrl=provider==='gitlab'&&prepared.classicIssueUrl?prepared.classicIssueUrl:prepared.url;
+        const url=new URL(launchUrl);if(url.origin!==host||url.username||url.password||!url.pathname.toLowerCase().startsWith('/'+targetRepository.toLowerCase()+'/'))throw Error('Unexpected website draft URL.');
+        let copied=false;if(root.navigator?.clipboard?.writeText){try{await root.navigator.clipboard.writeText(prepared.body);copied=true;}catch{}}
+        notes=KiCadReviewComments.mergeAnnotations(notes,[saved]);renderComments();draw();
+        const link=make('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';document.body.append(link);link.click();link.remove();
+        commentStatus(prepared.prefilled?`Draft saved & opened prefilled ${providerName} composer in a new tab${copied?' (Markdown also copied)':''}.`:`Draft saved${copied?' & Markdown copied to clipboard':''} · paste on ${providerName} in the new tab.`);
+      }catch(error){commentStatus(error.message,true);}finally{quickWebComposer.disabled=false;}
+    };
     let postReview=null;
     function reviewPost(force=false){force=force===true;
 
       try{
         if(pasteBusy)throw Error('Wait for the pasted screenshot to finish preparing.');
+        if(rightDockApi&&!force){
+          const note=editorNote();if(!note)throw Error('Create or select a note first.');
+          if(!remoteAvailable)throw Error(`${providerName} publication is unavailable in this viewer.`);
+          try{localStorage.setItem(rulesKey,contentRulesVersion);}catch{}
+          const destination=$('editorDestination').value,number=Number($('editorThreadNumber').value);
+          if(destination.startsWith('existing-')&&(!Number.isSafeInteger(number)||number<=0)){
+            inlinePublishBar.hidden=false;inlineThreadNumber.hidden=false;inlineThreadNumber.focus?.();
+            throw Error(`Enter the ${providerName} ${destination.includes('discussion')?'discussion':'issue'} # above before publishing.`);
+          }
+          if(destination==='discussion'&&!$('editorCategory').value){
+            void loadDiscussionCategories('editor',true).then(ok=>{if(ok&&$('editorCategory').value)void saveEditor(true);});
+            return;
+          }
+          void saveEditor(true);
+          return;
+        }
         const note=force?editor:editorNote();if(!note)throw Error('Create or select a note first.');if(!force&&localStorage.getItem(rulesKey)===contentRulesVersion){const destination=$('editorDestination').value,number=Number($('editorThreadNumber').value);if(destination==='issue'||destination==='pull-request'||destination==='discussion'&&discussionCategories?.some(category=>category.id===$('editorCategory').value)||destination.startsWith('existing-')&&Number.isSafeInteger(number)&&number>0){void saveEditor(true);return;}}if(!remoteAvailable)throw Error(`${providerName} publication is unavailable in this viewer.`);
         if(!postReview){
           const dialog=make('dialog');dialog.id='commentPostReview';dialog.className='comment-post-review';dialog.setAttribute('aria-label','Review comment destination');
@@ -2922,7 +3617,7 @@
       if(!hostNode){hostNode=make('dialog');hostNode.className='bom-manager';hostNode.append(button('Close',()=>hostNode.close()));hostNode.addEventListener('close',()=>hostNode.remove());document.body.append(hostNode);hostNode.showModal();}
       const message=make('p','Loading saved schematic matches…');hostNode.append(message);
       try{
-        if(!schematicSourcePromise)schematicSourcePromise=(async()=>{const inventory=await request('drawing-files',{repository,ref,file:rootFile});const paths=[...new Set((inventory.files||[]).map(f=>typeof f==='string'?f:f.path).filter(p=>/\.(?:kicad_sch|sch)$/i.test(p)))];if(paths.length>64)throw Error('Schematic matching is limited to 64 source files; open a smaller project.');let bytes=0;const sources=[];for(const path of paths){const loaded=files.find(f=>f.path===path),content=loaded?.content??(await request('project-file',{repository,ref,file:path})).content;if(typeof content!=='string')throw Error('Schematic source unavailable: '+path);const size=new TextEncoder().encode(content).length;if(size>8*1024*1024||(bytes+=size)>32*1024*1024)throw Error('Schematic matching exceeds its 8 MiB/file or 32 MiB/project budget.');sources.push({path,content});}return KiCadDesignModel.buildProject(sources).objects;})().catch(e=>{schematicSourcePromise=null;throw e;});
+        if(!schematicSourcePromise)schematicSourcePromise=(async()=>{const inventory=await request('drawing-files',{repository,ref,file:rootFile});const paths=[...new Set((inventory.files||[]).map(f=>typeof f==='string'?f:f.path).filter(p=>/\.(?:kicad_sch|sch|schdoc)$/i.test(p)))];if(paths.length>64)throw Error('Schematic matching is limited to 64 source files; open a smaller project.');let bytes=0;const sources=[];for(const path of paths){const loaded=files.find(f=>f.path===path),content=loaded?.content??(await request('project-file',{repository,ref,file:path})).content;if(typeof content!=='string')throw Error('Schematic source unavailable: '+path);const size=new TextEncoder().encode(content).length;if(size>8*1024*1024||(bytes+=size)>32*1024*1024)throw Error('Schematic matching exceeds its 8 MiB/file or 32 MiB/project budget.');sources.push({path,content});}return KiCadDesignModel.buildProject(sources).objects;})().catch(e=>{schematicSourcePromise=null;throw e;});
         const linked=root.KiCadComponentLinks.matches(object,await schematicSourcePromise);message.textContent=linked.matches.length?`${linked.matches.length} schematic matches (${linked.method}${linked.ambiguous?' · choose the correct sheet/unit':''}).`:'No saved schematic match. Import the corresponding schematic sources.';
         for(const target of linked.matches){const b=button(`${target.reference} · ${target.path} · unit ${target.properties?.Unit||'1'}`,()=>{for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();const focus={x:target.position?.x,y:target.position?.y,uuid:target.uuid};try{if(root.top.KiCadAndroid){root.top.KiCadAndroid.openDrawing(target.path,focus);return;}}catch{}if(root.KiCadVSCodeContext){request('open-project-drawing',{repository,ref,file:target.path});return;}const q=new URLSearchParams({repository,ref,file:target.path,...providerContext,...(Number.isFinite(focus.x)&&Number.isFinite(focus.y)?{focusX:focus.x,focusY:focus.y}:{}),...(focus.uuid?{focusUuid:focus.uuid}:{})});root.open(chrome.runtime.getURL('schematic-viewer.html')+'?'+q,'_blank','noopener');});hostNode.append(b);}
       }catch(error){message.textContent=error.message;}
@@ -3027,11 +3722,11 @@
         for(const path of paths){let file=files.find(file=>file.path===path);if(!file){const loaded=await request('project-file',{repository,ref,file:path});file={path,content:loaded.content};}if(typeof file.content!=='string'||file.content.length>8*1024*1024)throw Error('Draft source exceeds the 8 MiB per-file budget.');bytes+=new TextEncoder().encode(file.content).length;if(bytes>96*1024*1024)throw Error('Draft sources exceed the 96 MiB project budget.');sourceFiles.push(file);}
         draftsmanSession?.close();draftsmanSession=await root.KiCadDraftsmanWorkspace.open({source,files:sourceFiles,currentFile:currentFile(),getDesigns:()=>options.getDesigns?.()||new Map(),getCanvas,objects:model.objects,request,initialDocument:document,onClose:()=>{draftsmanSession=null;}});return;
       }
-      if(result.kind==='report'&&!/\.kicad_pro$/i.test(result.path)){await root.KiCadEngineeringLauncher.open('analysis-viewer.html',{repository,ref,file:result.path,...providerContext});return;}
-      if(!/\.(?:kicad_(?:sch|pcb)|sch)$/i.test(result.path)){await request('open-project-overview',{repository,ref,file:result.path});return;}
-      if(/\.kicad_pcb$/i.test(result.path)!==pcb||!files.some(file=>file.path===result.path)){
+      if(result.kind==='report'&&!/\.(?:kicad_pro|prjpcb)$/i.test(result.path)){await root.KiCadEngineeringLauncher.open('analysis-viewer.html',{repository,ref,file:result.path,...providerContext});return;}
+      if(!/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i.test(result.path)){await request('open-project-overview',{repository,ref,file:result.path});return;}
+      if(/\.(?:kicad_pcb|pcbdoc)$/i.test(result.path)!==pcb||!files.some(file=>file.path===result.path)){
         if(root.KiCadVSCodeContext||root.KiCadAndroidRuntime||root.KiCadLocalRuntime){await request(root.KiCadVSCodeContext?'open-project-drawing':'open-viewer-window',{repository,ref,file:result.path,searchResult:Object.fromEntries(['kind','path','id','uuid','reference','position','netName','view'].filter(key=>result[key]!==undefined).map(key=>[key,result[key]]))});return;}
-        const query=new URLSearchParams({repository,ref,file:result.path,...providerContext});if(result.uuid)query.set('focusUuid',result.uuid);if(result.netName)query.set('focusNet',result.netName);if(Number.isFinite(result.position?.x)&&Number.isFinite(result.position?.y)){query.set('focusX',result.position.x);query.set('focusY',result.position.y);}if(result.view==='3d')query.set('view','3d');root.open(chrome.runtime.getURL(/\.kicad_pcb$/i.test(result.path)?'pcb-viewer.html':'schematic-viewer.html')+'?'+query,'_blank','noopener');return;
+        const query=new URLSearchParams({repository,ref,file:result.path,...providerContext});if(result.uuid)query.set('focusUuid',result.uuid);if(result.netName)query.set('focusNet',result.netName);if(Number.isFinite(result.position?.x)&&Number.isFinite(result.position?.y)){query.set('focusX',result.position.x);query.set('focusY',result.position.y);}if(result.view==='3d')query.set('view','3d');root.open(chrome.runtime.getURL(/\.(?:kicad_pcb|pcbdoc)$/i.test(result.path)?'pcb-viewer.html':'schematic-viewer.html')+'?'+query,'_blank','noopener');return;
       }
       if(result.path!==currentFile())followSheet(result.path);
       const matches=objects.filter(o=>o.path===result.path&&(result.uuid?o.uuid===result.uuid:result.id&&o.id===result.id));
@@ -3119,7 +3814,7 @@
       isHighlighted:o=>o.kind==='net'?highlightedNets().some(n=>n.path===o.path&&n.name===o.netName):o.kind==='netclass'?pinnedClasses.has(JSON.stringify([o.path,o.className])):highlightObjects.some(item=>item.id===o.id)||(testpointHighlight&&o.path===currentFile()&&testpointsForPath(o.path).slice(0,200).some(item=>item.id===o.id)),setMultiHighlight:on=>{if(!on){const keep=selectedNet||highlightedNets()[0]||netHighlightSources()[0];pinnedNets.clear();pinnedClasses.clear();followedNet=null;selectedNet=keep?.path===currentFile()?keep:null;if(keep&&!selectedNet)pinnedNets.set(keep.id,keep);highlightObjects=keep?[]:highlightObjects.slice(0,1);activeConnection=null;connectionCursor=-1;updateHighlights();renderObjects();emitHighlightGroup();renderNets();renderNetClasses();navigation?.renderSearch();}},
       setNetClasses:config=>{classConfig=config;pinnedClasses.clear();renderNetClasses();applyNetColors();updateNetColorToggle();updateHighlights();},
       followSheet,
-      locateRule:target=>{if(!files.some(f=>f.path===target.file)){notice('Open the drawing associated with the report item first.');return false;}if(/\.kicad_pcb$/i.test(target.file)!==pcb){notice('Open the matching drawing viewer to navigate this report item.');return false;}if(scene){notice('Rule arrows are available in 2D.');return false;}if(root.innerWidth<720||root.innerWidth<900&&root.innerHeight<500){ruleWindow.hidden=true;ruleButton.setAttribute('aria-expanded','false');}if(target.file!==currentFile())openSheet(target.file,target.position);else focus(target.position);return true;}
+      locateRule:target=>{if(!files.some(f=>f.path===target.file)){notice('Open the drawing associated with the report item first.');return false;}if(/\.(?:kicad_pcb|pcbdoc)$/i.test(target.file)!==pcb){notice('Open the matching drawing viewer to navigate this report item.');return false;}if(scene){notice('Rule arrows are available in 2D.');return false;}if(root.innerWidth<720||root.innerWidth<900&&root.innerHeight<500){ruleWindow.hidden=true;ruleButton.setAttribute('aria-expanded','false');}if(target.file!==currentFile())openSheet(target.file,target.position);else focus(target.position);return true;}
     });
     void navigation?.discoverReports?.();
     const copyDrawingText=()=>{const canvas=getCanvas(),lines=(canvas?.primitives||[]).filter(p=>p.type==='text'&&!p.hidden&&(!p.layer||!canvas.visibleLayers||canvas.visibleLayers.has(p.layer))).slice(0,5000).map(p=>String(p.text||'')).filter(Boolean);root.dispatchEvent?.(new CustomEvent('kicad:drawing-text-result',{detail:{text:lines.join('\n').slice(0,262144)}}));};
@@ -3191,7 +3886,7 @@
       applyWindowSelection(canonical);publishSelection(canonical);
     }
     netQuickView=root.KiCadNetQuickView?.mount({holder:document.body,getEntries:probeEntries,getHighlightMode:highlightMode,getNetHighlightColor:()=>netHighlightColor,getLabelVisibility:()=>({showNumbers:getCanvas()?.showTerminalNumbers!==false,showNetNames:getCanvas()?.showNetNames===true}),resolveSelection:resolveProbeSelection,onSelect:applyProbeSelection,getSchematicRows:options.getSchematicProbeRows,
-      resolveViews:async(row,selection,mode)=>{const current=selection||{kind:row.group.canonical?.kind,canonical:row.group.canonical,primitives:row.group.primitives};const resolved=await options.resolveProbeViews?.(row,current,mode);if(resolved)return resolved;const board=/\.kicad_pcb$/i.test(row.entry.path);return (mode==='schematic'?!board:board)?row:[];},
+      resolveViews:async(row,selection,mode)=>{const current=selection||{kind:row.group.canonical?.kind,canonical:row.group.canonical,primitives:row.group.primitives};const resolved=await options.resolveProbeViews?.(row,current,mode);if(resolved)return resolved;const board=/\.(?:kicad_pcb|pcbdoc)$/i.test(row.entry.path);return (mode==='schematic'?!board:board)?row:[];},
       mount3D:async(holder,config)=>{const factory=options.mountProbe3D||(scene?.createProbeViewport?((host,value)=>{if(value.entry.path!==currentFile())throw Error('This board is not loaded in the active 3D scene.');return scene.createProbeViewport(host,{...value,selection:value.group});}):null);if(!factory)throw Error('3D probes are unavailable in this drawing host.');let filter='all';const viewport=await factory(holder,{...config,onSelect:(record,gesture={})=>{if(!record)return;const pickFilter=gesture.individual?'object':filter,entry=config.entry,nets=probeNets(entry),reference=record.reference||record.ref,pinNumber=record.pinNumber??(record.type==='Pad'?record.name:undefined),kind=record.kind||record.probeKind||(record.type==='Component'?'part':record.type==='Pad'?'pin':null);let selection;
         if(!gesture.individual&&(pickFilter==='net'||kind==='net'||!record.uuid&&!reference&&(record.net!==undefined||record.netName))){const matches=nets.filter(n=>(record.net!==undefined||record.netCode!==undefined)&&(String(n.code)===String(record.net??record.netCode)||n.name===String(record.net??record.netCode))||record.netName&&n.name===record.netName);if(matches.length===1){const net=matches[0];selection={kind:'net',net,group:net,netName:net.name,objects:entry.objects,primitives:net.primitives,canonical:probeCanonical({kind:'net',net,objects:entry.objects},entry.path)};}}
         else {const candidates=entry.design.primitives.filter(p=>pinNumber!==undefined?String(p.pinNumber??p.name??'')===String(pinNumber)&&(record.ownerUuid?p.ownerUuid===record.ownerUuid:record.uuid?p.uuid===record.uuid||p.ownerUuid===record.uuid:reference&&p.reference===reference):record.uuid?p.uuid===record.uuid||p.ownerUuid===record.uuid:reference&&p.reference===reference);if(candidates.length)selection=resolveProbeSelection(entry,candidates[0],gesture.individual?'object':pickFilter!=='all'?pickFilter:kind==='part'?'part':pinNumber!==undefined?'pin':'all');}
@@ -3245,6 +3940,7 @@
       const path=currentFile(),nets=highlightedNets().filter(net=>net.path===path);
       const object=selected?.path===path?selected:null;
       let position=object?.position;
+      if(!position)position=highlightObjects.find(o=>o.path===path&&o.position)?.position;
       if(!position)for(const net of nets){position=net.members?.find(member=>member.position)?.position;if(position)break;}
       const primitives=[...(getCanvas()?.netPrimitives||[])];
       if(!primitives.length&&!position)return false;
@@ -3260,7 +3956,61 @@
     $('sheetBack').onclick=()=>historySheet(-1);$('sheetForward').onclick=()=>historySheet(1);$('sheetUp').onclick=parentSheet;$('sheetHome').onclick=homeSheet;
     $('highlightNetClass').onclick=()=>{const name=$('netClassSelect').value;if(!classOptionsCache?.names.has(name))return;const key=JSON.stringify([currentFile(),name]),existed=pinnedClasses.has(key);if(!$('multiHighlight').checked){pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=null;}if(existed)pinnedClasses.delete(key);else if(pinnedClasses.size<64)pinnedClasses.set(key,{path:currentFile(),name});activeConnection=null;connectionCursor=-1;updateHighlights();renderNets();renderNetClasses();emitHighlightGroup();};
     root.KiCadUIIcons?.decorate();$("schematicLayersHint").hidden=pcb;navigate(pcb?"parts":"sheets");showNavigator(false);variants();
-    const workspaceChrome=root.KiCadWorkspaceChrome?.install(document,root);if(workspaceChrome)resizeCleanups.push(()=>workspaceChrome.dispose());
+    const dockController={
+      pcb,
+      hasSheets:()=>effectiveSheetHierarchy().sheets.length>0,
+      setRightDock(api){
+        rightDockApi=api;
+        if(api){
+          commentNavigationBar.append(commentGear);
+          if(projectsToggleButton&&!projectsToggleButton.hidden)catalogMenu.insertBefore(projectsToggleButton,catalogMenu.firstChild);
+          inlineConversationSearch.hidden=!remoteAvailable;
+          inlinePublishBar.hidden=!remoteAvailable;
+          inlineTermsRow.hidden=!remoteAvailable;
+          destinationBadge.hidden=true;
+          if(provider==='gitlab')catalogKind.hidden=true;
+          newConversation.textContent='+ New comment';
+          $('postComment')?.classList.remove('icon-only');
+          $('saveComment')?.classList.remove('icon-only');
+          const saveLbl=$('saveComment')?.querySelector?.('.button-label');
+          if(saveLbl)saveLbl.textContent=remoteAvailable?'Save local':'Save';
+          if(remoteAvailable){
+            const catRow=$('editorCategoryLabel');
+            if(catRow)inlinePublishBar.append(catRow);
+          }
+          syncInlinePublishControls();
+          api.setCommentCount?.(allNotes().length||conversationItems.length);
+        }
+        renderSheets();
+      },
+      quickAddComment(){
+        rightDockApi?.activate?.('comments');
+        editComment(null,selectedNet?anchor(selectedNet.members.find(m=>m.position)?.position,{path:selectedNet.path,id:selectedNet.id,kind:'net',reference:selectedNet.name.slice(0,100)}):null);
+      },
+      openRightTab(tab,sub){rightDockApi?.activate?.(tab,sub);},
+      renderSheets:()=>renderSheets(),
+      renderPowerTree:()=>renderPowerTree(true),
+      renderBom:()=>renderBom(true),
+      renderRules:()=>navigation?.renderRules?.(),
+      renderSearch:()=>navigation?.renderSearch?.(),
+      loadProjectFiles:()=>loadProjectFiles(),
+      renderNets:()=>renderNets(),
+      renderObjects:()=>renderObjects(),
+      renderComments:()=>renderComments(),
+      activateComments(){
+        sidebarState.comments=true;sidebarState.properties=false;
+        $('commentsPane').hidden=false;
+        renderComments();annotationSync?.visibilityChanged();
+        if(commentTab==='view'&&remoteAvailable&&!loadedThread&&!conversationLoaded&&!browseConversations.disabled)void loadConversations(false);
+      },
+      deactivateComments(){
+        if(!sidebarState.comments)return;
+        sidebarState.comments=false;annotationSync?.visibilityChanged();
+      },
+      getCanvas,
+      getScene:()=>scene
+    };
+    const workspaceChrome=root.KiCadWorkspaceChrome?.install(document,root,dockController);if(workspaceChrome)resizeCleanups.push(()=>workspaceChrome.dispose());
     let reviewImportSource=root;try{if(root.top?.location.origin===root.location.origin)reviewImportSource=root.top;}catch{}
     const refreshImportedReviews=()=>refreshComments().catch(error=>commentStatus(error.message,true));
     reviewImportSource.addEventListener?.('kicad-local-review-imported',refreshImportedReviews);
@@ -3298,9 +4048,9 @@
       const result=sources.length?root.KiCadOverviewConnectivity.resolve(netModel.nets,sources,sheetPlacements().placements):{matches:[],links:[],limits:[]};result.active=sources.length>0;
       overviewCache={model:netModel,objects,key,result};return result;
     }
-    return {syncHighlightFitAvailability,fitSelection,highlightComparison(path,uuids,focusUuid){const ids=new Set(uuids);pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focus=highlightObjects.find(o=>o.uuid===focusUuid);if(focus)selectObject(focus,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,attachCanvas,draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,
-      overviewNetworks(){refreshNets(true);return netModel.nets;},overviewSheets(){return sheetOverviewEntries(model.sheets.filter(s=>s.kind==='schematic'),objects.filter(o=>o.kind==='sheet'));},
-      overviewSelection(path,instanceId){const graph=overviewConnectivity();return {netIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path&&(!instanceId||m.instanceId===instanceId)).map(m=>m.net.id))]:(netSheetMatches().get(path)||[]).map(n=>n.id),instanceIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path).map(m=>m.instanceId))]:[],limits:graph?.limits||[],uuids:highlightObjects.filter(o=>o.path===path).map(o=>o.uuid).filter(Boolean),mode:highlightMode(),netActive:graph?graph.active:netSheetMatches().size>0};},
+    return {openRightTab(tab,sub){rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,highlightComparison(path,uuids,focusUuid){const ids=new Set(uuids);pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focus=highlightObjects.find(o=>o.uuid===focusUuid);if(focus)selectObject(focus,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,attachCanvas,draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,
+      overviewNetworks(){refreshNets(true);return netModel.nets;},overviewSheets(){const hier=effectiveSheetHierarchy();return sheetOverviewEntries(hier.sheets,hier.links);},
+      overviewSelection(path,instanceId){if(pcb){const matches=pcbHighlightedSheetMatches();const hit=matches.has(path);const inv=hit?getBlockInventory(path,null):null;const hiPartIds=new Set(highlightObjects.map(o=>o.id));if(selected?.kind==='footprint')hiPartIds.add(selected.id);const partUuids=inv?inv.parts.filter(p=>hiPartIds.has(p.id)).map(p=>p.uuid).filter(Boolean):[];const netIds=hit?(matches.get(path)||[]).map(n=>n.id):(partUuids.length?['__parts__']:[]);return {netIds:netIds.length?netIds:(hit?['__parts__']:[]),instanceIds:[],limits:[],uuids:partUuids,mode:highlightMode(),netActive:matches.size>0};}const graph=overviewConnectivity();return {netIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path&&(!instanceId||m.instanceId===instanceId)).map(m=>m.net.id))]:(netSheetMatches().get(path)||[]).map(n=>n.id),instanceIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path).map(m=>m.instanceId))]:[],limits:graph?.limits||[],uuids:highlightObjects.filter(o=>o.path===path).map(o=>o.uuid).filter(Boolean),mode:highlightMode(),netActive:graph?graph.active:netSheetMatches().size>0};},
       selectOverviewNet(path,uuid,instanceId,multi=$('multiHighlight').checked,origin=null){const matches=netModel.nets.filter(n=>n.path===path&&n.uuids.includes(uuid));if(matches.length===1){selectNet(matches[0],false,multi,multi,false,instanceId,origin);return true;}return false;},
       overviewNetLinks(){return overviewConnectivity()?.links||overviewNetLinks(netModel.nets,netHighlightSources().filter(n=>n.kind==='schematic').map(n=>n.id),objects.filter(o=>o.kind==='sheet').map(o=>({path:o.path,target:sheetTarget(o),sheetId:o.uuid||o.id})));},
       inspect3D(record){nativePick=record;const object=resolveObject(objects,rootFile,record);if(object)selectObject(object,false,false,true);else if(record?.net!=null){const net=savedNetFor3D(netModel.nets,currentFile(),record);if(net)selectNet(net,false,false,false,false);}properties();inspector("properties");},
@@ -3333,7 +4083,7 @@
       },
       hoverBomPart,
       comment3D(record){let object=resolveObject(objects,rootFile,record);const pinNumber=record?.pinNumber??(record?.type==='Pad'?record.name:null);if(object&&pinNumber!=null){const position=object.position;if(object.parentId)object=objects.find(o=>o.id===object.parentId&&o.path===rootFile);if(object)editComment(null,anchor(position,{...object,kind:'pad',reference:object.reference+'.'+pinNumber,uuid:record.uuid||object.uuid}));return;}if(object){editComment(null,anchor(object.position,object));return;}const net=savedNetFor3D(netModel.nets,rootFile,record);if(net){editComment(null,KiCadReviewComments.normalizeAnchor({...anchor(null,{path:rootFile,kind:'drawing'}),kind:'net',netName:net.name}));return;}notice("This 3D object has no unambiguous saved anchor; switch to 2D to place a comment.");},
-      setScene(next){attach?.hideMagnifier?.();scene=next;fastPISession?.viewportChanged?.();applyObjectVisibility();if(simulationNet)showSimulation(simulationNet);scene?.setSelectionMode?.($('selectionMode').value||'all');$("measureButton").setAttribute("aria-pressed","false");$("highlightControls").hidden=Boolean(scene&&!scene.setSelection);$("highlightDnp").disabled=Boolean(scene);$("measureButton").disabled=Boolean(scene&&!scene.setMeasurementMode);for(const id of ["navLayers","pointComment","areaComment","drawCommentArea"])$(id).disabled=Boolean(scene);$("navNets").disabled=Boolean(scene&&!scene.setSelection);if(scene&&!["parts","files","bom"].includes(navigatorTab))navigate("parts");if(scene){setCommentMode(null);measureMode=false;measurePoints=[];getCanvas()?.canvas.classList?.toggle("ruler-mode",false);measurePreview=rulerSnap=boardMeasure=null;$("rulerControls").hidden=true;$("measureButton").setAttribute("aria-pressed","false");$("measurementStatus").textContent="";scene.setPopulation(objects.filter((item)=>item.kind==="footprint").map((item)=>({reference:item.reference,populated:item.populated})));}updateHighlights();draw();},
+      setScene(next){attach?.hideMagnifier?.();scene=next;fastPISession?.viewportChanged?.();applyObjectVisibility();if(simulationNet)showSimulation(simulationNet);scene?.setSelectionMode?.($('selectionMode').value||'all');$("measureButton").setAttribute("aria-pressed","false");$("highlightControls").hidden=Boolean(scene&&!scene.setSelection);$("highlightDnp").disabled=Boolean(scene);$("measureButton").disabled=Boolean(scene&&!scene.setMeasurementMode);for(const id of ["navLayers","pointComment","areaComment","drawCommentArea"])$(id).disabled=Boolean(scene);$("navNets").disabled=Boolean(scene&&!scene.setSelection);if(scene&&!["parts","files","bom"].includes(navigatorTab))navigate("parts");if(scene){setCommentMode(null);measureMode=false;measurePoints=[];getCanvas()?.canvas.classList?.toggle("ruler-mode",false);measurePreview=rulerSnap=boardMeasure=null;$("rulerControls").hidden=true;$("measureButton").setAttribute("aria-pressed","false");$("measurementStatus").textContent="";scene.setPopulation(objects.filter((item)=>item.kind==="footprint").map((item)=>({reference:item.reference,populated:item.populated})));}rightDockApi?.syncVisibility?.();updateHighlights();draw();},
       dispose(){pinFunctionsDialog?.remove();variableDialog?.remove();variableButton?.remove();variableResolvers.clear();navigationHelp?.dispose();fastPISession?.dispose();draftsmanSession?.dispose();reviewStatesDisposed=true;reviewThreadStates.clear();commentFocus?.dispose();commentDelta?.dispose();deltaSourceCache.clear();projectFilesDisposed=true;objectVisibilityDisposed=true;root.removeEventListener?.('kicad-review:analysis-net-focus',analysisNetFocus);simulationTicket++;simulationView?.dispose();chatPanel?.dispose();conversationTicket++;if(root.KiCadChatDraft===chatDraftFacade){if(previousChatDraft)root.KiCadChatDraft=previousChatDraft;else delete root.KiCadChatDraft;}root.removeEventListener?.('pointerdown',outsideTouchPicker,true);dismissTouchPicker();netColorDisposed=true;netColorTicket++;threadTicket++;releasePastePreview();pasteGeneration++;mentionDisposed=true;mentionGeneration++;clearTimeout(mentionTimer);loadId++;remoteLoad++;netBuilder?.clear();reviewToolsObserver?.disconnect();sidebarObserver?.disconnect();root.removeEventListener?.('resize',layoutSidebars);root.removeEventListener?.('resize',ruleResize);ruleWindowObserver?.disconnect();for(const cleanup of resizeCleanups)cleanup();root.removeEventListener?.('keydown',reviewKeydown);narrowPanels.removeEventListener?.("change",keepDrawingVisible);navigation?.dispose();attach?.dispose();}}
   }
   function measurementCandidates(canvas,at,pixels=8,constrain=false){
@@ -3341,6 +4091,6 @@
     const nearby=!constrain&&canvas.candidates?canvas.candidates({x:at.x-radius,y:at.y-radius,w:2*radius,h:2*radius}):all;
     return nearby.filter(p=>p.type!=='text'&&!p.frame&&canvas.geometryVisible?.(p)!==false&&(!p.layer||p.hole||canvas.visibleLayers.has(p.layer))&&(!canvas.focusedLayer||canvas.layerFocusMode!=='isolate'||p.hole||p.layer===canvas.focusedLayer||p.layer==='Edge.Cuts'));
   }
-  root.KiCadReviewWorkspace={mountNavigationHelp,measurementCandidates,mount,objectNetLookup,populationOverlayCache,resolveObject,savedNetFor3D,touchNetIndex,touchNetCandidates,selectionCandidates,measurement,matchesSearch,sheetTarget,sheetEntries,sheetOverviewEntries,sheetHistory,rootSheetPath,sheetPageHighlights,overviewNetLinks,composeSheetOverview,refreshSheetOverview};
+  root.KiCadReviewWorkspace={mountNavigationHelp,measurementCandidates,mount,objectNetLookup,populationOverlayCache,resolveObject,savedNetFor3D,touchNetIndex,touchNetCandidates,selectionCandidates,measurement,matchesSearch,sheetTarget,sheetEntries,sheetOverviewEntries,sheetHistory,rootSheetPath,sheetPageHighlights,overviewNetLinks,composeSheetOverview,refreshSheetOverview,differentialPartner,parseBusLabel};
   if(typeof module==="object"&&module.exports)module.exports=root.KiCadReviewWorkspace;
 })(globalThis);

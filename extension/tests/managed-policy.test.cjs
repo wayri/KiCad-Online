@@ -19,12 +19,20 @@ test('managed controls default normally only when API is absent or a valid empty
  assert.deepEqual(await policy.read(),{available:true,valid:true,networkEnabled:true,providerWritesEnabled:true});
  delete chrome.storage.managed;assert.equal((await policy.read()).available,false);await policy.assertNetwork();await policy.assertWrites();
 });
-test('malformed, unreadable and partially available policy fails closed without network',async()=>{
+test('malformed, unreadable and partially available policy fails closed without network, while unconfigured or external MDM keys stay non-blocking',async()=>{
  const before=networkCalls;
- for(const value of [null,[],false,{NetworkEnabled:'false'},{ProviderWritesEnabled:1},{NetworkEnabled:true,UnexpectedOverride:true}]){
+ for(const value of [null,[],false,{NetworkEnabled:'false'},{ProviderWritesEnabled:1}]){
   configuration=value;assert.equal((await policy.read()).valid,false);await assert.rejects(()=>fetch('https://api.github.com/repos/owner/repo'),/policy/);
  }
+ configuration={NetworkEnabled:true,UnexpectedOverride:true};
+ assert.deepEqual(await policy.read(),{available:true,valid:true,networkEnabled:true,providerWritesEnabled:true});
+ configuration={NetworkEnabled:false,UnexpectedOverride:true};
+ assert.deepEqual(await policy.read(),{available:true,valid:true,networkEnabled:false,providerWritesEnabled:true});
+ configuration=undefined;
+ assert.deepEqual(await policy.read(),{available:false,valid:true,networkEnabled:true,providerWritesEnabled:true});
  configuration={};readFailure=true;await assert.rejects(()=>policy.assertNetwork(),/policy/);
+ chrome.storage.managed={get:async()=>{throw Error('Managed storage manifest not found');}};
+ assert.deepEqual(await policy.read(),{available:false,valid:true,networkEnabled:true,providerWritesEnabled:true});
  chrome.storage.managed={};assert.equal((await policy.read()).valid,false);assert.equal(networkCalls,before);
 });
 test('offline dispatcher denies repository reads, authentication, diagnostics and publication before credentials or network',async()=>{

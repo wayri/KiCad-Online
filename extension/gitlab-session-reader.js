@@ -6,13 +6,18 @@
   const repoOK=value=>pathOK(value)&&value.length<=300&&/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(value);
   function validate({host,repository,url,limit},location) {
     const origin=new URL(host),here=new URL(location.href),target=new URL(url);
-    if(origin.protocol!=='https:'||origin.pathname!=='/'||origin.username||origin.password||origin.search||origin.hash||host!==origin.origin||!repoOK(repository)||here.origin!==host||!(here.pathname===`/${repository}`||here.pathname.startsWith(`/${repository}/-/`)))throw Error('Open this GitLab project in a signed-in tab on its approved server.');
+    const repoLower=String(repository||'').toLowerCase(),herePath=here.pathname.replace(/\/+$/,'').toLowerCase();
+    if(origin.protocol!=='https:'||origin.pathname!=='/'||origin.username||origin.password||origin.search||origin.hash||host!==origin.origin||!repoOK(repository)||here.origin!==host||!(herePath===`/${repoLower}`||herePath.startsWith(`/${repoLower}/-/` )||herePath.startsWith(`/${repoLower}/`)))throw Error('Open this GitLab project in a signed-in tab on its approved server.');
     if(target.origin!==host||target.username||target.password||target.hash||!Number.isInteger(limit)||limit<1||limit>MAX)throw Error('Invalid GitLab session read.');
+    if(target.pathname==='/api/v4/user'){
+      if([...target.searchParams].length)throw Error('Unsupported GitLab session query.');
+      return target.href;
+    }
     const match=target.pathname.match(/^\/api\/v4\/projects\/([^/]+)(.*)$/);
     if(!match)throw Error('Unsupported GitLab session endpoint.');
     const project=decodeURIComponent(match[1]),endpoint=match[2];
     // Numeric project metadata identifies MR fork repositories; it never reads their files.
-    if(project!==repository&&!(endpoint===''&&/^[1-9][0-9]{0,11}$/.test(project)))throw Error('GitLab session project does not match its tab.');
+    if(project.toLowerCase()!==repoLower&&!(endpoint===''&&/^[1-9][0-9]{0,11}$/.test(project)))throw Error('GitLab session project does not match its tab.');
     let allowed;
     if(endpoint==='')allowed=[];
     else if(endpoint==='/repository/tree')allowed=['ref','recursive','per_page','page','path'];
@@ -21,6 +26,9 @@
     else if(endpoint==='/repository/compare')allowed=['from','to','straight'];
     else if(/^\/repository\/commits\/[^/]+$/.test(endpoint))allowed=[];
     else if(/^\/repository\/files\/[^/]+\/raw$/.test(endpoint)){if(!pathOK(decodeURIComponent(endpoint.split('/')[3])))throw Error('Unsafe GitLab file path.');allowed=['ref'];}
+    else if(endpoint==='/repository/files/.kicad-review-policy.json')allowed=['ref'];
+    else if(/^\/members\/all\/[1-9][0-9]{0,11}$/.test(endpoint))allowed=[];
+    else if(endpoint==='/members/all')allowed=['query','per_page','page'];
     else if(/^\/merge_requests\/[1-9][0-9]{0,8}$/.test(endpoint))allowed=[];
     else if(endpoint==='/issues')allowed=['state','scope','order_by','sort','per_page','page'];
     else if(/^\/issues\/[1-9][0-9]{0,8}$/.test(endpoint))allowed=[];
@@ -35,6 +43,7 @@
       if(key==='scope'&&value!=='all')throw Error('Invalid GitLab issue scope.');
       if(key==='order_by'&&!['updated_at','created_at'].includes(value))throw Error('Invalid GitLab sort field.');
       if(key==='sort'&&!['asc','desc'].includes(value))throw Error('Invalid GitLab sort direction.');
+      if(key==='query'&&value.length>64)throw Error('Invalid GitLab member query.');
       if(key==='path'&&value!==''&&!pathOK(value))throw Error('Unsafe GitLab directory.');
       if(['ref','ref_name','from','to'].includes(key)&&(!pathOK(value)||value.length>200))throw Error('Invalid GitLab revision.');
     }
@@ -60,6 +69,7 @@
       signal?.addEventListener('abort',abort,{once:true});
       try {
         const response=await fetcher(url,{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal});
+        if(response.url&&new URL(response.url).origin!==new URL(message.host).origin){await response.body?.cancel();throw contentError('GITLAB_SAML_REQUIRED');}
         if(response.status===404){await response.body?.cancel();return null;}
         if(!response.ok){await response.body?.cancel();throw Object.assign(Error(`GitLab website session returned HTTP ${response.status}. Open this exact project on its approved server and complete any required sign-in or SSO/SAML. Review-account tokens are not used for file loading.`),{code:'GITLAB_CONTENT_ACCESS'});}
         if(Number(response.headers.get('content-length'))>message.limit){await response.body?.cancel();throw Error('GitLab session response exceeds its size limit.');}

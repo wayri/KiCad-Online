@@ -11,10 +11,11 @@ KEY FEATURES
 • BoM, Assembly, Gerbers & 3D: Grouped BoM tables with variant/DNP filtering and CSV export, Gerber and drill inspection, saved ERC/DRC and simulation viewer, and experimental Fast PI DC screening.
 • PrintView Drawing Sheets: Build multi-sheet mechanical/assembly drawings (Modern or KiCad title block) with copper-hidden orthographic views, auto/snapped dimensions, notes, paginated BoM tables, direct Print (Ctrl+P), and PDF/SVG/JSON export.
 
-WHAT'S NEW IN 0.20.10
-• Instant First-Open 3D & Layout Responsiveness: 5.6x faster 3D first-frame on dense 12-layer PCBs (13.3s -> 2.39s on BerkeleyLab/Marble) via O(1) spatial drill-bore indexing, direct Earcut substrate extrusion, and lazy hidden inner-plane loading; 11.2x lower worst-case orbit frame while 3D STEP/VRML models stream in; and faster Layout startup via deferred hidden BoM/ratsnest parsing and single-pass WebGL2 compile.
-• Zero 3D Z-Fighting & Hollow Plated Drills: Deterministic depth ordering across Normal, X-Ray, and Full-Net 3D modes, non-copper drawing-layer pad filtering, open hollow via/THT drill bores, and shaded 3D net-highlight overlays.
-• Workspace Chrome & Callout Polish: Flush edge-to-edge sidebars, non-clipping single-row toolbars, floating Highlighted HUD pill, isolated 3D split-view bounds, universal outside-click / Escape menu dismissal, and accurate 2D/3D Bezier probe callout anchors.
+WHAT'S NEW IN 0.30.0
+• Private & Organization Repositories: Comment, list and read conversations on private and organization-managed GitHub and GitLab repositories (SAML SSO, org OAuth restrictions, fine-grained tokens, self-managed GitLab) through your signed-in browser session — no extra account token required.
+• Polished Docked Commenting: Comments live in the right dock with an inline destination/severity bar, conversation search, one-click Publish (Ctrl+Enter), Save local and Web fallback, and quick "+ Comment" buttons.
+• Redesigned Top Bar & Icons: Project name and view selectors in the top bar, centred search, fixed toolbar slots, a redesigned icon set and a decluttered Setup menu.
+• Block-Diagram Minimap: Inline multi-instance sheet expansion, hierarchy folding for large designs, floating/maximise/fit controls, and availability in Layout and 3D with bulk block selection.
 
 PRIVACY & LIMITS
 • Files are processed locally in your browser; explicit GitHub/GitLab actions only transfer the data needed for that action.

@@ -141,8 +141,8 @@
   function netCurve(from,to){
     const dx=to.x-from.x,dy=to.y-from.y,distance=Math.hypot(dx,dy);if(!distance)return {a:from,b:{...from},c:{...to},d:to};
     let nx=-dy/distance,ny=dx/distance;if(ny>0||ny===0&&nx<0){nx=-nx;ny=-ny;}
-    const lift=Math.min(64,Math.max(12,distance*.2));
-    return {a:from,b:{x:from.x+dx/3+nx*lift,y:from.y+dy/3+ny*lift},c:{x:from.x+2*dx/3+nx*lift,y:from.y+2*dy/3+ny*lift},d:to};
+    const lift=Math.min(46,Math.max(12,distance*.18));
+    return {a:from,b:{x:from.x+dx*.28+nx*lift,y:from.y+dy*.28+ny*lift},c:{x:from.x+dx*.72+nx*lift,y:from.y+dy*.72+ny*lift},d:to};
   }
   function netColor(name,dark=true){const palette=dark?['#65d9ff','#ffbf69','#c4a3ff','#6fe0ad','#ff91b8','#a6d875']:['#006aa6','#945400','#7444b3','#08794b','#ae3060','#517719'];let hash=0;for(const char of String(name||''))hash=(Math.imul(hash,31)+char.codePointAt(0))>>>0;return palette[hash%palette.length];}
   function traceRounded(ctx,path){
@@ -207,33 +207,50 @@
       const ux = (b.x - tail.x) / length, uy = (b.y - tail.y) / length;
       const inset=Math.min(2,length/4),head=Math.min(6,Math.max(3,length*.65)),wing=head*.45;
       const tip = net?b:{x: b.x - ux * inset, y: b.y - uy * inset},curve=net?netCurve(a,b):null,color=net?netColor(link.name||link.label,dark):style.color||(style.familyColors?netColor(link.parentPath,dark):(dark ? '#69c4ba' : '#398d84'));
+      if(net&&!style.dashed&&ctx.roundRect&&ctx.bezierCurveTo){
+        ctx.save();ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.bezierCurveTo(curve.b.x,curve.b.y,curve.c.x,curve.c.y,b.x,b.y);
+        ctx.setLineDash([]);ctx.strokeStyle=color;ctx.globalAlpha*=.2;ctx.lineWidth=6.5;ctx.lineCap=ctx.lineJoin='round';ctx.stroke();ctx.restore();
+      }
       ctx.beginPath(); ctx.moveTo(a.x, a.y);
       if(net&&ctx.bezierCurveTo)ctx.bezierCurveTo(curve.b.x,curve.b.y,curve.c.x,curve.c.y,b.x,b.y);
       else {traceRounded(ctx,path);ctx.lineTo(tip.x,tip.y);}
       // A narrow paper-colored casing makes crossings unambiguous: a hierarchy
       // branch passes over a net guide instead of looking electrically joined.
-      if(!style.dashed){ctx.setLineDash([]);ctx.strokeStyle=dark?'#192a34':'#ffffff';ctx.lineWidth=4;ctx.lineJoin='round';ctx.stroke();}
-      ctx.setLineDash(style.dashed?[4,4]:[]); ctx.strokeStyle = color; ctx.lineWidth = net?1.8:1.5; ctx.lineJoin='round'; ctx.stroke();
+      if(!style.dashed){ctx.setLineDash([]);ctx.strokeStyle=dark?'#14222b':'#ffffff';ctx.lineWidth=net?4.2:4;ctx.lineCap=ctx.lineJoin='round';ctx.stroke();}
+      ctx.setLineDash(style.dashed?[4,4]:[]); ctx.strokeStyle = color; ctx.lineWidth = net?2.25:1.5; ctx.lineCap=ctx.lineJoin='round'; ctx.stroke();
       if(net&&Math.hypot(b.x-a.x,b.y-a.y)>=22){
-        const tip=curveAt(curve,.81),tail=curveAt(curve,.79);
-        ctx.beginPath();arrowhead(ctx,tip,tip.x-tail.x,tip.y-tail.y,6);ctx.lineCap='round';ctx.stroke();
+        const tip=curveAt(curve,.82),tail=curveAt(curve,.79);
+        ctx.beginPath();arrowhead(ctx,tip,tip.x-tail.x,tip.y-tail.y,6.5);ctx.lineCap='round';ctx.stroke();
+        if(ctx.roundRect&&Math.hypot(b.x-a.x,b.y-a.y)>=110){
+          const midTip=curveAt(curve,.46),midTail=curveAt(curve,.43);
+          ctx.beginPath();arrowhead(ctx,midTip,midTip.x-midTail.x,midTip.y-midTail.y,5.2);ctx.lineCap='round';ctx.stroke();
+        }
       }
-      if(net){for(const endpoint of [a,b]){ctx.beginPath();ctx.arc(endpoint.x,endpoint.y,3,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();ctx.strokeStyle=dark?'#17191f':'#fff';ctx.lineWidth=1;ctx.stroke();}}
+      if(net){
+        for(const endpoint of [a,b]){ctx.beginPath();ctx.arc(endpoint.x,endpoint.y,3.4,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();ctx.strokeStyle=dark?'#101820':'#ffffff';ctx.lineWidth=1.25;ctx.stroke();}
+        if(ctx.roundRect)for(const endpoint of [a,b]){ctx.save();ctx.beginPath();ctx.arc(endpoint.x,endpoint.y,5.8,0,Math.PI*2);ctx.strokeStyle=color;ctx.globalAlpha*=.35;ctx.lineWidth=1.2;ctx.stroke();ctx.restore();}
+      }
       else {ctx.beginPath(); ctx.moveTo(tip.x, tip.y);
       ctx.lineTo(tip.x - ux * head - uy * wing, tip.y - uy * head + ux * wing);
       ctx.lineTo(tip.x - ux * head + uy * wing, tip.y - uy * head - ux * wing);
       ctx.closePath(); ctx.fillStyle = style.color||(style.familyColors?netColor(link.parentPath,dark):(dark ? '#69c4ba' : '#398d84')); ctx.fill();}
       const label=String(link.label||link.name||'').trim();
       if(style.labels===false || link.showLabel === false || !label || net&&labels.has(label)||!net&&(camera.zoom??1)<.8) continue;
-      const labelPath=(net&&link.exteriorPoints?link.exteriorPoints.map(p=>camera.world_to_screen(p)):path);const segment=labelPath.slice(1).map((p,i)=>({a:labelPath[i],b:p,length:Math.hypot(p.x-labelPath[i].x,p.y-labelPath[i].y)})).sort((a,b)=>b.length-a.length)[0];const text=label.length>40?label.slice(0,39)+'…':label,x=net?(curve.a.x+3*curve.b.x+3*curve.c.x+curve.d.x)/8:(segment.a.x+segment.b.x)/2,y=(net?(curve.a.y+3*curve.b.y+3*curve.c.y+curve.d.y)/8:(segment.a.y+segment.b.y)/2)-12;
-      ctx.font = '500 10px sans-serif';
-      const width = Math.min(220, ctx.measureText(text).width + 12);
+      const labelPath=(net&&link.exteriorPoints?link.exteriorPoints.map(p=>camera.world_to_screen(p)):path);const segment=labelPath.slice(1).map((p,i)=>({a:labelPath[i],b:p,length:Math.hypot(p.x-labelPath[i].x,p.y-labelPath[i].y)})).sort((a,b)=>b.length-a.length)[0];const text=label.length>40?label.slice(0,39)+'…':label,x=net?(curve.a.x+3*curve.b.x+3*curve.c.x+curve.d.x)/8:(segment.a.x+segment.b.x)/2,y=(net?(curve.a.y+3*curve.b.y+3*curve.c.y+curve.d.y)/8:(segment.a.y+segment.b.y)/2)-13;
+      ctx.font = net ? '600 10.5px system-ui, sans-serif' : '500 10px sans-serif';
+      const width = Math.min(236, ctx.measureText(text).width + 16);
       if(Number.isFinite(camera.width)&&(x-width/2<4||x+width/2>camera.width-4||y<12||y>camera.height-12))continue;
-      const box={left:x-width/2-3,right:x+width/2+3,top:y-12,bottom:y+12},overlaps=other=>box.left<other.right&&box.right>other.left&&box.top<other.bottom&&box.bottom>other.top;
+      const box={left:x-width/2-4,right:x+width/2+4,top:y-12,bottom:y+12},overlaps=other=>box.left<other.right&&box.right>other.left&&box.top<other.bottom&&box.bottom>other.top;
       if(pageBoxes.some(overlaps)||labelBoxes.some(overlaps))continue;labelBoxes.push(box);labels.add(label);
-      ctx.fillStyle = dark ? '#10212b' : '#ffffff'; ctx.fillRect(x - width / 2, y - 10, width, 20);
+      if(ctx.roundRect){
+        ctx.beginPath();ctx.roundRect(x-width/2,y-10.5,width,21,10.5);
+        ctx.fillStyle=dark?'#0f1d27f2':'#fffffff5';ctx.fill();
+        ctx.setLineDash([]);ctx.strokeStyle=color;ctx.lineWidth=1.15;ctx.stroke();
+      }else{
+        ctx.fillStyle = dark ? '#10212b' : '#ffffff'; ctx.fillRect(x - width / 2, y - 10, width, 20);
+      }
       ctx.fillStyle = net?color:dark ? '#d9fff7' : '#07584f'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(text, x, y, width - 8);
+      ctx.fillText(text, x, y, width - 10);
     }
     ctx.restore();
   }
