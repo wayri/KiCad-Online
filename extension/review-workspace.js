@@ -487,12 +487,34 @@
     let activeReviewTransport=browserSessionEligible?'website-session':null,tokenConfigured=false,transportManuallySet=false;
     const directTransportTypes=new Set(['github-auth-status','gitlab-auth-status','connect-repository-session','open-options','work-board-list','work-board-read','work-board-move','work-board-add']);
     const request = async (type, extra = {}, {quiet=false}={}) => { const transportExtra=activeReviewTransport&&!directTransportTypes.has(type)&&extra.reviewTransport===undefined?{reviewTransport:activeReviewTransport,...(activeReviewTransport==='website-session'&&!transportManuallySet?{autoApiFallback:true}:{})}:{}; const reply = await runtimeSend({type,...transportExtra, ...extra,...providerContext}); if(!quiet&&reply?.accessIssue)root.KiCadStartupHealth?.showAccessIssue(reply.accessIssue); if (!reply?.ok) throw new Error(reply?.error || (quiet && reply?.accessIssue?.message) || "The extension could not complete this request."); return reply.result; };
-    const apiCommentTypes=new Set(['github-publish-comment','comment-publish','comment-policy-status','chat-message-write','chat-thread-state','github-recover-publication','github-discussion-categories']);
+    const sessionCommentReads=new Set(['github-thread-read','chat-thread-list','github-annotations','github-discussion-categories','comment-policy-status']);
+    const commentMutations=new Set(['github-publish-comment','comment-publish','chat-message-write','github-recover-publication']);
+    const commentTransports=new Map();
+    const restrictedCommentAccess=message=>/SAML|SSO|OAuth App|HTTP 401|HTTP 403|Sign in to this GitLab/i.test(message);
     const requestComment=async(type,extra)=>{
       if(singleReviewIssue&&type==='chat-message-write'&&(extra.thread?.kind!=='issue'||extra.thread.number!==singleReviewIssue)){
         throw Error(`Send from review issue #${singleReviewIssue}. Your draft is kept in this conversation.`);
       }
-      return request(type,browserSessionEligible&&apiCommentTypes.has(type)?{...extra,reviewTransport:'api'}:extra,{quiet:true});
+      if(browserSessionEligible&&commentMutations.has(type)){
+        const id=extra.clientMutationId||extra.comment?.id;
+        const transport=commentTransports.get(id)||activeReviewTransport;
+        if(id&&!commentTransports.has(id)){
+          if(commentTransports.size>=128)commentTransports.delete(commentTransports.keys().next().value);
+          commentTransports.set(id,transport);
+        }
+        try{return await request(type,{...extra,reviewTransport:transport},{quiet:true});}
+        catch(error){
+          if(id&&/Nothing (?:was )?(?:sent|posted)/i.test(error.message))commentTransports.delete(id);
+          throw error;
+        }
+      }
+      try{return await request(type,extra,{quiet:true});}
+      catch(error){
+        if(!browserSessionEligible||transportManuallySet||activeReviewTransport!=='api'||!sessionCommentReads.has(type)||!restrictedCommentAccess(error.message))throw error;
+        const result=await request(type,{...extra,reviewTransport:'website-session'},{quiet:true}).catch(()=>{throw error;});
+        if(!transportManuallySet&&activeReviewTransport==='api')setReviewTransport('website-session',true);
+        return result;
+      }
     };
     let config = null, model = options.initialModel||KiCadDesignModel.buildProject(files), objects = KiCadDesignModel.applyVariant(model, "default");
     let pointerWorld=null,bomManager=null,bomSelectedId=null;
@@ -620,8 +642,8 @@
       try {
         const status=await requestComment("comment-policy-status",{repository:options.pullRepository||repository});policyStatus=status;
         if(typeof status?.login==="string"&&(provider==='gitlab'?/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/:/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/).test(status.login))receiptUser=status.login;
-        $("commentPolicyStatus").textContent=`Repository policy: ${status.mode||"unknown"} · ${status.allowed?"you may publish":"publishing restricted"}${status.reason?` · ${status.reason}`:""}. ${providerName} permissions still apply; the extension checks this policy again when publishing.`;
-      }catch(error){policyStatus=null;$("commentPolicyStatus").textContent=`Repository policy could not be checked: ${error.message}. Publication will be checked by the extension before posting.`;}
+        $("commentPolicyStatus").textContent=`Repository policy: ${status.mode||"unknown"} · ${status.allowed?"you may publish":"publishing restricted"}${status.reason?` · ${status.reason}`:""}.`;
+      }catch(error){policyStatus=null;$("commentPolicyStatus").textContent=`Repository policy could not be checked: ${error.message}`;}
       finally{$("refreshCommentPolicy").disabled=false;renderComments();draw();}
     }
     // Move the shared template's existing controls, retaining their IDs and handlers.
@@ -663,7 +685,6 @@
     const filterFields=make('div');filterFields.className='comment-filter-fields';filterFields.append(...['stateFilter','severityFilter','readFilter','commentSort'].map(control));
     const resetFilters=button('Reset filters',()=>{for(const id of ['stateFilter','severityFilter','readFilter'])$(id).value='all';$('commentSort').value='severity';inlineConversationSearch.value=conversationSearch.value=$('commentSearch').value='';$('commentCreatedFrom').value=$('commentCreatedTo').value='';catalogState.value='all';trackedPersonFilter='';chatPanel?.setHighlightedAuthor?.('');unreadCursor=-1;renderPeopleTracker?.();renderConversations();renderComments();draw();});resetFilters.id='resetCommentFilters';
     const filterActions=make('div');filterActions.className='comment-settings-actions';filterActions.append($('nextUnread'),resetFilters);
-    const filterHelp=make('p','Closed includes Resolved and Won’t fix. Linked reviews use the last synced issue state. Skipped applies locally.');filterHelp.className='hint';
     const filterSearch=make('label','Search annotations');filterSearch.className='comment-settings-search';
     filterSearch.append($('commentSearch'));
     const dates=make('div');dates.className='comment-date-fields';
@@ -673,7 +694,7 @@
     }
     const dateGroup=collapsible('Created date (UTC)',[dates],false,'comment-dates');
     dateGroup.id='commentDateRange';
-    const filterGroup=collapsible('Annotation filters',[filterSearch,filterFields,dateGroup,filterHelp,filterActions],true,'comment-filters');
+    const filterGroup=collapsible('Drawing annotation filters',[filterSearch,filterFields,dateGroup,filterActions],false,'comment-filters');
     filterGroup.id='commentFilters';
     const commentSettings=make('section');commentSettings.id='commentSettings';commentSettings.hidden=true;
     commentSettings.setAttribute('aria-labelledby','commentSettingsHeading');
@@ -694,11 +715,8 @@
     const checkPublishing=$('refreshCommentPolicy');
     checkPublishing.textContent='Check publishing';checkPublishing.title='Check the signed-in account and repository policy without posting';
     checkPublishing.setAttribute('data-icon','refresh');
-    const publishingHeader=make('header');publishingHeader.className='comment-settings-card-header';
-    const publishing=make('section');publishing.id='commentPublishingAccess';publishing.className='comment-settings-card';publishing.hidden=!remoteAvailable;
-    const publishingTitle=make('h3','Publishing access');
-    publishingHeader.append(publishingTitle,checkPublishing);
-    publishing.append(publishingHeader,$('commentPolicyStatus'));
+    const publishing=collapsible('Publishing access',[checkPublishing,$('commentPolicyStatus')],false,'comment-settings-card');
+    publishing.id='commentPublishingAccess';publishing.hidden=!remoteAvailable;
     commentSettings.append(publishing);
     if(remoteAvailable){
       const issueField=make('input');issueField.id='singleReviewIssue';issueField.type='text';
@@ -729,8 +747,7 @@
         }
       });
       const issueActions=make('div');issueActions.className='comment-settings-actions';issueActions.append(issueLabel,applyIssue);
-      const hint=make('p','Send annotations and replies to one issue for this repository. Clear the number to restore destination choices.');hint.className='hint';
-      const issueSettings=collapsible('Single review issue',[hint,issueActions,issueStatus],Boolean(singleReviewIssue),'single-review-issue');
+      const issueSettings=collapsible('Default review issue',[issueActions,issueStatus],Boolean(singleReviewIssue),'single-review-issue');
       commentSettings.append(issueSettings);
     }
     const commentGear=button('Settings',()=>{commentSettings.hidden=!commentSettings.hidden;commentGear.setAttribute('aria-expanded',String(!commentSettings.hidden));if(!commentSettings.hidden)backToComments.focus?.();});commentGear.id='commentSettingsButton';commentGear.className='icon-only';commentGear.setAttribute('data-icon','gear');commentGear.setAttribute('aria-label','Comment settings and date filters');commentGear.setAttribute('aria-expanded','false');commentGear.setAttribute('aria-controls','commentSettings');categoryTabs.append(commentGear);
@@ -1040,14 +1057,24 @@
       try{const origin=new URL(host||'https://github.com').origin;if(origin.startsWith('https://'))await chrome.permissions.request({origins:[origin+'/*']});}catch{}
     }
     const reconnectTabButton=button('Reconnect tab',async()=>{reconnectTabButton.disabled=true;try{await ensureProviderHostAccess();await request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true});showThreadNotice('');if(loadedThread)await readThread(loadedThread.kind,loadedThread.number,{refresh:true,history:false});else{await loadConversations(false);annotationSync?.refresh();}}catch(err){threadStatus.textContent=err.message;showThreadNotice('Couldn’t reconnect session.',err.message);}finally{reconnectTabButton.disabled=false;}});reconnectTabButton.hidden=true;
-    const switchSsoSessionButton=button('Use Browser Session (SSO)',async()=>{await ensureProviderHostAccess();setReviewTransport('website-session',true);try{await request('connect-repository-session',{repository:options.pullRepository||repository,openTab:true});}catch{}showThreadNotice('');if(loadedThread)await readThread(loadedThread.kind,loadedThread.number,{refresh:true,history:false});else{await loadConversations(false);annotationSync?.refresh();}});switchSsoSessionButton.hidden=true;
+    const switchSsoSessionButton=button('Use browser session',async()=>{
+      try{
+        await ensureProviderHostAccess();
+        await request('connect-repository-session',{repository:options.pullRepository||repository,openTab:false});
+        setReviewTransport('website-session',true);
+        showThreadNotice('');
+        const route=commentNavigation.current();
+        if(route.page==='thread')await readThread(route.kind,route.number,{history:false});
+        else{await loadConversations(false);annotationSync?.refresh();}
+      }catch(error){threadStatus.textContent=error.message;showThreadNotice('Reconnect the repository tab.',error.message);}
+    });switchSsoSessionButton.hidden=true;
     const threadNoticeDetails=button('Details',()=>{commentSettings.hidden=false;commentGear.setAttribute('aria-expanded','true');commentDiagnostics.open=true;threadStatus.focus?.();});
     threadNotice.append(threadNoticeText,reconnectTabButton,switchSsoSessionButton,threadNoticeDetails);threadReader.insertBefore(threadNotice,threadMessages);
     function showThreadNotice(message='',detailText=threadStatus.textContent||''){
       threadNoticeText.textContent=message;threadNotice.hidden=!message;
       const combined=(message+' '+detailText);
-      reconnectTabButton.hidden=!message||!websiteHandoffAvailable||!/no longer connected|Reopen this repository|Keep the matching|Open this GitLab|Open https:\/\/|website session/i.test(combined);
-      switchSsoSessionButton.hidden=!message||!browserSessionEligible||activeReviewTransport!=='api'||!/SAML|SSO|OAuth App|HTTP 401|HTTP 403|HTTP 404|Sign in to this GitLab/i.test(combined);
+      switchSsoSessionButton.hidden=!message||!browserSessionEligible||activeReviewTransport!=='api'||!restrictedCommentAccess(combined);
+      reconnectTabButton.hidden=!message||!websiteHandoffAvailable||!switchSsoSessionButton.hidden||!/no longer connected|Reopen this repository|Keep the matching|Open this GitLab|Open https:\/\/|website session/i.test(combined);
     }
     let apiThreadStateHandler=null,quickOpenWebComposer=null;
     function setReviewTransport(mode,manual=false){
@@ -5251,7 +5278,7 @@
       if(!manualCommentSync)updateCommentSync(state.status,state.error);
       if(state.status==='error'&&initialReviewsPending){initialReviewsPending=false;commentStatus(state.error?.message||'Repository reviews could not refresh.',true);}
     },isVisible:()=>!document.hidden&&commentSettings.hidden&&(initialReviewsPending||sidebarState.comments&&commentTab==='view')&&!loadedThread,isOnline:()=>root.navigator?.onLine!==false});annotationSync.start(scope());const resumeSync=()=>annotationSync.visibilityChanged();document.addEventListener('visibilitychange',resumeSync);root.addEventListener?.('online',resumeSync);resizeCleanups.push(()=>{annotationSync.dispose();document.removeEventListener('visibilitychange',resumeSync);root.removeEventListener?.('online',resumeSync);});}
-    if(provider!=='github')refreshCommentPolicy();else $('commentPolicyStatus').textContent='Check whether your connected account can publish to this repository.';if(netColorsEnabled)loadNetColors();
+    if(netColorsEnabled)loadNetColors();
     if(!options.bomCompanion&&root.KiCadWorkspaceSearch&&new URLSearchParams(root.KiCadVSCodeContext?.search||root.location?.search||'').get('headerSearch')!=='1'){
       const holder=make('div');holder.className='workspace-search-holder';searchBox.parentNode.insertBefore(holder,searchBox);searchBox.hidden=true;
       const searchScope={repository,ref,file:rootFile,provider:repository==='local/workspace'?'local':provider,host:host||'https://github.com'};

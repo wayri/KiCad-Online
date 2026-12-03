@@ -1149,12 +1149,12 @@ body[data-workspace-chrome][data-unified-dock=true] #designInspector:has(>#comme
 }
 #designInspector>.unified-panel-actions>#commentPanelWidth[hidden]{display:none}
 #designInspector>.unified-panel-actions>h2:has(+.comment-header-navigation:not([hidden])){
-  margin-inline-end:3px;white-space:nowrap;font-size:12px;color:var(--text);
+  flex:none;margin-inline-end:2px;white-space:nowrap;font-size:12px;color:var(--text);
 }
 .comment-header-navigation{display:flex;flex:none;gap:1px;align-items:center;padding-inline-start:3px;border-inline-start:1px solid var(--line)}
 .comment-header-navigation:not(:has(+#commentSyncButton:not([hidden]))){margin-inline-end:auto}
 body[data-workspace-chrome] #designInspector .comment-header-navigation>button{
-  width:22px;min-width:22px;height:24px;min-height:24px;padding:3px;
+  width:24px;min-width:24px;height:26px;min-height:26px;padding:4px;
   background:transparent;border-color:transparent;color:var(--text);
 }
 body[data-workspace-chrome] #designInspector .comment-header-navigation>button:not(:disabled):hover{
@@ -1163,7 +1163,7 @@ body[data-workspace-chrome] #designInspector .comment-header-navigation>button:n
 @container comments-dock (width < 310px){
   #designInspector>.unified-panel-actions>#commentSyncButton .comment-sync-label{display:none}
 }
-@container comments-dock (width < 245px){
+@container comments-dock (width < 252px){
   #designInspector>.unified-panel-actions{flex-wrap:wrap}
   #designInspector>.unified-panel-actions>.comment-header-navigation{order:1;margin-inline-end:auto}
 }

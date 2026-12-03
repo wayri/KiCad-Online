@@ -832,7 +832,7 @@ test('GitLab viewer isolates host context and exposes provider account and publi
  view.get('newComment').click();view.get('commentText').value='Check layout';await view.get('saveComment').click();
  assert.match(view.get('commentList').textContent,/Publish to GitLab/);assert.doesNotMatch(view.get('commentList').textContent,/Publish to GitHub/);
  const saved=calls.find(message=>message.type==='comment-save');assert.equal(saved.provider,'gitlab');assert.equal(saved.host,'https://gitlab.example.com');assert.equal(saved.comment.anchor.provider,'gitlab');assert.equal(saved.comment.anchor.host,'https://gitlab.example.com');assert.equal(saved.comment.anchor.repository,'group/sub/design');
- assert.equal(calls.some(message=>message.type.startsWith('github-')),false);assert.equal(calls.find(m=>m.type==='comment-policy-status').host,'https://gitlab.example.com');
+ assert.equal(calls.some(message=>message.type.startsWith('github-')),false);assert.equal(calls.some(m=>m.type==='comment-policy-status'),false);await view.get('refreshCommentPolicy').click();assert.equal(calls.find(m=>m.type==='comment-policy-status').host,'https://gitlab.example.com');
 });
 
 test('conversation catalog combines issues and discussions, filters by category and never posts on browse',async()=>{
@@ -1342,7 +1342,7 @@ test('overview reuses hydrated child pin geometry for selection while the active
  });
 
  test('comment view exposes state and sorting filters, updates cards and resets without publishing',async()=>{
- const notes=['open','resolved','skipped','wont-fix'].map((state,i)=>({id:state,text:'Note '+state,state,severity:['minor','critical','major','info'][i],createdAt:`2026-10-0${i+1}T00:00:00Z`,updatedAt:`2026-10-0${i+1}T00:00:00Z`,anchor:{repository:'wayri/fixture',ref:'main',file:'board.kicad_pcb'}}));const calls=[];const view=workspaceRuntime(async message=>{calls.push(message.type);return message.type==='comment-list'?notes:[];});view.load();await view.workspace.refreshComments();view.get('commentsButton').click();assert.equal(view.get('commentFilters').open,true);assert.equal(view.get('commentFilters').contains(view.get('stateFilter')),true);
+ const notes=['open','resolved','skipped','wont-fix'].map((state,i)=>({id:state,text:'Note '+state,state,severity:['minor','critical','major','info'][i],createdAt:`2026-10-0${i+1}T00:00:00Z`,updatedAt:`2026-10-0${i+1}T00:00:00Z`,anchor:{repository:'wayri/fixture',ref:'main',file:'board.kicad_pcb'}}));const calls=[];const view=workspaceRuntime(async message=>{calls.push(message.type);return message.type==='comment-list'?notes:[];});view.load();await view.workspace.refreshComments();view.get('commentsButton').click();assert.equal(view.get('commentFilters').open,false);assert.equal(view.get('commentFilters').contains(view.get('stateFilter')),true);
  view.get('stateFilter').value='closed';view.get('stateFilter').onchange();let cards=view.get('commentList').children;assert.equal(cards.length,2);assert.match(cards[0].textContent,/Note resolved/);assert.match(cards[1].textContent,/Note wont-fix/);
  view.get('commentSort').value='severity-lowest';view.get('commentSort').onchange();assert.match(view.get('commentList').children[0].textContent,/Note wont-fix/);
  view.get('stateFilter').value='skipped';view.get('stateFilter').onchange();assert.equal(view.get('commentList').children.length,1);assert.match(view.get('commentList').textContent,/Note skipped/);
@@ -3139,7 +3139,33 @@ test('BoM companion previews the component owning a hovered pad and clears on le
  view.workspace.dispose();
 });
 
-test('signed-in reviews default to the API and send without a provider tab even when reading through Browser Session',async()=>{
+test('restricted organization reads retry through the existing browser session and Send stays in that session',async()=>{
+ const calls=[],chat=captureChat();
+ const view=workspaceRuntime(async message=>{
+  calls.push(message);
+  if(message.type==='github-auth-status')return{configured:true};
+  if(message.type==='chat-thread-list'&&message.reviewTransport==='api')throw Error('This organization restricts OAuth Apps (HTTP 403).');
+  if(message.type==='chat-thread-list')return{threads:[],hasMore:false};
+  if(message.type==='chat-message-write')return{messageId:'42'};
+  return[];
+ },{chatPanel:chat.panel});
+ view.load();await new Promise(setImmediate);
+ assert.equal(view.get('commentTransportMode').textContent,'Token API');
+ view.get('showComments').click();await new Promise(setImmediate);
+ const list=calls.filter(message=>message.type==='chat-thread-list');
+ assert.equal(list[0].reviewTransport,'api');
+ assert.ok(list.some(message=>message.reviewTransport==='website-session'));
+ assert.equal(view.get('commentTransportMode').textContent,'Browser session');
+ await chat.options.request('chat-message-write',{body:'Review reply',clientMutationId:'review-reply-1234',confirmedSend:true});
+ const sends=calls.filter(message=>message.type==='chat-message-write');
+ assert.equal(sends.length,1);
+ assert.equal(sends[0].reviewTransport,'website-session');
+ assert.equal(sends[0].autoApiFallback,undefined);
+ assert.equal(calls.some(message=>message.openTab===true||message.type==='open-website-reviews'),false);
+ view.workspace.dispose();
+});
+
+test('signed-in reviews default to the API and use the selected Browser Session for sending',async()=>{
  const calls=[],chat=captureChat();let notes=[];
  const view=workspaceRuntime(async m=>{
   calls.push(m);
@@ -3167,9 +3193,9 @@ test('signed-in reviews default to the API and send without a provider tab even 
  assert.equal(view.get('commentTransportMode').textContent,'Browser session');
  assert.equal(calls.filter(m=>m.type==='chat-thread-list').at(-1).reviewTransport,'website-session');
  assert.equal(calls.find(m=>m.type==='connect-repository-session').openTab,false);
- // Sending while reading through Browser Session still uses the API.
+ // Explicit browser-session selection applies to Send as well as reads.
  view.get('newComment').click();view.get('commentText').value='Verify LDO thermal pad';await sendComment(view);
- const sent=calls.find(m=>m.type==='github-publish-comment');assert.equal(sent.reviewTransport,'api');assert.equal(sent.autoApiFallback,undefined);await chat.options.request('chat-message-write',{body:'Follow-up'});assert.equal(calls.find(m=>m.type==='chat-message-write').reviewTransport,'api');
+ const sent=calls.find(m=>m.type==='github-publish-comment');assert.equal(sent.reviewTransport,'website-session');assert.equal(sent.autoApiFallback,undefined);await chat.options.request('chat-message-write',{body:'Follow-up'});assert.equal(calls.find(m=>m.type==='chat-message-write').reviewTransport,'website-session');
  const updatedRows=descendants(view.get('commentThreadReader')).filter(n=>n.className==='chat-conversation');
  assert.ok(updatedRows.some(r=>r.textContent.includes('#88')&&r.textContent.includes('Verify LDO thermal pad')));
  // Explicit 1-click switch to Token API
