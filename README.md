@@ -26,6 +26,14 @@
 
 ---
 
+## Open KiCad files in a browser
+
+Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board, or complete KiCad project from a local folder, GitHub, or GitLab. Inspect the PCB in 2D or 3D, cross-probe parts and nets, and review changes between revisions.
+
+- [Install KiCad Online](docs/INSTALL.md) for Chrome, Firefox, or another supported platform.
+- [KiCad WebView](https://github.com/wayri/kicad-webview) provides a JavaScript SDK and standalone HTML export for publishing interactive designs on a website.
+- The [KiCad viewer guide](https://wayri.github.io/kicad-viewer/) explains both workflows.
+
 ## Install (`v0.30.0`)
 
 | Platform | Install | Notes |
