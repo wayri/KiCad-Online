@@ -463,6 +463,22 @@ test('workspace-chrome mounts standalone Row 1 top bar, keeps Row 2 slots fixed 
   controller.rightDock.activate('inspect');
   assert.equal(controller.rightDock.allowsAutomaticInspection(),true);
 
+  const explorer=elements.get('rightTab-explorer');
+  controller.rightDock.activate('explorer','files');
+  doc.body.setAttribute('data-review-panes-hidden','true');
+  controller.rightDock.syncReviewPanes();
+  assert.equal(explorer.hidden,true);
+  assert.equal(comments.hidden,true);
+  assert.equal(inspector.hidden,true);
+  controller.rightDock.activate('comments');
+  controller.rightDock.activate('explorer','files');
+  assert.equal(inspector.hidden,true,'hidden panels cannot reopen programmatically');
+  doc.body.removeAttribute('data-review-panes-hidden');
+  controller.rightDock.syncReviewPanes();
+  assert.equal(explorer.hidden,false);
+  assert.equal(comments.hidden,false);
+  controller.rightDock.activate('inspect');
+
   const power=elements.get('rightTab-power'),traceTab=elements.get('rightTab-impedance');
   assert.equal(traceTab.hidden,true);
   power.click();

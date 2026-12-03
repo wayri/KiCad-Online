@@ -10,6 +10,7 @@
   const provider=params.get('provider')||'github',providerContext=provider==='gitlab'?{provider,host:params.get('host')||'https://gitlab.com'}:{};const send=message=>runtimeSend({...message,...providerContext}).then(reply=>{if(reply?.accessIssue)globalThis.KiCadStartupHealth?.showAccessIssue(reply.accessIssue);return reply;});
   if(params.get('workspace')==='1')document.body.dataset.workspace='true';
   const bomCompanion=params.get('bomCompanion')==='1';
+  if(params.get('reviewPanes')==='hidden')document.body.setAttribute('data-review-panes-hidden','true');
   if(bomCompanion){document.body.dataset.bomCompanion='true';const style=document.createElement('link');style.rel='stylesheet';style.href=chrome.runtime.getURL('bom-browser.css');document.head.append(style);}
   const status=document.getElementById('status'),pcb=/\.(?:kicad_pcb|pcbdoc)$/i.test(rootFile||'');
 
@@ -1557,6 +1558,12 @@
       if(msg.command==='assembly-variant'){if(msg.repository!==repository||msg.ref!==ref||msg.file!==requestedFile)return;try{workspace.applyAssemblyVariant?.({variant:msg.variant,config:msg.config});}catch(error){label('reviewNotice',error.message);$('reviewNotice').hidden=false;}return;}
       if(msg.command==='search-result'){const value=msg.result;if(value&&(value.kind==='command'&&value.action==='sheet-tree'||globalThis.KiCadWorkspaceSearch?.safePath(value.path))&&(['object','file','report','draft'].includes(value.kind)||value.kind==='command'&&value.action==='sheet-tree'))workspace.openWorkspaceSearchResult?.(value).catch(error=>{label('reviewNotice',error.message);$('reviewNotice').hidden=false;});return;}
       if(msg.command==='detach-sync'&&typeof msg.enabled==='boolean'){windowLink?.setEnabled(msg.enabled);return;}
+      if(msg.command==='review-pane-visibility'&&typeof msg.suppressed==='boolean'){
+        if(msg.suppressed)document.body.setAttribute('data-review-panes-hidden','true');
+        else document.body.removeAttribute('data-review-panes-hidden');
+        globalThis.KiCadWorkspaceChrome?.install?.(document,globalThis)?.syncReviewPanes?.();
+        return;
+      }
       if(msg.command==='workspace-view'){
         if(!['schematic','layout','3d','draftsman','simulation','bom','analytics'].includes(msg.mode))return;
         if(['schematic','layout','3d'].includes(msg.mode)){
@@ -1582,7 +1589,7 @@
       if(msg.command==='refresh-comments'){workspace.refreshComments?.();return;}
       if(msg.command==='hover-bom-part'&&bomCompanion){workspace.hoverBomPart?.(msg.selection);return;}
       if(msg.command==='highlight-related'){related(msg.selection);return;}
-      if(msg.command==='comparison-highlight'){if(msg.file===currentFile()&&Array.isArray(msg.uuids)&&msg.uuids.length<=200&&msg.uuids.every(v=>typeof v==='string'&&v.length<=128)&&(!msg.focusUuid||typeof msg.focusUuid==='string'&&msg.focusUuid.length<=128))workspace.highlightComparison?.(msg.file,msg.uuids,msg.focusUuid);return;}
+      if(msg.command==='comparison-highlight'){if(msg.file===currentFile()&&Array.isArray(msg.uuids)&&msg.uuids.length<=200&&msg.uuids.every(v=>typeof v==='string'&&v.length<=128)&&(!msg.focusUuid||typeof msg.focusUuid==='string'&&msg.focusUuid.length<=128))workspace.highlightComparison?.(msg.file,msg.uuids,msg.focusUuid,msg.comparisonColor===true,Array.isArray(msg.variantLabels)?msg.variantLabels.slice(0,200):[],msg.changeKind==='added'?'added':'removed');return;}
       if(msg.command==='fit-drawing'&&scene){scene.fit?.();return;}
       if(scene)return;
 

@@ -410,6 +410,37 @@
     }
     return Object.fromEntries(entries);
   }
+  function comparisonMetadata(record) {
+    if (!record) return null;
+    const { form, kind, metadata } = record;
+    const entries = [];
+    if (kind === "symbol" || kind === "footprint") {
+      const flagNames=[["dnp","DNP"],["in_bom","In BoM"],["on_board","On board"],["exclude_from_bom","Exclude from BoM"]];
+      for(const [key,label] of flagNames){
+        const flag=child(form,key);
+        if(flag)entries.push([label,String(value(flag[1]??"yes"))]);
+      }
+      for(const [key,label] of [["dnp","DNP"],["exclude_from_bom","Exclude from BoM"],["exclude_from_pos_files","Exclude from position files"]]){
+        if(child(form,"attr")?.slice(1).some(item=>value(item)===key))entries.push([label,"yes"]);
+      }
+      const locations=[form,...children(child(form,"instances")||[],"project").flatMap(project=>children(project,"path"))];
+      for(const location of locations)for(const variant of children(location,"variant")){
+        const name=second(variant,"name");
+        if(typeof name!=="string"||!name)continue;
+        const instance=location===form?"":" · "+String(value(location[1]));
+        const prefix="Variant · "+name+instance+" · ";
+        for(const [key,label] of flagNames){
+          const flag=child(variant,key);
+          if(flag)entries.push([prefix+label,String(value(flag[1]??"yes"))]);
+        }
+        for(const field of children(variant,"field")){
+          const key=second(field,"name"),val=second(field,"value");
+          if(typeof key==="string"&&typeof val==="string")entries.push([prefix+key,val]);
+        }
+      }
+    }
+    return {...metadata,properties:{...metadata.properties,...Object.fromEntries(entries)}};
+  }
   function structural(form) {
     if (!Array.isArray(form)) return form && typeof form === "object" ? ["quoted", form.quoted] : form;
     return form.filter((item) => !Array.isArray(item) || !OMIT.has(kindOf(item))).map(structural);
@@ -560,7 +591,7 @@
     const changes = [], counts = { added: 0, removed: 0, modified: 0 };
     const emit = (record, status, before, after, id) => {
       changes.push({ id, path: record.path, kind: record.kind, label: record.label,
-        status, before: before?.metadata ?? null, after: after?.metadata ?? null });
+        status, before: comparisonMetadata(before), after: comparisonMetadata(after) });
       counts[status]++;
     };
     for (const [key, group] of grouped) {

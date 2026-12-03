@@ -181,8 +181,8 @@
   const extension=name.slice(dot+1).toLowerCase(),family=classify(path);
   if(/^(?:package(?:-lock)?|tsconfig(?:\..+)?|manifest|settings|metadata|project|config|composer|jsconfig)\.json$/i.test(name))return null;
   if(extension==='wbk')return {path,family,kind:'Workbook',priority:0};
-  if(['raw','fft','prn','asc','cir','net','sp','spi','spice','ckt','scs','plt','egres'].includes(extension)||/^s[1-9][0-9]?p$/.test(extension)){
-   const kind=/^s[1-9][0-9]?p$/.test(extension)?'Touchstone':extension==='egres'?'EMerge result':['raw','fft','prn','plt'].includes(extension)?'Waveform':'SPICE source';
+  if(['raw','qraw','fft','prn','asc','qsch','cir','net','sp','spi','spice','ckt','scs','plt','egres'].includes(extension)||/^s[1-9][0-9]?p$/.test(extension)){
+   const kind=/^s[1-9][0-9]?p$/.test(extension)?'Touchstone':extension==='egres'?'EMerge result':['raw','qraw','fft','prn','plt'].includes(extension)?'Waveform':'SPICE source';
    return {path,family,kind,priority:1};
   }
   if(['csv','tsv','json','html','htm','txt'].includes(extension)){
@@ -194,6 +194,11 @@
    }
   }
   return null;
+ }
+ function libraryEntries(inventory,classify){
+  const paths=[...new Set((inventory.files||[]).map(file=>file.path).filter(path=>typeof path==='string'))];
+  return paths.map(path=>libraryEntry(path,classify)).filter(Boolean)
+   .sort((a,b)=>a.priority-b.priority||a.path.localeCompare(b.path));
  }
  function openLibrary({document,storage,loadInventory,classify,openReport,linkReport,locateSignal,linkDrawing,openFastDrop,openLocal,loadPreview,container}){
   const make=(tag,text)=>{const node=document.createElement(tag);if(text)node.textContent=text;return node;};
@@ -313,7 +318,7 @@
      control.className='quiet-button';actions.append(control);
     }
    }
-   const canLink=entry.family!=='emerge'&&/\.(csv|tsv|raw|fft|prn|txt|json)$/i.test(entry.path);
+   const canLink=entry.family!=='emerge'&&/\.(csv|tsv|raw|qraw|fft|prn|txt|json)$/i.test(entry.path);
    if(linkDrawing&&canLink)actions.append(button('Probe in drawing',()=>{
     try{linkDrawing(entry.path,inventory.snapshotRef);}catch(error){status.textContent=error.message;}
    }));
@@ -381,12 +386,10 @@
   Promise.resolve().then(loadInventory).then(result=>{
    if(disposed)return;
    inventory=result;
-   const paths=[...new Set((result.files||[]).map(file=>file.path).filter(path=>typeof path==='string'))];
-   entries=paths.map(path=>libraryEntry(path,classify)).filter(Boolean)
-    .sort((a,b)=>a.priority-b.priority||a.path.localeCompare(b.path));
+   entries=libraryEntries(result,classify);
    render();
   }).catch(error=>{if(!disposed){loadError=error.message;render();}});
   return dialog;
  }
- const API={catalogue,match,matchDevice,hasProbes,cursorSample,mount,mountHover,preview,openLibrary};root.KiCadSimulationResults=API;if(typeof module==='object'&&module.exports)module.exports=API;
+ const API={catalogue,match,matchDevice,hasProbes,cursorSample,mount,mountHover,preview,libraryEntries,openLibrary};root.KiCadSimulationResults=API;if(typeof module==='object'&&module.exports)module.exports=API;
 })(globalThis);

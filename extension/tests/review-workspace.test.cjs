@@ -1157,7 +1157,8 @@ test('compact Comments keeps search and primary actions together and routes seco
   const history=header.querySelector('.comment-header-navigation');
   assert.deepEqual(history.children,['commentBack','commentForward','commentHome'].map(view.get));
   const sync=view.get('commentSyncButton');
-  assert.equal(sync.parentNode,header);
+  assert.equal(sync.parentNode.getAttribute('aria-label'),'Review tools');
+  assert.equal(view.get('commentHome').getAttribute('aria-label'),'Issues');
   assert.equal(sync.hidden,false);
   assert.deepEqual(options.children.map(group=>group.getAttribute('aria-label')),['Conversation filters','Conversation actions','Review tools']);
   assert.ok(options.children[0].contains(view.get('commentConversationKind')));
@@ -1182,14 +1183,38 @@ test('compact Comments keeps search and primary actions together and routes seco
   assert.equal(formatToggle.focused,true);
   const sendOptions=view.get('commentSendOptions');
   assert.equal(sendOptions.contains(view.get('inlineDestinationSelect')),false);
-  assert.equal(view.get('commentComposerOptions').parentNode,view.get('commentComposeTop'));
+  const reviewDetails=view.get('commentComposerOptions');
+  const reviewTrigger=reviewDetails.querySelector('summary');
+  assert.equal(reviewDetails.parentNode,view.get('commentComposeTop'));
+  assert.equal(reviewTrigger.getAttribute('aria-label'),'Review details');
+  assert.doesNotMatch(reviewTrigger.textContent,/Review details/);
+  assert.ok(reviewDetails.querySelector('.comment-review-details-fields').contains(view.get('commentTags')));
+  reviewDetails.open=true;
+  reviewDetails.onkeydown({key:'Escape',stopPropagation(){}});
+  assert.equal(reviewDetails.open,false);
+  assert.equal(reviewTrigger.focused,true);
   assert.equal(sendOptions.contains(view.get('saveComment')),true);
   const composer=view.get('commentEditor');
-  assert.ok(composer.children.indexOf(view.get('commentInlinePublishBar'))<composer.children.indexOf(view.get('commentText')));
-  assert.equal((view.get('commentSeverity').closest('label')||view.get('commentSeverity')).hidden,true);
+  const detailsFields=reviewDetails.querySelector('.comment-review-details-fields');
+  assert.ok(detailsFields.contains(view.get('commentInlinePublishBar')));
   const severity=view.get('inlineSeveritySelect');
-  assert.equal(severity.parentNode,view.get('commentPostRow'));
-  view.get('commentText').value='Keep this draft';
+  assert.ok(detailsFields.contains(severity));
+  assert.ok(detailsFields.contains(view.get('commentDrawingTools')));
+  assert.equal((view.get('commentSeverity').closest('label')||view.get('commentSeverity')).hidden,true);
+  const markdownModes=composer.querySelector('.comment-markdown-tabs');
+  view.get('commentText').value='Check #42';
+  markdownModes.children[1].click();
+  assert.equal(view.get('commentText').hidden,true);
+  assert.equal(composer.querySelector('.comment-markdown-preview').hidden,false);
+  markdownModes.children[0].click();
+  assert.equal(view.get('commentText').hidden,false);
+  assert.equal(view.get('commentText').value,'Check #42');
+  const text=view.get('commentText');
+  text.value='Check clearance\nCheck value';
+  text.selectionStart=0;text.selectionEnd=text.value.length;
+  formatMenu.children.find(tool=>tool.getAttribute('aria-label')==='Bullet list').click();
+  assert.equal(text.value,'- Check clearance\n- Check value');
+  text.value='Keep this draft';
   const width=view.get('commentPanelWidth');
   assert.equal(width.hidden,false);
   assert.equal(width.getAttribute('aria-pressed'),'false');
@@ -1214,12 +1239,12 @@ test('compact Comments keeps search and primary actions together and routes seco
   view.get('newConversation').click();
   assert.equal(view.get('commentText').value,'Keep this draft');
   view.get('rightTab-inspect').click();
-  assert.equal(sync.hidden,true);
+  assert.equal(sidebar.hidden,true);
   assert.equal(history.hidden,true);
  }finally{view.workspace.dispose();}
 });
 
-test('Comments toolbar ranks local cards and linked conversations and filters both by state',async()=>{
+test('Comments toolbar folds published drawing comments into issues and filters them together',async()=>{
  const repository='wayri/fixture',anchor={repository,ref:'main',file:'board.kicad_pcb'};
  const rows=[
   {number:7,title:'Older severe issue',state:'open',severity:'critical',createdAt:'2026-10-28T00:00:00Z'},
@@ -1229,6 +1254,7 @@ test('Comments toolbar ranks local cards and linked conversations and filters bo
   id:'rank-'+number,text:title,severity,state,createdAt,anchor,
   remoteRefs:[{kind:'issue',repository,number,url:'https://github.com/'+repository+'/issues/'+number,publishedAt:createdAt}]
  }));
+ notes.push({id:'unsent-draft',text:'Unsent draft',severity:'info',state:'open',createdAt:'2026-10-30T00:00:00Z',anchor});
  const view=workspaceRuntime(async message=>{
   if(message.type==='comment-list')return notes;
   if(message.type==='chat-thread-list')return {threads:message.kind==='issue'?rows.map(row=>({...row,kind:'issue',updatedAt:row.createdAt})):[],hasMore:false};
@@ -1238,14 +1264,22 @@ test('Comments toolbar ranks local cards and linked conversations and filters bo
   view.get('rightTab-comments').click();
   await view.workspace.refreshComments();
   await new Promise(setImmediate);
-  const notesInOrder=()=>view.get('commentList').children.map(card=>card.getAttribute('data-note-id'));
-  const threadsInOrder=()=>view.get('commentConversationCatalog').querySelector('.chat-conversation-list').children.map(row=>row.getAttribute('data-thread-key'));
+  const catalog=view.get('commentConversationCatalog');
+  const notesInOrder=()=>descendants(catalog).filter(card=>card.getAttribute('data-note-id')).map(card=>card.getAttribute('data-note-id'));
+  const threadsInOrder=()=>catalog.querySelector('.chat-conversation-list').children.map(row=>row.getAttribute('data-thread-key'));
+  const fold=catalog.querySelector('.chat-conversation-fold');
+  assert.equal(fold.open,false);
+  assert.equal(fold.querySelector('summary').textContent,'1 drawing comment');
+  assert.equal(fold.querySelector('.chat-conversation-notes').children[0].getAttribute('data-note-id'),'rank-7');
+  assert.equal(view.get('commentList').children[0].getAttribute('data-note-id'),'unsent-draft');
+  fold.open=true;fold.dispatchEvent(uiEvent('toggle'));
   const sort=view.get('commentSort'),state=view.get('commentConversationState');
   assert.deepEqual(notesInOrder(),['rank-7','rank-8']);
   assert.deepEqual(threadsInOrder(),['issue:7','issue:8']);
   sort.value='newest';sort.onchange();
   assert.deepEqual(notesInOrder(),['rank-8','rank-7']);
   assert.deepEqual(threadsInOrder(),['issue:8','issue:7']);
+  assert.equal(catalog.querySelector('.chat-conversation-list').children[1].querySelector('.chat-conversation-fold').open,true);
   state.value='closed';state.onchange();
   assert.deepEqual(notesInOrder(),['rank-8']);
   assert.deepEqual(threadsInOrder(),['issue:8']);
@@ -1296,6 +1330,19 @@ test('both unified docks start closed and remembered pins hold panels open after
   assert.equal(reopened.get('designInspector').hidden,true);
   assert.equal(reopened.get('designNavigator').hidden,false);
  }finally{reopened.workspace.dispose();}
+});
+test('resizing unified Comments changes the containing dock width',()=>{
+ const view=workspaceRuntime(undefined,{unifiedDock:true,width:1440});
+ try{
+  view.get('rightTab-comments').click();
+  const inspector=view.get('designInspector'),handle=view.get('commentsSidebar').querySelector('.sidebar-resizer');
+  assert.equal(inspector.style['--comments-resized-width'],undefined);
+  handle.dispatchEvent(uiEvent('keydown',{key:'Home'}));
+  assert.equal(inspector.style['--comments-resized-width'],'220px');
+  handle.dispatchEvent(uiEvent('keydown',{key:'End'}));
+  assert.equal(inspector.style['--comments-resized-width'],'560px');
+  assert.equal(handle.getAttribute('aria-valuenow'),'560');
+ }finally{view.workspace.dispose();}
 });
 test('three pinned panes retain drawing width and reuse width resizing',()=>{
  const view=workspaceRuntime(undefined,{width:600});for(const name of ['Navigator','Properties','Comments']){view.get('dock'+name).click();view.get('pin'+name).click();}

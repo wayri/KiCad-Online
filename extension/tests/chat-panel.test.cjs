@@ -334,7 +334,7 @@ test('compact chat groups send and draft actions and keeps attachment tools abov
 test('formatting is optional, edits the selected text, preserves focus and never posts',()=>{
  const h=harness();h.api.render(thread());const input=h.type('Check U3 now');input.setSelectionRange(6,8);
  h.find('chat-format-toggle').onclick();assert.equal(h.find('chat-format-tools').hidden,false);assert.equal(h.find('chat-format-toggle').getAttribute('aria-expanded'),'true');
- h.find('chat-format-tools').children[0].onclick();assert.equal(input.value,'Check **U3** now');assert.equal(h.api.draft().text,input.value);assert.equal(h.doc.activeElement,input);assert.equal(h.requests.length,0);
+ h.find('chat-format-tools').children.find(tool=>tool.getAttribute('aria-label')==='Bold').onclick();assert.equal(input.value,'Check **U3** now');assert.equal(h.api.draft().text,input.value);assert.equal(h.doc.activeElement,input);assert.equal(h.requests.length,0);
  h.find('chat-format-toggle').onclick();assert.equal(h.find('chat-format-tools').hidden,true);assert.equal(input.value,'Check **U3** now');
 });
 

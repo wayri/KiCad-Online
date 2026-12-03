@@ -42,7 +42,80 @@ body:has(#toolbar[hidden]) #comparison.paired.focus-pane .revision-label{display
 /* One primary row leaves the available height to the drawing. */
 #reviewHeader{padding:4px 8px;gap:6px;flex-wrap:nowrap;min-height:38px;overflow:visible}
 #reviewHeader .identity{display:none}#workspaceTabs{flex-wrap:nowrap;gap:2px}#workspaceTabs button{min-height:28px;padding:5px 10px;font-size:12px}
-#projectTools{flex:1;flex-wrap:nowrap;min-width:0}#sourceLink{font-size:10px}#toolbar{position:absolute;top:38px;left:8px;z-index:18;background:var(--panel);padding:8px;border:1px solid var(--line);border-radius:6px;box-shadow:0 10px 28px #0005}
+#projectTools{flex:1;flex-wrap:nowrap;min-width:0}#sourceLink{font-size:10px}#toolbar{flex:0 0 auto;background:var(--panel);padding:4px 8px;border-bottom:1px solid var(--line)}
+#toolbar{gap:3px;align-items:center}
+#toolbar .comparison-control{min-height:28px;gap:5px;padding:3px 8px}
+#toolbar .comparison-control[hidden]{display:none}
+#toolbar .comparison-control[data-mode]{border-color:transparent;background:transparent;color:var(--muted)}
+#toolbar .comparison-control[data-mode]:is(:hover,.active){background:var(--selected);border-color:var(--accent);color:var(--selected-ink)}
+#toolbar .comparison-control[data-mode="head"]{margin-inline-end:6px}
+#toolbar .comparison-control[data-mode="head"]::after{content:"";position:absolute;inset-inline-end:-6px;width:1px;height:16px;background:var(--line)}
+#toolbar .comparison-control[data-mode="head"]{position:relative}
+#toggleComparisonChanges[aria-expanded="true"]{background:var(--selected);border-color:var(--accent)}
+#closeComparisonControls{margin-inline-start:auto;color:light-dark(#ab3350,#ff9bad)}
+#closeComparisonControls span{display:none}
+@media(max-width:600px){
+  #toolbar .comparison-control:has(.ui-icon){width:30px;padding-inline:4px}
+  #toolbar .comparison-control:has(.ui-icon)>span{display:none}
+}
+#comparison[data-mode="slider"]{position:relative;grid-template-rows:minmax(0,1fr) auto;overflow:hidden;gap:0;padding:0;--base-share:50%}
+#comparison[data-mode="slider"] .revision{grid-area:1/1;min-height:0;border:0;border-radius:0}
+#comparison[data-mode="slider"] .revision-label{visibility:hidden;height:0;padding:0;border:0}
+#comparison[data-mode="slider"][data-wipe-aligned="true"] #basePanel{
+  clip-path:inset(var(--wipe-top) calc(100% - var(--base-share)) var(--wipe-bottom) 0)
+}
+#comparison[data-mode="slider"][data-wipe-aligned="true"] #headPanel{
+  --wipe-end:calc(100% - var(--wipe-bottom));
+  clip-path:polygon(0 0,100% 0,100% 100%,0 100%,0 var(--wipe-end),var(--base-share) var(--wipe-end),var(--base-share) var(--wipe-top),0 var(--wipe-top))
+}
+#comparisonDivider{
+  position:relative;grid-area:1/1;justify-self:start;margin-inline-start:min(var(--base-share),calc(100% - 2px));
+  margin-block:var(--wipe-top,0px) var(--wipe-bottom,0px);width:2px;
+  background:var(--accent);z-index:1;pointer-events:none
+}
+#comparison:not([data-wipe-aligned="true"]) #comparisonDivider{visibility:hidden}
+#comparisonDivider span{position:absolute;top:6px;white-space:nowrap;padding:2px 6px;background:var(--panel);border:1px solid var(--line);border-radius:4px;font-size:11px}
+#comparisonDivider span:first-child{right:6px}
+#comparisonDivider span:nth-child(2){left:6px}
+#comparison[data-wipe-edge="new"] #comparisonDivider span:first-child,
+#comparison[data-wipe-edge="old"] #comparisonDivider span:nth-child(2){display:none}
+#comparisonGrip{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:28px;height:42px;border:1px solid var(--accent);border-radius:12px;background:var(--panel);font-size:15px;cursor:ew-resize;pointer-events:auto;touch-action:none}
+#comparison[data-wipe-edge="new"] #comparisonGrip{left:0;transform:translateY(-50%)}
+#comparison[data-wipe-edge="old"] #comparisonGrip{left:auto;right:0;transform:translateY(-50%)}
+#comparisonWipe{display:flex;grid-area:2/1;align-items:center;padding:3px 10px;gap:8px;background:var(--panel);border-top:1px solid var(--line);font-size:11px}
+#comparisonWipe input{flex:1;min-width:0;accent-color:var(--accent)}
+#comparisonDivider[hidden],#comparisonWipe[hidden]{display:none}
+#changesPanel{overflow:hidden;gap:7px}
+#changesPanel .change-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;flex:none}
+#changesPanel #changeSearch{grid-column:1/-1}
+#changesPanel .change-controls select{padding:4px 6px}
+#changeCount{flex:none;font-variant-numeric:tabular-nums}
+#changeList{min-height:52px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:1px 3px 1px 1px}
+#changeList .change-row{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;
+  width:100%;min-width:0;flex:0 0 auto;gap:8px;padding:7px 8px;
+}
+.change-summary{min-width:0}
+#changeList .change-row strong{
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  overflow:hidden;line-height:1.35;font-weight:650;
+}
+#changeList .change-row small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.3;margin-top:3px}
+.change-badge{
+  align-self:start;width:max-content;padding:2px 5px;border-radius:4px;
+  font-size:10px;line-height:1.3;text-transform:capitalize;color:var(--muted);
+  background:var(--surface);
+}
+.change-row.added .change-badge{color:light-dark(#137047,#80dda9)}
+.change-row.removed .change-badge{color:light-dark(#a3273f,#ff9bad)}
+.change-row.modified .change-badge{color:light-dark(#8b4e00,#ffca73)}
+#changeProperties{flex:0 1 auto;min-height:0;max-height:min(42vh,48%);overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+#changeProperties:not(:empty){border-top:1px solid var(--line);padding-top:8px}
+#changeProperties table{table-layout:fixed}
+#changeProperties th:first-child{width:34%}
+#changeProperties td{white-space:pre-wrap;vertical-align:top}
+.properties del,.properties .previous-value{color:light-dark(#a3273f,#ff9bad);text-decoration:line-through}
+.properties ins,.properties .new-value{color:light-dark(#137047,#80dda9);text-decoration:none}
 #toolbar[hidden],#reviewHeader[data-compact="true"] #toolbar[hidden]{display:none}#reviewHeader[data-compact="true"] #toolbar:not([hidden]){display:flex}.project-workspace{flex:1;min-width:0;min-height:0;display:flex}.project-workspace[hidden]{display:none}.project-workspace iframe{width:100%;height:100%;border:0}
 .split-options{position:relative}.split-options summary{cursor:pointer;padding:5px 8px;font-size:11px}.split-options>span{position:absolute;top:100%;left:0;z-index:19;padding:10px;width:260px;display:flex;flex-wrap:wrap;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:6px}
 #pairChooser{position:absolute;top:38px;left:8px;z-index:19;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:6px;max-width:calc(100% - 16px);box-shadow:0 12px 30px #0006}#pairChooser[hidden]{display:none}
@@ -55,9 +128,10 @@ body:has(#toolbar[hidden]) #comparison.paired.focus-pane .revision-label{display
 </style>
 <link rel="stylesheet" href="section-pages.css"><link rel="stylesheet" href="phone-polish.css"><link rel="stylesheet" href="workspace-chrome.css"><link rel="stylesheet" href="compact-surfaces.css"><link rel="stylesheet" href="history-timeline.css"><link rel="stylesheet" href="bom-browser.css"></head>
 <body>
-<header id="reviewHeader"><div class="identity"><span class="brand">K / VISUAL REVIEW</span><h1 id="filename">KiCad drawing</h1></div><div class="toolbar" id="toolbar"></div><div class="workspace-nav-cluster"><strong id="workspaceProjectName" class="workspace-project-name" aria-label="Active project"></strong><nav id="workspaceTabs" class="toolbar" aria-label="Workspace views"></nav></div><div class="workspace-search-cluster"><div id="workspaceBranchHost"></div><div id="workspaceSearchHost"></div></div><div class="workspace-action-cluster"><div id="projectTools" class="toolbar" aria-label="Paired review controls"></div><a id="sourceLink" target="_blank" rel="noopener noreferrer">GitHub source</a></div><div id="historyWorkspace" class="history-inset" hidden></div></header>
+<header id="reviewHeader"><div class="identity"><span class="brand">K / VISUAL REVIEW</span><h1 id="filename">KiCad drawing</h1></div><div class="workspace-nav-cluster"><strong id="workspaceProjectName" class="workspace-project-name" aria-label="Active project"></strong><nav id="workspaceTabs" class="toolbar" aria-label="Workspace views"></nav></div><div class="workspace-search-cluster"><div id="workspaceBranchHost"></div><div id="workspaceSearchHost"></div></div><div class="workspace-action-cluster"><div id="projectTools" class="toolbar" aria-label="Paired review controls"></div><a id="sourceLink" target="_blank" rel="noopener noreferrer">GitHub source</a></div><div id="historyWorkspace" class="history-inset" hidden></div></header>
 <div id="status" role="status" aria-live="polite">Loading KiCad files from GitHub…</div>
-<div class="workspace"><section id="simulationWorkspace" class="project-workspace" hidden aria-label="Simulation workspace"></section><section id="searchWorkspace" class="project-workspace" hidden aria-label="Search result workspace"></section><section id="projectWorkspace" class="project-workspace" hidden aria-label="Project settings"></section><section id="bomWorkspace" class="project-workspace" hidden aria-label="BoM browser"></section><main id="comparison" class="comparison"><section id="basePanel" class="revision"><div class="revision-label"><strong>BASE</strong><span id="baseRef"></span></div><div id="baseDrawing" class="placeholder">Loading base revision…</div></section><section id="headPanel" class="revision"><div class="revision-label"><strong id="headKind">HEAD</strong><span id="headRef"></span></div><div id="headDrawing" class="placeholder">Loading head revision…</div></section><section id="pairPanel" class="revision" hidden><div class="revision-label"><strong id="pairKind">COMPANION</strong><span id="pairRef"></span></div><div id="pairDrawing" class="placeholder">Choose a paired drawing.</div></section></main><aside id="changesPanel" class="changes" hidden aria-label="Saved object changes"><h2>Saved object changes</h2><p id="changeCount" role="status"></p><input id="changeSearch" type="search" placeholder="Find reference, object or sheet" aria-label="Find changed object"><select id="changeFilter" aria-label="Filter change type"><option value="all">All changes</option><option value="modified">Modified</option><option value="added">Added</option><option value="removed">Removed</option></select><div id="changeList" class="change-list"></div><section id="changeProperties" class="properties" aria-label="Before and after properties"></section><p>Compares saved drawing objects by UUID. Select a row to inspect properties and focus its saved position. Objects without stable IDs may appear as additions/removals.</p></aside></div>
+<div class="toolbar" id="toolbar" aria-label="Comparison controls" hidden></div>
+<div class="workspace"><section id="simulationWorkspace" class="project-workspace" hidden aria-label="Simulation workspace"></section><section id="searchWorkspace" class="project-workspace" hidden aria-label="Search result workspace"></section><section id="projectWorkspace" class="project-workspace" hidden aria-label="Project settings"></section><section id="bomWorkspace" class="project-workspace" hidden aria-label="BoM browser"></section><main id="comparison" class="comparison"><section id="basePanel" class="revision"><div class="revision-label"><strong>BASE</strong><span id="baseRef"></span></div><div id="baseDrawing" class="placeholder">Loading base revision…</div></section><section id="headPanel" class="revision"><div class="revision-label"><strong id="headKind">HEAD</strong><span id="headRef"></span></div><div id="headDrawing" class="placeholder">Loading head revision…</div></section><section id="pairPanel" class="revision" hidden><div class="revision-label"><strong id="pairKind">COMPANION</strong><span id="pairRef"></span></div><div id="pairDrawing" class="placeholder">Choose a paired drawing.</div></section><div id="comparisonDivider" aria-hidden="true" hidden><span>Old</span><span>New</span><div id="comparisonGrip" title="Drag to reveal Old or New">↔</div></div><label id="comparisonWipe" hidden><input id="comparisonPosition" type="range" min="0" max="100" value="50" aria-label="Old and New split position" aria-valuetext="50% Old, 50% New"></label></main><aside id="changesPanel" class="changes" hidden aria-label="Saved object changes"><h2>Saved changes</h2><div class="change-controls"><input id="changeSearch" type="search" placeholder="Find reference, object or sheet" aria-label="Find changed object"><select id="changeDomain" aria-label="Change category"><option value="all">All categories</option><option value="bom">BoM &amp; parts</option><option value="variant">Assembly variants</option></select><select id="changeFilter" aria-label="Filter change type"><option value="all">All changes</option><option value="modified">Modified</option><option value="added">Added</option><option value="removed">Removed</option></select></div><p id="changeCount" role="status"></p><div id="changeList" class="change-list"></div><section id="changeProperties" class="properties" aria-label="Before and after properties"></section></aside></div>
 <footer id="reviewFooter"><span class="comparison-note">Browser-only KiCad review</span> · 2D layers, properties and subsheets · SPIKE 3D board preview · Changes compares saved objects; Source view shows exact text edits.</footer>
 <script src="startup-health.js"></script><script src="chunked-replies.js"></script><script src="product-version.js"></script><script src="product-info.js"></script><script src="workspace-chrome.js"></script><script src="local-runtime.js"></script><script src="parsing.js"></script>
 <script src="browser-data.js"></script>

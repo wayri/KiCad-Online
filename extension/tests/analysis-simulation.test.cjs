@@ -125,6 +125,15 @@ function libraryDocument(){
  return {document:{createElement},all};
 }
 
+test('project simulation file listing includes QSPICE source and saved waveforms once',()=>{
+ const files=['design.kicad_sch','sim/power.qsch','sim/power.qraw','sim/power.qraw','sim/metadata.json'];
+ const entries=simulation.libraryEntries({files:files.map(path=>({path}))},data.family);
+ assert.deepEqual(entries.map(({path,kind})=>[path,kind]),[
+  ['sim/power.qraw','Waveform'],
+  ['sim/power.qsch','SPICE source']
+ ]);
+});
+
 test('inline library excludes metadata and separates report, overlay and hover actions',async()=>{
  const {document,all}=libraryDocument(),container=document.createElement('main');
  const files=['quickpi/package.json','reports/design.json','sim/metadata.json','sim/Encoder.wbk','sim/ac.raw','field.pocket-kivi.json','unclassified.csv'];

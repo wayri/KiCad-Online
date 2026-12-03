@@ -58,7 +58,7 @@
   const budget={remaining:MAX_NODES,truncated:false};
   const node=(tag,className)=>{if(budget.remaining<=0){budget.truncated=true;return null;}budget.remaining--;const result=doc.createElement(tag);if(className)result.className=className;return result;};
   const text=(parent,value)=>{if(!value)return;if(budget.remaining<=0){budget.truncated=true;return;}budget.remaining--;parent.append(doc.createTextNode(value));};
-  function link(parent,label,url,className){const valid=safeUrl(url);if(!valid)return false;const anchor=node('a',className);if(!anchor)return true;anchor.href=valid;anchor.target='_blank';anchor.rel='noopener noreferrer';text(anchor,label);parent.append(anchor);return true;}
+  function link(parent,label,url,className,onOpen){const valid=safeUrl(url);if(!valid)return false;const anchor=node('a',className);if(!anchor)return true;anchor.href=valid;anchor.target='_blank';anchor.rel='noopener noreferrer';if(onOpen)anchor.onclick=event=>{if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();onOpen();};text(anchor,label);parent.append(anchor);return true;}
   function inline(parent,source,depth=0){
    if(depth>=4||budget.remaining<=2){text(parent,source);return;}
    let plain='',i=0;const flush=()=>{text(parent,plain);plain='';};
@@ -90,6 +90,25 @@
      const pattern=options.provider==='gitlab'?/^@([A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,253}[A-Za-z0-9_])?)/:/^@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/;
      const login=pattern.exec(source.slice(i));
      if(login&&!/[A-Za-z0-9_-]/.test(source[i+login[0].length]||'')){flush();const mention=node('span','chat-mention');if(mention){mention.setAttribute('data-mention',login[1]);text(mention,login[0]);parent.append(mention);}i+=login[0].length;continue;}
+    }
+    if(ch==='#'&&(i===0||!/[A-Za-z0-9_/#]/.test(source[i-1]))){
+     const reference=/^#([1-9][0-9]{0,8})(?![A-Za-z0-9_])/.exec(source.slice(i));
+     const repository=options.repository;
+     if(reference&&typeof repository==='string'&&repository.length<=500&&
+        /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(repository)&&
+        repository.split('/').every(part=>part!=='.'&&part!=='..')){
+      const gitlab=options.provider==='gitlab';
+      let origin='https://github.com';
+      if(gitlab){
+       const host=safeUrl(options.host||'https://gitlab.com');
+       origin=host&&host.startsWith('https://')?new URL(host).origin:null;
+      }
+      if(origin){
+       flush();
+       link(parent,reference[0],origin+'/'+repository+(gitlab?'/-/issues/':'/issues/')+reference[1],'chat-issue-reference',options.onOpenIssue?()=>options.onOpenIssue(Number(reference[1])):undefined);
+       i+=reference[0].length;continue;
+      }
+     }
     }
     plain+=ch;i++;
    }

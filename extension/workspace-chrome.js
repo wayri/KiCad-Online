@@ -549,12 +549,14 @@
    ];
    const tabButtons=new Map();
    let activeTab='inspect';
+   const restrictedReviewTab=tab=>doc.body.getAttribute('data-review-panes-hidden')==='true'&&['comments','explorer'].includes(tab);
    panelState.right.resumeComments=()=>{
-    if(activeTab!=='comments')return;
+    if(activeTab!=='comments'||restrictedReviewTab(activeTab))return;
     if(activeController?.activateComments)activeController.activateComments();
     else activeController?.renderComments?.();
    };
    const activate=(tab,sub,{reveal=true}={})=>{
+    if(restrictedReviewTab(tab))return;
     if(tab==='layers'&&!boardMode())tab='inspect';
     const showFastPI=tab==='power'&&boardMode();
     if(!tabButtons.has(tab))tab='inspect';
@@ -628,6 +630,7 @@
      const active=id===activeTab;
      btn.setAttribute('aria-selected',String(active&&panelShown('right')));
      btn.tabIndex=active?0:-1;
+     if(id==='comments'||id==='explorer')btn.hidden=restrictedReviewTab(id);
      if(id==='layers')btn.hidden=!boardMode();
      if(id==='impedance')btn.hidden=!boardMode()||!doc.getElementById('openTraceImpedance');
     }
@@ -701,7 +704,15 @@
      if(n>0)btn.setAttribute('data-count',n>=99?'99+':String(n));
      else btn.removeAttribute('data-count');
     },
+    syncReviewPanes(){
+     commentGroup.hidden=restrictedReviewTab('comments');
+     if(restrictedReviewTab(activeTab)){
+      setPanelOpen('right',false);
+      activate('inspect',undefined,{reveal:false});
+     }else panelState.right.syncTabs();
+    },
     syncVisibility(){
+     this.syncReviewPanes();
      syncLeftSidebar();
      syncStandaloneIdentity();
      const pcbNow=boardMode();
@@ -746,6 +757,7 @@
    activeController?.setRightDock?.(rightDock);
    syncLeftSidebar();
    activate('inspect',undefined,{reveal:false});
+   rightDock.syncReviewPanes();
    host.KiCadUIIcons?.decorate?.(dockTabs);
    host.KiCadUIIcons?.decorate?.(explorerSubtabs);
    if(topNetNamesBtn)host.KiCadUIIcons?.decorate?.(topNetNamesBtn);
@@ -888,6 +900,7 @@
     }
    },
    reconcile,
+   syncReviewPanes(){rightDock?.syncReviewPanes();},
    close(){},
    dispose(){
     observer?.disconnect();modeObserver?.disconnect();detachUI?.dispose();

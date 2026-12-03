@@ -4,11 +4,12 @@
  const nativeEditor=Boolean(globalThis.KiCadVSCodeContext&&!globalThis.KiCadAndroidRuntime);
  const $=id=>document.getElementById(id),make=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;};
  const query=new URLSearchParams((globalThis.KiCadVSCodeContext&&!globalThis.KiCadAndroidRuntime?globalThis.KiCadVSCodeContext.search:location.search)),context=Object.fromEntries(['repository','ref','provider','host'].map(k=>[k,query.get(k)]).filter(([,v])=>v));
- let report=null,ticket=0,rowLimit=100,fieldLimit=200,selected=new Set(),chartMap=null,disposed=false,rotation=.65,tilt=.7,drag=null,simulation=null,plotTheme=null;
+ let report=null,ticket=0,rowLimit=100,fieldLimit=200,selected=new Set(),chartMap=null,disposed=false,rotation=.65,tilt=.7,drag=null,simulation=null;
  function applyTheme(theme){document.body.classList.toggle('dark',theme==='dark');if(!nativeEditor&&!globalThis.KiCadAndroidRuntime)document.body.dataset.uiTheme=theme;}
  if(!nativeEditor&&!globalThis.KiCadAndroidRuntime){
-  let inherited=query.get('uiTheme')||document.body.dataset.uiTheme;
-  if(!['light','dark'].includes(inherited))try{inherited=JSON.parse(localStorage.getItem('kicad:workspace-theme:v1')||'null')?.uiTheme;}catch{}
+  let inherited;
+  try{inherited=JSON.parse(localStorage.getItem('kicad:workspace-theme:v1')||'null')?.uiTheme;}catch{}
+  if(!['light','dark'].includes(inherited))inherited=query.get('uiTheme')||document.body.dataset.uiTheme;
   applyTheme(['light','dark'].includes(inherited)?inherited:document.body.classList.contains('dark')||matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
  }
  const locate=make('button','Locate net'),drawing=make('select'),hoverProbe=make('button','Hover probe in drawing');drawing.setAttribute('aria-label','Drawing for saved signal');locate.title='Highlight the exact saved voltage net in a drawing';$('probeTools').append(drawing,locate);let resultRevision=context.ref;
@@ -58,10 +59,10 @@
  const libraryMode=query.get('library')==='1';
  const detached=query.get('detached')==='1';
  if(libraryMode&&!detached)$('back').hidden=true;
- const reportMain=document.querySelector('main'),libraryHost=make('section'),libraryBack=make('button','Results library');
+ const header=$('analysisTitle').closest('header'),reportMain=document.querySelector('main'),libraryHost=make('section'),libraryBack=make('button','Results library');
  libraryHost.className='simulation-library-host';libraryHost.hidden=true;
  libraryBack.type='button';libraryBack.hidden=true;libraryBack.onclick=()=>showLibrary();
- reportMain.before(libraryHost);$('theme').parentElement.append(libraryBack);
+ reportMain.before(libraryHost);header.append(libraryBack);
  const localInput=make('input'),localButton=make('button','Open files');
  localInput.type='file';localInput.hidden=true;localInput.multiple=true;
  localInput.accept=[KiCadAnalysisData.simulationExtensions,'.egres','.json',...Array.from({length:32},(_,i)=>'.s'+(i+1)+'p')].join(',');
@@ -89,7 +90,7 @@
     message.className='analysis-detach-error';message.setAttribute('role','status');libraryHost.prepend(message);
    }
   };
-  $('theme').before(detach);
+  header.insertBefore(detach,libraryBack);
  }
  localInput.onchange=()=>{
   const chosen=[...(localInput.files||[])];localInput.value='';if(!chosen.length)return;
@@ -99,7 +100,7 @@
   }
   const files=new Map(chosen.map(file=>[file.name,file]));
   if(files.size!==chosen.length){$('status').textContent='Choose files with distinct names.';return;}
-  localFiles=files;detach.hidden=true;familyFilter.value='all';
+  localFiles=files;detach.hidden=true;familyFilter.value='all';markProjectFile();
   if(libraryMode||standalone){showLibrary(true);return;}
   const first=chosen.find(file=>/\.wbk$/i.test(file.name))||
    chosen.find(file=>KiCadAnalysisData.waveformPath(file.name))||chosen[0];
@@ -124,8 +125,74 @@
   if(paths.includes(original))drawing.value=original;
   resultFiles=[...new Set(inventory.files.filter(file=>KiCadAnalysisData.candidate(file.path)).map(file=>file.path))];
  }
+ const projectFileButtons=new Map();
+ function markProjectFile(){
+  for(const [path,control] of projectFileButtons){
+   if(!localFiles&&path===currentResultPath)control.setAttribute('aria-current','true');
+   else control.removeAttribute('aria-current');
+  }
+ }
+ function openProjectFile(path,inventory){
+  if(localFiles){
+   localFiles=null;
+   detach.hidden=false;
+   browse.hidden=true;
+   library?.close();
+   library=null;
+  }
+  acceptInventory(inventory);
+  libraryHost.hidden=true;reportMain.hidden=false;libraryBack.hidden=false;
+  familyFilter.value='all';filterFiles(path);
+  return load(path);
+ }
+ function mountProjectFiles(){
+  if(standalone)return;
+  const panel=make('aside'),heading=make('h2','Project files'),search=make('input');
+  const status=make('p','Finding simulation files…'),files=make('div');
+  panel.className='simulation-project-files';panel.setAttribute('aria-label','Project simulation files');
+  status.setAttribute('role','status');
+  search.type='search';search.placeholder='Find simulation files';search.setAttribute('aria-label','Find project simulation files');
+  panel.append(heading,search,status,files);libraryHost.before(panel);
+  document.body.classList.add('analysis-with-project-files');
+  browse.hidden=true;
+  readInventory().then(inventory=>{
+   if(disposed)return;
+   const entries=KiCadSimulationResults.libraryEntries(inventory,KiCadAnalysisData.family)
+    .sort((a,b)=>a.path.localeCompare(b.path));
+   function renderFiles(){
+    const query=search.value.trim().toLowerCase();
+    const folders=new Map();
+    projectFileButtons.clear();
+    files.replaceChildren();
+    for(const {path,kind} of entries){
+     if(!path.toLowerCase().includes(query))continue;
+     const slash=path.lastIndexOf('/');
+     const folder=path.slice(0,Math.max(slash,0));
+     let group=folders.get(folder);
+     if(!group){
+      group=make('div');
+      group.className='simulation-file-group';
+      if(folder)group.append(make('h3',folder));
+      folders.set(folder,group);files.append(group);
+     }
+     const control=make('button',path.slice(slash+1));
+     control.type='button';control.title=path+' · '+kind;
+     control.onclick=()=>openProjectFile(path,inventory);
+     group.append(control);projectFileButtons.set(path,control);
+    }
+    status.textContent=(projectFileButtons.size?'':query?'No matching files.':'No saved simulation files in this project.')+
+     (inventory.truncated?(projectFileButtons.size?'':' ')+'Only part of the project could be listed.':'');
+    markProjectFile();
+   }
+   search.oninput=renderFiles;
+   renderFiles();
+  }).catch(error=>{
+   if(!disposed)status.textContent=error.message;
+  });
+ }
  function showLibrary(reset=false){
   reportMain.hidden=true;libraryHost.hidden=false;libraryBack.hidden=true;
+  currentResultPath=null;markProjectFile();
   $('analysisTitle').textContent='Simulation';$('analysisTitle').removeAttribute('title');$('sourceLabel').textContent='';
   if(reset){library?.close();library=null;}
   if(library)return;
@@ -176,7 +243,7 @@
  async function request(type,extra={}){const response=await runtimeSend({type,...context,...extra});if(!response?.ok)throw Error(response?.error||'Unable to read saved results.');return response.result;}
  function option(select,label,value){const n=make('option',label);n.value=value;select.append(n);}
  function currentTheme(){
-  return plotTheme||(document.body.classList.contains('dark')||document.body.classList.contains('vscode-dark')||document.body.classList.contains('vscode-high-contrast')||document.body.dataset.uiTheme==='dark'?'dark':'light');
+  return (document.body.classList.contains('dark')||document.body.classList.contains('vscode-dark')||document.body.classList.contains('vscode-high-contrast')||document.body.dataset.uiTheme==='dark'?'dark':'light');
  }
  async function readProjectFile(path,options={}){
   const result=await request('project-file',{file:path,analysisBytes:/\.(?:raw|qraw|fft|qsch|asc)$/i.test(path),...(resultRevision?{ref:resultRevision}:{}),...options});
@@ -218,7 +285,7 @@
   chartMap=null;overlay.update(null,[]);
  }
  async function load(path,viewMode='map'){
- currentResultPath=path;
+ currentResultPath=path;markProjectFile();
  $('resultView').value=['2d','3d'].includes(viewMode)?viewMode:'map';
  hoverProbe.hidden=true;
  const localFile=localFiles?.get(path);
@@ -321,7 +388,6 @@
  }
  for(const button of document.querySelectorAll('nav button'))button.onclick=()=>activateTab(button.dataset.tab);
  $('file').onchange=()=>{browse.open=false;return load($('file').value);};$('plot').onchange=selectPlot;$('table').onchange=()=>{rowLimit=100;renderTable();};$('moreRows').onclick=()=>{rowLimit+=100;renderTable();};$('search').oninput=()=>{fieldLimit=200;renderFields();};$('xScale').onchange=$('yScale').onchange=draw;
- $('theme').onclick=()=>{plotTheme=currentTheme()==='dark'?'light':'dark';applyTheme(plotTheme);simulation?.setTheme(plotTheme);draw();};
  $('back').onclick=()=>{
   if(detached){window.close();return;}
   if(nativeEditor)void request('close-analysis-viewer',{file:query.get('file')}).catch(error=>{$('status').textContent=error.message;});
@@ -332,7 +398,6 @@
  };
  function rootAndroid(){try{return Boolean(window.KiCadAndroidRuntime||window.top.KiCadAndroid);}catch{return false;}}
  if(nativeEditor||detached){
-  $('theme').title='Toggle plot theme';
   const close=$('back');
   close.title=detached?'Close Simulation window':'Close report';close.setAttribute('aria-label',close.title);
   close.replaceChildren(globalThis.KiCadUIIcons?.icon('close')||document.createTextNode('×'));
@@ -349,12 +414,13 @@
   let theme;
   try{theme=JSON.parse(event.newValue||'null')?.uiTheme;}catch{return;}
   if(!['light','dark'].includes(theme))return;
-  plotTheme=null;applyTheme(theme);simulation?.setTheme(theme);draw();
+  applyTheme(theme);draw();
  }
  addEventListener('storage',syncWorkspaceTheme);
- const themeObserver=typeof MutationObserver==='function'?new MutationObserver(()=>{if(simulation&&!plotTheme)simulation.setTheme(currentTheme());}):null;
+ const themeObserver=typeof MutationObserver==='function'?new MutationObserver(()=>{if(simulation)simulation.setTheme(currentTheme());else draw();}):null;
  themeObserver?.observe(document.body,{attributes:true,attributeFilter:['class','data-ui-theme']});
  addEventListener('pagehide',()=>{disposed=true;ticket++;library?.close();removeEventListener('storage',syncWorkspaceTheme);observer.disconnect();if(chartFrame!==null)cancelAnimationFrame(chartFrame);themeObserver?.disconnect();closeSimulation();overlay.dispose();});
+ mountProjectFiles();
  if(libraryMode)showLibrary();
  else if(!standalone)(async()=>{try{
   const inventory=await readInventory();if(disposed||localFiles)return;acceptInventory(inventory);

@@ -33,15 +33,16 @@ function viewer(parameters, read, extras={}) {
   get('historyWorkspace').hidden = true; get('changesPanel').hidden = true; get('changeFilter').value = 'all';
   const timers=new Set();const calls = [], listeners = new Map(), parentMessages=[],parent={origin:'chrome-extension://test-id',postMessage:(message,origin)=>parentMessages.push({message,origin})};
   const document={getElementById:get,createElement:tag=>new Element(tag)};
+  const replacements=[];
   vm.runInNewContext(source, { URL, URLSearchParams, Number, Map, Set, Promise, parent,crypto:require('node:crypto').webcrypto,
     setTimeout:(fn,ms)=>{const timer={fn,ms};timers.add(timer);return timer;},clearTimeout:timer=>timers.delete(timer),
     KiCadGitHub: require('../parsing.js'), KiCadBrowserData: data, KiCadBomFieldTable:require("../bom-field-table.js"), KiCadDesignDiff: diff, KiCadViewState: viewState, KiCadPairedReview:pairedReview,
-    location: { search: '?'+new URLSearchParams(parameters) },
+    location: { search: '?'+new URLSearchParams(parameters), replace:url=>replacements.push(new URL(url)) },
     matchMedia: () => ({ matches: true }), addEventListener: (name, callback) => {const all=listeners.get(name)||[];all.push(callback);listeners.set(name,all);},
     chrome: { runtime: { getURL: (name) => 'chrome-extension://test-id/'+name,
       sendMessage: async (message) => { calls.push(message); return read(message); } } },
     document,...extras });
-  return { get, document, calls, parent, parentMessages,expire:()=>{for(const timer of [...timers])timer.fn();},dispatch:(type,event)=>listeners.get(type)?.forEach(fn=>fn(event)),pagehide:()=>listeners.get('pagehide')?.forEach(fn=>fn()), message: (event) => listeners.get('message').forEach(callback=>callback(event)), click: (text) => get('toolbar').children.find((node) => node.textContent === text).click() };
+  return { get, document, calls, parent, parentMessages,replacements,expire:()=>{for(const timer of [...timers])timer.fn();},dispatch:(type,event)=>listeners.get(type)?.forEach(fn=>fn(event)),pagehide:()=>listeners.get('pagehide')?.forEach(fn=>fn()), message: (event) => listeners.get('message').forEach(callback=>callback(event)), click: (text) => get('toolbar').children.find((node) => node.textContent === text).click() };
 }
 const parameters = {repository:'wayri/board', headRepository:'fork/board', file:'new.kicad_sch',
   oldFile:'old.kicad_sch', base:'a'.repeat(40), head:'b'.repeat(40)};
@@ -87,6 +88,139 @@ test('renamed designs compare properties and focus inside extension frames', asy
   assert.equal(view.get('changeList').children[0].textContent, 'No changes match this filter.');
 });
 
+test('History Changes starts in slider mode and shows inline saved values and variant overrides',async()=>{
+ const drawing=value=>sch(value).replace('(at 10 20 0)', '(at 10 20 0) (instances (project "Board" (path "/root" (variant (name "Production") (field (name "Value") (value "'+value+'"))))))');
+ const view=viewer({...parameters,comparisonView:'slider'},({ref,file})=>({ok:true,result:[{path:file,content:drawing(ref[0]==='a'?'1k':'2k')}]}));
+ await tick();
+ assert.equal(view.get('toolbar').hidden,false);
+ assert.equal(view.get('comparison').dataset.mode,'slider');
+ assert.equal(view.get('comparisonWipe').hidden,false);
+ const position=view.get('comparisonPosition'),styles={};
+ view.get('comparison').style={setProperty:(key,value)=>{styles[key]=value;}};
+ position.value='30';position.listeners.input();
+ assert.equal(styles['--base-share'],'30%');
+ assert.equal(position.getAttribute('aria-valuetext'),'30% Old, 70% New');
+ assert.equal(view.get('changesPanel').hidden,false);
+ const table=view.get('changeProperties').children.find(node=>node.tagName==='TABLE');
+ const value=table.children.find(row=>row.children[0]?.textContent==='Value');
+ assert.deepEqual(value.children[1].children.map(node=>[node.tagName,node.textContent]),[['SPAN','1k'],['SPAN',' → '],['INS','2k']]);
+ const reference=table.children.find(row=>row.children[0]?.textContent==='Reference');
+ assert.equal(reference.children[1].textContent,'R1');
+ assert.equal(reference.children[1].children.length,0);
+ view.get('changeDomain').value='variant';view.get('changeDomain').listeners.change();
+ assert.equal(view.get('changeList').children[0].children[0].children[0].textContent,'R1');
+ const head=view.get('headDrawing').children[0];
+ assert.equal(new URL(head.src).searchParams.get('reviewPanes'),'hidden');
+ view.message({origin:'chrome-extension://test-id',source:head.contentWindow,data:{type:'kicad-review:view',phase:'ready',file:parameters.file,view:{x:0,y:0,zoom:1}}});
+ view.click('Side by side');
+ assert.equal(head.messages.at(-1).message.command,'review-pane-visibility');
+ assert.equal(head.messages.at(-1).message.suppressed,false);
+ assert.equal(view.get('comparison').dataset.mode,'compare');
+ assert.equal(view.get('comparisonWipe').hidden,true);
+});
+
+test('automatic comparison accents mark removals and additions while unchanged values stay neutral',async()=>{
+ const text=(id,content)=>`(text "${content}" (uuid "${id}") (at 10 20 0))`;
+ const before=`(kicad_sch ${text('same','Shared')}${text('removed','Old note')}${text('changed','Old value')})`;
+ const after=`(kicad_sch ${text('same','Shared')}${text('added','New note')}${text('changed','New value')})`;
+ const view=viewer({...parameters,comparisonView:'slider'},({ref,file})=>({ok:true,result:[{path:file,content:ref===parameters.base?before:after}]}));
+ await tick();
+ const frames=[['base',parameters.oldFile],['head',parameters.file]];
+ for (const [side,file] of frames){
+  const drawing=view.get(side+'Drawing').children[0];
+  view.message({origin:'chrome-extension://test-id',source:drawing.contentWindow,data:{type:'kicad-review:view',phase:'ready',file,view:{x:0,y:0,zoom:1}}});
+  const highlight=drawing.messages.find(item=>item.message.command==='comparison-highlight').message;
+  const expected=side==='base'?'removed':'added';
+  assert.equal(highlight.changeKind,expected);
+  assert.deepEqual(Array.from(highlight.uuids),[expected]);
+ }
+ const rows=view.get('changeList').children;
+ assert.equal(rows.length,3);
+ const modified=rows.find(row=>row.className==='change-row modified');
+ assert.equal(modified.children[1].textContent,'modified');
+ modified.click();
+ assert.equal(modified.getAttribute('aria-pressed'),'true');
+ const table=view.get('changeProperties').children.find(el=>el.tagName==='TABLE');
+ const unchanged=table.children.find(row=>row.children[0]?.textContent==='X (mm)');
+ assert.equal(unchanged.children[1].textContent,'10');
+ assert.equal(unchanged.children[1].children.length,0);
+ const value=table.children.find(row=>row.children[0]?.textContent==='Text');
+ assert.deepEqual(value.children[1].children.map(node=>node.tagName),['SPAN','SPAN','INS']);
+ const removed=rows.find(row=>row.className==='change-row removed');
+ removed.click();
+ const oldTable=view.get('changeProperties').children.find(el=>el.tagName==='TABLE');
+ const deleted=oldTable.children.find(row=>row.children[0]?.textContent==='Text');
+ assert.equal(deleted.children[1].children[0].tagName,'DEL');
+});
+
+test('slider fits the overlapping drawing bounds after frame load and ribbon resize',async()=>{
+ const observers=[];
+ class ResizeObserver {
+  constructor(callback){this.callback=callback;this.observed=[];observers.push(this);}
+  observe(node){this.observed.push(node);}
+ }
+ const view=viewer({...parameters,comparisonView:'slider'},({file})=>({ok:true,result:[{path:file,content:sch('1k')}]}),{ResizeObserver});
+ await tick();
+ const comparison=view.get('comparison'),styles={};
+ comparison.style={setProperty:(key,value)=>{styles[key]=value;}};
+ const base=view.get('baseDrawing').children[0],head=view.get('headDrawing').children[0];
+ assert.equal(comparison.dataset.wipeAligned,'false');
+ let headTop=94;
+ const before={getBoundingClientRect:()=>({top:72,bottom:488})};
+ const after={getBoundingClientRect:()=>({top:headTop,bottom:490})};
+ for (const [frame,drawing] of [[base,before],[head,after]]){
+  frame.clientHeight=500;
+  frame.contentDocument={getElementById:id=>id==='drawingHost'?drawing:null};
+  frame.listeners.load();
+ }
+ assert.deepEqual(observers[0].observed,[base,head,before,after]);
+ assert.equal(comparison.dataset.wipeAligned,'true');
+ assert.equal(styles['--wipe-top'],'94px');
+ assert.equal(styles['--wipe-bottom'],'12px');
+ headTop=121;
+ observers[0].callback();
+ assert.equal(styles['--wipe-top'],'121px');
+ assert.equal(view.get('linkComparisonViews').hidden,true);
+ view.click('Side by side');
+ assert.equal(view.get('linkComparisonViews').hidden,false);
+ assert.equal(view.get('comparisonDivider').hidden,true);
+ assert.equal(view.get('toolbar').children.some(node=>['Unified compare','Full sheets'].includes(node.textContent)),false);
+ assert.ok(view.get('workspaceHelpers').children[1].children.some(node=>node.textContent==='Unified compare'));
+});
+
+test('closing History comparison opens the current branch tip in the single drawing viewer',async()=>{
+ const tip='c'.repeat(40);
+ const view=viewer({...parameters,comparisonView:'slider',historyBranch:'release/board',projectShell:'1',variantProject:'design.kicad_pro'},message=>
+  message.type==='revision-resolve'?{ok:true,result:{sha:tip}}:{ok:true,result:[]},
+  {KiCadProjectLaunch:{branchName:value=>value,mountBranchPicker(){}}});
+ await tick();
+ view.get('closeComparisonControls').click();
+ await tick();
+ const read=view.calls.find(message=>message.type==='revision-resolve');
+ assert.equal(read.ref,'release/board');
+ assert.equal(read.repository,parameters.headRepository);
+ const [target]=view.replacements;
+ assert.equal(target.pathname,'/browser-viewer.html');
+ assert.equal(target.searchParams.get('head'),tip);
+ assert.equal(target.searchParams.get('file'),parameters.file);
+ assert.equal(target.searchParams.get('historyBranch'),'release/board');
+ assert.equal(target.searchParams.get('projectShell'),'1');
+ assert.equal(target.searchParams.get('variantProject'),'design.kicad_pro');
+ assert.equal(target.searchParams.has('base'),false);
+ assert.equal(target.searchParams.has('comparisonView'),false);
+});
+
+test('closing comparison falls back to its Head revision if the branch tip could not be read',async()=>{
+ const view=viewer(parameters,message=>message.type==='revision-resolve'?{ok:false,error:'Repository unavailable'}:{ok:true,result:[]});
+ view.get('closeComparisonControls').click();
+ await tick();
+ assert.equal(view.calls.find(message=>message.type==='revision-resolve').ref,'HEAD');
+ const [target]=view.replacements;
+ assert.equal(target.searchParams.get('head'),parameters.head);
+ assert.equal(target.searchParams.get('comparisonReturn'),'head');
+ assert.equal(target.searchParams.has('base'),false);
+});
+
 test('added and removed designs never request the absent revision', async () => {
   for (const status of ['added','removed']) {
     const view = viewer({...parameters, status}, ({file}) => ({ok:true,result:[{path:file,content:sch('1k')}]}));
@@ -103,7 +237,7 @@ test('added and removed designs never request the absent revision', async () => 
 test('selecting an object removed from a schematic reveals its base drawing', async () => {
   const view = viewer(parameters, ({ref,file}) => ({ok:true,result:[{path:file,
     content:ref[0] === 'a' ? sch('1k') : '(kicad_sch)'}]}));
-  assert.equal(view.get('basePanel').hidden, true, 'schematic starts in head mode');
+  assert.equal(view.get('basePanel').hidden, false, 'direct schematic comparison starts side by side');
   view.click('Changes'); await tick();
   view.get('changeList').children[0].click();
   assert.equal(view.get('basePanel').hidden, false);
@@ -459,8 +593,15 @@ test('BoM top tab uses head inventory and preserves the loaded drawing',async()=
 
 test('one split button opens and closes a paired drawing without a second Unsplit control',async()=>{
  const view=viewer({...parameters,base:''},message=>message.type==='drawing-files'?{ok:true,result:{files:['board.kicad_pcb']}}:{ok:true,result:[]});
- const split=view.get('splitView');split.click();await tick();assert.equal(split.getAttribute('aria-label'),'Unsplit');assert.equal(split.getAttribute('aria-pressed'),'true');assert.equal(view.get('pairPanel').hidden,false);
+ const main=view.get('headDrawing').children[0];
+ view.message({origin:'chrome-extension://test-id',source:main.contentWindow,data:{type:'kicad-review:view',phase:'ready',file:parameters.file,view:{x:0,y:0,zoom:1}}});
+ const split=view.get('splitView');split.click();await tick();assert.equal(split.getAttribute('aria-label'),'Unsplit');
+ assert.equal(main.messages.at(-1).message.command,'review-pane-visibility');
+ assert.equal(main.messages.at(-1).message.suppressed,true);
+ assert.equal(new URL(view.get('pairDrawing').children[0].src).searchParams.get('reviewPanes'),'hidden');assert.equal(split.getAttribute('aria-pressed'),'true');assert.equal(view.get('pairPanel').hidden,false);
  assert.equal(view.get('projectTools').children.filter(n=>n.getAttribute('aria-label')==='Unsplit').length,1);split.click();await tick();assert.equal(split.getAttribute('aria-label'),'Split view');assert.equal(split.getAttribute('aria-pressed'),'false');assert.equal(view.get('pairPanel').hidden,true);
+ assert.equal(main.messages.at(-1).message.command,'review-pane-visibility');
+ assert.equal(main.messages.at(-1).message.suppressed,false);
  const companion=view.get('pairDrawing').children[0];assert.ok(companion);
  split.click();await tick();assert.equal(view.get('pairDrawing').children[0],companion);assert.equal(view.calls.length,1);
 });

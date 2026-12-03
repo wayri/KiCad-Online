@@ -34,6 +34,18 @@ test('links allow only explicit credential-free HTTP(S) and screenshots never lo
  assert.equal(tags(result,'img').length,0);
  for(const url of ['javascript:alert(1)','data:image/png;base64,abc','file:///x','https://user:password@example.com','https://example.com/\r\nfoo','../x','vscode://x'])assert.equal(chat.safeUrl(url),null);
 });
+test('issue references use the current repository and can open in the review panel',()=>{
+ const opened=[];
+ const result=chat.render(document(),'See #42 and `#7`.',{repository:'owner/board',onOpenIssue:number=>opened.push(number)});
+ const [issue]=tags(result,'a');
+ assert.equal(tags(result,'a').length,1);
+ assert.equal(issue.href,'https://github.com/owner/board/issues/42');
+ issue.onclick({button:0,preventDefault(){}});
+ assert.deepEqual(opened,[42]);
+ const unsafe=chat.render(document(),'See #42.',{repository:'owner/../private'});
+ assert.equal(tags(unsafe,'a').length,0);
+});
+
 test('canonical validated annotation becomes message text and small source-bound context metadata',()=>{
  const note=sample(),exported=comments.toMarkdown(note),body='Earlier conversation.\n\n'+exported+'\n\nA follow-up.';
  const result=chat.content(body);assert.equal(result.text,'Earlier conversation.\n\n'+note.text+'\n\nA follow-up.');

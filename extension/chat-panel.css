@@ -415,28 +415,89 @@ body #commentsSidebar>.comment-navigation .comment-transport-pill[data-transport
   background:var(--surface);color:var(--text);user-select:all;
 }
 .comment-focus-chip{
+  --focus-muted:color-mix(in srgb,var(--text) 76%,var(--panel));
+  --focus-line:color-mix(in srgb,var(--text) 24%,var(--panel));
+  --focus-control-height:max(24px,calc(26px * var(--ui-scale,1)));
   box-sizing:border-box;display:flex;flex-direction:column;min-width:0;min-height:0;
-  background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:11px;
-  box-shadow:0 12px 34px #0006;font:12px/1.45 system-ui,sans-serif;
+  background:var(--panel);color:var(--text);border:1px solid var(--focus-line);border-radius:11px;
+  box-shadow:0 12px 34px #0006;font:calc(12px * var(--ui-scale,1))/1.45 system-ui,sans-serif;
 }
 .comment-focus-header{
-  display:flex;align-items:center;gap:6px;flex:none;padding:5px 7px 5px 10px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;gap:6px;flex:none;padding:5px 8px 5px 11px;
+  background:var(--raised);border-bottom:1px solid var(--focus-line);border-radius:10px 10px 0 0;
 }
 .comment-focus-label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}
-.comment-focus-header button{flex:none;min-height:28px;padding:3px 6px}
-.comment-focus-header .comment-focus-close{min-width:28px;color:var(--close-ink,#eb8899);font-size:16px}
+.comment-focus-header button{
+  flex:none;min-height:var(--focus-control-height);padding:2px 6px;font-size:.9em;
+  background:transparent;color:var(--text);border:1px solid transparent;border-radius:5px;
+}
+.comment-focus-header button:hover{background:var(--hover);border-color:var(--focus-line)}
+.comment-focus-header .comment-focus-close{min-width:var(--focus-control-height);color:var(--close-ink,#eb8899);font-size:1.3em}
 .comment-focus-body{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
 .comment-focus-body > p,.comment-focus-note{margin:0;padding:10px 12px}
 .comment-focus-note p{white-space:pre-wrap;overflow-wrap:anywhere}
-.comment-focus-note small{color:var(--muted)}
+.comment-focus-note small{color:var(--focus-muted)}
 .comment-focus-body #commentThreadMessages:not([hidden]),.comment-focus-body .chat-panel{
   display:flex;flex:1;flex-direction:column;min-height:0;min-width:0;
 }
-.comment-focus-body .chat-panel{padding:0 8px 6px}
-.comment-focus-body .chat-header,.comment-focus-body .chat-composer{flex:none}
+.comment-focus-body .chat-panel{padding:0 10px 9px}
+.comment-focus-body .chat-panel .chat-header{flex:none;gap:4px;padding:4px 0;border-color:var(--focus-line)}
 .comment-focus-body .chat-header :is(.chat-back,.chat-close){display:none}
-.comment-focus-body .chat-messages{flex:1;min-height:0;max-height:none}
-.comment-focus-body .chat-composer{position:relative;margin:4px 0 0;padding:5px;max-height:60%}
+.comment-focus-body .chat-heading h2{position:absolute;clip-path:inset(50%);width:1px;height:1px}
+.comment-focus-body .chat-header-detail{flex-wrap:wrap;column-gap:5px;row-gap:1px}
+.comment-focus-body .chat-header-detail .chat-sync-status::before{margin-right:5px}
+.comment-focus-body :is(.chat-header-detail,.chat-time,.chat-edited,.chat-date-divider,.chat-keyboard-hint){color:var(--focus-muted)}
+.comment-focus-body .chat-messages{flex:1;min-height:0;max-height:none;padding:3px 4px 4px 0;scrollbar-color:var(--focus-line) transparent}
+.comment-focus-body .chat-date-divider{margin:5px 0 3px}
+.comment-focus-body .chat-root-message{
+  padding:6px;margin-bottom:4px;border-color:var(--line);border-inline-start-color:var(--accent);
+  background:var(--raised);
+}
+.comment-focus-body .chat-composer{
+  position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+  flex:none;gap:4px 6px;margin:4px 0 0;padding:6px;max-height:58%;
+  background:var(--raised);border-color:var(--focus-line);
+}
+.comment-focus-body .chat-composer:focus-within{border-color:var(--accent)}
+.comment-focus-body .chat-composer-body{grid-column:1/-1;gap:4px}
+.comment-focus-body .chat-compose-actions{grid-area:2/2;justify-content:flex-end}
+.comment-focus-body .chat-composer > .chat-keyboard-hint{grid-area:2/1;padding:0 2px;line-height:1.25}
+.comment-focus-body .chat-composer > .chat-status{grid-column:1/-1}
+.comment-focus-body .chat-compose-tools{gap:2px;padding-bottom:3px;border-color:var(--line)}
+.comment-focus-body .chat-compose-tools button{
+  min-height:var(--focus-control-height);gap:2px;padding:2px 5px;line-height:1.25;
+}
+.comment-focus-body .chat-compose-tools :is(.composer-tool,.chat-format-toggle){
+  flex:none;width:var(--focus-control-height);min-width:var(--focus-control-height);padding:2px;
+  background:transparent;border-color:transparent;color:var(--text);
+}
+.comment-focus-body .chat-compose-tools :is(.composer-tool,.chat-format-toggle):hover:not(:disabled),
+.comment-focus-body .chat-compose-tools .composer-tool[aria-pressed=true]{
+  background:var(--selected);border-color:var(--focus-line);color:var(--selected-ink,var(--text));
+}
+.comment-focus-body .chat-compose-tools .chat-mention-source{
+  flex:0 1 calc(109px * var(--ui-scale,1));min-width:6em;min-height:var(--focus-control-height);
+  padding:2px 20px 2px 5px;color:var(--text);border-color:var(--focus-line);
+}
+.comment-focus-body .chat-panel .chat-composer textarea{
+  min-height:3em;background:var(--surface);color:var(--text);border:1px solid var(--focus-line);padding:5px 7px;
+}
+.comment-focus-body .chat-composer textarea::placeholder{color:var(--focus-muted);opacity:1}
+.comment-focus-body .chat-compose-actions .comment-send-control{--send-height:var(--focus-control-height)}
+.comment-focus-body .chat-composer .comment-send-control > button.chat-send{
+  box-sizing:border-box;flex:none;width:calc(var(--send-height) + 6px);min-width:0;height:var(--send-height);
+  min-height:var(--send-height);margin:0;padding:0;
+  border:1px solid var(--accent);border-radius:6px 0 0 6px;background:var(--accent);color:var(--send-ink);
+}
+.comment-focus-body .chat-composer .comment-send-options>summary{width:var(--send-height)}
+.comment-focus-body .chat-composer .chat-send:disabled,
+.comment-focus-body .comment-send-control:has(.chat-send:disabled) .comment-send-options>summary{
+  opacity:1;background:var(--surface);border-color:var(--focus-line);color:var(--focus-muted);
+}
+@media(pointer:coarse){
+  .comment-focus-chip{--focus-control-height:max(36px,calc(26px * var(--ui-scale,1)))}
+  .comment-focus-body .chat-panel .chat-compose-tools button{min-height:var(--focus-control-height)}
+}
 #commentPins .pin[data-note-id], .comment-focus-ring{
   --marker-color:var(--comment-marker-ink,var(--accent,#79d7c0));
   box-sizing:border-box;width:26px;height:23px;min-height:23px;padding:0;
@@ -514,7 +575,13 @@ body[data-unified-dock=true] #commentsSidebar #githubPane .collaboration-guide{
 #commentsSidebar.compact-comments #commentsPane:has(>#commentSettings:not([hidden])) :is(#commentCategoryContent,#commentPeopleTracker){
   display:none
 }
-#commentsSidebar.compact-comments .comment-compose-top{flex-wrap:nowrap;margin:0;padding-block-end:1px}
+.comment-markdown-tabs{display:inline-flex;flex:none;gap:2px;align-items:center}
+.comment-markdown-tabs button{min-height:27px;padding:2px 6px;font-size:11px}
+.comment-markdown-preview{min-height:3.6em;max-height:45dvh;overflow:auto;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--control)}
+.comment-markdown-preview[hidden],#commentEditor #commentText[hidden],.chat-composer textarea[hidden]{display:none!important}
+#commentsSidebar.compact-comments .comment-compose-top{
+  display:flex;align-items:center;flex-wrap:wrap;margin:0;padding-block-end:3px;
+}
 #commentsSidebar.compact-comments .composer-image-preview:not(:has(> :not([hidden]))){display:none}
 .comment-format-anchor{position:relative;flex:none}
 #commentFormatting{
@@ -530,13 +597,17 @@ body[data-unified-dock=true] #commentsSidebar #githubPane .collaboration-guide{
   position:static;flex:none;margin:0;padding:0;border:0;background:transparent;
 }
 #commentsSidebar.compact-comments #commentComposerOptions>summary{
-  display:grid;place-items:center;min-height:26px;padding:0 4px;
-  list-style:none;border-radius:5px;color:var(--muted);font-size:11px;cursor:pointer;
+  display:grid;place-items:center;box-sizing:border-box;inline-size:calc(28px * var(--ui-scale,1));
+  block-size:calc(28px * var(--ui-scale,1));padding:4px;
+  list-style:none;border:1px solid transparent;border-radius:6px;
+  color:var(--muted);font-size:15px;line-height:1;cursor:pointer;
 }
 #commentsSidebar.compact-comments #commentComposerOptions>summary::-webkit-details-marker{display:none}
-#commentsSidebar.compact-comments #commentComposerOptions>summary:has(.ui-icon){width:26px;padding:0}
-#commentsSidebar.compact-comments #commentComposerOptions>summary:has(.ui-icon) .button-label{
-  position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;
+#commentsSidebar.compact-comments #commentComposerOptions>summary .ui-icon{
+  width:calc(16px * var(--ui-scale,1));height:calc(16px * var(--ui-scale,1));
+}
+#commentsSidebar.compact-comments #commentComposerOptions>summary:focus-visible{
+  outline:2px solid var(--accent);outline-offset:-2px;
 }
 #commentsSidebar.compact-comments #commentComposerOptions>summary:hover,
 #commentsSidebar.compact-comments #commentComposerOptions[open]>summary{background:var(--hover);color:var(--text)}
@@ -593,7 +664,7 @@ body[data-unified-dock=true] #commentsSidebar .chat-inline-search:focus{
 body[data-unified-dock=true] #commentsSidebar #commentEditor{
   margin:1px 0 3px;
   padding:4px 6px;
-  border:1px solid color-mix(in srgb,var(--accent) 42%,var(--line));
+  border:1px solid var(--line);
   border-radius:10px;
   background:var(--raised);
   box-shadow:none;
@@ -601,10 +672,6 @@ body[data-unified-dock=true] #commentsSidebar #commentEditor{
   gap:3px;
 }
 body[data-unified-dock=true] #commentsSidebar #commentEditor[hidden]{display:none!important}
-body[data-unified-dock=true] #commentsSidebar #commentEditor:focus-within{
-  border-color:var(--accent);
-  box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent);
-}
 .comment-inline-publish-bar{
   display:flex;
   align-items:center;

@@ -695,6 +695,7 @@ body[data-workspace-chrome][data-unified-dock=true] #frameControls :is(.workspac
   padding:2px 4px;
   flex:0 0 auto;
 }
+body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-comment-group[hidden],
 body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-context-group:not(:has(> :not([hidden]))){
   display:none!important;
 }
@@ -1120,7 +1121,7 @@ body[data-workspace-chrome][data-unified-dock=true] #layersContainer:not([hidden
 /* Comments can widen independently of the other review tools. */
 body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused)
   #designInspector:has(>#commentsSidebar:not([hidden])):not([hidden]){
-  --comments-width:clamp(342px,28vw,408px);
+  --comments-width:var(--comments-resized-width,clamp(342px,28vw,408px));
   flex-basis:min(var(--comments-width),46vw);
   width:min(var(--comments-width),46vw)!important;
   max-width:none;
@@ -1145,11 +1146,22 @@ body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused)
   }
 }
 body[data-workspace-chrome][data-unified-dock=true] #designInspector:has(>#commentsSidebar:not([hidden]))>.unified-panel-actions{
-  min-height:34px;padding:2px 6px 2px 8px;gap:4px;
+  min-height:34px;
+  padding:3px 6px 3px 8px;
+  gap:3px 4px;
+  justify-content:flex-start;
+  flex-wrap:wrap;
 }
-#designInspector>.unified-panel-actions>#commentPanelWidth[hidden]{display:none}
+#designInspector:has(>#commentsSidebar:not([hidden]))>.unified-panel-actions>button:not(#commentSyncButton){
+  display:none!important;
+}
+#designInspector>.unified-panel-actions>#commentPanelWidth{
+  margin-inline-start:auto;
+}
+#designInspector>.unified-panel-actions>#commentPanelWidth[hidden],
+#designInspector>.unified-panel-actions>.comment-header-navigation[hidden]{display:none}
 #designInspector>.unified-panel-actions>h2:has(+.comment-header-navigation:not([hidden])){
-  flex:none;margin-inline-end:2px;white-space:nowrap;font-size:12px;color:var(--text);
+  flex:none;margin:0 2px 0 0;overflow:visible;white-space:nowrap;font-size:12px;color:var(--text);
 }
 .comment-header-navigation{display:flex;flex:none;gap:1px;align-items:center;padding-inline-start:3px;border-inline-start:1px solid var(--line)}
 .comment-header-navigation:not(:has(+#commentSyncButton:not([hidden]))){margin-inline-end:auto}
@@ -1157,19 +1169,23 @@ body[data-workspace-chrome] #designInspector .comment-header-navigation>button{
   width:24px;min-width:24px;height:26px;min-height:26px;padding:4px;
   background:transparent;border-color:transparent;color:var(--text);
 }
+body[data-workspace-chrome] #designInspector .comment-header-navigation>#commentHome[aria-label="Issues"]{
+  width:auto;padding-inline:6px;gap:4px;white-space:nowrap;
+}
 body[data-workspace-chrome] #designInspector .comment-header-navigation>button:not(:disabled):hover{
   background:var(--hover);border-color:var(--line);
 }
-@container comments-dock (width < 310px){
+@container comments-dock (width < 345px){
   #designInspector>.unified-panel-actions>#commentSyncButton .comment-sync-label{display:none}
 }
-@container comments-dock (width < 252px){
-  #designInspector>.unified-panel-actions{flex-wrap:wrap}
-  #designInspector>.unified-panel-actions>.comment-header-navigation{order:1;margin-inline-end:auto}
+@container comments-dock (width < 270px){
+  #designInspector>.unified-panel-actions>.comment-header-navigation{
+    order:1;flex:1 0 100%;padding-inline-start:0;border-inline-start:0;margin-inline-end:0;
+  }
 }
 body[data-workspace-chrome] #designInspector>.unified-panel-actions>#commentSyncButton{
   display:inline-flex;align-items:center;justify-content:center;gap:4px;
-  width:auto;min-width:24px;height:26px;min-height:26px;margin-inline-end:auto;padding:0 5px;
+  width:auto;min-width:24px;height:26px;min-height:26px;margin:0;padding:0 4px;
   border-color:transparent;background:transparent;color:var(--muted);
   font-size:10px;line-height:1;white-space:nowrap;
 }
@@ -1198,7 +1214,20 @@ body[data-workspace-chrome][data-unified-dock=true] #designInspector>#commentsSi
   overflow:hidden;
 }
 body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar[hidden]{display:none!important}
-body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note{
+body[data-workspace-chrome][data-unified-dock=true] #designInspector:has(>#commentsSidebar:not([hidden]))>.sidebar-resizer{
+  display:none;
+}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar>.sidebar-resizer.left{
+  left:0;width:9px;background:transparent;
+}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar>.sidebar-resizer.left::after{
+  content:'';position:absolute;left:1px;top:50%;width:2px;height:24px;
+  transform:translateY(-50%);border-radius:2px;background:var(--muted);opacity:.6;
+}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar>.sidebar-resizer.left:is(:hover,:focus-visible,.resizing)::after{
+  background:var(--accent);opacity:1;
+}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commentList,.chat-conversation-notes) .note{
   border:1px solid var(--line);
   border-inline-start:2px solid var(--line);
   border-radius:8px;
@@ -1208,35 +1237,47 @@ body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentLis
   display:grid;
   gap:5px;
 }
-body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note.severity-critical{border-left-color:#ef4444}
-body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note.severity-major{border-left-color:#f97316}
-body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note.severity-minor{border-left-color:#eab308}
-#commentList .note .review-card-heading{
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commentList,.chat-conversation-notes) .note.severity-critical{border-left-color:#ef4444}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commentList,.chat-conversation-notes) .note.severity-major{border-left-color:#f97316}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commentList,.chat-conversation-notes) .note.severity-minor{border-left-color:#eab308}
+:is(#commentList,.chat-conversation-notes) .note .review-card-heading{
   display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;align-items:start;
 }
-#commentList .note .review-card-heading h3{
+:is(#commentList,.chat-conversation-notes) .note .review-card-heading h3{
   margin:0;padding-block:1px;font-size:12.5px;font-weight:650;line-height:1.35;
   overflow-wrap:anywhere;
 }
-#commentList .note .review-card-heading .review-state-badge{
+:is(#commentList,.chat-conversation-notes) .note .review-card-heading .review-state-badge{
   justify-self:end;padding:0 6px;font-size:10px;font-weight:550;line-height:1.6;
 }
-body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note p{
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commentList,.chat-conversation-notes) .note p{
   margin:0;font-size:12px;line-height:1.45;color:var(--text);
   white-space:pre-wrap;overflow-wrap:anywhere;
 }
-#commentsPane #commentList .note:has(.review-card-heading) .inspector-actions{
+#commentsPane :is(#commentList,.chat-conversation-notes) .note:has(.review-card-heading) .inspector-actions{
   gap:3px;margin:1px 0 0;padding-block-start:4px;
 }
-#commentsPane #commentList .note:has(.review-card-heading) .inspector-actions>button{
+#commentsPane :is(#commentList,.chat-conversation-notes) .note:has(.review-card-heading) .inspector-actions>button{
   min-height:26px;padding:3px 6px;border-color:transparent;border-radius:5px;
 }
-#commentsPane #commentList .note:has(.review-card-heading) .inspector-actions>.github-publish-action{
+#commentsPane :is(#commentList,.chat-conversation-notes) .note:has(.review-card-heading) .inspector-actions>.github-publish-action{
   background:var(--selected);color:var(--selected-ink,var(--text));
 }
-#commentsPane #commentList .note:has(.review-card-heading) .inspector-actions>button:not(:disabled):hover{
+#commentsPane :is(#commentList,.chat-conversation-notes) .note:has(.review-card-heading) .inspector-actions>button:not(:disabled):hover{
   border-color:var(--line);background:var(--hover);color:var(--text);
 }
+
+.chat-conversation-group{min-width:0;border-bottom:1px solid var(--line)}
+.chat-conversation-list .chat-conversation-group>.chat-conversation{border-bottom:0}
+.chat-conversation-fold{margin:0 7px 5px 10px}
+.chat-conversation-fold>summary{
+  padding:4px 6px;border-radius:5px;color:var(--muted);cursor:pointer;font-size:11px;
+}
+.chat-conversation-fold>summary:is(:hover,:focus-visible){background:var(--hover);color:var(--text)}
+.chat-conversation-notes{
+  min-width:0;margin:3px 0 0 7px;padding-inline-start:8px;border-inline-start:1px solid var(--line);
+}
+.chat-conversation-notes .note:last-child{margin-bottom:3px}
 
 /* Bus Unfold & Power Tree */
 .bus-highlight-all-btn{width:100%;margin-bottom:6px;min-height:28px;font-size:11.5px;border-color:var(--accent)!important;background:var(--selected)!important;color:var(--selected-ink)!important}

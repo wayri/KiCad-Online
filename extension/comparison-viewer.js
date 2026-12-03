@@ -159,4 +159,5 @@ $('loadRemote').onclick=async()=>{
  $('compare').disabled=false;$('compare').click();
  }catch(e){if(token===remoteGeneration){$('baseSummary').textContent='Base: remote load failed';$('headSummary').textContent='Head: remote load failed';status(e.message);}}
 };
+if(q.get('auto')==='1'&&!$('loadRemote').disabled&&$('baseRef').value&&$('headRef').value&&$('remoteFile').value)void $('loadRemote').onclick();
 })();

@@ -135,13 +135,60 @@ const KiCadCommentCompose = (() => {
       finally { if (canvas) { canvas.width=0; canvas.height=0; } }
     }
   }
+  const markdownActions=[
+    ['H','Heading','### ','','line'],['B','Bold','**','**'],['I','Italic','_','_'],
+    ['❯','Quote','> ','','line'],['<>','Code','`','`'],['↗','Link','[','](https://)'],
+    ['•','Bullet list','- ','','line'],['1.','Numbered list','1. ','','line'],
+    ['☑','Task list','- [ ] ','','line'],['@','Mention someone','@','','reference'],
+    ['#','Reference an issue','#','','reference']
+  ];
+  function addMarkdownActions(holder,input,button,changed){
+    for(const [label,name,prefix,suffix,mode] of markdownActions){
+      const tool=button(label,()=>{
+        if(input.disabled||input.hidden)return;
+        const start=input.selectionStart??input.value.length,end=input.selectionEnd??start;
+        const selected=input.value.slice(start,end)||(
+          mode==='reference'?'':mode==='line'?'Item':'text');
+        const before=input.value.slice(0,start);
+        const lead=mode==='line'&&before&&!before.endsWith('\n')?'\n':
+          mode==='reference'&&before&&!/\s$/.test(before)?' ':'';
+        const body=mode==='line'?selected.split('\n').map((line,index)=>
+          (prefix==='1. '?String(index+1)+'. ':prefix)+line).join('\n'):prefix+selected+suffix;
+        const next=before+lead+body+input.value.slice(end);
+        if(input.maxLength>=0&&next.length>input.maxLength)return;
+        input.value=next;
+        const cursor=start+lead.length+prefix.length;
+        input.setSelectionRange?.(mode==='line'?start+lead.length+body.length:cursor,
+          mode==='line'?start+lead.length+body.length:cursor+selected.length);
+        changed();
+        input.focus();
+      });
+      tool.title=name;tool.setAttribute('aria-label',name);
+      tool.onpointerdown=event=>event.preventDefault();
+      holder.append(tool);
+    }
+  }
+  function addWritePreview(document,input,button,render){
+    const tabs=document.createElement('div');tabs.className='comment-markdown-tabs';
+    tabs.setAttribute('role','group');tabs.setAttribute('aria-label','Comment editor mode');
+    const preview=document.createElement('div');preview.className='comment-markdown-preview';
+    const setPreview=show=>{
+      input.hidden=show;preview.hidden=!show;
+      write.setAttribute('aria-pressed',String(!show));read.setAttribute('aria-pressed',String(show));
+      if(show)preview.replaceChildren(render(input.value));
+    };
+    const write=button('Write',()=>{setPreview(false);input.focus();});
+    const read=button('Preview',()=>setPreview(true));
+    tabs.append(write,read);setPreview(false);
+    return {tabs,preview,reset:()=>setPreview(false)};
+  }
   function createNavigation(limit=40){
     const clean=route=>{if(!route||!['catalog','thread','compose'].includes(route.page))throw Error('Invalid comment route.');const value={page:route.page,category:['issue','discussion','all'].includes(route.category)?route.category:'all'};if(route.page==='thread'){if(!['issue','discussion'].includes(route.kind)||!Number.isSafeInteger(route.number)||route.number<1)throw Error('Invalid conversation route.');Object.assign(value,{kind:route.kind,number:route.number});}return value;};
     let routes=[clean({page:'catalog'})],index=0;
     const current=()=>({...routes[index]});
     return {current,push(route){const value=clean(route);if(JSON.stringify(value)===JSON.stringify(routes[index]))return current();routes=routes.slice(0,index+1);routes.push(value);if(routes.length>limit)routes.shift();index=routes.length-1;return current();},back(){if(index>0)index--;return current();},forward(){if(index<routes.length-1)index++;return current();},canBack:()=>index>0,canForward:()=>index<routes.length-1,reset(){routes=[clean({page:'catalog'})];index=0;return current();}};
   }
-  return {titleFromText,mentionAt,insertMention,extractMentions,tagAt,autocompleteAt,insertTag,rankSuggestions,clipboardImage,insertClipboardText,normalizeCapture,createNavigation};
+  return {titleFromText,mentionAt,insertMention,extractMentions,tagAt,autocompleteAt,insertTag,rankSuggestions,clipboardImage,insertClipboardText,normalizeCapture,createNavigation,addMarkdownActions,addWritePreview};
 })();
 if (typeof globalThis === 'object') globalThis.KiCadCommentCompose=KiCadCommentCompose;
 if (typeof module === 'object' && module.exports) module.exports=KiCadCommentCompose;

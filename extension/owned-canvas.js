@@ -306,6 +306,11 @@ const INST_UNIFORMS = [
   'u_accentColor', 'u_holeColor', 'u_selTex',
 ];
 
+function selectionAccent(viewport){
+  if(viewport.selectionColor==='comparison')return viewport.dark?'#ff7788':'#ba1739';
+  if(viewport.selectionColor==='comparison-addition')return viewport.dark?'#80dda9':'#137047';
+  return viewport.pcb?'#ffe18b':viewport.dark?'#78d5ff':'#006ca8';
+}
 class WebGL2Scene {
   constructor(host, onLost) {
     this.host = host;
@@ -839,7 +844,7 @@ class WebGL2Scene {
     const bgRGBA = parseRGBA(viewport.background(), 1);
     const paperRGBA = parseRGBA(viewport.paperColor(), 1);
     const holeRGBA = viewport.paperVisible ? paperRGBA : bgRGBA;
-    const accentHex = viewport.pcb ? '#ffe18b' : viewport.dark ? '#78d5ff' : '#006ca8';
+    const accentHex = selectionAccent(viewport);
     const accentRGBA = parseRGBA(accentHex, 1);
     const baseGray = viewport.dark ? [135 / 255, 145 / 255, 155 / 255] : [115 / 255, 123 / 255, 131 / 255];
     const dimAlpha = viewport.pcb ? 0.045 : 0.38;
@@ -1035,7 +1040,7 @@ class WebGL2Scene {
   }
 }
 
-const KiCadWebGL2 = Object.freeze({ WebGL2Scene, parseRGBA });
+const KiCadWebGL2 = Object.freeze({ WebGL2Scene, parseRGBA, selectionAccent });
 root.KiCadWebGL2 = KiCadWebGL2;
 })(globalThis);
 /* Owned browser Canvas2D engine. Geometry and source coordinates are in millimetres. */
@@ -1521,7 +1526,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       // Rebuild from live arrays on every call; avoid a second, potentially
       // board-sized flatMap array without caching mutable selection inputs.
       const primitives=new Set();list.forEach(net=>{const members=net.primitives||[];if(Array.isArray(members))members.forEach(p=>primitives.add(p));else primitives.add(members);});this.netPrimitives=primitives;
-      this.isolateNet=Boolean(options.isolate);this.highlightMode=['bright','dim','isolate'].includes(options.mode)?options.mode:(this.isolateNet?'isolate':'dim');this.isolateNet=this.highlightMode==='isolate';this.selectionColor=['source','layer'].includes(options.selectionColor)?options.selectionColor:'accent';}
+      this.isolateNet=Boolean(options.isolate);this.highlightMode=['bright','dim','isolate'].includes(options.mode)?options.mode:(this.isolateNet?'isolate':'dim');this.isolateNet=this.highlightMode==='isolate';this.selectionColor=['source','layer','comparison','comparison-addition'].includes(options.selectionColor)?options.selectionColor:'accent';}
 
     focusLayer(layer,mode='dim'){
 
@@ -1694,7 +1699,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
             if(!this.inView(p,view))continue;
             if(p.type==='text')paintedText++;
             const netColor=this.netClassColors?.get(p)||null;
-            const color=matches?(this.selectionColor==='layer'&&this.pcb&&p.layer?root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color:this.selectionColor!=='source'&&this.selectionColor!=='layer'?(this.pcb?'#ffe18b':this.dark?'#78d5ff':'#006ca8'):netColor):netColor;
+            const color=matches?(this.selectionColor==='layer'&&this.pcb&&p.layer?root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color:this.selectionColor!=='source'&&this.selectionColor!=='layer'?root.KiCadWebGL2.selectionAccent(this):netColor):netColor;
             const opacity=Math.min(dim&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(this.pcb?.045:.38):1,layerDim?.18:1);
             const contextGray=dim&&this.highlightMode!=='bright'&&!p.frame;
             const style={color:contextGray?(this.pcb&&p.layer?root.KiCadLayerColors?.contextColorFor?.(p.layer,this.dark)||(this.dark?'#87919b':'#737b83'):(this.dark?'#87919b':'#737b83')):color,opacity:matches?1:opacity};
@@ -1911,7 +1916,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
         if(!this.inView(p,view))continue;
         const pinOneColor=this.pcb&&this.showPinOneMarkers&&p.pinOne&&!p.hole?root.KiCadPCBRenderer?.pinOneColor:null;
         const netColor=this.netClassColors?.get(p)||null;
-        const color=p.kind==='via'?'#c5aa6c':matches&&!p.hole?(this.selectionColor==='layer'&&this.pcb&&p.layer?root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color:this.selectionColor!=='source'&&this.selectionColor!=='layer'?(this.pcb?'#ffe18b':this.dark?'#78d5ff':'#006ca8'):pinOneColor||netColor):pinOneColor||netColor,opacity=Math.min(dim&&!p.hole&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(this.pcb?.045:.38):1,layerDim&&!p.hole?.18:1);
+        const color=p.kind==='via'&&!(matches&&this.selectionColor?.startsWith('comparison'))?'#c5aa6c':matches&&!p.hole?(this.selectionColor==='layer'&&this.pcb&&p.layer?root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color:this.selectionColor!=='source'&&this.selectionColor!=='layer'?root.KiCadWebGL2.selectionAccent(this):pinOneColor||netColor):pinOneColor||netColor,opacity=Math.min(dim&&!p.hole&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(this.pcb?.045:.38):1,layerDim&&!p.hole?.18:1);
         const contextGray=dim&&this.highlightMode!=='bright'&&!p.hole&&!p.frame;
         const style={color:contextGray?(this.pcb&&p.layer?root.KiCadLayerColors?.contextColorFor?.(p.layer,this.dark)||(this.dark?'#87919b':'#737b83'):(this.dark?'#87919b':'#737b83')):color,opacity:matches&&!p.hole?1:opacity};
         if(!p.frame&&dnpSymbols?.has(p.ownerUuid||p.uuid)&&(contextGray||!matches||this.selectionColor==='source')){

@@ -87,7 +87,9 @@
         if(compareCurrent){
           if(sha.toLowerCase()===current.toLowerCase())throw Error('Choose a different revision to compare with the open design.');
           tell('Opening revision comparison…');
-          await options.navigate(historyQuery(comparisonQuery({...request,repository:request.headRepository,oldFile:request.file},sha,current)));
+          const query=historyQuery(comparisonQuery({...request,repository:request.headRepository,oldFile:request.file},sha,current));
+          query.set('comparisonView','slider');
+          await options.navigate(query);
         }else{
           if(SHA.test(current)&&sha.toLowerCase()===current.toLowerCase()){tell('This revision is already open.');return;}
           tell('Opening revision '+sha.slice(0,8)+'…');
@@ -330,6 +332,7 @@
       ],currentRef:options.getCurrentRef?.()||request.head,onOpen:sha=>openCommit(sha),onCompareCurrent:sha=>openCommit(sha,true),onCompare:(base,head)=>{
         if(disposed||!SHA.test(base)||!SHA.test(head)||base===head)return;
         const query=historyQuery(comparisonQuery({...request,repository:request.headRepository,oldFile:request.file},base,head));
+        query.set('comparisonView','compare');
         return (options.navigateComparison||options.navigate)(query);
       },onError:error=>tell(error?.message||String(error))});
       more.append(done,tools,discovery,advanced);
