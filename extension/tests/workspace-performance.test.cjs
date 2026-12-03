@@ -5,7 +5,7 @@ test('warm frames reuse population overlays; model, variant, path and object cha
  let reads=0;const objects=base.objects.map(item=>({...item,get kind(){reads++;return item.kind;}}));const cached=populationOverlayCache();
  assert.deepEqual(cached(objects,base,'default','a'),[]);const first=cached(objects,base,'default','b');assert.equal(first[0].item.id,'d');const count=reads;
  for(let i=0;i<100;i++)assert.equal(cached(objects,base,'default','b'),first);assert.equal(reads,count,'warm frames scanned design objects');
- const changed=objects.map(item=>({...item,properties:{Value:'2k'}}));assert.equal(cached(changed,base,'v1','a')[0].changed,true);
+ const changed=objects.map(item=>({...item,properties:{Value:'2k'}}));assert.deepEqual(cached(changed,base,'v1','a')[0].fields,['Value']);
  assert.equal(cached(changed,base,'default','a').length,0);
  const next={objects:changed};assert.equal(cached(changed,next,'v1','a').length,0,'base model replacement was not invalidated');
 });

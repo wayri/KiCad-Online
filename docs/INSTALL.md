@@ -1,11 +1,11 @@
 # Install KiCad Online
 
-Release package for browser extensions and VS Code is **0.30.0**. Store
+Release package for browser extensions and VS Code is **0.5.0**. Store
 submission and approval are separate from GitHub downloads. See [release status](RELEASE-STATUS.md).
 
-Download `kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.30.0.zip`,
-or `kicad-visual-review-firefox-0.30.0.zip` / `kicad-visual-review-vscode-0.30.0.vsix`
-from [the 0.30.0 GitHub release](https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0).
+Download `kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.5.0.zip`,
+or `kicad-visual-review-firefox-0.5.0.zip` / `kicad-visual-review-vscode-0.5.0.vsix`
+from [the 0.5.0 GitHub release](https://github.com/wayri/KiCad-Online/releases/tag/v0.5.0).
 Android 1.113 uses the separate [development APK](https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0).
 GitHub's automatic Source code archives are source checkouts, not installable extensions.
 
@@ -42,7 +42,7 @@ code --install-extension wayri.kicad-visual-review
 For a downloaded VSIX, replace the filename with the actual package:
 
 ```sh
-code --install-extension ./kicad-visual-review-vscode-0.30.0.vsix
+code --install-extension ./kicad-visual-review-vscode-0.5.0.vsix
 ```
 
 On macOS, VS Code's **Shell Command: Install 'code' command in PATH** enables this optional terminal route. The Extensions UI does not need it.
@@ -51,7 +51,7 @@ On macOS, VS Code's **Shell Command: Install 'code' command in PATH** enables th
 
 For the store version, open the [Chrome Web Store listing](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) and choose **Add to Chrome**. Review permissions and pin the icon if desired. Managed browsers may require IT approval.
 
-For a newer GitHub preview, install the unpacked package:
+For the GitHub build, install the unpacked package:
 
 1. Download the Chromium extension ZIP and extract it into a permanent folder. On Windows use **Extract All**; on macOS double-click the ZIP; on Linux use the archive manager or `unzip <downloaded-file.zip>`.
 2. Check that `manifest.json` is directly inside the selected folder.

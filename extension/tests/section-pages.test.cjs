@@ -1,5 +1,22 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {install,selector}=require('../section-pages.js');
+const {install,selector,closeToolTab}=require('../section-pages.js');
+test('engineering tools close their own extension tab without navigating history',async()=>{
+ const calls=[];
+ await closeToolTab({chrome:{tabs:{
+  getCurrent:async()=>({id:42}),
+  remove:async id=>calls.push(id)
+ }}});
+ assert.deepEqual(calls,[42]);
+});
+
+test('engineering tools retain Android routing and close directly outside an extension tab',async()=>{
+ const calls=[];
+ await closeToolTab({top:{KiCadAndroid:{closeTools:()=>calls.push('tools')}}});
+ await closeToolTab({top:{KiCadAndroid:{showHome:()=>calls.push('home')}}});
+ await closeToolTab({close:()=>calls.push('close')});
+ assert.deepEqual(calls,['tools','home','close']);
+});
+
 function fixture(){
  const microtasks=[],listeners={},pages=[];
  const host={MutationObserver:class{observe(){}},setTimeout:fn=>microtasks.push(fn)};

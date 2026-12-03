@@ -14,13 +14,13 @@ for(const provider of ['github','gitlab']){
   const h=await harness(provider),result=await h.list();assert.equal(result.threads.length,1);assert.equal(result.threads[0].author,'author');assert.equal(result.threads[0].url,provider==='github'?'https://github.com/owner/repo/issues/1':'https://gitlab.com/owner/repo/-/issues/1');assert.equal(JSON.stringify(result).includes('DO NOT EXPOSE'),false);assert.equal(JSON.stringify(result).includes('evil.example'),false);assert.equal(result.hasMore,false);assert.ok(h.calls.every(c=>c.init.method==='GET'&&c.init.redirect==='error'));
  });
  test(provider+' listing rejects invalid scope, pagination and overlarge provider pages',async()=>{
-  const h=await harness(provider);for(const extra of [{page:0},{page:6},{page:'2'},{cursor:'arbitrary'},{file:'../board.kicad_pcb'},{kind:'pull'}])await assert.rejects(h.list(extra));assert.equal(h.calls.length,0);
+  const h=await harness(provider);for(const extra of [{page:0},{page:Number.MAX_SAFE_INTEGER+1},{page:'2'},{cursor:'arbitrary'},{file:'../board.kicad_pcb'},{kind:'pull'}])await assert.rejects(h.list(extra));assert.equal(h.calls.length,0);
   const oversized=await harness(provider,url=>url.includes('/issues?')?Array.from({length:21},(_,i)=>row(i+1,{state:provider==='github'?'open':'opened'})):undefined);await assert.rejects(oversized.list(),/invalid/);
  });
  test(provider+' bounded pagination exposes next page and omits invalid identities',async()=>{
   const h=await harness(provider,url=>url.includes('/issues?')?Array.from({length:20},(_,i)=>row(i+1,{state:provider==='github'?'open':'opened',...(i===1?{number:0,iid:0}:{})})):undefined);
   const first=await h.list();assert.equal(first.threads.length,19);assert.equal(first.hasMore,true);assert.equal(first.nextPage,2);assert.equal(first.warnings.length,1);
-  const last=await h.list({page:5});assert.equal(last.hasMore,false);assert.equal(last.truncated,true);assert.ok(h.calls.some(c=>c.url.endsWith('page=5')));
+  const later=await h.list({page:6});assert.equal(later.hasMore,true);assert.equal(later.nextPage,7);assert.ok(h.calls.some(c=>c.url.endsWith('page=6')));
  });
 }
 test('GitHub Issue listing excludes pull requests and Discussion listing validates opaque cursors',async()=>{

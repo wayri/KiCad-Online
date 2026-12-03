@@ -1,6 +1,22 @@
 /* Full-page section navigation; existing controllers retain their fields and state. */
 ((root)=>{'use strict';
  const selector='#androidOpenProjectPage,#androidProjectSettingsSheet,#appMenuDialog,#androidSettingsDialog,#projectLibraryDialog,#githubDialog,#gitlabDialog,#androidProjectActionsSheet,#androidWorkspaceSheet,#androidToolsSheet,#androidSearchSheet,.android-reader-dialog,dialog.bom-manager:not([data-cross-select-panel]),#toolOverflow,#testpointSummaryPage,#viewerSettings';
+ async function closeToolTab(host=root){
+  let android;
+  try{android=host.top?.KiCadAndroid;}catch{}
+  if(android?.closeTools)return android.closeTools();
+  if(android?.showHome)return android.showHome();
+
+  const tabs=host.chrome?.tabs;
+  try{
+   const tab=await tabs?.getCurrent?.();
+   if(Number.isInteger(tab?.id)){
+    await tabs.remove(tab.id);
+    return;
+   }
+  }catch{}
+  host.close();
+ }
  function install(doc,host){
   const prepared=new WeakSet(),parents=new WeakMap(),inert=new Map();let active=null,origin=null;
   function isolate(){for(const [node,value]of inert)node.inert=value;inert.clear();if(!active)return;if(active.id==='viewerSettings'&&(host.innerWidth||0)>=700&&!doc.body?.classList?.contains?.('android-app'))return;for(const node of doc.body.children||[])if(node!==active&&!node.contains(active)&&!(node.tagName==='DIALOG'&&node.open)){inert.set(node,node.inert);node.inert=true;}}
@@ -18,6 +34,6 @@
   host.addEventListener?.('resize',isolate);
   scan();return{back,scan};
  }
- if(typeof module==='object'&&module.exports){module.exports={selector,install};return;}
- if(root.document){const start=()=>{root.KiCadSectionPages=install(root.document,root);};if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',start,{once:true});else start();}
+ if(typeof module==='object'&&module.exports){module.exports={selector,install,closeToolTab};return;}
+ if(root.document){root.KiCadSectionPages={closeToolTab};const start=()=>{Object.assign(root.KiCadSectionPages,install(root.document,root));};if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',start,{once:true});else start();}
 })(globalThis);

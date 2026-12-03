@@ -105,7 +105,7 @@ test('LTspice UTF-16 binary and Fast Access read identical saved samples',()=>{
 test('SPICE binary supports real doubles and saved AC components, and rejects truncation',()=>{
  const bytes=binaryRaw('real',[[0,.25],[1,.75]]);
  assert.deepEqual(data.parse('ngspice.raw',bytes).tables[0].rows,[[0,.25],[1,.75]]);
- assert.throws(()=>data.parse('truncated.raw',bytes.subarray(0,-8)),/payload size/);
+ assert.throws(()=>data.parse('truncated.raw',bytes.subarray(0,-8)),/Incomplete binary SPICE payload/);
  const ac=data.parse('ltspice.raw',binaryRaw('complex forward log',[[10,1,-.5],[100,.5,-1]],true));
  assert.deepEqual(ac.plots[0].series.map(s=>[s.signal.component,s.points[1].y]),[['real',.5],['imaginary',-1]]);
 });

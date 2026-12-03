@@ -8,7 +8,7 @@ const note=(gitlab=false)=>comments.validateComment({id:'note',text:'Check conne
 test('Native review adapter publishes formatted notes once and validates receipts',async()=>{
  const sent=[],storage=store(),api=create(project(),async message=>{sent.push(message);return{remoteRef:{repository:'owner/board',kind:'issue',number:7,publishedAt:time,url:'https://github.com/owner/board/issues/7'}};},comments,storage);
  const request={type:'github-publish-comment',comment:note(),destination:'new-issue'};
- const results=await Promise.all([api.send(request),api.send(request)]);assert.ok(results.every(r=>r.ok));assert.equal(sent.length,1);assert.equal(sent[0].type,'review-publish');assert.match(sent[0].body,/Severity/);assert.match(sent[0].body,/kicad-review:v1/);assert.equal(sent[0].title,'Check connector');assert.match(sent[0].operationId,/^[a-f0-9]{64}$/);
+ const results=await Promise.all([api.send(request),api.send(request)]);assert.ok(results.every(r=>r.ok));assert.equal(sent.length,1);assert.equal(sent[0].type,'review-publish');assert.match(sent[0].body,/kicad-review:v2/);assert.equal(comments.fromMarkdown(sent[0].body)[0].severity,'major');assert.equal(sent[0].title,'Check connector');assert.match(sent[0].operationId,/^[a-f0-9]{64}$/);
  assert.equal((await api.send(request)).ok,true);assert.equal(sent.length,1);
 });
 test('GitLab reviews stay bound to host, source revision and existing issue conversations',async()=>{
@@ -52,7 +52,7 @@ test('native chat bridge maps actions without colliding with provider dispatch a
 test('native chat annotations bind original text and rendered marker to the same source scope',async()=>{
  const sent=[],api=create(project(),async request=>{sent.push(request);return{messageId:'7'};},comments,store()),id='chat_annotation_123456789';
  const annotation=comments.validateComment({...note(),id,threadType:'issue'}),message={type:'chat-message-write',repository:'owner/board',ref:sha,file:annotation.anchor.file,thread:{kind:'issue',number:42},action:'create',body:annotation.text,clientMutationId:id,annotation};
- assert.equal((await api.send(message)).ok,true);assert.equal(sent[0].body,annotation.text);assert.match(sent[0].renderedBody,/<!-- kicad-review:v1 /);assert.equal(comments.fromMarkdown(sent[0].renderedBody)[0].id,id);
+ assert.equal((await api.send(message)).ok,true);assert.equal(sent[0].body,annotation.text);assert.match(sent[0].renderedBody,/<!-- kicad-review:v2 /);assert.equal(comments.fromMarkdown(sent[0].renderedBody)[0].id,id);
  assert.equal((await api.send({...message,body:'Different message'})).ok,false);assert.equal((await api.send({...message,action:'edit',messageId:'7',expectedUpdatedAt:time})).ok,false);assert.equal(sent.length,1);
 });
 test('native chat discovery normalizes null cursor and rejects foreign scope or wrong provider pagination',async()=>{
