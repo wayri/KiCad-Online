@@ -16,7 +16,7 @@
     const elapsed=document.createElement('small');copy.append(elapsed);
     const stop=document.createElement('button');stop.type='button';stop.className='loading-stop';stop.textContent='Stop';stop.hidden=typeof stopAction!=='function';stop.setAttribute('aria-label','Stop loading');pane.append(stop);
     stop.onclick=()=>{if(!active||stopping||typeof stopAction!=='function')return;stopping=true;stop.disabled=true;detail.textContent='Stopping…';try{Promise.resolve(stopAction()).catch(error=>{detail.textContent=error.message||'Could not stop loading.';stopping=false;stop.disabled=false;});}catch(error){detail.textContent=error.message||'Could not stop loading.';stopping=false;stop.disabled=false;}};
-    return {setStop(action){stopAction=action;stop.hidden=typeof action!=='function';stopping=false;stop.disabled=false;},stop(){stop.onclick();},show(stage,progress){
+    return {setTitle(value){title.textContent=value;},setStop(action){stopAction=action;stop.hidden=typeof action!=='function';stopping=false;stop.disabled=false;},stop(){stop.onclick();},show(stage,progress){
       if(stopping)return;
       detail.textContent=stage||'Please wait…';
       if(Number.isFinite(progress)){bar.max=1;bar.value=Math.max(0,Math.min(1,progress));}else bar.removeAttribute?.('value');

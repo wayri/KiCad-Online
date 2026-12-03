@@ -3,7 +3,7 @@ import {projectionCamera,resizeProjection,fitProjection} from './cameraProjectio
 import {selectionMatcher,selectionNetNames,pickSavedGeometry,tapGesture} from './selectionState.mjs';
 import {boardViewPresets,boardViewPreset} from './viewPresets.mjs';
 import {boxFitDistance} from './fitPolicy.mjs';
-import {probeViewportPlan,boardClipRange} from './renderQuality.mjs';
+import {probeViewportPlan,boardClipRange,renderNetMotion} from './renderQuality.mjs';
 import {createTerminalAnnotations} from './terminalLabels.mjs';
 import {createNetInspection} from './netInspection.mjs';
 
@@ -75,11 +75,12 @@ export function createProbeNetInspection(THREE,source,{maxRecords=8192}={}){
  return {group,update,state,setColorMode(value){colorMode=value==='accent'?'accent':'layer';current?.setColorMode(colorMode);},dispose:clear};
 }
 
-export function createSharedProbeViewport({THREE,OrbitControls,host,source,sourceScene,sourceRenderer,board,materialFor,instanceColorFor,selection={},selectionMode='all',orthographic=false,explodeAmount=0,netHighlightColor='layer',dark=true,onSelect,onViewChange,terminalSource,netInspectionSource,showNetNames=false,showTerminalNumbers,raf=requestAnimationFrame,caf=cancelAnimationFrame,Observer=ResizeObserver}){
+export function createSharedProbeViewport({THREE,OrbitControls,host,source,sourceScene,sourceRenderer,board,materialFor,instanceColorFor,selection={},selectionMode='all',orthographic=false,explodeAmount=0,netHighlightColor='layer',dark=true,onSelect,onViewChange,terminalSource,netInspectionSource,motionOutline,denseContext,showNetNames=false,showTerminalNumbers,raf=requestAnimationFrame,caf=cancelAnimationFrame,Observer=ResizeObserver}){
  if(!host?.append)throw Error('A connected probe viewport host is required.');
  const explosion=createExplodeView(THREE,netInspectionSource?.plan||{layers:[]});explosion.set(explodeAmount);
  const tree=cloneProbeTree(THREE,source,{materialFor,instanceColorFor}),scene=new THREE.Scene();scene.background=new THREE.Color(dark?0x151820:0xe7ebf1);scene.add(tree.root);
- const netInspection=netInspectionSource?createProbeNetInspection(THREE,netInspectionSource):null;if(netInspection){netInspection.setColorMode(netHighlightColor);scene.add(netInspection.group);}let netStatus=null;
+ const previewOutline=motionOutline?.clone(false);if(previewOutline)scene.add(previewOutline);
+ const netInspection=netInspectionSource?createProbeNetInspection(THREE,netInspectionSource):null;if(netInspection){netInspection.setColorMode(netHighlightColor);scene.add(netInspection.group);}let netStatus=null,netActive=false;
  // Reuse light settings, not shadow targets or GPU-generated PMREM targets,
  // which belong to the main context. No new shadow/AO/environment targets.
  for(const light of sourceScene.children.filter(node=>node.isLight)){const copy=light.clone();copy.castShadow=false;scene.add(copy);}
@@ -108,10 +109,28 @@ export function createSharedProbeViewport({THREE,OrbitControls,host,source,sourc
  }
  function invalidate(){if(alive&&!contextLost&&!frame)frame=raf(paint);}
  function updateSceneBounds(){tree.root.updateWorldMatrix(true,true);const sphere=new THREE.Box3().setFromObject(tree.root).getBoundingSphere(new THREE.Sphere());if(Number.isFinite(sphere.radius)&&sphere.radius>0){clipRadius=sphere.radius;clipCenter.copy(sphere.center);}}
- function paint(){frame=0;if(!alive||contextLost)return;controls.update();const clip=boardClipRange(camera.position.distanceTo(controls.target),clipRadius+clipCenter.distanceTo(controls.target));camera.near=clip.near;camera.far=clip.far;camera.updateProjectionMatrix();terminalAnnotations?.update();renderer.render(scene,camera);onViewChange?.();}
+ let moving=false,settleTimer=null;
+ function startMotion(){moving=true;clearTimeout(settleTimer);settleTimer=null;invalidate();}
+ function endMotion(){
+  clearTimeout(settleTimer);
+  settleTimer=setTimeout(()=>{moving=false;settleTimer=null;invalidate();},180);
+  invalidate();
+ }
+ function paint(){
+  frame=0;if(!alive||contextLost)return;
+  controls.update();
+  const clip=boardClipRange(camera.position.distanceTo(controls.target),clipRadius+clipCenter.distanceTo(controls.target));
+  camera.near=clip.near;camera.far=clip.far;camera.updateProjectionMatrix();
+  const motionPreview=moving&&selectionDim&&previewOutline&&netActive&&denseContext?.();
+  if(motionPreview){if(terminalAnnotations)terminalAnnotations.group.visible=false;}
+  else terminalAnnotations?.update();
+  if(motionPreview)renderNetMotion(renderer,scene,camera,tree.root,previewOutline);
+  else renderer.render(scene,camera);
+  onViewChange?.();
+ }
  function resize(){if(!alive)return;const w=Math.max(1,host.clientWidth||320),h=Math.max(1,host.clientHeight||240),ratio=probeViewportPlan(w,h,globalThis.devicePixelRatio).ratio;renderer.setPixelRatio(ratio);renderer.setSize(w,h,false);resizeProjection(camera,w/h);invalidate();}
  function selectedBounds(){
-  const netState=netInspection?.update(currentSelection),netActive=netState?.active;if(netInspection){netInspection.group.traverse(object=>{if(object.isInstancedMesh&&sourceMatrices.has(object))object.instanceMatrix=sourceMatrices.get(object);});explosion.overlay(netInspection.group);}
+  const netState=netInspection?.update(currentSelection);netActive=Boolean(netState?.active);if(netInspection){netInspection.group.traverse(object=>{if(object.isInstancedMesh&&sourceMatrices.has(object))object.instanceMatrix=sourceMatrices.get(object);});explosion.overlay(netInspection.group);}
   if(netStatus){netStatus.hidden=!netState?.nets.length;netStatus.textContent=netState?.nets.length?`Full net 3D: ${netState.tracks} rendered segments · ${netState.pads} pad surfaces · ${netState.vias} vias · ${netState.fills} fills${netState.omitted?`; ${netState.omitted} omitted`:""}. ${selectionDim?"Translucent original-color":"Original color"} context.`:"";netStatus.title=netState?.warnings.join("\n")||"";}
   applyLayers();const matches=selectionMatcher(currentSelection,board);let matched=0,count=0;const union=new THREE.Box3();anchorPoints=[];const pushAnchor=(pt,priority)=>{if(anchorPoints.length<256&&pt&&Number.isFinite(pt.x)&&Number.isFinite(pt.y)&&Number.isFinite(pt.z))anchorPoints.push({point:pt,priority});};tree.root.updateWorldMatrix(true,true);overlay.clear();
   for(const object of tree.pickables){if(!visible(object))continue;const records=object.userData.records||[object.userData.record];
@@ -157,14 +176,14 @@ export function createSharedProbeViewport({THREE,OrbitControls,host,source,sourc
   setSelection(!record?{}:!individual&&mode==='net'&&record.net?{netNames:[record.net]}:record.type==='Component'||typeof record.library==='string'?{references:[record.ref]}:{uuids:[record.uuid||record.id]});onSelect?.(record,{individual});selectionPoint=hit?.point?.clone()||null;invalidate();
  }
  const down=event=>gesture.down(event),move=event=>gesture.move(event),up=event=>{if(gesture.up(event)&&event.button===0)pick(event);},cancel=event=>gesture.cancel(event),lost=event=>{event.preventDefault();contextLost=true;if(frame)caf(frame);frame=0;},restored=()=>{contextLost=false;invalidate();};
- function dispose(){if(!alive)return;alive=false;netInspection?.dispose();netStatus?.remove();terminalAnnotations?.dispose();terminalStatus?.remove();if(frame)caf(frame);observer?.disconnect();controls?.removeEventListener('change',invalidate);controls?.dispose();
+ function dispose(){if(!alive)return;alive=false;clearTimeout(settleTimer);netInspection?.dispose();netStatus?.remove();terminalAnnotations?.dispose();terminalStatus?.remove();if(frame)caf(frame);observer?.disconnect();controls?.removeEventListener('change',invalidate);controls?.removeEventListener('start',startMotion);controls?.removeEventListener('end',endMotion);controls?.dispose();
   if(renderer){for(const [name,handler]of [['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',cancel],['webglcontextlost',lost],['webglcontextrestored',restored]])renderer.domElement.removeEventListener(name,handler);renderer.renderLists?.dispose();renderer.dispose();renderer.forceContextLoss?.();renderer.domElement.remove();}
   scene.remove(tree.root);tree.release();overlay.clear();overlayMaterial.dispose();for(const material of layerMaterials.values())material.dispose();layerMaterials.clear();dimMaterial.dispose();dimLineMaterial.dispose();scene.clear();
  }
  try{
   renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});renderer.shadowMap.enabled=false;renderer.outputColorSpace=sourceRenderer.outputColorSpace;renderer.toneMapping=sourceRenderer.toneMapping;renderer.toneMappingExposure=sourceRenderer.toneMappingExposure;
   const canvas=renderer.domElement;canvas.style.width='100%';canvas.style.height='100%';canvas.style.display='block';canvas.style.touchAction='none';canvas.tabIndex=0;canvas.setAttribute('aria-label','Interactive 3D probe. Drag to orbit, right-drag to pan, wheel or pinch to zoom, tap to select.');host.append(canvas);
-  controls=new OrbitControls(camera,canvas);controls.screenSpacePanning=true;controls.enableDamping=false;controls.addEventListener('change',invalidate);
+  controls=new OrbitControls(camera,canvas);controls.screenSpacePanning=true;controls.enableDamping=false;controls.addEventListener('change',invalidate);controls.addEventListener('start',startMotion);controls.addEventListener('end',endMotion);
   for(const [name,handler]of [['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',cancel],['webglcontextlost',lost],['webglcontextrestored',restored]])canvas.addEventListener(name,handler);
   if(netInspection&&host.ownerDocument){netStatus=host.ownerDocument.createElement('small');netStatus.setAttribute('role','status');netStatus.style.cssText='position:absolute;left:6px;right:6px;top:4px;pointer-events:none;font:10px/1.3 system-ui;background:var(--surface);color:var(--muted);';host.append(netStatus);}
   if(terminalSource){

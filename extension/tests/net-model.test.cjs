@@ -394,4 +394,90 @@ test('unlabelled UUID networks have honest readable display names and keep pin c
  assert.equal(displayName({kind:'pcb',name:uuid}),uuid,'a saved PCB name must not be guessed away simply because it resembles an ID');
 });
 
+test('unnamed schematic nets display one or both saved component pin names without linking sibling nets',()=>{
+ const definitions=['PGOOD','EN','~'].map((name,i)=>`(symbol "Local:P${i}" (symbol "P${i}_1_1"
+   (pin passive line (at 0 0 0) (length 2.54) (name "${name}") (number "1"))))`).join('');
+ const part=(ref,id,type,x,y)=>`(symbol (lib_id "Local:P${type}") (at ${x} ${y} 0) (unit 1) (uuid "${id}") (property "Reference" "${ref}"))`;
+ const source=powerSource(wire('both',[0,0],[10,0])+part('U1','a',0,0,0)+part('U2','b',1,10,0)+
+  wire('one',[0,10],[10,10])+part('U3','c',0,0,10)+part('U4','d',2,10,10)+
+  wire('labelled',[0,20],[10,20])+part('U5','e',0,0,20)+label('explicit','POWER_GOOD',10,20)+
+  wire('same',[0,30],[10,30])+part('U6','f',0,0,30)+part('U7','g',0,10,30),definitions);
+ const result=build([source],schRendered([source]));
+ const byWire=id=>result.nets.find(net=>net.uuids.includes(id));
+ assert.equal(byWire('both').displayName,'EN / PGOOD');
+ assert.equal(byWire('one').displayName,'PGOOD');
+ assert.equal(byWire('same').displayName,'PGOOD');
+ assert.equal(byWire('labelled').displayName,'POWER_GOOD');
+ for(const wire of ['both','one','same']){
+  const net=byWire(wire);
+  assert.deepEqual(net.names,[]);
+  assert.match(net.name,/^Unnamed network \(/);
+  assert.match(net.code,/^source:/);
+ }
+ assert.notEqual(byWire('one').id,byWire('same').id);
+ assert.deepEqual(relatedSchematicNets(result.nets,byWire('one').id).matches.map(match=>match.id),[byWire('one').id]);
+});
+
  test('selected trace totals sum saved segment and arc centerlines once, omitting invalid geometry',()=>{const api=require('../net-model.js'),line={kind:'segment',path:'board.kicad_pcb',uuid:'a',saved:{tree:['segment',['start',0,0],['end',3,4]]}},arc={kind:'arc',path:line.path,uuid:'b',saved:{tree:['arc',['start',1,0],['mid',0,1],['end',-1,0]]}};const total=api.selectedTrackLength([line,line,arc,{kind:'via',uuid:'v'},{kind:'segment',uuid:'bad',saved:{tree:['segment']}}]);assert.equal(total.count,2);assert.equal(total.omitted,1);assert.ok(Math.abs(total.lengthMm-(5+Math.PI))<1e-9);});
+
+test("bus highlighting follows one scalar lane through transit and repeated sheets",()=>{
+  const {resolve}=require("../overview-connectivity.js");
+  const bus=(id,start=0,end=20)=>'(bus (pts (xy '+start+' 10) (xy '+end+' 10)) (uuid "'+id+'"))';
+  const entry=(id,x)=>'(bus_entry (at '+x+' 10) (size 1 1) (uuid "'+id+'"))';
+  const tap=(name,x)=>entry("entry-"+name,x)+wire("wire-"+name,[x+1,11],[x+1,15])+label("label-"+name,name,x+1,15);
+  const pin=(id,name,x)=>'(sheet (uuid "'+id+'") (pin "'+name+'" input (at '+x+' 10 0) (uuid "pin-'+id+'")))';
+  const port="DATA[0..1]";
+  const files=[
+    schematic(bus("root-bus")+tap("DATA0",4)+tap("DATA1",12)+pin("mid",port,20)+pin("separate",port,32)),
+    schematic(bus("mid-a",0,9)+bus("mid-b",9,20)+label("mid-port",port,0,10,"hierarchical_label")+pin("leaf",port,20),"mid.kicad_sch"),
+    schematic(bus("leaf-bus")+label("leaf-port",port,0,10,"hierarchical_label")+tap("DATA0",4)+tap("DATA1",12),"leaf.kicad_sch"),
+  ];
+  const placements=[
+    {id:"root",path:files[0].path},
+    {id:"mid",path:files[1].path,parentId:"root",sheetId:"mid"},
+    {id:"connected",path:files[2].path,parentId:"mid",sheetId:"leaf"},
+    {id:"separate",path:files[2].path,parentId:"root",sheetId:"separate"},
+  ];
+  const designs=new Map(files.map(f=>[f.path,sch.build(diff.parse(f.content),f.path)]));
+  const cache=require("../net-model.js").createBuilder();
+  for (const result of [build(files,designs),cache.build(files,designs),cache.build(files,designs)]) {
+    const seed=result.nets.find(net=>net.path===files[0].path&&net.name==="DATA0");
+    const graph=resolve([...result.nets,...result.busNets],[{netId:seed.id,instanceId:"root"}],placements);
+    assert.deepEqual(new Set(graph.matches.map(match=>match.instanceId)),new Set(["root","mid","connected"]));
+    assert.ok(graph.matches.every(({net})=>net.name==="DATA0"));
+    const primitives=(instanceId)=>new Set(graph.matches.filter(match=>match.instanceId===instanceId)
+      .flatMap(({net})=>net.primitives.map(p=>p.uuid)));
+    assert.ok(primitives("root").has("root-bus"));
+    assert.ok(primitives("root").has("entry-DATA0"));
+    assert.ok(!primitives("root").has("entry-DATA1"));
+    assert.ok(primitives("mid").has("mid-a"));
+    assert.ok(primitives("mid").has("mid-b"));
+    assert.ok(primitives("connected").has("wire-DATA0"));
+    assert.ok(!primitives("connected").has("wire-DATA1"));
+    assert.equal(graph.links.length,2);
+    const child=result.nets.find(net=>net.path===files[2].path&&net.name==="DATA0");
+    const reverse=resolve([...result.nets,...result.busNets],[{netId:child.id,instanceId:"connected"}],placements);
+    assert.ok(reverse.matches.some(({net,instanceId})=>net===seed&&instanceId==="root"));
+  }
+});
+
+test("global group bus labels connect alias members and keep unrelated taps out",()=>{
+  const {resolve}=require("../overview-connectivity.js");
+  const make=(path,hasEntry)=>schematic(
+    (hasEntry?'(bus_alias "Control" (members "OE" "WE"))':"")
+    +'(bus (pts (xy 0 10) (xy 20 10)) (uuid "trunk"))'
+    +label("bus-label","MEM{Control}",0,10,"global_label")
+    +(hasEntry?'(bus_entry (at 5 10) (size 1 1) (uuid "right-tap"))':"")
+    +wire("oe",[6,11],[6,15])+label("oe-label","MEM.OE",6,15)
+    +wire("we",[13,11],[13,15])+label("we-label","MEM.WE",13,15),path);
+  const files=[make("source.kicad_sch",true),make("target.kicad_sch",false)];
+  const drawings=new Map(files.map(f=>[f.path,sch.build(diff.parse(f.content),f.path)]));
+  const cache=require("../net-model.js").createBuilder();
+  for (const result of [build(files,drawings),cache.build(files,drawings),cache.build(files,drawings)]) {
+    const seed=result.nets.find(net=>net.path===files[0].path&&net.name==="MEM.OE");
+    const graph=resolve([...result.nets,...result.busNets],[seed.id],files.map(f=>({id:f.path,path:f.path})));
+    assert.deepEqual(graph.matches.map(({net})=>net.name),Array(4).fill("MEM.OE"));
+    assert.equal(graph.links[0].name,"MEM.OE");
+    assert.ok(graph.matches.filter(({net})=>net.busLane).every(({net})=>net.primitives.some(p=>p.uuid==="trunk")));
+  }
+});

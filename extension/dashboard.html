@@ -1,39 +1,51 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>KiCad Online · Projects</title><link rel="stylesheet" href="dashboard.css"></head><body>
-<header class="topbar"><a class="brand" href="dashboard.html"><img src="icons/icon48.png" alt=""><span>KiCad Online<small>Your projects</small></span></a><nav aria-label="Workspace"><button id="dashboardTheme" class="nav-badge theme-toggle" type="button" aria-pressed="false">Light theme</button><a class="nav-badge" href="options.html">Settings</a><details class="dashboard-help"><summary class="nav-badge" aria-label="Help">?</summary><div><a href="terms.html" target="_blank" rel="noopener">Terms &amp; disclaimers</a><button type="button" data-product-about>About KiCad Online</button></div></details></nav></header>
+<header class="topbar"><a class="brand" href="dashboard.html"><img src="icons/icon48.png" alt=""><span>KiCad Online<small>Your projects</small></span></a><nav class="dashboard-header-actions" aria-label="Workspace">
+  <a class="header-control" href="calculator-viewer.html" target="_blank" rel="noopener" data-icon="calculator" aria-label="Calculators" title="Calculators"><span>Calculators</span></a>
+  <a class="header-control" href="gerber-viewer.html" target="_blank" rel="noopener" data-icon="layers" aria-label="Gerber analyzer" title="Gerber analyzer"><span>Gerber analyzer</span></a>
+  <button id="dashboardTheme" class="header-control" type="button" data-icon="theme" aria-label="Light theme" title="Light theme" aria-pressed="false">Light theme</button>
+  <a class="header-control" href="options.html" data-icon="gear" aria-label="Settings" title="Settings"><span>Settings</span></a>
+  <details class="dashboard-help">
+  <summary class="header-control header-help-control" aria-label="Help" title="Help" data-icon="help"></summary>
+  <div class="dashboard-help-menu">
+    <a href="terms.html" target="_blank" rel="noopener" data-icon="page">Terms &amp; disclaimers</a>
+    <button id="dashboardCompatibility" type="button" data-icon="design-sheet" aria-haspopup="dialog">File compatibility</button>
+    <button type="button" data-icon="info" data-product-about>About KiCad Online</button>
+  </div>
+</details></nav></header>
 <main>
   <section class="project-controls" aria-label="Find or open a project">
     <div class="project-command">
       <h1>Projects</h1>
-      <label class="search"><span class="sr-only">Search recent projects</span><span class="search-icon" data-icon="search" aria-hidden="true"></span><input id="searchProjects" type="search" placeholder="Search projects, repositories or servers" autocomplete="off"></label>
-      <nav class="dashboard-tools" aria-label="Engineering tools">
-        <a class="tool-link" href="calculator-viewer.html" target="_blank" rel="noopener" data-icon="calculator" title="Engineering calculators"><span>Calculators</span></a>
-        <a class="tool-link" href="gerber-viewer.html" target="_blank" rel="noopener" data-icon="layers" title="Inspect fabrication layers and drill files"><span>Gerber analyzer</span></a>
-      </nav>
+      <form id="openProject" class="project-input" role="search">
+        <div class="search">
+          <label class="sr-only" for="searchProjects">Search recent projects or paste a project link</label>
+          <span class="search-icon" data-icon="search" aria-hidden="true"></span>
+          <input id="searchProjects" type="search" role="combobox" aria-autocomplete="list" aria-controls="projectSuggestions" aria-expanded="false"
+            placeholder="Search projects or paste a project link" maxlength="1000" autocomplete="off" spellcheck="false">
+        </div>
+        <button id="openOnline" type="submit" hidden disabled>Open link</button>
+        <ul id="projectSuggestions" class="project-suggestions" role="listbox" aria-label="Project suggestions" hidden></ul>
+      </form>
     </div>
     <div class="open-actions" role="group" aria-label="Open a project">
-      <form id="openProject">
-        <label class="sr-only" for="onlineSource">Online project source</label>
-        <select id="onlineSource" disabled>
-          <option value="auto">Project link</option>
-          <option value="gitea">Gitea / Forgejo</option>
-          <option value="bitbucket">Bitbucket Cloud</option>
-          <option value="drive">Google Drive</option>
-        </select>
-        <label class="sr-only" for="projectUrl">Online project URL</label>
-        <input id="projectUrl" type="url" placeholder="Paste a project link" required maxlength="1000" autocomplete="off" disabled>
-        <button id="openOnline" type="submit" data-icon="repository" disabled>Open</button>
-        <div id="driveSettings" hidden>
-          <label for="driveApiKey">Google Drive API key</label>
-          <input id="driveApiKey" type="password" maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="driveHelp">
-          <small id="driveHelp">Direct import uses a public link and a Google Cloud API key with Drive API enabled. Use Open folder for private Drive projects synced to this computer.</small>
-        </div>
-      </form>
+      <label class="sr-only" for="onlineSource">Project link source</label>
+      <select id="onlineSource" disabled>
+        <option value="auto">Detect link source</option>
+        <option value="gitea">Gitea / Forgejo</option>
+        <option value="bitbucket">Bitbucket Cloud</option>
+        <option value="drive">Google Drive</option>
+      </select>
       <div class="local-actions">
         <button id="dashboardOpenFiles" class="primary" data-icon="page" type="button">Open files</button>
         <button id="dashboardOpenFolder" class="primary secondary-action" data-icon="folder" type="button">Open folder</button>
         <input id="dashboardFileInput" type="file" multiple hidden aria-label="Open local KiCad or Altium files">
         <input id="dashboardFolderInput" type="file" multiple webkitdirectory hidden aria-label="Open local project folder">
       </div>
+    </div>
+    <div id="driveSettings" hidden>
+      <label for="driveApiKey">Google Drive API key</label>
+      <input id="driveApiKey" type="password" maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="driveHelp">
+      <small id="driveHelp">Direct import uses a public link and a Google Cloud API key with Drive API enabled. Use Open folder for private Drive projects synced to this computer.</small>
     </div>
     <p class="folder-guidance">Use Open folder for a local project, a synced Google Drive folder, or a mounted NAS folder. Make Drive files available locally and mount the NAS first, then select the project folder in the system picker.</p>
   </section>
@@ -54,9 +66,25 @@
     <p id="dashboardStatus" class="status" role="status" aria-live="polite"></p><div id="recentProjects" class="project-grid"></div><div id="emptyProjects" class="empty" hidden><div class="empty-mark" aria-hidden="true">▧</div><h3>No recent projects yet</h3><p>Projects you open after this update will appear here. Earlier browsing history is not imported.</p><p>Open a repository, files, or a folder to get started.</p></div></section>
   <footer>
     <div class="footer-meta"><small class="version-badge" data-product-version>Development checkout</small><button id="clearHistory" class="quiet" type="button" disabled>Clear history</button></div>
-    <div class="capability-badges" aria-label="Supported project views"><span>Schematic</span><span>PCB layout</span><span>3D</span><span>Power tree</span><span>BoM</span><span class="experimental-pill">Altium · Experimental</span></div>
+    <div class="capability-badges" aria-label="Supported project views"><span>Schematic</span><span>PCB layout</span><span>3D</span><span>Power tree</span><span>BoM</span><span class="experimental-pill">Altium · Experimental</span><span class="experimental-pill">EAGLE boards · Experimental</span></div>
     <p>History stores up to 50 project locations in this browser. Local files must be selected again after their workspace closes.</p>
   </footer>
 </main>
 <dialog id="clearDialog"><h2>Clear recent project history?</h2><p>This removes project names and locations stored by this dashboard. Your source files, credentials and review notes stay where they are.</p><div class="dialog-actions"><button id="cancelClear" type="button">Cancel</button><button id="confirmClear" class="danger" type="button">Clear local history</button></div></dialog>
-<script src="chunked-replies.js"></script><script src="product-version.js"></script><script src="product-info.js"></script><script src="browser-data.js"></script><script src="review-comments.js"></script><script src="altium-importer.js"></script><script src="local-project.js"></script><script src="local-import.js"></script><script src="local-handoff.js"></script><script src="project-recents.js"></script><script src="ui-icons.js"></script><script src="drive-snapshot.js"></script><script src="git-snapshot.js"></script><script src="dashboard.js"></script></body></html>
+<dialog id="compatibilityDialog" class="compatibility-report" aria-labelledby="compatibilityTitle">
+  <header>
+    <h2 id="compatibilityTitle">Saved-file compatibility</h2>
+    <button id="compatibilityClose" type="button" class="compatibility-close" data-icon="close" aria-label="Close" title="Close"></button>
+  </header>
+  <div class="compatibility-content">
+    <div class="compatibility-file">
+      <p id="compatibilitySource" role="status">Choose a local schematic or board to check its saved format.</p>
+      <button id="compatibilityPick" type="button" data-icon="page">Check file</button>
+      <input id="compatibilityInput" type="file" accept=".kicad_sch,.kicad_pcb,.sch,.brd" hidden aria-label="KiCad drawing to check">
+    </div>
+    <ul id="compatibilityWarnings" class="compatibility-warnings" hidden></ul>
+    <ul id="compatibilityFeatures" class="compatibility-features" aria-label="Feature support"></ul>
+    <a id="compatibilityUpgrade" href="https://www.kicad.org/download/" target="_blank" rel="noopener" hidden>Download KiCad</a>
+  </div>
+</dialog>
+<script src="chunked-replies.js"></script><script src="product-version.js"></script><script src="product-info.js"></script><script src="browser-data.js"></script><script src="review-comments.js"></script><script src="altium-importer.js"></script><script src="local-project.js"></script><script src="eagle-import.js"></script><script src="local-import.js"></script><script src="local-handoff.js"></script><script src="project-recents.js"></script><script src="ui-icons.js"></script><script src="drive-snapshot.js"></script><script src="git-snapshot.js"></script><script src="legacy-kicad.js"></script><script src="design-diff.js"></script><script src="file-compatibility.js"></script><script src="dashboard.js"></script></body></html>

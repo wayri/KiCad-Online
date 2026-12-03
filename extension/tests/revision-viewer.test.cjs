@@ -29,7 +29,7 @@ async function revision(query='',extraFiles=[],options={}){
  }
  if(options.leftRibbon)context.document.body.hasAttribute=name=>name==='data-workspace-chrome';
  if(options.windowLink)context.KiCadWindowLink={mount(config){calls.linkOptions=config;return{publishTheme(value){(calls.linkThemes||=[]).push(value);},dispose(){}};}};
- if(options.realRender){context.KiCadFileCompatibility={...require('../file-compatibility.js'),mountStatus:()=>({refresh(){},dispose(){}})};context.KiCadNetModel=require('../net-model.js');context.KiCadPCBRenderer=require('../pcb-renderer.js');context.KiCadSchematicRenderer=require('../schematic-renderer.js');}
+ if(options.realRender){context.KiCadFileCompatibility=require('../file-compatibility.js');context.KiCadNetModel=require('../net-model.js');context.KiCadPCBRenderer=require('../pcb-renderer.js');context.KiCadSchematicRenderer=require('../schematic-renderer.js');}
  if(options.android){context.KiCadNetModel=require('../net-model.js');context.KiCadAndroidUI={};context.setTimeout=(fn,ms)=>{const timer=setTimeout(fn,ms);if(ms>100)timer.unref();return timer;};context.requestAnimationFrame=fn=>setTimeout(fn,0);context.cancelAnimationFrame=clearTimeout;context.IntersectionObserver=class{constructor(callback){this.callback=callback;calls.overviewObserver=this;this.observed=[];}observe(node){this.observed.push(node);}disconnect(){this.observed=[];}};const mount=context.KiCadReviewWorkspace.mount;context.KiCadReviewWorkspace.mount=opts=>({...mount(opts),overviewNetworks:()=>context.KiCadNetModel.build(opts.files,opts.getDesigns()).nets,overviewSheets:()=>[{sheet:{path:initialFile,label:'Root'},depth:0},...extraFiles.map(file=>({sheet:{path:file.path,label:'Power supply'},depth:1}))],overviewNetLinks:options.overviewNetLinks,overviewSelection:path=>options.overviewSelection?.(path)||({netIds:[],uuids:[],mode:'dim'})});}
  if(options.worker)context.KiCadLoading={indicator:(_host,config)=>{calls.stopLoading=config.onStop;return{show(){},hide(){},dispose(){}};},paint:async()=>{},run:async(_job,payload,prepare)=>{calls.workerPayload=payload;return {...prepare(),design:context.KiCadSchematicRenderer.build()};}};
  if(options.sessionStorage)context.sessionStorage=options.sessionStorage;
@@ -192,7 +192,7 @@ test('floating layer selector highlights with visible context, optionally isolat
  assert.equal(marker.type,'checkbox');assert.equal(marker.checked,true);assert.equal(v.canvas.showPinOneMarkers,true);
  marker.checked=false;marker.onchange();assert.equal(v.canvas.showPinOneMarkers,false);
  marker.checked=true;marker.onchange();assert.equal(v.canvas.showPinOneMarkers,true);
- const sidebarEye=v.get('layerList').children[1].children[0].children[0];sidebarEye.checked=false;sidebarEye.onchange();assert.equal(v.canvas.visibleLayers.has('In1.Cu'),false);assert.equal(buttons.find(button=>button.dataset.layer==='Overview').attributes['aria-pressed'],'false');
+ const sidebarEye=v.get('layerList').children[1].children[0];sidebarEye.checked=false;sidebarEye.onchange();assert.equal(v.canvas.visibleLayers.has('In1.Cu'),false);assert.equal(buttons.find(button=>button.dataset.layer==='Overview').attributes['aria-pressed'],'false');
  buttons.find(button=>button.dataset.layer==='Worksheet').click();assert.equal(v.canvas.paperVisible,true);buttons.find(button=>button.dataset.layer==='Worksheet').click();assert.equal(v.canvas.paperVisible,false);buttons.find(button=>button.dataset.layer==='Net names').click();assert.equal(v.canvas.showNetNames,true);assert.equal(v.get('showNetNames').checked,true);assert.equal(buttons.find(button=>button.dataset.layer==='Net names').attributes['aria-pressed'],'true');buttons.find(button=>button.dataset.layer==='Net names').click();assert.equal(v.canvas.showNetNames,false);
  await v.get('mode3d').click();assert.equal(bar.hidden,true);await v.get('mode3d').click();assert.equal(bar.hidden,false);
  const schematic=await revision();assert.equal(schematic.get('drawingHost').children.some(child=>child.id==='floatingLayerSelector'),false);
@@ -217,7 +217,20 @@ test('docked Layout has no floating Layers button and the shortcut opens the lay
  assert.equal(v.calls.openedRightTab,'layers');
  assert.equal(v.key(']'),true);
  assert.equal(v.canvas.focusedLayer,'F.Cu');
- v.get('layerList').children[1].children[1].click();
+ const row=()=>v.get('layerList').children[1];
+ const [visibility,focus]=row().children;
+ assert.equal(visibility.type,'checkbox');
+ assert.equal(visibility.getAttribute('aria-label'),'Show layer In1.Cu');
+ assert.equal(focus.getAttribute('aria-label'),'Focus layer In1.Cu');
+ assert.equal(focus.children.at(-1).textContent,'In1.Cu');
+ const visible=[...v.canvas.visibleLayers];
+ focus.click();
+ assert.equal(v.canvas.focusedLayer,'In1.Cu');
+ assert.deepEqual([...v.canvas.visibleLayers],visible);
+ assert.equal(row().children[1].getAttribute('aria-pressed'),'true');
+ const other=v.get('layerList').children[2].children[0];
+ other.checked=false;other.onchange();
+ assert.equal(v.canvas.visibleLayers.has('B.Cu'),false);
  assert.equal(v.canvas.focusedLayer,'In1.Cu');
  v.hide();
 });
@@ -227,15 +240,15 @@ test('3D uses the Layers sidebar state and retains it on return to Layout',async
  await v.get('mode3d').click();
  assert.deepEqual(plain(v.calls.layerView.visibleLayers),v.canvas.design.layers);
  assert.equal(v.key('l'),true);assert.equal(v.calls.openedRightTab,'layers');
- const row=i=>v.get('layerList').children[i],silk=row(3).children[0].children[0];
- assert.equal(row(4).children[0].children[0].disabled,true);
+ const row=i=>v.get('layerList').children[i],silk=row(3).children[0];
+ assert.equal(row(4).children[0].disabled,true);
  assert.equal(silk.disabled,false);silk.checked=false;silk.onchange();
  assert.equal(v.calls.layerView.visibleLayers.includes('F.SilkS'),false);
  row(1).children[1].click();assert.equal(v.calls.layerView.focusedLayer,'In1.Cu');
  v.get('layersRestore').click();assert.equal(v.calls.layerView.focusedLayer,null);
  assert.equal(v.calls.layerView.visibleLayers.includes('F.SilkS'),false);
  v.get('layersAll').click();assert.equal(v.calls.layerView.visibleLayers.includes('F.SilkS'),true);
- await v.get('mode3d').click();assert.equal(row(4).children[0].children[0].disabled,false);
+ await v.get('mode3d').click();assert.equal(row(4).children[0].disabled,false);
  assert.ok(v.canvas.visibleLayers.has('F.SilkS'));
  v.hide();
 });
@@ -383,6 +396,21 @@ test('all-sheets Unselect and Clear highlights clear local picks and delegate to
  assert.equal(v.get('unselect').listeners.get('click').size,0);assert.equal(v.get('clearHighlights').listeners.get('click').size,0);
 });
 
+
+test('the drawing footer uses the readable selection label for schematic nets',async()=>{
+ const view=await revision('',[],{realRender:true});
+ view.canvas.netHighlight={kind:'schematic',name:'Unnamed network (wire-a)',displayName:'EN / PGOOD'};
+ view.canvas.highlightCount=1;
+ view.canvas.draw();
+ assert.equal(view.get('drawingViewLabel').textContent,'Highlighted net · EN / PGOOD');
+ view.canvas.netHighlight={kind:'schematic',name:'Unnamed network (wire-a)'};
+ view.canvas.draw();
+ assert.equal(view.get('drawingViewLabel').textContent,'Highlighted net · Unnamed network');
+ view.canvas.netHighlight={primitives:[]};
+ view.canvas.draw();
+ assert.equal(view.get('drawingViewLabel').textContent,'Highlighted components');
+ view.hide();
+});
 
 test('unchanged drawing frames do not rewrite status labels or copper controls',async()=>{
  const v=await revision('',[],{pcb:true,layers:['F.Cu','B.Cu']});v.viewframe();

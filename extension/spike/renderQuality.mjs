@@ -83,3 +83,12 @@ export function configureOcclusionDepth(material) {
   };
   material.customProgramCacheKey = () => baseKey + '|perspective-occlusion-depth-v1';
 }
+
+// Temporarily render only the outline and selected copper. Keep visibility
+// state intact for picking, snapshots and other shared views.
+export function renderNetMotion(renderer,scene,camera,context,outline){
+  const contextVisible=context.visible,outlineVisible=outline.visible;
+  context.visible=false;outline.visible=true;
+  try{renderer.render(scene,camera);}
+  finally{context.visible=contextVisible;outline.visible=outlineVisible;}
+}

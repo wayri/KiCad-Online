@@ -675,7 +675,7 @@ const KiCadGitHubReviewApi = (() => {
 
   async function chatThreadList(message={}) {
     const {repository,provider}=KiCadReviewComments.normalizeScope(message),{kind,page=1,cursor=null}=message;
-    if(provider==='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(page)||page<1||page>5||cursor!==null&&(typeof cursor!=='string'||!cursor||cursor.length>1024||/[\x00-\x1f\x7f]/.test(cursor))||kind==='issue'&&cursor!==null)throw fail('Invalid chat conversation listing.',true);
+    if(provider==='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(page)||page<1||cursor!==null&&(typeof cursor!=='string'||!cursor||cursor.length>1024||/[\x00-\x1f\x7f]/.test(cursor))||kind==='issue'&&cursor!==null)throw fail('Invalid chat conversation listing.',true);
     const session=await readbackSession(kind==='issue'),[owner,name]=repoParts(repository),warnings=[];
     let rows,hasMore=false,nextCursor=null;
     if(kind==='issue'){
@@ -695,7 +695,7 @@ const KiCadGitHubReviewApi = (() => {
       if(!NUMBER(row?.number)||typeof row.title!=='string'||kind==='issue'&&!['open','closed'].includes(row.state)||kind==='discussion'&&typeof row.closed!=='boolean'||author!==null&&!authorLogin(author?.login||'')||typeof updatedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(updatedAt)||!Number.isFinite(Date.parse(updatedAt))){if(!warnings.length)warnings.push('Some conversations with invalid provenance were omitted.');continue;}
       threads.push({kind,number:row.number,title:row.title.slice(0,1024),state:kind==='issue'?row.state:row.closed?'closed':'open',author:author?.login||null,updatedAt,url:`https://github.com/${repository}/${kind==='issue'?'issues':'discussions'}/${row.number}`});
     }
-    await session.check();return {threads,hasMore:hasMore&&page<5,...(hasMore&&page<5?{nextPage:page+1,...(kind==='discussion'?{cursor:nextCursor}:{})}:{}),warnings,...(hasMore&&page===5?{truncated:true}:{})};
+    await session.check();return {threads,hasMore:hasMore,...(hasMore?{nextPage:page+1,...(kind==='discussion'?{cursor:nextCursor}:{})}:{}),warnings};
   }
 
   // Projects are read through the same account session as comments. Only items

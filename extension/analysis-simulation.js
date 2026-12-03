@@ -4,17 +4,23 @@
  function catalogue(report){
   if(!report||typeof report!=='object')return [];
   if(reportIndexes.has(report))return reportIndexes.get(report).entries;
-  const entries=[];
+  const entries=[],byDevice=new Map();
   for(const [plotIndex,plot]of (report?.plots||[]).entries())for(const [seriesIndex,series]of (plot.series||[]).entries()){
-   const signal=series.signal;if(signal?.quantity!=='voltage'||typeof signal.net!=='string'||!signal.net||!series.points?.length)continue;
-   entries.push({plot,series,plotIndex,seriesIndex,net:signal.net,sourcePath:signal.sourcePath||null,resultPath:report.path,family:report.family||'other',familyLabel:report.familyLabel||'Saved waveform export'});
+   const signal=series.signal;
+   if(signal?.quantity==='current'&&typeof signal.device==='string'&&signal.device&&series.points?.length){
+    const device=signal.device.toLowerCase();
+    if(!byDevice.has(device))byDevice.set(device,[]);
+    byDevice.get(device).push({plot,series,plotIndex,seriesIndex,sourcePath:signal.sourcePath||null,resultPath:report.path,cursor:report.probeCursor});
+   }
+   if(signal?.quantity!=='voltage'||typeof signal.net!=='string'||!signal.net||!series.points?.length)continue;
+   entries.push({plot,series,plotIndex,seriesIndex,net:signal.net,sourcePath:signal.sourcePath||null,resultPath:report.path,cursor:report.probeCursor,family:report.family||'other',familyLabel:report.familyLabel||'Saved waveform export'});
   }
   const byNet=new Map();
   for(const entry of entries){
    if(!byNet.has(entry.net))byNet.set(entry.net,[]);
    byNet.get(entry.net).push(entry);
   }
-  reportIndexes.set(report,{entries,byNet});return entries;
+  reportIndexes.set(report,{entries,byNet,byDevice});return entries;
  }
  function match(report,selection){
   if(!selection)return [];
@@ -23,7 +29,41 @@
   if(!entries)return [];
   const direct=(entries.get(selection.netName)||[]).filter(entry=>entry.sourcePath&&entry.sourcePath===selection.sourcePath);
   const qualified=(entries.get(selection.qualifiedNetName)||[]).filter(entry=>!entry.sourcePath);
-  return [...direct,...qualified];
+  // Unqualified external names are safe only on the schematic root.
+  const unqualified=selection.qualifiedNetName==='/'+selection.netName
+   ?(entries.get(selection.netName)||[]).filter(entry=>!entry.sourcePath):[];
+  return [...direct,...qualified,...unqualified];
+ }
+ function hasProbes(report){return Boolean(catalogue(report).length||reportIndexes.get(report)?.byDevice.size);}
+ function matchDevice(report,{reference,sourcePath,qualifiedReference}){
+  if(!reference)return [];
+  catalogue(report);
+  const index=reportIndexes.get(report)?.byDevice;
+  if(!index)return [];
+  const local=index.get(reference.toLowerCase())||[];
+  const qualified=qualifiedReference&&index.get(qualifiedReference.toLowerCase())||[];
+  return [...local.filter(entry=>entry.sourcePath&&entry.sourcePath===sourcePath),
+   ...qualified.filter(entry=>!entry.sourcePath),
+   ...(qualifiedReference==='/'+reference?local.filter(entry=>!entry.sourcePath):[])];
+ }
+ function cursorSample(entry){
+  const {cursor,series}=entry;
+  if(!Number.isFinite(cursor?.x))return null;
+  let best=null,low=Infinity,high=-Infinity,step=0,previous=null,direction=0;
+  for(const point of series.points){
+   if(!Number.isFinite(point.x)||!Number.isFinite(point.y))continue;
+   if(previous!==null){
+    const order=Math.sign(point.x-previous);
+    if(!direction)direction=order;
+    else if(order===-direction)step++;
+   }
+   previous=point.x;
+   if(cursor.sweep!==null&&step!==cursor.sweep)continue;
+   low=Math.min(low,point.x);high=Math.max(high,point.x);
+   if(!best||Math.abs(point.x-cursor.x)<Math.abs(best.x-cursor.x))best=point;
+  }
+  if((cursor.sweep===null&&step>0)||cursor.x<low||cursor.x>high)return null;
+  return best;
  }
  function samplePreview(points){
   if(!points?.length)return [];
@@ -74,7 +114,7 @@
    ctx.fillStyle='#657b89';ctx.font='10px system-ui';ctx.textAlign='left';ctx.fillText(format(xmin),8,h-3);ctx.textAlign='right';ctx.fillText(format(xmax),w-8,h-3);
    value.textContent=p?active.plot.xLabel+': '+format(p.x)+' · '+format(p.y)+(active.series.signal.unit?' '+active.series.signal.unit:'')+' · sample '+(index+1)+'/'+points.length:'';
   }
-  function choose(){active=entries[Number(select.value)]||null;if(!active)return;index=0;cursor.max=String(active.series.points.length-1);cursor.value='0';title.textContent=active.familyLabel;source.textContent=active.resultPath+' · '+active.plot.title+' · saved data';draw();onSelect?.(active);position();}
+  function choose(){active=entries[Number(select.value)]||null;if(!active)return;index=Math.max(0,active.series.points.indexOf(cursorSample(active)));cursor.max=String(active.series.points.length-1);cursor.value=String(index);title.textContent=active.familyLabel;source.textContent=active.resultPath+' · '+active.plot.title+' · saved data';draw();onSelect?.(active);position();}
   function hide(){panel.hidden=true;entries=[];active=null;}
   close.onclick=hide;select.onchange=choose;cursor.oninput=()=>{index=Number(cursor.value);draw();};open.onclick=()=>{if(active)onOpen(active);};
   canvas.addEventListener('pointerdown',event=>{if(!active)return;const points=active.series.points,rect=canvas.getBoundingClientRect();let min=Infinity,max=-Infinity;for(const p of points)if(Number.isFinite(p.x)){min=Math.min(min,p.x);max=Math.max(max,p.x);}const x=min+Math.max(0,Math.min(1,(event.clientX-rect.left-8)/(rect.width-16)))*(max-min);let distance=Infinity;for(let i=0;i<points.length;i++){const next=Math.abs(points[i].x-x);if(next<distance){distance=next;index=i;}}cursor.value=String(index);draw();});
@@ -104,10 +144,12 @@
    if(!active||shown.length!==active.length||shown.some((entry,i)=>active[i]!==entry)){
     active=shown;
     const single=shown.length===1;
-    title.textContent=single?shown[0].series.name:shown.length+' saved voltage traces';
-    labels.textContent=shown.map(({series})=>{
-     const {last}=samples(series),unit=series.signal.unit;
-     return (single?'Last sample':series.name)+' '+format(last?.y)+(unit?' '+unit:'');
+    title.textContent=single?shown[0].series.name:shown.length+' saved traces';
+    labels.textContent=shown.map(entry=>{
+     const {series,cursor}=entry,unit=series.signal.unit,point=cursor?cursorSample(entry):samples(series).last;
+     const caption=single?(cursor?'Cursor sample':'Last sample'):series.name;
+     return caption+' '+(point?format(point.y)+(unit?' '+unit:''):'unavailable')+
+      (point&&cursor?' at '+format(point.x)+' '+entry.plot.xLabel:'');
     }).join(' · ');
     canvas.hidden=!single;
     if(single&&ctx){
@@ -346,5 +388,5 @@
   }).catch(error=>{if(!disposed){loadError=error.message;render();}});
   return dialog;
  }
- const API={catalogue,match,mount,mountHover,preview,openLibrary};root.KiCadSimulationResults=API;if(typeof module==='object'&&module.exports)module.exports=API;
+ const API={catalogue,match,matchDevice,hasProbes,cursorSample,mount,mountHover,preview,openLibrary};root.KiCadSimulationResults=API;if(typeof module==='object'&&module.exports)module.exports=API;
 })(globalThis);

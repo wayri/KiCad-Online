@@ -2,10 +2,29 @@ const test=require('node:test'),assert=require('node:assert/strict'),{rank,mount
 test('ranks drawing-local BoMs, exact board filenames, common names and spelling variants',()=>{const r=rank(['logs.csv','BoM.csv','encoder/Encoder.csv','encoder/Encoder_BOM.csv','encoder/parts-list.tsv','encoder/Encodre.csv','encoder/bom.csv'],'encoder/Encoder.kicad_pcb');assert.equal(r[0].path,'encoder/Encoder_BOM.csv');assert(r.find(x=>x.path==='encoder/Encodre.csv').score>0);assert.equal(r.find(x=>x.path==='logs.csv').score,0);assert(r.find(x=>x.path==='encoder/bom.csv').score>r.find(x=>x.path==='BoM.csv').score);});
 test('rejects unsafe and non-CSV paths, deduplicates and bounds discovery',()=>{assert.deepEqual(rank(['../bom.csv','/bom.csv','C:/bom.csv','x\\bom.csv','bom.csv?x','bom.csv#x','bom.csv','bom.csv','bom.exe'],'Encoder.kicad_pcb').map(x=>x.path),['bom.csv']);assert.equal(rank(Array.from({length:20001},(_,i)=>i+'.csv')).length,20000);});
 function harness(files,extra={}){let doc;class Node{constructor(tag){this.tagName=tag;this.children=[];this.value='';this.classList={add(){},remove(){}};this.listeners={};}append(...n){this.children.push(...n);}replaceChildren(...n){this.children=n;}setAttribute(k,v){this[k]=v;}removeAttribute(k){delete this[k];}addEventListener(k,v){this.listeners[k]=v;}focus(){doc.activeElement=this;}scrollIntoView(options){this.scrolled=options;}click(){return this.listeners.click?.();}}const holder=new Node('section'),api=mount({document:doc={createElement:t=>new Node(t)},holder,scope:{repository:'fork/board',ref:'a'.repeat(40),file:'board.kicad_pcb'},inventory:async()=>({files:files.map(path=>({path}))}),url:p=>'https://viewer.test/'+p,onDrawing(){},...extra});return {api,holder,doc};}
-test('multiple plausible files require explicit choice; selection carries exact scope',async()=>{const {api,holder}=harness(['BoM.csv','board.csv']);await api.show();const bar=holder.children[0],select=bar.children[0].children[0],stage=holder.children[2];assert.equal(stage.children.length,0);select.value='board.csv';select.listeners.change();bar.children[1].click();const u=new URL(stage.children[0].src);assert.equal(u.searchParams.get('repository'),'fork/board');assert.equal(u.searchParams.get('ref'),'a'.repeat(40));assert.equal(u.searchParams.get('file'),'board.csv');});
+test('multiple plausible files require explicit choice; selection carries exact scope',async()=>{const {api,holder}=harness(['BoM.csv','board.csv']);await api.show();const bar=holder.children[0],select=walk(bar).find(node=>node['aria-label']==='Saved BoM file'),open=walk(bar).find(node=>node['aria-label']==='Open saved BoM'),stage=holder.children[2];assert.equal(stage.children.length,0);select.value='board.csv';select.listeners.change();open.click();const u=new URL(stage.children[0].src);assert.equal(u.searchParams.get('repository'),'fork/board');assert.equal(u.searchParams.get('ref'),'a'.repeat(40));assert.equal(u.searchParams.get('file'),'board.csv');});
 test('one likely file opens automatically and keeps its frame on repeated tab visits',async()=>{const {api,holder}=harness(['BoM.csv','unrelated.csv']);await api.show();const frame=holder.children[2].children[0];assert(frame);await api.show();assert.equal(holder.children[2].children[0],frame);});
 
 const walk=node=>[node,...node.children.flatMap(walk)];
+test('the saved BoM picker stays readable while loading and resets when the current file is filtered out',async()=>{
+ const {api,holder}=harness(['measurements.csv'],{loadDrawing:async()=>({objects:[]})});
+ const saved=holder.children[0].children[0],select=walk(saved).find(node=>node.tagName==='select');
+ const open=walk(saved).find(node=>node.tagName==='button'),all=walk(saved).find(node=>node.type==='checkbox');
+ assert.match(select.children[0].textContent,/Finding saved BoM/);
+ assert.equal(open.disabled,true);
+ await api.show();
+ assert.equal(select.children[0].textContent,'No saved BoM files');
+ assert.equal(select.disabled,true);
+ assert.equal(all.disabled,false);
+ all.checked=true;all.listeners.change();
+ assert.equal(select.disabled,false);
+ select.value='measurements.csv';select.listeners.change();
+ assert.equal(open.disabled,false);
+ all.checked=false;all.listeners.change();
+ assert.equal(select.value,'');
+ assert.equal(open.disabled,true);
+});
+
 test('saved schematic parts are primary even when one CSV exists; explicit import stays separate',async()=>{
  const selected=[],u1={kind:'symbol',reference:'U1',path:'root.kicad_sch',properties:{Value:'Amplifier',Footprint:'SOIC-8'},populated:false},objects=[u1,{...u1,uuid:'second-unit'},{kind:'symbol',reference:'#PWR1',path:'root.kicad_sch'}, {kind:'symbol',reference:'R1',path:'child.kicad_sch',properties:{Value:'1k'},excludeFromBom:true}];
  const {api,holder}=harness(['BoM.csv'],{loadDrawing:async()=>({objects}),onSelect:part=>selected.push(part)});await api.show();
@@ -95,7 +114,7 @@ test('BoM displays the saved KiCad view, lists hidden fields and totals fitted e
  const {api,holder}=harness([],{loadDrawing:async()=>({objects,views})});await api.show();
  const host=holder.children[2].children[0],saved=()=>walk(host).find(node=>node['aria-label']==='Saved schematic or layout parts');
  assert.deepEqual(saved().children[0].children.map(node=>node.textContent),['Designator','Price each']);
- assert.ok(walk(host).some(node=>node.textContent==='Note · Comment'));
+ assert.ok(walk(host).some(node=>node.className==='bom-field-caption'&&node.textContent==='Comment'));
  assert.ok(walk(host).some(node=>node.textContent==='1 hidden'||node.textContent==='3 hidden'));
  const analysis=walk(host).find(node=>node.className==='bom-native-analytics');analysis.open=true;
  const field=walk(analysis).find(node=>node['aria-label']==='Field to total');field.value='Unit price';field.listeners.change();
@@ -104,4 +123,34 @@ test('BoM displays the saved KiCad view, lists hidden fields and totals fitted e
  assert.ok(walk(analysis).some(node=>node.textContent?.startsWith('2 of 2 fitted BoM parts totaled')));
  const view=walk(host).find(node=>node['aria-label']==='Saved KiCad BoM view');view.value='preset-0';view.listeners.change();
  assert.deepEqual(saved().children[0].children.map(node=>node.textContent),['Notes']);
+});
+
+test('Parts only can filter assembly differences before grouping and show newly DNP or excluded parts',async()=>{
+ const {changedPartIds}=require('../bom-browser.js');
+ const variants=[{id:'default',name:'Saved design'},{id:'native:Bench',name:'Bench'},{id:'native:No change',name:'No change'}];
+ const original=['R1','R2','R3','R4'].map(reference=>({id:reference,kind:'symbol',path:'root.kicad_sch',reference,properties:{Value:'1k',Footprint:'0402'},populated:true}));
+ const modified=[{...original[0],properties:{...original[0].properties,Value:'2k2'}},{...original[1],populated:false},{...original[2],excludeFromBom:true},{...original[3],excludeFromBoard:false}];
+ const views=[{id:'active',name:'Active',grouped:true,excludeDnp:true,includeExcluded:false,columns:[{key:'Reference',label:'Reference',show:true},{key:'Value',label:'Value',show:true,groupBy:true}]}];
+ const result=id=>({objects:id==='native:Bench'?modified:original,variants,variant:id,variantName:variants.find(item=>item.id===id).name,views,
+  changedPartIds:changedPartIds(original,id==='native:Bench'?modified:original)});
+ const {api,holder}=harness([],{loadDrawing:async()=>result('default'),onVariantChange:id=>api.refreshDrawing(result(id))});
+ await api.show();
+ const control=label=>walk(holder).find(node=>node['aria-label']===label);
+ const references=()=>walk(holder.children[2].children[0]).filter(node=>node.tagName==='button'&&/^R\d$/.test(node.textContent)).map(node=>node.textContent);
+ const selector=control('Assembly variant'),filter=control('Show only variant changes');
+ const choose=id=>{selector.value=id;selector.listeners.change();};
+ assert.deepEqual(selector.children.map(node=>node.textContent),['Saved design','Bench','No change']);
+ assert.equal(filter.disabled,true);
+ choose('native:Bench');
+ assert.equal(filter.disabled,false);
+ assert.deepEqual(references(),['R1','R4']);
+ filter.checked=true;filter.listeners.change();
+ assert.deepEqual(references(),['R1','R2','R3']);
+ assert.ok(walk(holder).some(node=>node.textContent==='2k2'));
+ choose('native:No change');
+ assert.deepEqual(references(),[]);
+ assert.ok(walk(holder).some(node=>node.textContent==='No parts differ from the saved design.'));
+ choose('default');
+ assert.equal(filter.checked,false);
+ assert.deepEqual(references(),['R1','R2','R3','R4']);
 });

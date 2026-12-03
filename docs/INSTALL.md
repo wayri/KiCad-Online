@@ -78,7 +78,7 @@ For online projects, open a normal repository file page for `.kicad_sch` or `.ki
 
 Install the signed store version from [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/). The store lists the version currently available; it may differ from GitHub while an update is under review.
 
-To try the unsigned [Firefox 0.20.4 ZIP](https://github.com/wayri/KiCad-Online/releases/download/v0.20.4/kicad-visual-review-firefox-0.20.4.zip), use desktop Firefox 140+, extract it, open `about:debugging#/runtime/this-firefox`, and select **Load Temporary Add-on → manifest.json**. Temporary installations end at browser restart.
+To try the unsigned [Firefox ZIP from the latest GitHub release](https://github.com/wayri/KiCad-Online/releases/latest), use desktop Firefox 140+, extract it, open `about:debugging#/runtime/this-firefox`, and select **Load Temporary Add-on → manifest.json**. Temporary installations end at browser restart.
 
 The [Firefox guide](FIREFOX.md) covers updates, local projects, Firefox-based browsers and mobile limits. Firefox Android 142+ is declared by the package; physical-device extension testing is not complete. The separate Android APK is available below. Keep signature checks and organization policies enabled.
 

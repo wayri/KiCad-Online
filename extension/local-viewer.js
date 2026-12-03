@@ -6,7 +6,6 @@ let active=null,parallel=false,epoch=0,busy=false,lastSelection=null,currentMode
 const storage=localStorage,folderState=new Map();let focused=false;
 const isSchPath=p=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(p||'');
 const isPcbPath=p=>/\.(?:kicad_pcb|pcbdoc)$/i.test(p||'');
-const isAltiumPath=p=>/\.(?:prjpcb|schdoc|pcbdoc)$/i.test(p||'');
 
 // Sync light / dark theme & UI scale across host header and child viewer iframes
 let hostTheme={uiTheme:'dark',drawingTheme:'dark',uiScale:'1'},hasSavedHostTheme=false;
@@ -47,6 +46,7 @@ function url(page,file,extra={}){
   ...(file?{file}:{}),
   ...(page==='project-viewer.html'?{projectOnly:'1'}:{}),
   ...(isDrawingPage?{headerViews:'1'}:{}),
+  ...(active.format==='mixed'?{projectFormat:'mixed'}:{}),
   workspace:'1',
   ...extra
  });
@@ -87,8 +87,7 @@ function updateHeaderState(activeFile){
   projEl.title=`${cleanName}${activeFile?' · '+activeFile:''} (${active.paths.size} imported files)`;
   projEl.hidden=false;
  }
- const hasAltium=[...active.paths].some(isAltiumPath)||(active.project.files||[]).some(f=>isAltiumPath(f.path)||typeof f.content==='string'&&f.content.includes('kicad-online-altium-experimental'));
- if(altiumEl)altiumEl.hidden=!hasAltium;
+ KiCadBrowserData.updateAltiumBadge(altiumEl,active.format);
  if(tabsEl){
   tabsEl.hidden=false;
   const hasSch=Boolean(findProjectDrawing(false));
@@ -126,7 +125,11 @@ function openDrawing(file,focus){
   if(typeof focus.netName==='string'&&focus.netName.length<=500&&!/[\x00-\x1f\x7f]/.test(focus.netName))q.searchParams.set('focusNet',focus.netName);
   if([focus.position?.x,focus.position?.y].every(n=>Number.isFinite(n)&&Math.abs(n)<=1e6)){q.searchParams.set('focusX',focus.position.x);q.searchParams.set('focusY',focus.position.y);}
   if(focus.view==='3d'&&isPcbPath(file))q.searchParams.set('view','3d');
-  if(active.paths.has(focus.probeResult)&&/\.(?:csv|tsv|raw|fft|prn|txt|json)$/i.test(focus.probeResult))q.searchParams.set('probeResult',focus.probeResult);
+  if(active.paths.has(focus.probeResult)&&KiCadBrowserData.validSimulationProbePath(focus.probeResult)){
+   q.searchParams.set('probeResult',focus.probeResult);
+   const probe=KiCadBrowserData.simulationProbeOptions(new URLSearchParams(focus));
+   for(const [key,value]of Object.entries(probe))q.searchParams.set(key,value);
+  }
   target=q.href;
  }
  $('primaryViewer').src=target;$('welcome').hidden=true;$('localPanes').hidden=false;
@@ -230,6 +233,7 @@ async function install(value,rootFile,ignored=0,ticket=++epoch){
  const previous=$('primaryFile').value;const identified=await KiCadLocalImport.identify(value);if(ticket!==epoch)return;
  const project=identified.project,transport=KiCadLocalProject.transport(project,storage,{local:true,ref:identified.ref}),paths=new Set([...project.files,...project.assets].map(f=>f.path));
  $('primaryViewer').src=$('secondaryViewer').src='about:blank';lastSelection=null;folderState.clear();active={...identified,transport,paths,treePaths:new Set([...paths,...(project.repositoryTree?.entries||[]).filter(entry=>entry.type!=='tree').map(entry=>entry.path)]),fileLimit:200};
+ active.format=KiCadBrowserData.projectFormat([...project.files,...(project.repositoryTree?.entries||[]).filter(entry=>entry.type!=='tree')]);
  window.KiCadLocalWorkspace={transport,storage,assetURL,openDrawing,openProject,openURL,openDetached,acceptDetached,importDrop};
  for(const id of ['primaryFile','secondaryFile']){$(id).replaceChildren();for(const path of paths){const o=document.createElement('option');o.value=path;o.textContent=path;$(id).append(o);}}
  const entry=project.files.find(f=>isSchPath(f.path))?.path;let rootSheet=null;try{rootSheet=KiCadBrowserData.rootSheetPath(project.files,entry);}catch{}
@@ -238,10 +242,10 @@ async function install(value,rootFile,ignored=0,ticket=++epoch){
  $('secondaryFile').value=companion;$('welcome').hidden=true;$('localPanes').hidden=false;$('localTree').hidden=true;for(const id of ['projectView','splitView','closeProject'])$(id).disabled=false;
  $('focusWorkspace').disabled=false;focusWorkspace(false);$('toggleFiles').hidden=true;$('toggleFiles').disabled=true;$('toggleFiles').setAttribute('aria-pressed','false');$('toggleFiles').setAttribute('aria-label','Show project files');openDrawing(first);setParallel(parallel);try{const name=project.name&&project.name!=='Local project'?project.name:first.split('/').at(-1).replace(/\.(?:kicad_(?:pcb|sch|pro)|prjpcb|schdoc|pcbdoc|pro|sch)$/i,'');globalThis.chrome?.runtime?.sendMessage?.({type:'project-recents-record-local',name,localId:identified.ref})?.catch?.(()=>{});}catch{}status(`${project.name} · ${paths.size} imported files${ignored?' · '+ignored+' other files listed without preview':''}. Saved sources only. Notes stay in this browser.`);
 }
-async function operation(load){if(busy){status('An import is already running.');return;}busy=true;const ticket=++epoch;status('Reading selected saved sources…');try{const result=await load();await install(result.project,result.rootFile,result.ignored,ticket);}catch(e){if(ticket===epoch)status(e.message,true);}finally{busy=false;}}
+async function operation(load,format){if(busy){status('An import is already running.');return;}busy=true;const ticket=++epoch;status(format?KiCadBrowserData.projectLoadingTitle(format):'Reading selected saved sources…');try{const result=await load();await install(result.project,result.rootFile,result.ignored,ticket);}catch(e){if(ticket===epoch)status(e.message,true);}finally{busy=false;}}
 async function importDrop(data){await operation(()=>KiCadLocalImport.dropped(data));}
 async function hostProject(){await operation(async()=>{const response=await fetch(new URL('api/project',base),{headers:{'X-KiView-Session':session},credentials:'omit',cache:'no-store'});if(!response.ok)throw Error('Host project could not be read ('+response.status+'). Restart the local launcher if its session expired.');const text=await response.text();if(new TextEncoder().encode(text).length>140*1024*1024)throw Error('Host project response exceeds its size limit.');const value=JSON.parse(text);return{project:KiCadLocalProject.validate(value),rootFile:value.rootFile};});}
-for(const [button,input,folder]of [['chooseFiles','fileInput',false],['chooseFolder','folderInput',true]]){$(button).onclick=()=>{if(window.KiViewIOS){(folder?window.KiViewIOS.openFolder:window.KiViewIOS.openFiles)();return;}$(input).click();};$(input).onchange=async()=>{const files=[...$(input).files];$(input).value='';if(files.length)await operation(()=>KiCadLocalImport.readFiles(files,{stripFolder:folder}));};}
+for(const [button,input,folder]of [['chooseFiles','fileInput',false],['chooseFolder','folderInput',true]]){$(button).onclick=()=>{if(window.KiViewIOS){(folder?window.KiViewIOS.openFolder:window.KiViewIOS.openFiles)();return;}$(input).click();};$(input).onchange=async()=>{const files=[...$(input).files];$(input).value='';if(files.length)await operation(()=>KiCadLocalImport.readFiles(files,{stripFolder:folder}),KiCadBrowserData.projectFormat(files));};}
 $('fileFilter').oninput=()=>{if(active){active.fileLimit=200;list();}};$('expandFolders').onclick=()=>setFolders(true);$('collapseFolders').onclick=()=>setFolders(false);$('primaryFile').onchange=()=>openDrawing($('primaryFile').value);$('secondaryFile').onchange=()=>{if(parallel)$('secondaryViewer').src=url(pageFor($('secondaryFile').value),$('secondaryFile').value);};$('projectView').onclick=openProject;$('splitView').onclick=()=>setParallel(!parallel);$('reloadHost').onclick=hostProject;
 
 for(const [id,mode,icon,text]of [

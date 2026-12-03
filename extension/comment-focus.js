@@ -51,10 +51,10 @@ const KiCadCommentFocus = (() => {
     return box;
   }
 
-  function create({host, document: doc = globalThis.document, project, onReturn} = {}) {
+  function create({host, document: doc = globalThis.document, project, onReturn, onClose} = {}) {
     if (!host?.append || !doc?.createElement || typeof project !== 'function') throw new TypeError('Comment focus needs a host, document and projector.');
     const win = doc.defaultView, listeners = [];
-    let anchor = null, disposed = false;
+    let anchor = null, disposed = false, visible = true, covered = false;
     const previousPosition = host.style.position;
     const position = win?.getComputedStyle?.(host)?.position || previousPosition || 'static';
     const positioned = position === 'static';
@@ -65,43 +65,67 @@ const KiCadCommentFocus = (() => {
     };
     const overlay = make('div', 'comment-focus-overlay', {position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: '40'});
     overlay.hidden = true;
-    const ring = make('div', 'comment-focus-ring', {position: 'absolute', width: '44px', height: '44px', boxSizing: 'border-box',
-      border: '3px solid #ffcc47', borderRadius: '50%', transform: 'translate(-50%, -50%)', pointerEvents: 'none',
-      boxShadow: '0 0 0 2px #161b24, 0 0 0 7px #ffcc4740'});
+    const ring = make('div', 'comment-focus-ring', {position: 'absolute',
+      transform: 'translate(-50%, -50%)', pointerEvents: 'none'});
     ring.setAttribute('role', 'img');
-    const center = make('span', 'comment-focus-center', {position: 'absolute', left: '50%', top: '50%', width: '6px', height: '6px',
-      borderRadius: '50%', background: '#ffcc47', boxShadow: '0 0 0 1px #161b24', transform: 'translate(-50%, -50%)'});
-    ring.append(center);
-    const chip = make('div', 'comment-focus-chip', {position: 'absolute', left: '10px', bottom: '10px', width: 'max-content',
-      maxWidth: 'min(320px, calc(100% - 20px))', boxSizing: 'border-box', display: 'grid', gap: '6px', padding: '8px 10px',
-      border: '1px solid #363b42', borderRadius: '8px', background: '#202327f5', color: '#eaedf1',
-      boxShadow: '0 8px 24px rgba(0,0,0,.55)', font: '12px/1.35 system-ui, sans-serif', pointerEvents: 'none'});
-    const label = make('div', 'comment-focus-label', {minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'});
-    label.setAttribute('role', 'status'); label.setAttribute('aria-live', 'polite');
-    const controls = make('div', 'comment-focus-controls', {display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px'});
-    const buttonStyle = {pointerEvents: 'auto', minHeight: '32px', boxSizing: 'border-box', border: '1px solid #363b42',
-      borderRadius: '6px', padding: '4px 10px', background: '#282c31', color: '#eaedf1', font: '600 11.5px/1.2 system-ui, sans-serif', cursor: 'pointer'};
-    const back = make('button', 'comment-focus-return', {...buttonStyle, background: '#283634', borderColor: '#79d7c0', color: '#eaedf1'}); back.type = 'button'; back.textContent = 'Back to comments';
-    const close = make('button', 'comment-focus-close', {...buttonStyle, minWidth: '32px', padding: '4px 8px'}); close.type = 'button'; close.textContent = '×';
-    close.title = 'Hide comment location'; close.setAttribute('aria-label', close.title);
-    controls.append(back, close); chip.append(label, controls); overlay.append(ring, chip); host.append(overlay);
-
-    function hide() {anchor = null; overlay.hidden = true; ring.hidden = true; label.textContent = '';}
+    ring.textContent = '•';
+    const chip = make('section', 'comment-focus-chip', {position: 'absolute', pointerEvents: 'auto'});
+    chip.setAttribute('role', 'dialog');
+    chip.setAttribute('aria-label', 'Drawing comment');
+    const header = make('header', 'comment-focus-header', {});
+    const label = make('div', 'comment-focus-label', {});
+    const back = make('button', 'comment-focus-return', {}); back.type = 'button'; back.textContent = 'Open in sidebar';
+    const close = make('button', 'comment-focus-close', {}); close.type = 'button'; close.textContent = '×';
+    close.title = 'Close comment'; close.setAttribute('aria-label', close.title);
+    const body = make('div', 'comment-focus-body', {});
+    header.append(label, back, close); chip.append(header, body); overlay.append(ring, chip); host.append(overlay);
+    let attached = null;
+    function clearContent() {
+      if (attached) {
+        const {node, parent, next} = attached;
+        parent.insertBefore(node, next?.parentNode === parent ? next : null);
+        attached = null;
+      }
+      body.replaceChildren();
+    }
+    function setContent(node, move = false) {
+      if (attached?.node === node && node) return;
+      clearContent();
+      if (!node) return;
+      if (move) attached = {node, parent: node.parentNode, next: node.nextSibling};
+      body.append(node);
+    }
+    function hide() {anchor = null; overlay.hidden = true; ring.hidden = true; label.textContent = ''; clearContent();}
     function refresh() {
       if (disposed || !anchor) return false;
       let pixel;
       try {pixel = project(anchor);} catch {pixel = null;}
-      if (!point(pixel)) {ring.hidden = true; return false;}
+      const rect = host.getBoundingClientRect?.();
+      const width = host.clientWidth || rect?.width || 0, height = host.clientHeight || rect?.height || 0;
+      const onScreen = point(pixel) && pixel.visible !== false &&
+        (!width || pixel.x >= 0 && pixel.x <= width) && (!height || pixel.y >= 0 && pixel.y <= height);
+      overlay.hidden = !visible || !onScreen;
+      ring.hidden = overlay.hidden || covered;
+      if (overlay.hidden) return false;
       ring.style.left = pixel.x + 'px'; ring.style.top = pixel.y + 'px';
-      const width = host.clientWidth, height = host.clientHeight;
-      ring.hidden = width > 0 && (pixel.x < 0 || pixel.x > width) || height > 0 && (pixel.y < 0 || pixel.y > height);
-      return !ring.hidden;
+      const edge = 8, gap = 18, cardWidth = Math.min(380, (width || 396) - 2 * edge);
+      const narrow = width > 0 && width < 450;
+      const cardHeight = Math.min(440, narrow ? Math.floor(height * .44) : (height || 456) - 2 * edge);
+      const right = width - pixel.x, left = pixel.x, below = height - pixel.y;
+      const preferredX = narrow ? pixel.x - cardWidth / 2
+        : right >= cardWidth + gap || right >= left ? pixel.x + gap : pixel.x - gap - cardWidth;
+      const preferredY = narrow ? below >= pixel.y ? pixel.y + gap : pixel.y - gap - cardHeight : pixel.y - 22;
+      chip.style.width = Math.max(0, cardWidth) + 'px';
+      chip.style.height = Math.max(0, cardHeight) + 'px';
+      chip.style.left = Math.max(edge, Math.min(preferredX, width - cardWidth - edge)) + 'px';
+      chip.style.top = Math.max(edge, Math.min(preferredY, height - cardHeight - edge)) + 'px';
+      return true;
     }
     function show(value, caption = 'Comment location') {
       if (disposed || !value || typeof value !== 'object') {hide(); return false;}
       anchor = value;
       label.textContent = typeof caption === 'string' && caption.trim() ? caption.trim().slice(0, 200) : 'Comment location';
-      ring.setAttribute('aria-label', label.textContent); overlay.hidden = false;
+      ring.setAttribute('aria-label', label.textContent);
       return refresh();
     }
     const listen = (target, event, handler) => {
@@ -109,7 +133,15 @@ const KiCadCommentFocus = (() => {
       target.addEventListener(event, handler); listeners.push(() => target.removeEventListener(event, handler));
     };
     listen(back, 'click', event => {event.stopPropagation?.(); hide(); onReturn?.();});
-    listen(close, 'click', event => {event.stopPropagation?.(); hide();});
+    listen(close, 'click', event => {event.stopPropagation?.(); hide(); onClose?.();});
+    for (const type of ['pointerdown', 'click', 'dblclick', 'wheel', 'contextmenu']) {
+      listen(chip, type, event => event.stopPropagation?.());
+    }
+    listen(chip, 'keydown', event => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.stopPropagation?.(); hide(); onClose?.();
+      }
+    });
     listen(win, 'resize', refresh); listen(host, 'scroll', refresh);
     const observer = typeof win?.ResizeObserver === 'function' ? new win.ResizeObserver(refresh) : null;
     observer?.observe(host);
@@ -120,7 +152,10 @@ const KiCadCommentFocus = (() => {
       observer?.disconnect(); overlay.remove();
       if (positioned && host.style.position === 'relative') host.style.position = previousPosition || '';
     }
-    return {show, refresh, hide, dispose};
+    function setVisibility(showMarkers, hasSavedMarker) {
+      visible = showMarkers; covered = hasSavedMarker; refresh();
+    }
+    return {show, refresh, hide, setContent, setVisibility, dispose};
   }
   return {viewBox, create,areaCorners,anchorPosition,projectArea,hitArea};
 })();

@@ -10,7 +10,7 @@
   const analysisName = /(?:^|[/_. -])(?:sim(?:ulation)?s?|spice|ngspice|ltspice|waveforms?|transient|spectr(?:um|al)|analysis|emerge|egres|results?)(?=$|[/_. -])/i;
   function analysisPathRank(path) {
     if (/\.(?:kicad_(?:sch|pcb|pro)|sch|brd|pro|schdoc|pcbdoc|prjpcb)$/i.test(path)) return 0;
-    if (/\.(?:wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|egres|s[1-9][0-9]?p)$/i.test(path)) return 1;
+    if (/\.(?:wbk|raw|qraw|fft|prn|asc|qsch|cir|net|sp|spi|spice|ckt|scs|plt|egres|s[1-9][0-9]?p)$/i.test(path)) return 1;
     if (/\.(?:csv|tsv)$/i.test(path)) return 2;
     if (/\.(?:json|txt|html?)$/i.test(path) && analysisName.test(path)) return 2;
     return Infinity;
@@ -24,7 +24,7 @@
       Number(directory(b.path) === sourceDirectory) - Number(directory(a.path) === sourceDirectory) ||
       analysisPathRank(a.path) - analysisPathRank(b.path) || a.path.localeCompare(b.path));
   }
-  const fileByteLimit = (path) => /\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|json|html?|txt|egres|s[1-9][0-9]?p)$/i.test(path) ? 64 * 1024 * 1024 : (/\.(?:kicad_(?:pcb|sch)|schdoc|pcbdoc)$/i.test(path) ? 256 : 8) * 1024 * 1024;
+  const fileByteLimit = (path) => /\.(wbk|raw|qraw|fft|prn|asc|qsch|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|json|html?|txt|egres|s[1-9][0-9]?p)$/i.test(path) ? 64 * 1024 * 1024 : (/\.(?:kicad_(?:pcb|sch)|schdoc|pcbdoc)$/i.test(path) ? 256 : 8) * 1024 * 1024;
 
   function validRepository(value, provider = "github") {
     return typeof value === 'string' && value.length <= 500 && repositoryPattern.test(value) &&
@@ -50,7 +50,23 @@
   }
 
   const validKiCadProjectPath = path => safePath(path) && /\.kicad_pro$/i.test(path);
-  const validSimulationProbePath = path => safePath(path) && /\.(?:csv|tsv|raw|fft|prn|txt|json)$/i.test(path);
+  const simulationBinaryPath = path => safePath(path) && /\.(?:raw|qraw|fft|qsch|asc)$/i.test(path);
+  function savedAnalysisPayload(bytes){
+    let binary='';
+    for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    return {encoding:'base64',base64:root.btoa(binary)};
+  }
+  function simulationProbeOptions(params){
+    const options={};
+    for(const name of ['probePlot','probeSweep']){
+      const value=params.get(name);
+      if(/^\d{1,4}$/.test(value||''))options[name]=value;
+    }
+    const x=params.get('probeX');
+    if(x&&x.length<=32&&/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(x)&&Number.isFinite(Number(x)))options.probeX=x;
+    return options;
+  }
+  const validSimulationProbePath = path => safePath(path) && /\.(?:csv|tsv|raw|qraw|fft|prn|txt|json)$/i.test(path);
 
   function childPath(parent, name) {
     if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) ||
@@ -328,6 +344,37 @@
     }
   }
 
-  root.KiCadBrowserData = { postViewerMessage, PREVIEW_BYTE_LIMIT, ANALYSIS_INVENTORY_LIMIT, analysisPath, analysisDirectory, sortAnalysisFiles, validRepository, validRef, validPath, validKiCadProjectPath, matchingDrawingPath, validSimulationProbePath, childPath, sheetFiles, rootSheetPath, loadProject, createModelAssetCache, fileByteLimit, PROJECT_MAX_BYTES, PROJECT_MAX_FILES, READ_CONCURRENCY };
+  const ALTIUM_PROJECT=/\.(?:prjpcb|schdoc|pcbdoc)$/i;
+  const KICAD_PROJECT=/\.(?:kicad_pro|kicad_sch|kicad_pcb|pro|sch|brd)$/i;
+  function projectFormat(files, hint) {
+    let altium=hint==='altium'||hint==='mixed',kicad=hint==='kicad'||hint==='mixed';
+    for(const file of files||[]){
+      const path=typeof file==='string'?file:file?.path||file?.webkitRelativePath||file?.name||'';
+      if(ALTIUM_PROJECT.test(path)||typeof file?.content==='string'&&file.content.slice(0,1024).includes('kicad-online-altium-experimental'))altium=true;
+      else if(KICAD_PROJECT.test(path))kicad=true;
+      if(altium&&kicad)return 'mixed';
+    }
+    return altium?'altium':kicad?'kicad':null;
+  }
+  function projectLoadingTitle(format){
+    if(format==='mixed')return 'Loading a KiCad and Altium project…';
+    if(format==='altium')return 'Loading an Altium project…';
+    if(format==='kicad')return 'Loading a KiCad project…';
+    return 'Opening your project';
+  }
+  function updateAltiumBadge(badge,format){
+    if(!badge)return;
+    badge.hidden=format!=='altium'&&format!=='mixed';
+    if(badge.hidden)return;
+    badge.textContent=format==='mixed'?'KiCad + A!':'A!';
+    badge.title=format==='mixed'
+      ?'This repository contains KiCad and Altium projects. Altium support is experimental.'
+      :'Altium project. Altium support is experimental.';
+    badge.setAttribute('role','img');
+    badge.setAttribute('aria-label',badge.title);
+    badge.tabIndex=0;
+  }
+
+  root.KiCadBrowserData = { postViewerMessage, projectFormat, projectLoadingTitle, updateAltiumBadge, PREVIEW_BYTE_LIMIT, ANALYSIS_INVENTORY_LIMIT, analysisPath, analysisDirectory, sortAnalysisFiles, validRepository, validRef, validPath, validKiCadProjectPath, matchingDrawingPath, validSimulationProbePath, simulationProbeOptions, simulationBinaryPath, savedAnalysisPayload, childPath, sheetFiles, rootSheetPath, loadProject, createModelAssetCache, fileByteLimit, PROJECT_MAX_BYTES, PROJECT_MAX_FILES, READ_CONCURRENCY };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadBrowserData;
 })(typeof globalThis === "object" ? globalThis : this);

@@ -41,6 +41,7 @@ import {createAnchorProjector} from "./projectAnchor.mjs";
 import {sourceCopperPlan} from "./copperStack.mjs";
 import {createNetInspection} from "./netInspection.mjs";
 import {createSelectionAppearance} from "./selectionAppearance.mjs";
+import {renderNetMotion} from './renderQuality.mjs';
 import { createExplodeView } from './explodeView.mjs';
 import { selectionMatcher, selectionNetNames, pickSavedGeometry, selectionGesture, holdGesture } from "./selectionState.mjs";
 import { sphereFitDistance,boxFitDistance } from "./fitPolicy.mjs";
@@ -422,6 +423,14 @@ export function mountBoard3D(container, source, options = {}) {
   const edges = new THREE.LineSegments(boardRimGeometry(THREE,{extractPoints:()=>({shape:toRimRing(outerWorld),holes:allHoleWorld.map(toRimRing)})},substratePose.depth),
     new THREE.LineBasicMaterial({ color: 0x9bb7ac, transparent: true, opacity: .42 }));
   edges.position.z = substratePose.bottom; boardGroup.add(edges);
+  // Keep the perimeter and routed highlight during gestures without redrawing
+  // translucent models, copper fills and every drilled rim underneath it.
+  const motionOutline=mechanical?null:new THREE.LineSegments(
+    boardRimGeometry(THREE,{extractPoints:()=>({shape:toRimRing(outerWorld),holes:[]})},substratePose.depth),
+    new THREE.LineBasicMaterial({color:0x8d9aa0,transparent:true,opacity:.55,depthWrite:false}));
+  if(motionOutline){motionOutline.position.z=substratePose.bottom;motionOutline.visible=false;scene.add(motionOutline);}
+  const denseBoard=refinedTracks.tracks.length+nativePads.length+board.vias.length+12*board.components.length>=6000||drillPoints>=24000;
+  const denseContext=()=>denseBoard||zoneStats.vertices>=100000||selectionAppearance.stats().capturedObjects>=450;
 
   if(!mechanical){
   try {
@@ -953,7 +962,6 @@ export function mountBoard3D(container, source, options = {}) {
     terminalLabelStatus.textContent=state.shown?`${state.shown} pad annotations shown${state.overlap?`; ${state.overlap} overlapping labels omitted`:''}${state.budget?`; ${state.budget} omitted by the label/texture budget`:''}${state.sourceOmitted?`; ${state.sourceOmitted} beyond the source-record limit`:''}.`:'Zoom in on the facing copper surface for readable saved pad annotations.';
   }});
   const terminalLabels=terminalAnnotations.group,terminalLabelController=createTerminalLabelController(terminalAnnotations,{enabled:()=>!mechanical&&!measuring,onNumbersChange:options.onTerminalNumbersChange,onNetNamesChange:options.onTerminalLabelsChange,onChange:syncTerminalToggles});
-  function updateTerminalLabels(){terminalLabelController.update();}
   const pinOneToggle=toggle('Pin 1 markers',showPinOneMarkers,visible=>{
     setPinOneMarkers(visible);
     options.onPinOneMarkersChange?.(visible);
@@ -1333,14 +1341,21 @@ export function mountBoard3D(container, source, options = {}) {
   function renderViewport(capture){
     if(!active||contextLost){if(capture)throw Error('The active 3D graphics are unavailable.');return;}
     if(!capture)controls.update();
-    updateMeasurementGraphics();updateTerminalLabels();
-    const moving=cameraMoving||cameraSettling||Boolean(explodeFrame);
-    const silkMaps=applySilkscreenDetail();
+    const moving=!capture&&(cameraMoving||cameraSettling||Boolean(explodeFrame));
+    const motionPreview=moving&&selectionDim&&netInspection.group.visible&&denseContext();
+    updateMeasurementGraphics();
+    if(motionPreview)terminalLabels.visible=false;
+    else terminalLabelController.update();
+    const silkMaps=motionPreview?[]:applySilkscreenDetail();
     const deferShadow=moving&&renderer.shadowMap.needsUpdate;
     if(deferShadow)renderer.shadowMap.needsUpdate=false;
     let rendered=false;shaderFailure=false;try{
       if(pipeline&&!moving){pipeline.composer.render();const graphicsError=(modelInventoryPending||pendingModelCounts.size||pendingZoneQueue.length)?gl.NO_ERROR:graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
-      else {renderer.render(scene,camera);if(shaderFailure)throw Error('Board rendering shader failed.');}
+      else {
+        if(motionPreview)renderNetMotion(renderer,scene,camera,boardGroup,motionOutline);
+        else renderer.render(scene,camera);
+        if(shaderFailure)throw Error('Board rendering shader failed.');
+      }
       renderCount++;rendered=true;
     }catch(error){
       console.warn('3D rendering fallback:',error?.message||String(error));
@@ -1411,7 +1426,7 @@ export function mountBoard3D(container, source, options = {}) {
       flushPendingZones();
       return probeRegistry.create(()=>createSharedProbeViewport({THREE,OrbitControls,host:probeHost,source:boardGroup,sourceScene:scene,sourceRenderer:renderer,board,
         materialFor:object=>probeCopperMaterials.forMaterial(probeMaterials.get(object)||object.material),instanceColorFor:object=>probeInstanceColors.has(object)?probeInstanceColors.get(object):object.instanceColor,
-        netInspectionSource,
+        netInspectionSource,motionOutline,denseContext,
         orthographic:Boolean(camera.isOrthographicCamera),explodeAmount:explode.get(),netHighlightColor,dark:host.dataset.theme!=='light',terminalSource,showNetNames:terminalAnnotations.getState().nets,showTerminalNumbers:terminalAnnotations.getState().numbers,...probeOptions}));
     },
     setLayerView,

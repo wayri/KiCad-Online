@@ -60,3 +60,63 @@ test('folder opening excludes Git internals without reading or counting them aga
  const drop=await api.dropped({items:[{kind:'file',webkitGetAsEntry:()=>directory}]});
  assert.equal(drop.project.files[0].path,'root.kicad_sch');
 });
+
+test('local EAGLE import creates a PCB preview with net-linked pads, routed arcs and omitted-pour notice',async()=>{
+ const {parse}=require('../design-diff.js'),{build}=require('../pcb-renderer.js');
+ const eagle=require('../eagle-import.js');
+ const xml='<?xml version="1.0" encoding="utf-8"?><!DOCTYPE eagle SYSTEM "eagle.dtd"><eagle version="7.7"/>';
+ const node=(localName,attrs={},children=[])=>({localName,children,getAttribute:key=>Object.hasOwn(attrs,key)?String(attrs[key]):null});
+ const pkg=node('package',{name:'P'},[node('smd',{name:'1',x:2,y:1,dx:1,dy:0.5,layer:1,rot:'R0'})]);
+ const libs=node('libraries',{},[node('library',{name:'Lib'},[node('packages',{},[pkg])])]);
+ const elements=node('elements',{},[
+  node('element',{name:'U1',library:'Lib',package:'P',x:10,y:20,rot:'R90',value:'& "test"'}),
+  node('element',{name:'U2',library:'Lib',package:'P',x:30,y:40,rot:'MR90',value:'Back'})
+ ]);
+ const plain=node('plain',{},[node('wire',{x1:0,y1:0,x2:20,y2:0,width:0,layer:20})]);
+ const signal=node('signal',{name:'SENSE'},[node('contactref',{element:'U1',pad:'1'}),
+  node('wire',{x1:9,y1:22,x2:12,y2:22,width:0.3,layer:1,curve:90}),node('polygon')]);
+ const documentElement=node('eagle',{version:'7.7'},[node('drawing',{},[node('board',{},[libs,elements,plain,node('signals',{},[signal])])])]);
+ const parseXml=source=>{
+  assert.doesNotMatch(source,/DOCTYPE/);
+  return {documentElement};
+ };
+ const converted=eagle.convertBoard(xml,'hardware/Board.brd',parseXml);
+ assert.equal(converted.path,'hardware/Board.eagle.kicad_pcb');
+ const design=build(parse(converted.content),converted.path);
+ const pad=design.primitives.find(item=>item.kind==='pad'&&item.layer==='F.Cu');
+ assert.deepEqual(pad.padCenter,{x:9,y:-22});
+ assert.equal(pad.netName,'SENSE');
+ assert.deepEqual(design.primitives.find(item=>item.kind==='pad'&&item.layer==='B.Cu').padCenter,{x:31,y:-42});
+ assert.ok(design.primitives.some(item=>item.layer==='Edge.Cuts'));
+ assert.match(converted.content,/\(arc \(start 9 -22\)\(mid 10.5 -21.37867966\)\(end 12 -22\)/);
+ assert.match(design.page.comments[0],/Omitted copper pours/);
+ assert.throws(()=>eagle.convertBoard('<?xml version="1.0"?><!DOCTYPE eagle [<!ENTITY file SYSTEM "file:///etc/passwd">]><eagle/>','unsafe.brd',()=>assert.fail('must reject before parsing')),/entity declaration/);
+ const previous=globalThis.DOMParser;
+ globalThis.DOMParser=class { parseFromString(source,mime){assert.equal(mime,'application/xml');return parseXml(source);} };
+ try{
+  const result=await api.readFiles([file('Board.brd',xml),file('Board.sch',xml)]);
+  assert.equal(result.ignored,1);assert.deepEqual(result.project.files.map(item=>item.path),['Board.eagle.kicad_pcb']);
+  assert.equal(result.project.repositoryTree.entries[0].path,'Board.eagle.kicad_pcb');
+  await assert.rejects(api.readFiles([file('Board.brd',xml),file('Board.eagle.kicad_pcb','(kicad_pcb)')]),/conflicts/);
+  await assert.rejects(api.readFiles([file('Board.sch',xml)]),/schematic preview is unavailable/);
+ }finally{if(previous)globalThis.DOMParser=previous;else delete globalThis.DOMParser;}
+});
+
+test('a local project transports original binary waveform bytes through the Simulation inventory',async()=>{
+ require('../browser-data.js');
+ const data=require('../analysis-data.js');
+ const bytes=Buffer.concat([Buffer.from('Title: saved\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points: 1\nVariables:\n0 time time\n1 v(OUT) voltage\nBinary:\n'),Buffer.alloc(16)]);
+ bytes.writeDoubleLE(3.3,bytes.length-8);
+ const {project}=await api.readFiles([file('root.kicad_sch','(kicad_sch)'),file('waveform.qraw',bytes)]);
+ const transport=local.transport(project,{getItem:()=>null,setItem(){}},{local:true});
+ const scope={repository:transport.scope,ref:transport.ref};
+ const inventory=await transport.send({...scope,type:'project-inventory',file:'root.kicad_sch',analysisOnly:true});
+ assert.ok(inventory.result.files.some(item=>item.path==='waveform.qraw'));
+ const read=await transport.send({...scope,type:'project-file',file:'waveform.qraw',analysisBytes:true});
+ assert.equal(read.ok,true);
+ const original=data.projectContent(read.result);
+ assert.deepEqual(Buffer.from(original),bytes);
+ assert.equal(data.parse('waveform.qraw',original).plots[0].series[0].points[0].y,3.3);
+ const model=await transport.send({...scope,type:'repo-asset',file:'waveform.qraw'});
+ assert.equal(model.ok,false);
+});

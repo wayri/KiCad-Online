@@ -715,3 +715,19 @@ test('BoM component hover uses amber independently of net hover and selection',(
  assert.equal(canvas.hoverParts,null);
  canvas.dispose();
 });
+
+test('variant field text is painted at its saved anchor and remeasured without changing source',()=>{
+ const {canvas,operations}=runtime();
+ const p={type:'text',kind:'property',property:'Value',uuid:'r1',text:'10k',x:30,y:40,angle:90,size:1.27};
+ canvas.ctx.measureText=text=>({actualBoundingBoxLeft:0,actualBoundingBoxRight:text.length,actualBoundingBoxAscent:7,actualBoundingBoxDescent:1});
+ const box=canvas.textBounds(p);
+ canvas.variantFieldText=new Map([[p,'22.1 kΩ']]);
+ canvas.paint(p);
+ assert.deepEqual(operations.filter(row=>row[0]==='fillText').at(-1).slice(1),['22.1 kΩ',0,0]);
+ assert.ok(canvas.textBounds(p).h>box.h);
+ assert.equal(p.text,'10k');
+ canvas.variantFieldText.clear();
+ canvas.paint(p);
+ assert.deepEqual(operations.filter(row=>row[0]==='fillText').at(-1).slice(1),['10k',0,0]);
+ canvas.dispose();
+});

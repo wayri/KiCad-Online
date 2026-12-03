@@ -487,14 +487,48 @@ test('BoM from Layout reads the project schematic and its explicitly linked KiCa
 });
 
 test('only scoped native drawing variant events update BoM and new companions receive the selected variant',async()=>{
- let options,updated;const view=viewer({...parameters,base:''},message=>message.type==='project'?{ok:true,result:[{path:'new.kicad_sch',content:sch('4k7')}]}:{ok:true,result:{files:[{path:'new.kicad_sch'},{path:'new.kicad_pcb'}]}},{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{mount(value){options=value;return{show:async()=>{},refreshDrawing(value){updated=value;}};}}});
+ let options,updated;const view=viewer({...parameters,base:''},message=>message.type==='project'?{ok:true,result:[{path:'new.kicad_sch',content:sch('4k7')}]}:{ok:true,result:{files:[{path:'new.kicad_sch'},{path:'new.kicad_pcb'}]}},{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{...require('../bom-browser.js'),mount(value){options=value;return{show:async()=>{},refreshDrawing(value){updated=value;}};}}});
  view.get('workspaceTabs').children.find(n=>n.attributes['aria-label']==='BoM view').click();await tick();const frame=view.get('headDrawing').children[0],config={schemaVersion:1,variants:[{id:'prototype',name:'Prototype',parts:[{path:'new.kicad_sch',reference:'R1',populated:false,properties:{Value:'2k2'}}]}]},message={type:'kicad-review:assembly-variant',repository:'fork/board',ref:parameters.head,file:'new.kicad_sch',rootFile:'new.kicad_sch',variant:'prototype',config};
  for(const event of [{source:{}},{origin:'https://github.com'},{data:{...message,ref:parameters.base}},{data:{...message,file:'unrelated.kicad_sch'}},{data:{...message,variant:'missing'}}]){view.message({source:frame.contentWindow,origin:'chrome-extension://test-id',data:message,...event});await tick();assert.equal(updated,undefined);}
  view.message({source:frame.contentWindow,origin:'chrome-extension://test-id',data:message});await tick();await tick();assert.equal(updated.variant,'prototype');assert.equal(updated.objects.find(o=>o.reference==='R1').populated,false);assert.equal(updated.objects.find(o=>o.reference==='R1').properties.Value,'2k2');
  const companion=await options.companion('3d'),paired=view.get('bomDrawing');paired.src=companion.url;options.onFrame(paired);view.message({source:paired.contentWindow,origin:'chrome-extension://test-id',data:{type:'kicad-review:view',phase:'ready',file:'new.kicad_pcb',view:{x:0,y:0,zoom:1},ref:parameters.head}});assert.equal(paired.messages.find(m=>m.message.command==='assembly-variant').message.variant,'prototype');
 });
+test('BoM variant selection loads saved KiCad variants with no companion and relays the choice to drawings',async()=>{
+ const file='new.kicad_sch',project='new.kicad_pro';
+ const source=`(kicad_sch (uuid "root")
+  (symbol (lib_id "Device:R") (uuid "one") (at 10 20 0)
+   (property "Reference" "R1") (property "Value" "4k7")
+   (instances (project "New"
+    (path "/root" (reference "R1") (unit 1)
+     (variant (name "Bench") (dnp yes) (field (name "Value") (value "2k2"))))))))`;
+ let options,updated;
+ const view=viewer({...parameters,base:''},message=>{
+  if(message.type==='project')return {ok:true,result:[{path:file,content:source}]};
+  if(message.type==='project-file'&&message.file===project)return {ok:true,result:{content:JSON.stringify({schematic:{variants:[{name:'Bench'},{name:'Unchanged'}]}})}};
+  return {ok:true,result:{files:[{path:file},{path:'new.kicad_pcb'}]}};
+ },{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{...require('../bom-browser.js'),mount(value){options=value;return{show:async()=>{},refreshDrawing(value){updated=value;}};}}});
+ view.get('workspaceTabs').children.find(n=>n.attributes['aria-label']==='BoM view').click();await tick();
+ const initial=await options.loadDrawing();
+ assert.deepEqual(Array.from(initial.variants,item=>item.id),['default','native:Bench','native:Unchanged']);
+ const ready=frame=>view.message({source:frame.contentWindow,origin:'chrome-extension://test-id',data:{type:'kicad-review:view',phase:'ready',file,view:{x:0,y:0,zoom:1},ref:parameters.head}});
+ const drawing=view.get('headDrawing').children[0];ready(drawing);
+ options.onVariantChange('native:Bench');await tick();
+ const changed=updated.objects.find(o=>o.reference==='R1');
+ assert.equal(changed.properties.Value,'2k2');
+ assert.equal(changed.populated,false);
+ assert.ok(updated.changedPartIds.has(changed.id));
+ const lastVariant=frame=>frame.messages.filter(m=>m.message.command==='assembly-variant').at(-1)?.message.variant;
+ assert.equal(lastVariant(drawing),'native:Bench');
+ const companion=view.get('bomDrawing');companion.src=(await options.companion('schematic')).url;options.onFrame(companion);ready(companion);
+ assert.equal(lastVariant(companion),'native:Bench');
+ options.onVariantChange('native:Unchanged');await tick();
+ assert.equal(updated.changedPartIds.size,0);
+ options.onVariantChange('default');await tick();
+ assert.equal(updated.variant,'default');
+ assert.equal(updated.objects.find(o=>o.reference==='R1').properties.Value,'4k7');
+});
 test('native BoM resolves variables after the active variant overlay using the saved file context',async()=>{
- let options,updated;const source={path:'new.kicad_sch',content:sch('${MPN}'),textVariables:{MPN:'OPA197',ALT_MPN:'TLV9004'}},view=viewer({...parameters,base:''},message=>message.type==='project'?{ok:true,result:[source]}:{ok:true,result:{files:[{path:source.path}]}},{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{resolveDrawing:require('../bom-browser.js').resolveDrawing,mount(value){options=value;return{show:async()=>{},refreshDrawing(value){updated=value;}};}}});view.get('workspaceTabs').children.find(n=>n.attributes['aria-label']==='BoM view').click();await tick();const initial=await options.loadDrawing();assert.equal(initial.objects.find(o=>o.reference==='R1').properties.Value,'OPA197');
+ let options,updated;const source={path:'new.kicad_sch',content:sch('${MPN}'),textVariables:{MPN:'OPA197',ALT_MPN:'TLV9004'}},view=viewer({...parameters,base:''},message=>message.type==='project'?{ok:true,result:[source]}:{ok:true,result:{files:[{path:source.path}]}},{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{...require('../bom-browser.js'),mount(value){options=value;return{show:async()=>{},refreshDrawing(value){updated=value;}};}}});view.get('workspaceTabs').children.find(n=>n.attributes['aria-label']==='BoM view').click();await tick();const initial=await options.loadDrawing();assert.equal(initial.objects.find(o=>o.reference==='R1').properties.Value,'OPA197');
  const frame=view.get('headDrawing').children[0],config={schemaVersion:1,variants:[{id:'alternate',name:'Alternate',parts:[{path:source.path,reference:'R1',properties:{Value:'${ALT_MPN}'}}]}]};view.message({source:frame.contentWindow,origin:'chrome-extension://test-id',data:{type:'kicad-review:assembly-variant',repository:'fork/board',ref:parameters.head,file:source.path,rootFile:source.path,variant:'alternate',config}});await tick();await tick();const part=updated.objects.find(o=>o.reference==='R1');assert.equal(part.properties.Value,'TLV9004');assert.equal(part.variableProvenance.Value.raw,'${ALT_MPN}');assert.equal(part.variableProvenance.Value.variables[0].source,'Project');
 });
 

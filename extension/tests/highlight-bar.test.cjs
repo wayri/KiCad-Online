@@ -35,10 +35,17 @@ test('viewport multinet toggle uses the existing checkbox and preserves the diff
  const view=updateHighlights(doc,{nets:[{id:'a',name:'USB_DP'},{id:'b',name:'VBUS'}],
   dpOffer:{title:'Highlight USB_DP and USB_DM',action:()=>paired++}});
  assert.equal(view.label.textContent,'2 nets');
+ assert.equal(view.multi.attributes['data-icon'],'multi-highlight');
  assert.equal(view.multi.attributes['aria-pressed'],'false');
+ assert.equal(view.multi.title,'Multi-highlight off');
  view.multi.click();
  assert.equal(checkbox.checked,true);
  assert.equal(view.multi.attributes['aria-pressed'],'true');
+ assert.equal(view.multi.title,'Multi-highlight on');
+ view.multi.click();
+ assert.equal(checkbox.checked,false);
+ assert.equal(view.multi.attributes['aria-pressed'],'false');
+ assert.equal(view.multi.title,'Multi-highlight off');
  view.dp.click();
  assert.equal(paired,1);
 });

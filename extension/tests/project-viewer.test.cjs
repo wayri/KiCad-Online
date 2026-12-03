@@ -5,7 +5,7 @@ function runtime(fetchFile,inventoryFiles=null,inventoryError=null,options={}){
  const elements=new Map(),get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},requests=[],handlers={};let mounted=null;
  const bodyClasses=new Set();const classList={add:(...names)=>names.forEach(n=>bodyClasses.add(n)),remove:(...names)=>names.forEach(n=>bodyClasses.delete(n)),toggle:(n,force)=>{const enabled=typeof force==='boolean'?force:!bodyClasses.has(n);if(enabled)bodyClasses.add(n);else bodyClasses.delete(n);return enabled;},contains:n=>bodyClasses.has(n)};
  const parentMessages=[];const context={setTimeout:(fn,ms)=>{const timer=setTimeout(fn,ms);timer.unref();return timer;},clearTimeout,URL,parent:{postMessage:(message,origin)=>parentMessages.push({message,origin})},AbortController,KiCadLoading:options.loading,URLSearchParams,TextEncoder,TextDecoder,Map,Set,console,location:{href:'https://viewer.test/project-viewer.html',origin:'https://viewer.test',search:'?repository=wayri/review&ref='+encodeURIComponent(options.ref||'main')+'&file='+encodeURIComponent(options.file||'board.kicad_pro')+(options.projectOnly?'&projectOnly=1':'')},document:{addEventListener(){},querySelector:()=>null,getElementById:get,createElement:()=>new Element(),createElementNS:()=>new Element(),body:{dataset:{},classList},documentElement:{style:{}}},addEventListener:(type,fn)=>handlers[type]=fn,
- KiCadProjectLaunch:require('../project-launch.js'),KiCadReviewWorkspace:require('../review-workspace.js'),KiCadGitHub:require('../parsing.js'),KiCadProjectSettings:require('../project-settings.js'),KiCadProjectSettingsUI:require('../project-settings-ui.js'),KiCadBoardSetupUI:require('../board-setup-ui.js'),KiCadGerberRenderer:require('../gerber-renderer.js'),KiCadUIIcons:{decorate(){}},
+ KiCadBrowserData:require('../browser-data.js'),KiCadProjectLaunch:require('../project-launch.js'),KiCadReviewWorkspace:require('../review-workspace.js'),KiCadGitHub:require('../parsing.js'),KiCadProjectSettings:require('../project-settings.js'),KiCadProjectSettingsUI:require('../project-settings-ui.js'),KiCadBoardSetupUI:require('../board-setup-ui.js'),KiCadGerberRenderer:require('../gerber-renderer.js'),KiCadUIIcons:{decorate(){}},
  KiCadOwnedCanvas:{mount(host,options){mounted=new EventTarget();Object.assign(mounted,{...options,canvas:new Element(),viewport:{camera:new(require('../owned-canvas.js').Camera)(800,600)},resize(){},zoom_to_board(){},draw(){this.renderPrimitives?.(this.canvas.getContext(),this.viewport.camera,this);},dispose(){}});mounted.canvas.width=800;mounted.canvas.height=600;return mounted;}},
  chrome:{runtime:{getURL:name=>name,sendMessage:async request=>{requests.push(request);const issue=request.type==='project-inventory'&&(typeof inventoryError==='function'?inventoryError():inventoryError);if(issue)return{ok:false,error:issue};if(request.type==='project-inventory')return{ok:true,result:{snapshotRef:'a'.repeat(40),warnings:[],files:inventoryFiles||[{path:'board.kicad_pro'},{path:'top.gbr'},{path:'bottom.gbr'}]}};try{return{ok:true,result:{path:request.file,content:await fetchFile(request.file)}};}catch(e){return{ok:false,error:e.message};}}}}};
  if(options.vscode)context.KiCadVSCodeContext={search:context.location.search};
@@ -215,4 +215,15 @@ test('explicit schematic, PCB and legacy board links remain on their requested d
 
 test('legacy project launch prefers its matching schematic before its legacy board',async()=>{
  const view=runtime(async()=> 'EESchema Schematic File Version 4',[{path:'board.pro'},{path:'board.sch'},{path:'board.brd'}],null,{file:'board.pro'});await tick();const frame=view.get('drawingPreview').children.find(n=>n.src);assert.equal(new URL(frame.src,'https://viewer.test').searchParams.get('file'),'board.sch');
+});
+
+test('project loaders identify Altium at startup and announce a mixed inventory after discovery',async()=>{
+ const titles=[],loading={indicator(){return {setTitle:value=>titles.push(value),show(){},hide(){}};}};
+ const view=runtime(async()=>'', [{path:'Board.PrjPcb'},{path:'Archive/Main.kicad_pro'}],null,{file:'Board.PrjPcb',projectOnly:true,loading});
+ await tick();
+ assert.equal(titles[0],'Loading an Altium project…');
+ assert.equal(titles.at(-1),'Loading a KiCad and Altium project…');
+ const badge=view.get('projectAltiumBadge');
+ assert.equal(badge.textContent,'KiCad + A!');
+ assert.match(badge.title,/contains KiCad and Altium projects.*experimental/);
 });

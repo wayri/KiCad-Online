@@ -451,10 +451,12 @@
         const originals=variant==='default'?null:new Map(model.objects.map(item=>[item.id,item]));
         for(const item of objects){
           if(!['symbol','footprint'].includes(item.kind)||!item.position)continue;
-          const changed=Boolean(originals&&item.properties.Value!==originals.get(item.id)?.properties.Value);
-          if(item.populated&&!changed)continue;
+          const original=originals?.get(item.id);
+          const fields=original?Object.keys(item.properties).filter(key=>item.properties[key]!==original.properties[key]):[];
+          const placementChanged=Boolean(original&&(item.populated!==original.populated||item.excludeFromBoard!==original.excludeFromBoard));
+          if(item.populated&&!fields.length&&!placementChanged)continue;
           if(!paths.has(item.path))paths.set(item.path,[]);
-          paths.get(item.path).push({item,changed});
+          paths.get(item.path).push({item,fields,placementChanged});
         }
       }
       return paths.get(path)||[];
@@ -474,12 +476,24 @@
     const collaboration=root.KiCadVSCodeContext?.collaboration;
     const KiCadReviewComments=collaboration?.provider==='gitlab'?root.KiCadReviewComments.forWorkspace({repository,ref,file:rootFile},{...collaboration,file:collaboration.prefix?collaboration.prefix+'/'+rootFile:rootFile}):root.KiCadReviewComments;
     const provider=collaboration?.provider||options.provider||'github',providerName=provider==='gitlab'?'GitLab':'GitHub',host=provider==='gitlab'?KiCadReviewComments.normalizeScope({provider:'gitlab',host:collaboration?.host||options.host||'https://gitlab.com',repository,ref,file:rootFile}).host:'https://github.com',providerContext=provider==='gitlab'?{provider,host}:{}, remoteAvailable=['github','gitlab'].includes(provider)&&(root.KiCadAndroidRuntime?root.KiCadAndroidOnline===true:Boolean(collaboration)||!root.KiCadVSCodeContext&&!root.KiCadLocalRuntime);
+    const localCommentsEnabled=false;
+    const commentingEnabled=remoteAvailable||localCommentsEnabled;
+    if(!commentingEnabled)document.body?.setAttribute('data-commenting-disabled','true');
+    const singleIssueKey=JSON.stringify(['kivi-review-issue',provider,host,(collaboration?.repository||options.pullRepository||repository).toLowerCase()]);
+    const issueNumber=value=>/^\d+$/.test(String(value??'').trim())&&Number.isSafeInteger(Number(value))&&Number(value)>0?Number(value):null;
+    let singleReviewIssue=null;
+    if(remoteAvailable)try{singleReviewIssue=issueNumber(root.localStorage?.getItem(singleIssueKey));}catch{}
     const browserSessionEligible=['github','gitlab'].includes(provider)&&!root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime&&!root.KiCadLocalRuntime;
-    let activeReviewTransport=browserSessionEligible?'website-session':null,tokenConfigured=false,transportManuallySet=false,discussionsUnavailable=false;
+    let activeReviewTransport=browserSessionEligible?'website-session':null,tokenConfigured=false,transportManuallySet=false;
     const directTransportTypes=new Set(['github-auth-status','gitlab-auth-status','connect-repository-session','open-options','work-board-list','work-board-read','work-board-move','work-board-add']);
     const request = async (type, extra = {}, {quiet=false}={}) => { const transportExtra=activeReviewTransport&&!directTransportTypes.has(type)&&extra.reviewTransport===undefined?{reviewTransport:activeReviewTransport,...(activeReviewTransport==='website-session'&&!transportManuallySet?{autoApiFallback:true}:{})}:{}; const reply = await runtimeSend({type,...transportExtra, ...extra,...providerContext}); if(!quiet&&reply?.accessIssue)root.KiCadStartupHealth?.showAccessIssue(reply.accessIssue); if (!reply?.ok) throw new Error(reply?.error || (quiet && reply?.accessIssue?.message) || "The extension could not complete this request."); return reply.result; };
     const apiCommentTypes=new Set(['github-publish-comment','comment-publish','comment-policy-status','chat-message-write','chat-thread-state','github-recover-publication','github-discussion-categories']);
-    const requestComment=(type,extra)=>request(type,browserSessionEligible&&apiCommentTypes.has(type)?{...extra,reviewTransport:'api'}:extra,{quiet:true});
+    const requestComment=async(type,extra)=>{
+      if(singleReviewIssue&&type==='chat-message-write'&&(extra.thread?.kind!=='issue'||extra.thread.number!==singleReviewIssue)){
+        throw Error(`Send from review issue #${singleReviewIssue}. Your draft is kept in this conversation.`);
+      }
+      return request(type,browserSessionEligible&&apiCommentTypes.has(type)?{...extra,reviewTransport:'api'}:extra,{quiet:true});
+    };
     let config = null, model = options.initialModel||KiCadDesignModel.buildProject(files), objects = KiCadDesignModel.applyVariant(model, "default");
     let pointerWorld=null,bomManager=null,bomSelectedId=null;
     const bomReferenceButtons=new Map();
@@ -494,25 +508,32 @@
       const local=point&&canvas?.viewport?.camera?.world_to_screen(point),rect=canvas?.canvas?.getBoundingClientRect();
       const anchor3D=scene?.projectAnchor?.({net:net.name});scene?.setAnchor?.({net:net.name});simulationView?.show({report:simulationReport,selection:{netName:net.name,sourcePath:net.path,...(qualifiedNetName?{qualifiedNetName}:{})},anchor:scene?(anchor3D||{x:Math.min(100,root.innerWidth/4),y:100}):local&&rect?{x:rect.left+local.x,y:rect.top+local.y}:{x:Math.min(100,root.innerWidth/4),y:100}});
     }
-    async function bindSimulation(path,snapshot=ref){
-      const ticket=++simulationTicket,result=await request('project-file',{repository,ref:snapshot,file:path});if(ticket!==simulationTicket)return;
-      const report=root.KiCadAnalysisData.parse(path,typeof result==='string'?result:result.content),signals=root.KiCadSimulationResults.catalogue(report);
-      if(!signals.length)throw Error('This file has no linkable voltage samples. Open the workbook and choose a saved waveform first.');
+    async function bindSimulation(path,snapshot=ref,probe={}){
+      const ticket=++simulationTicket,result=await request('project-file',{repository,ref:snapshot,file:path,analysisBytes:KiCadBrowserData.simulationBinaryPath(path)});if(ticket!==simulationTicket)return;
+      const report=root.KiCadAnalysisData.parse(path,root.KiCadAnalysisData.projectContent(result));
+      if(probe.probePlot!==undefined){
+        const plot=report.plots[Number(probe.probePlot)];
+        if(!plot)throw Error('The selected saved analysis was not found.');
+        report.plots=[plot];
+      }
+      if(probe.probeX!==undefined)report.probeCursor={x:Number(probe.probeX),sweep:probe.probeSweep===undefined?null:Number(probe.probeSweep)};
+      const probes=root.KiCadSimulationResults.hasProbes?.(report)??Boolean(root.KiCadSimulationResults.catalogue(report).length);
+      if(!probes)throw Error('This file has no linkable signal samples. Open the workbook and choose a saved waveform first.');
       simulationReport=report;simulationSource={path,ref:snapshot};simulationOwnerIndex=null;
       if(simulationProbeButton){
         simulationProbeButton.hidden=false;
         simulationProbeButton.title='Stop hover probing '+path;
       }
-      showSimulation(selectedNet);return signals;
+      showSimulation(selectedNet);return probes;
     }
     function unlinkSimulation(){
       simulationTicket++;simulationReport=simulationSource=simulationOwnerIndex=null;
       simulationHoverView?.dispose();simulationHoverView=null;showSimulation(null);
       if(simulationProbeButton)simulationProbeButton.hidden=true;
     }
-    function enableSimulationProbes(path){
+    function enableSimulationProbes(path,probe){
       if(!KiCadBrowserData.validSimulationProbePath(path))return false;
-      void bindSimulation(path).then(signals=>{if(signals)notice('Hover probes linked to '+path+'.');}).catch(error=>notice(error.message));
+      void bindSimulation(path,ref,probe).then(signals=>{if(signals)notice('Hover probes linked to '+path+'.');}).catch(error=>notice(error.message));
       return true;
     }
     function focusSignalNet(name){
@@ -577,7 +598,7 @@
     function notice(message) { $("reviewNotice").textContent = message; $("reviewNotice").hidden = !message; options.updateDiagnostics?.(); }
     function commentStatus(message, error = false) { $("commentStatus").textContent = message; $("commentStatus").classList.toggle("error", error); $("githubStatus").textContent=message; $("githubStatus").classList.toggle("error",error); }
     const websiteHandoffAvailable=remoteAvailable&&!root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime&&!root.KiCadLocalRuntime;
-    const fileStore=!remoteAvailable&&root.KiCadLocalRuntime&&root.showDirectoryPicker&&root.navigator?.locks
+    const fileStore=localCommentsEnabled&&!remoteAvailable&&root.KiCadLocalRuntime&&root.showDirectoryPicker&&root.navigator?.locks
       ?root.KiCadReviewFileStore?.forProject({repository,ref}):null;
     let sharedNotes=[], fileConnection, editorSharedUpdatedAt=null;
     async function chooseCommentFolder(create){
@@ -592,7 +613,7 @@
       return (await fileStore.read()).filter(({anchor})=>anchor.repository===target.repository&&anchor.ref===target.ref&&anchor.file===target.file
         &&(anchor.provider||'github')===(target.provider||'github')&&anchor.host===target.host);
     }
-    const localCollaborationMessage=fileStore?'Send shares comments through .kicad-review.json in your chosen folder.':root.KiCadAndroidRuntime?'This project uses local review notes. To collaborate on GitHub or GitLab, connect your account in Library and accounts, then open the repository through that provider.':root.KiCadLocalRuntime?'Notes stay in this browser. Export a portable review to retain or transfer them.':`This VS Code viewer saves review notes in your workspace. Open a trusted Git checkout with a supported remote to connect ${providerName}.`;
+    const localCollaborationMessage=!commentingEnabled?'Commenting is currently available on GitHub and GitLab projects.':fileStore?'Send shares comments through .kicad-review.json in your chosen folder.':root.KiCadAndroidRuntime?'This project uses local review notes. To collaborate on GitHub or GitLab, connect your account in Library and accounts, then open the repository through that provider.':root.KiCadLocalRuntime?'Notes stay in this browser. Export a portable review to retain or transfer them.':`This VS Code viewer saves review notes in your workspace. Open a trusted Git checkout with a supported remote to connect ${providerName}.`;
     async function refreshCommentPolicy() {if(!remoteAvailable){policyStatus={allowed:false};$('commentPolicyStatus').textContent=localCollaborationMessage;return;}
       $("commentPolicyStatus").textContent="Checking repository comment policy…";
       $("refreshCommentPolicy").disabled=true;
@@ -641,19 +662,86 @@
     const control=id=>$(id).closest?.("label")||$(id);
     const filterFields=make('div');filterFields.className='comment-filter-fields';filterFields.append(...['stateFilter','severityFilter','readFilter','commentSort'].map(control));
     const resetFilters=button('Reset filters',()=>{for(const id of ['stateFilter','severityFilter','readFilter'])$(id).value='all';$('commentSort').value='severity';inlineConversationSearch.value=conversationSearch.value=$('commentSearch').value='';$('commentCreatedFrom').value=$('commentCreatedTo').value='';catalogState.value='all';trackedPersonFilter='';chatPanel?.setHighlightedAuthor?.('');unreadCursor=-1;renderPeopleTracker?.();renderConversations();renderComments();draw();});resetFilters.id='resetCommentFilters';
-    const filterActions=make('div');filterActions.className='comment-tools';filterActions.append($('nextUnread'),resetFilters);
-    const filterHelp=make('p','Closed includes Resolved and Won’t fix notes. Linked reviews follow the last fetched issue state; Skipped is local.');filterHelp.className='hint';
-    const filterGroup=collapsible('Filter and sort comments',[filterFields,$('commentSearch'),filterActions,filterHelp],true,'comment-filters');filterGroup.id='commentFilters';
-    const dates=make('div');dates.className='comment-date-fields';for(const [id,label]of [['commentCreatedFrom','Created from (UTC)'],['commentCreatedTo','Created through (UTC)']]){const field=make('label',label),input=make('input');input.id=id;input.type='date';field.append(input);dates.append(field);input.onchange=()=>{unreadCursor=-1;renderComments();draw();};}filterGroup.append(dates);
-    const commentSettings=make('section');commentSettings.id='commentSettings';commentSettings.hidden=true;const commentSettingsHeader=make('header');commentSettingsHeader.className='comment-settings-header';const backToComments=button('Back to comments',()=>{commentSettings.hidden=true;commentGear.setAttribute('aria-expanded','false');if(loadedThread)chatPanel?.focus?.();else newConversation.focus();});backToComments.id='backToComments';commentSettingsHeader.append(backToComments,make('strong','Comment options'));commentSettings.append(commentSettingsHeader,filterGroup);
-    const checkPublishing=$('refreshCommentPolicy');checkPublishing.textContent='Check publishing';checkPublishing.title='Check the website account and repository policy without posting';checkPublishing.classList.toggle('quiet-button',true);commentSettingsHeader.append(checkPublishing);commentSettings.insertBefore($('commentPolicyStatus'),filterGroup);
-    const commentGear=button('Settings',()=>{commentSettings.hidden=!commentSettings.hidden;commentGear.setAttribute('aria-expanded',String(!commentSettings.hidden));});commentGear.id='commentSettingsButton';commentGear.className='icon-only';commentGear.setAttribute('data-icon','gear');commentGear.setAttribute('aria-label','Comment settings and date filters');commentGear.setAttribute('aria-expanded','false');commentGear.setAttribute('aria-controls','commentSettings');categoryTabs.append(commentGear);
+    const filterActions=make('div');filterActions.className='comment-settings-actions';filterActions.append($('nextUnread'),resetFilters);
+    const filterHelp=make('p','Closed includes Resolved and Won’t fix. Linked reviews use the last synced issue state. Skipped applies locally.');filterHelp.className='hint';
+    const filterSearch=make('label','Search annotations');filterSearch.className='comment-settings-search';
+    filterSearch.append($('commentSearch'));
+    const dates=make('div');dates.className='comment-date-fields';
+    for(const [id,label]of [['commentCreatedFrom','From'],['commentCreatedTo','Through']]){
+      const field=make('label',label),input=make('input');input.id=id;input.type='date';field.append(input);dates.append(field);
+      input.onchange=()=>{unreadCursor=-1;renderComments();draw();};
+    }
+    const dateGroup=collapsible('Created date (UTC)',[dates],false,'comment-dates');
+    dateGroup.id='commentDateRange';
+    const filterGroup=collapsible('Annotation filters',[filterSearch,filterFields,dateGroup,filterHelp,filterActions],true,'comment-filters');
+    filterGroup.id='commentFilters';
+    const commentSettings=make('section');commentSettings.id='commentSettings';commentSettings.hidden=true;
+    commentSettings.setAttribute('aria-labelledby','commentSettingsHeading');
+    const commentSettingsHeader=make('header');commentSettingsHeader.className='comment-settings-header';
+    const backToComments=button('Back to comments',()=>{
+      commentSettings.hidden=true;commentGear.setAttribute('aria-expanded','false');
+      if(loadedThread)chatPanel?.focus?.();else newConversation.focus();
+    });
+    backToComments.id='backToComments';backToComments.className='icon-only';
+    backToComments.title='Back to comments';backToComments.setAttribute('aria-label','Back to comments');backToComments.setAttribute('data-icon','back');
+    const settingsTitle=make('h2','Comment settings');settingsTitle.id='commentSettingsHeading';
+    commentSettingsHeader.append(backToComments,settingsTitle);
+    commentSettings.append(commentSettingsHeader,filterGroup);
+    commentSettings.onkeydown=event=>{
+      if(event.key!=='Escape'||event.defaultPrevented)return;
+      event.stopPropagation();backToComments.click();
+    };
+    const checkPublishing=$('refreshCommentPolicy');
+    checkPublishing.textContent='Check publishing';checkPublishing.title='Check the signed-in account and repository policy without posting';
+    checkPublishing.setAttribute('data-icon','refresh');
+    const publishingHeader=make('header');publishingHeader.className='comment-settings-card-header';
+    const publishing=make('section');publishing.id='commentPublishingAccess';publishing.className='comment-settings-card';publishing.hidden=!remoteAvailable;
+    const publishingTitle=make('h3','Publishing access');
+    publishingHeader.append(publishingTitle,checkPublishing);
+    publishing.append(publishingHeader,$('commentPolicyStatus'));
+    commentSettings.append(publishing);
+    if(remoteAvailable){
+      const issueField=make('input');issueField.id='singleReviewIssue';issueField.type='text';
+      issueField.inputMode='numeric';issueField.value=singleReviewIssue?String(singleReviewIssue):'';
+      issueField.placeholder='Issue number';
+      const issueLabel=make('label','Existing issue');issueLabel.append(issueField);
+      const issueStatus=make('p');issueStatus.className='hint';issueStatus.setAttribute('role','status');
+      const applyIssue=button('Save',()=>{
+        const value=issueField.value.trim(),number=issueNumber(value);
+        if(value&&!number){issueStatus.textContent='Enter a positive issue number.';return;}
+        try{root.localStorage.setItem(singleIssueKey,number?String(number):'');}
+        catch{issueStatus.textContent='Could not save the review issue in this browser.';return;}
+        if(singleReviewIssue===number){issueStatus.textContent='Review issue setting saved.';return;}
+        singleReviewIssue=number;
+        threadTicket++;conversationTicket++;remoteLoad++;
+        closeLocatedComment();loadedThread=null;remoteNotes=[];conversationItems=[];conversationLoaded=false;conversationHasMore=false;
+        threadLoad.disabled=browseConversations.disabled=moreConversations.disabled=false;
+        conversationPagination.clear();commentNavigation.reset();syncCommentNavigation();
+        configureEditorDestination(true);renderComments();renderConversations();draw();
+        issueStatus.textContent=number?`Comments will go to issue #${number}.`:'Comments can use any available destination.';
+        if(number){
+          setCommentCategory('issue',false);
+          void loadConversations(false,true).then(loaded=>{
+            if(singleReviewIssue===number&&!loaded&&!loadedThread){
+              issueStatus.textContent=`Review issue #${number} is saved. Open Comments to retry access.`;
+            }
+          });
+        }
+      });
+      const issueActions=make('div');issueActions.className='comment-settings-actions';issueActions.append(issueLabel,applyIssue);
+      const hint=make('p','Send annotations and replies to one issue for this repository. Clear the number to restore destination choices.');hint.className='hint';
+      const issueSettings=collapsible('Single review issue',[hint,issueActions,issueStatus],Boolean(singleReviewIssue),'single-review-issue');
+      commentSettings.append(issueSettings);
+    }
+    const commentGear=button('Settings',()=>{commentSettings.hidden=!commentSettings.hidden;commentGear.setAttribute('aria-expanded',String(!commentSettings.hidden));if(!commentSettings.hidden)backToComments.focus?.();});commentGear.id='commentSettingsButton';commentGear.className='icon-only';commentGear.setAttribute('data-icon','gear');commentGear.setAttribute('aria-label','Comment settings and date filters');commentGear.setAttribute('aria-expanded','false');commentGear.setAttribute('aria-controls','commentSettings');categoryTabs.append(commentGear);
 
-    const storageGroup=collapsible("Import and export",[$("exportComments"),$("importComments"),$("commentFile")],false,"comment-storage");
+    const storageActions=make('div');storageActions.className='comment-settings-actions';
+    storageActions.append($('exportComments'),$('importComments'),$('commentFile'));
+    const storageGroup=collapsible('Comment files',[storageActions],false,'comment-storage');
     storageGroup.id='commentStorage';
-    if(fileStore)commentSettings.insertBefore(button('Connect comment folder',async()=>{
+    if(fileStore)storageActions.append(button('Connect comment folder',async()=>{
       try{await chooseCommentFolder(false);await refreshComments();}catch(error){if(error.name!=='AbortError')commentStatus(error.name==='NotFoundError'?'No .kicad-review.json in that folder. Send a comment to create one.':error.message,true);}
-    }),filterGroup);
+    }));
     const collaborationGroup=collapsible(`${providerName} collaboration`,[$("githubPane")],false,"collaboration");collaborationGroup.id="commentCollaboration";$("githubPane").hidden=false;
     const commentHelp=$("commentsPane").querySelector?.("p.hint");if(commentHelp)commentHelp.id="reviewStorageHint";
     viewPane.append(...[commentHelp,$("commentList"),storageGroup,collaborationGroup].filter(Boolean));
@@ -817,11 +905,19 @@
     inlineSeveritySelect.value='info';
     inlinePublishBar.append(inlineDestinationSelect,inlineThreadNumber,inlineSeveritySelect);
     let syncInlinePublishControls=()=>{};
-    const composeBox=$('commentText');composeBox.placeholder='Write a comment…';composeBox.rows=7;composeBox.setAttribute('aria-label','Comment');
+    const composeBox=$('commentText');composeBox.placeholder='Write a comment or paste a screenshot…';composeBox.rows=2;composeBox.setAttribute('aria-label','Comment');
     $('commentText').setAttribute('aria-controls','inlineMentionSuggestions');$('commentText').setAttribute('aria-autocomplete','list');$('commentText').setAttribute('aria-expanded','false');
     const inlineMentions=make('div');inlineMentions.id='inlineMentionSuggestions';inlineMentions.className='inline-mention-suggestions';inlineMentions.setAttribute('role','listbox');inlineMentions.setAttribute('aria-label','Mention suggestions');inlineMentions.hidden=true;
     const legacyFields=make('div');legacyFields.hidden=true;const titleLabel=$('editorTitleLabel');const composerExtras=collapsible('Review options',[...['commentSeverity','commentState','commentTags'].map(id=>$(id).closest?.('label')||$(id)),$('editorAccount'),$('editorPreview')],false,'composer-options');composerExtras.id='commentComposerOptions';legacyFields.append(metadata,peopleGroup,titleLabel,$('editorThreadType').closest?.('label')||$('editorThreadType'),composerExtras);
-    const composerImagePreview=make('div');composerImagePreview.className='composer-image-preview';composerImagePreview.append(...['capturePreview','captureStatus','removeCapture'].map($));
+    const legacySeverity=$('commentSeverity').closest?.('label')||$('commentSeverity');
+    const composerImagePreview=make('div');composerImagePreview.className='composer-image-preview';
+    const editorThumbnails=make('div');editorThumbnails.className='comment-attachment-thumbnails';editorThumbnails.hidden=true;
+    const firstEditorThumbnail=make('div');firstEditorThumbnail.className='comment-attachment-thumbnail';firstEditorThumbnail.hidden=true;
+    const removeEditorImage=$('removeCapture');
+    removeEditorImage.className='comment-attachment-remove';removeEditorImage.textContent='×';
+    removeEditorImage.title='Remove attached image';removeEditorImage.setAttribute('aria-label',removeEditorImage.title);
+    firstEditorThumbnail.append($('capturePreview'),removeEditorImage);editorThumbnails.append(firstEditorThumbnail);
+    composerImagePreview.append(editorThumbnails,$('captureStatus'));
     const postRow=make('div');postRow.id='commentPostRow';postRow.className='comment-post-row';
     const destinationDetails=make('div');destinationDetails.id='commentDestinationDetails';destinationDetails.append($('editorNumberLabel'));
     inlinePublishBar.append($('editorCategoryLabel'),$('editorLoadCategories'));
@@ -846,17 +942,31 @@
     const postButton=$('postComment');publishSettings.classList.toggle('comment-send-control',true);
     sendOptions.append(sendSummary,sendMenu);
     postButton.oncontextmenu=event=>{if(!remoteAvailable&&!fileStore)return;event.preventDefault();sendOptions.open=!sendOptions.open;if(sendOptions.open)$('saveComment').focus?.();};
-    function dismissSendOptions(event){
+    function dismissComposerMenus(event){
       if(sendOptions.open&&!sendOptions.contains(event.target)&&event.target!==postButton&&!postButton.contains(event.target))sendOptions.open=false;
+      if(rightDockApi&&composerExtras.open&&!composerExtras.contains(event.target))composerExtras.open=false;
     }
-    document.addEventListener('pointerdown',dismissSendOptions,true);
-    resizeCleanups.push(()=>document.removeEventListener('pointerdown',dismissSendOptions,true));
+    document.addEventListener('pointerdown',dismissComposerMenus,true);
+    resizeCleanups.push(()=>document.removeEventListener('pointerdown',dismissComposerMenus,true));
     sendOptions.onkeydown=event=>{if(event.key==='Escape'&&sendOptions.open){event.stopPropagation();sendOptions.open=false;sendSummary.focus?.();}};
     if(remoteAvailable)sendMenu.append($('saveComment'),quickWebComposer);
     else if(fileStore)sendMenu.append($('saveComment'));
     else postRow.append($('saveComment'));
     publishSettings.replaceChildren(postButton,sendOptions);postRow.append($('commentAnchor'),publishSettings);
-    $('commentEditor').replaceChildren(composeTop,composeBox,inlineMentions,composerImagePreview,inlinePublishBar,postRow,composerExtras,markdownPreview,legacyFields);
+    const metadataPreview=make('details');metadataPreview.className='comment-metadata-preview';
+    const metadataCode=make('code');
+    metadataPreview.append(make('summary','Drawing metadata'),metadataCode);
+    function refreshEditorMetadata(){
+      if(!metadataPreview.open||!editor){metadataCode.textContent='';return;}
+      try{metadataCode.textContent=KiCadReviewComments.metadataFooter(editorNote($('commentText').value.trim()||'Drawing context'));}
+      catch(error){metadataCode.textContent=error.message;}
+    }
+    metadataPreview.ontoggle=refreshEditorMetadata;
+    for(const id of ['commentText','commentTags','commentMentions','commentSeverity','commentState','editorThreadType']){
+      $(id).addEventListener('input',refreshEditorMetadata);
+      $(id).addEventListener('change',refreshEditorMetadata);
+    }
+    $('commentEditor').replaceChildren(composeTop,composeBox,inlineMentions,metadataPreview,composerImagePreview,inlinePublishBar,postRow,composerExtras,markdownPreview,legacyFields);
     const threadReader=make('section');threadReader.id='commentThreadReader';threadReader.className='comment-thread-reader';threadReader.hidden=!remoteAvailable;
     const threadControls=make('div');threadControls.className='thread-read-controls';
     const threadKind=make('select');threadKind.id='commentThreadKind';threadKind.setAttribute('aria-label','Read thread type');for(const [value,label]of (provider==='gitlab'?[['issue','Issue']]:[['issue','Issue'],['discussion','Discussion']])){const option=make('option',label);option.value=value;threadKind.append(option);}threadKind.value='issue';
@@ -867,7 +977,7 @@
     threadControls.append(threadKind,threadNumber,threadLoad);threadReader.append(threadControls,threadStatus,threadMessages);viewPane.insertBefore(threadReader,$('commentList'));
     let threadTicket=0,loadedThread=null,chatPanel=null;const commentNavigation=root.KiCadCommentCompose.createNavigation();
     function syncCommentNavigation(){commentBack.disabled=!commentNavigation.canBack();commentForward.disabled=!commentNavigation.canForward();}
-    function navigateComments(route,push=true){threadTicket++;threadLoad.disabled=false;if(push)commentNavigation.push(route);syncCommentNavigation();commentSettings.hidden=true;if(route.page==='thread')return readThread(route.kind,route.number,{history:false});loadedThread=null;renderThread();setCommentCategory(route.category,false);if(catalogKind.value!==route.category){conversationLoaded=false;conversationItems=[];conversationPage=1;conversationHasMore=false;}catalogKind.value=route.category;renderConversations();inspector('comments',route.page==='compose'?'add':'view');annotationSync?.visibilityChanged();if(route.page==='compose'){if(!editor)editComment();}else if(remoteAvailable&&!conversationLoaded&&!browseConversations.disabled)void loadConversations(false);}
+    function navigateComments(route,push=true){closeLocatedComment();threadTicket++;threadLoad.disabled=false;if(push)commentNavigation.push(route);syncCommentNavigation();commentSettings.hidden=true;if(route.page==='thread')return readThread(route.kind,route.number,{history:false});loadedThread=null;renderThread();setCommentCategory(route.category,false);if(catalogKind.value!==route.category){conversationLoaded=false;conversationItems=[];conversationPagination.clear();conversationHasMore=false;}catalogKind.value=route.category;renderConversations();inspector('comments',route.page==='compose'?'add':'view');annotationSync?.visibilityChanged();if(route.page==='compose'){if(!editor)editComment();}else if(remoteAvailable&&!conversationLoaded&&!browseConversations.disabled)void loadConversations(false);}
     function setCommentsFloating(value){commentsFloating=!!value;commentsSidebar.classList.toggle('floating-comments',commentsFloating);commentFloat.textContent=commentsFloating?'Dock':'Float';commentFloat.setAttribute('aria-label',commentsFloating?'Dock comments panel':'Float comments panel');commentHeading.title=commentsFloating?'Drag to move comments':'';cancelAutoHide('comments');if(commentsFloating){commentsSidebar.style.width='min(480px,calc(100vw - 24px))';commentsSidebar.style.height='min(680px,calc(100vh - 120px))';commentFloatPosition.x=Math.max(8,Math.min(commentFloatPosition.x,root.innerWidth-300));commentFloatPosition.y=Math.max(8,Math.min(commentFloatPosition.y,root.innerHeight-160));commentsSidebar.style.setProperty('--comment-float-x',commentFloatPosition.x+'px');commentsSidebar.style.setProperty('--comment-float-y',commentFloatPosition.y+'px');sidebarState.comments=true;}layoutSidebars();}
     commentHeading.addEventListener('pointerdown',event=>{if(!commentsFloating||event.target.closest?.('button,input,select,textarea,a')||event.button!==0)return;event.preventDefault();const x=event.clientX,y=event.clientY,start={...commentFloatPosition};commentHeading.setPointerCapture?.(event.pointerId);const move=ev=>{commentFloatPosition={x:Math.max(8,Math.min(start.x+ev.clientX-x,root.innerWidth-Math.min(300,commentsSidebar.clientWidth||300))),y:Math.max(8,Math.min(start.y+ev.clientY-y,root.innerHeight-80))};commentsSidebar.style.setProperty('--comment-float-x',commentFloatPosition.x+'px');commentsSidebar.style.setProperty('--comment-float-y',commentFloatPosition.y+'px');};const end=()=>{commentHeading.removeEventListener('pointermove',move);commentHeading.removeEventListener('pointerup',end);commentHeading.removeEventListener('pointercancel',end);};commentHeading.addEventListener('pointermove',move);commentHeading.addEventListener('pointerup',end);commentHeading.addEventListener('pointercancel',end);});syncCommentNavigation();
     const conversationCatalog=make('section');conversationCatalog.id='commentConversationCatalog';conversationCatalog.className='chat-catalog';
@@ -880,7 +990,7 @@
       }
       conversationSearch.value=inlineConversationSearch.value;$('commentSearch').value=inlineConversationSearch.value;unreadCursor=-1;renderConversations();renderComments();draw();};
     const conversationRows=make('div');conversationRows.className='chat-conversation-list';
-    let conversationItems=[],conversationPage=1,conversationCursor=null,conversationHasMore=false,conversationTicket=0,conversationLoaded=false;
+    let conversationItems=[],conversationHasMore=false,conversationTicket=0,conversationLoaded=false;
     const browseConversations=button('Refresh conversations',()=>{catalogMore.open=false;return loadConversations(false);}),moreConversations=button('Load more',()=>loadConversations(true));moreConversations.hidden=true;
     const catalogKind=make('select');catalogKind.id='commentConversationKind';catalogKind.setAttribute('aria-label','Conversation category');catalogKind.hidden=false;for(const [value,label]of (provider==='gitlab'?[['issue','Issues']]:[['all','All'],['issue','Issues'],['discussion','Discussions']])){const option=make('option',label);option.value=value;catalogKind.append(option);}catalogKind.value=provider==='gitlab'?'issue':'all';
     const newConversation=button('+ New',()=>{catalogMore.open=false;commentNavigation.push({page:'compose',category:catalogKind.value});syncCommentNavigation();if(editor){inspector('comments','add');composeBox.focus();return;}editComment();const kind=catalogKind.value==='discussion'?'discussion':'issue';$('editorThreadType').value=kind;$('editorThreadType').onchange();editorDestinationChanged();});newConversation.className='chat-new-conversation';newConversation.id='newConversation';newConversation.title='New comment';newConversation.setAttribute('aria-label','New comment');
@@ -912,7 +1022,8 @@
     const syncStatePills=(value=$('stateFilter').value||'all')=>{const normalized=['resolved','wont-fix'].includes(value)?'closed':value;for(const [key,btn]of statePillMap)btn.setAttribute('aria-pressed',String(key===normalized));};
     for(const [value,label]of [['all','All'],['open','Open'],['closed','Resolved']]){const pill=button(label,()=>{catalogState.value=value;$('stateFilter').value=value;syncStatePills(value);unreadCursor=-1;renderConversations();renderComments();draw();});pill.className='chat-catalog-state-pill';pill.setAttribute('aria-pressed',String(value==='all'));statePillMap.set(value,pill);statePills.append(pill);}
     catalogState.onchange=()=>{$('stateFilter').value=catalogState.value;$('stateFilter').onchange();};catalogActions.append(statePills,catalogKind,catalogState,newConversation,catalogMore);
-    conversationCatalog.append(catalogActions,inlineConversationSearch,conversationRows,moreConversations);threadReader.insertBefore(conversationCatalog,threadControls);
+    const catalogStatus=make('p');catalogStatus.className='hint';catalogStatus.hidden=true;catalogStatus.setAttribute('role','status');
+    conversationCatalog.append(catalogActions,inlineConversationSearch,catalogStatus,conversationRows,moreConversations);threadReader.insertBefore(conversationCatalog,threadControls);
     const manualThread=make('details');manualThread.className='chat-open-number';
     const manualSummary=catalogAction(make('summary',provider==='gitlab'?'Jump to issue':'Jump to thread'),'locate');
     manualThread.append(manualSummary,threadControls);catalogConversations.append(manualThread);
@@ -1099,33 +1210,38 @@
       return Boolean(selection?.isCollapsed===false&&(region.contains?.(selection.anchorNode)||region.contains?.(selection.focusNode)));
     }
     async function loadConversations(more,background=false){
+      if(singleReviewIssue){
+        if(more||threadLoad.disabled||loadedThread?.number===singleReviewIssue&&loadedThread.kind==='issue')return false;
+        return Boolean(await readThread('issue',singleReviewIssue,{background}));
+      }
       const reading=()=>readingIn(conversationRows)||readingIn($('commentList'))||!peopleTrackerPanel.hidden;
       if(background&&(browseConversations.disabled||reading()))return false;
-      const ticket=++conversationTicket,target=scope(),kind=catalogKind.value,page=more?conversationPage+1:1;
-      const kinds=kind==='all'?(discussionsUnavailable?['issue']:['issue','discussion']):[kind];
-      const preservePages=background&&conversationPage>1;
+      const ticket=++conversationTicket,target=scope(),kind=catalogKind.value;
+      const kinds=kind==='all'?['issue','discussion']:[kind];
+      const preservePages=background&&[...conversationPagination.values()].some(value=>value.page>1);
       browseConversations.disabled=moreConversations.disabled=true;
       if(!background&&!conversationLoaded){threadStatus.classList.toggle('error',false);threadStatus.textContent='Loading conversations…';}
       try{
-        const results=await Promise.allSettled(kinds.filter(type=>!more||conversationPagination.get(type)?.hasMore).map(async type=>{
-          const cursor=more?conversationPagination.get(type)?.cursor:null;
-          return {kind:type,...await requestComment('chat-thread-list',{...target,repository:options.pullRepository||repository,kind:type,page,...(cursor?{cursor}:{})})};
+        const requested=kinds.filter(type=>!more||conversationPagination.get(type)?.hasMore);
+        const results=await Promise.allSettled(requested.map(async type=>{
+          const previous=more?conversationPagination.get(type):null;
+          const page=previous?previous.page+1:1,cursor=previous?.cursor;
+          const result=await requestComment('chat-thread-list',{...target,repository:options.pullRepository||repository,kind:type,page,...(cursor?{cursor}:{})});
+          return {...result,kind:type,page,requestedCursor:cursor};
         }));
         if(ticket!==conversationTicket||target.file!==currentFile()||kind!==catalogKind.value||background&&(loadedThread||reading()))return false;
         const accepted=results.filter(result=>result.status==='fulfilled').map(result=>result.value),failed=results.filter(result=>result.status==='rejected');
-        if(kind==='all'&&failed.some(f=>/Discussions? (?:are |is )?(?:unavailable|disabled)/i.test(f.reason?.message||'')))discussionsUnavailable=true;
         if(!accepted.length&&failed.length)throw failed[0].reason;
         const previous=conversationItems,wasLoaded=conversationLoaded,hadMore=conversationHasMore;
         conversationLoaded=true;
         if(!preservePages){
-          if(!more&&!background)conversationPagination.clear();
-          for(const result of accepted)conversationPagination.set(result.kind,{cursor:result.cursor||null,hasMore:!!result.hasMore&&result.pagination!=='website-only'});
-          conversationPage=page;
+          for(const result of accepted)conversationPagination.set(result.kind,{page:result.page,cursor:result.cursor||null,
+            hasMore:!!result.hasMore&&result.pagination!=='website-only'&&(!result.cursor||result.cursor!==result.requestedCursor)});
         }
         const fetched=accepted.flatMap(result=>result.threads||[]),acceptedKinds=new Set(accepted.map(result=>result.kind));
-        const retained=more||preservePages?previous:background?previous.filter(item=>!acceptedKinds.has(item.kind)):[];
-        conversationItems=[...new Map(retained.concat(fetched).map(item=>[item.kind+':'+item.number,item])).values()].sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))).slice(0,100);
-        conversationHasMore=[...conversationPagination.values()].some(value=>value.hasMore)&&conversationPage<5&&conversationItems.length<100;
+        const retained=more||preservePages?previous:previous.filter(item=>!acceptedKinds.has(item.kind));
+        conversationItems=[...new Map(retained.concat(fetched).map(item=>[item.kind+':'+item.number,item])).values()].sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
+        conversationHasMore=kinds.some(type=>conversationPagination.get(type)?.hasMore);
         if(!background||!wasLoaded||hadMore!==conversationHasMore||JSON.stringify(previous)!==JSON.stringify(conversationItems)){
           rememberPeople(conversationItems.filter(i=>i.author).map(i=>({login:i.author,role:'Issue author'})));
           for(const item of conversationItems)reviewThreadStates.remember(providerStateScope(),item);
@@ -1134,12 +1250,17 @@
         }
         if(!background||!wasLoaded){
           if(!background)showThreadNotice();threadStatus.classList.toggle('error',failed.length>0);
-          threadStatus.textContent=[...accepted.flatMap(result=>result.warnings||[]),...failed.map(result=>result.reason?.message||'Some conversations could not be loaded.')].join(' ');
+          threadStatus.textContent=[...accepted.flatMap(result=>result.warnings||[]),...results.flatMap((result,index)=>
+            result.status==='rejected'?[(requested[index]==='discussion'?'Discussions: ':'Issues: ')+(result.reason?.message||'Could not load.')]:[])].join(' ');
+          const missing=results.flatMap((result,index)=>result.status==='rejected'?[requested[index]]:[]);
+          catalogStatus.textContent=missing.length?'Could not load '+missing[0]+' threads. Refresh conversations to retry.':'';
+          catalogStatus.hidden=!catalogStatus.textContent;
         }
         return true;
       }catch(error){
         if(ticket===conversationTicket&&(!background||!conversationLoaded)){
           threadStatus.classList.toggle('error',true);threadStatus.textContent=error.message;
+          catalogStatus.hidden=true;
           if(!background)showThreadNotice('Couldn’t load conversations.',error.message);
         }
         if(background)throw error;
@@ -1147,8 +1268,8 @@
         if(ticket===conversationTicket)browseConversations.disabled=moreConversations.disabled=false;
       }
     }
-    catalogKind.onchange=()=>{conversationItems=[];conversationPage=1;conversationHasMore=false;setCommentCategory(catalogKind.value,false);renderConversations();return loadConversations(false);};
-    threadKind.onchange=()=>{conversationTicket++;conversationItems=[];conversationPage=1;conversationCursor=null;conversationHasMore=false;browseConversations.disabled=moreConversations.disabled=false;renderConversations();};
+    catalogKind.onchange=()=>{conversationLoaded=false;conversationItems=[];conversationPagination.clear();conversationHasMore=false;setCommentCategory(catalogKind.value,false);renderConversations();return loadConversations(false);};
+    threadKind.onchange=()=>{conversationTicket++;conversationItems=[];conversationPagination.clear();conversationHasMore=false;browseConversations.disabled=moreConversations.disabled=false;renderConversations();};
     let workBoard=null,annotationSync=null,lastCatalogSync=0,forceCatalogSync=false,boardRegion=null;
     function ensureWorkBoard(){
       if(!boardRegion||workBoard)return workBoard;
@@ -1163,7 +1284,7 @@
       return acceptance==='accepted'||acceptance==='2026-10-10-terms-1';
     }
     const contentRules='Keep reviews relevant and respectful. Do not post harassment, hate, threats, sexual exploitation, illegal content, spam, private personal information or designs you cannot share. Report abusive content or users; provider rules also apply.';
-    const safety=make('section');safety.id='commentSafety';safety.append(make('h3','Content and people'),make('p',contentRules));
+    const safety=collapsible('Content and people',[make('p',contentRules)],false,'comment-safety');safety.id='commentSafety';
     let termsDialog=null;
     function showTerms(){
       if(!termsDialog){termsDialog=make('dialog');termsDialog.id='reviewTermsDialog';termsDialog.className='review-terms-dialog';termsDialog.setAttribute('aria-label','Terms of Service and disclaimers');const heading=make('header');heading.append(make('strong','Terms & disclaimers'),button('Close',()=>termsDialog.close()));const frame=make('iframe');frame.title='KiCad Online Terms of Service';frame.src='terms.html';frame.setAttribute('sandbox','');termsDialog.append(heading,frame);termsDialog.addEventListener('click',event=>{if(event.target===termsDialog)termsDialog.close();});document.body.append(termsDialog);}
@@ -1200,7 +1321,7 @@
       if(a.file!==currentFile())return null;
       if(scene){const p=scene.projectAnchor?.(a.position?{position:a.position,side:a.side}:a.uuid?{uuid:a.uuid}:{reference:a.reference});const rect=$('drawingHost').getBoundingClientRect();return p?hostPoint(p):null;}
       return screen(a.position);
-    },onReturn:()=>{locatedComment=null;commentFocus?.hide();inspector('comments','view');}});
+    },onReturn:()=>{closeLocatedComment();inspector('comments','view');draw();},onClose:()=>{closeLocatedComment();draw();}});
     const deltaSourceCache=new Map();
     const commentDelta=root.KiCadCommentChangeDelta?.mountDeltaController?.({
       document,host:$('drawingHost'),overlay:$('reviewOverlay'),
@@ -1288,7 +1409,7 @@
       }
       return wm.get(primitive)||null;
     }
-    function locateChatAnchor(value,label='Comment location'){
+    function locateChatAnchor(value,label='Comment location',noteId){
       let a;try{a=KiCadReviewComments.normalizeAnchor(value);}catch{return false;}
       const target=scope(a.file);
       if((a.provider||'github')!==(target.provider||'github')||(a.host||'https://github.com')!==(target.host||'https://github.com')||a.repository!==target.repository||a.ref!==target.ref||!files.some(file=>file.path===a.file)||/\.(?:kicad_pcb|pcbdoc)$/i.test(a.file)!==pcb)return false;
@@ -1313,7 +1434,8 @@
         if(box&&canvas?.viewport?.camera){canvas.viewport.camera.bbox=box;canvas.draw();}else focus(position);
         canvas?.canvas?.focus?.({preventScroll:true});
       }
-      locatedComment={...a,position,side};commentFocus?.show(locatedComment,label);draw();return true;
+      showLocatedComment({...a,position,side,noteId},label,noteId?drawingNotes().find(note=>note.id===noteId):null);
+      return true;
     }
     function confirmThreadState({thread,state}){return new Promise(resolve=>{const dialog=make('dialog'),header=make('header'),body=make('section'),footer=make('footer'),verb=state==='closed'?'Close':'Reopen';dialog.className='comment-post-review chat-send-review';dialog.setAttribute('aria-label','Review thread state change');let done=false;const finish=value=>{if(done)return;done=true;dialog.close?.();dialog.remove();resolve(value);};header.append(make('strong',verb+' '+thread.kind+' #'+thread.number),button('Close',()=>finish(false)));body.append(make('p',providerName+' · '+(collaboration?.repository||options.pullRepository||repository)),make('strong',thread.title||''),make('p','This changes the provider thread for everyone with access.'));footer.append(button('Cancel',()=>finish(false)),button(verb+' '+thread.kind,()=>finish(true)));dialog.append(header,body,footer);dialog.addEventListener('cancel',event=>{event.preventDefault();finish(false);});dialog.addEventListener('click',event=>{if(event.target===dialog)finish(false);});document.body.append(dialog);dialog.showModal();});}
     function commentTagSuggestions({query='' }={}){return root.KiCadCommentCompose.rankSuggestions([...new Set([...notes,...remoteNotes].flatMap(note=>note.tags||[]))],query,'tag');}
@@ -1331,7 +1453,7 @@
       confirmThreadState,
       onThreadState:activeReviewTransport==='website-session'?undefined:apiThreadStateHandler,
       onSaveTextDraft:({text,thread,id,scope:snapshot})=>{if(text.length>4000)throw Error('Local review notes hold 4,000 characters. Shorten or copy this message before leaving; your chat draft is still here.');const source=scope(snapshot.file);if(snapshot.ref!==source.ref||snapshot.repository!==source.repository&&snapshot.repository!==options.pullRepository)throw Error('Return to the source project before saving this draft.');return saveChatDraft({id,createdAt:new Date().toISOString(),text,threadType:thread.kind,severity:'info',state:'open',tags:['chat-draft',provider+'-'+thread.kind+'-'+thread.number],anchor:{...source,kind:'drawing'}});},
-      reviewState:commentState,onAccount:()=>$('reviewSettings').onclick?.(),onSettings:()=>commentGear.click(),onClose:()=>hideSidebar('comments'),safetyActions,isBlocked,confirmSend:confirmChatSend,
+      reviewState:commentState,onAccount:()=>$('reviewSettings').onclick?.(),onSettings:()=>{if(locatedComment)inspector('comments','view');commentGear.click();},onClose:()=>{if(locatedComment){closeLocatedComment();draw();}else hideSidebar('comments');},safetyActions,isBlocked,confirmSend:confirmChatSend,
       onPin:()=>{if(rightDockApi?.togglePin)rightDockApi.togglePin('right');else $('pinComments')?.click();},
       isPinned:()=>rightDockApi?.isPinned?.('right')??pinnedSidebars.has('comments'),
       onBack:()=>navigateComments(commentNavigation.canBack()?commentNavigation.back():{page:'catalog',category:commentCategory},false)});threadMessages.hidden=true;}
@@ -1343,7 +1465,9 @@
       let count=0;for(const message of messages){if(isBlocked(message.author))continue;const time=Date.parse(message.createdAt);if(time<range.from||time>=range.until)continue;const item=make('article');item.className='thread-message'+(message.replyTo?' thread-reply':'');item.append(make('strong',`@${message.author||'unknown'}`),make('small',`${message.createdAt} · ${message===loadedThread?loadedThread.state:message.replyTo?'Reply':'Comment'}`));const text=make('p',message.body);text.className='thread-message-body';item.append(text);if(message.replyTo)item.append(make('small',`Reply to ${parents.get(message.replyTo)?.author?'@'+parents.get(message.replyTo).author:message.replyTo}`));item.append(safetyActions(message.author,message.url||loadedThread.url));threadMessages.append(item);count++;}
       if(!count)threadMessages.append(make('p','No messages within the selected creation dates.'));
     }
-    async function readThread(kind,number,{refresh=false,history=true,background=false}={}){if(!remoteAvailable)return;if(provider==='gitlab')kind='issue';if(!['issue','discussion'].includes(kind)||!Number.isSafeInteger(number)||number<1){threadStatus.textContent='Enter a positive Issue or Discussion number.';showThreadNotice('Enter an issue or discussion number.');return;}if(refresh){const route=commentNavigation.current();if(route.page!=='thread'||route.kind!==kind||route.number!==number||!loadedThread||loadedThread.kind!==kind||loadedThread.number!==number)return false;}if(!refresh){if(history)commentNavigation.push({page:'thread',kind,number,category:kind});syncCommentNavigation();if(loadedThread&&(loadedThread.kind!==kind||loadedThread.number!==number)){loadedThread=null;renderThread();}}const ticket=++threadTicket,file=currentFile();if(!background){threadKind.value=kind;threadNumber.value=String(number);threadLoad.disabled=true;}if(!chatPanel){loadedThread=null;threadMessages.replaceChildren();}if(!background)threadStatus.classList.toggle('error',false);if(!refresh){threadStatus.textContent='Loading '+providerName+' thread…';inspector('comments','view');}try{const result=await requestComment('github-thread-read',{...scope(),repository:options.pullRepository||repository,kind,number,includeCapabilities:true});if(ticket!==threadTicket||file!==currentFile())return;if(result?.kind!==kind||result.number!==number||!Array.isArray(result.comments))throw Error("The provider returned a different or incomplete conversation. Your draft is kept.");const messageList=threadMessages.querySelector?.('.chat-messages');if(background&&messageList&&readingIn(messageList))return true;const hadThread=Boolean(loadedThread);loadedThread=result;if(!hadThread)annotationSync?.visibilityChanged();markThreadSeen(kind,number,result.updatedAt||new Date().toISOString());rememberPeople([result.author,...result.comments.map(c=>c.author)].filter(Boolean).map(login=>({login,role:'Thread participant'})));if(!background)showThreadNotice();if(repository!=='local/workspace'){const target=scope(),imported=KiCadReviewComments.threadAnnotations(result,target,{repository:options.pullRepository||repository}),prefix=result.url,complete=!(result.warnings||[]).some(w=>/truncat|pagination|incomplete|omitted|missing|not included/i.test(w));remoteNotes=KiCadReviewComments.mergeAnnotations(remoteNotes.filter(note=>!complete||note.anchor?.repository!==target.repository||note.anchor?.ref!==target.ref||note.anchor?.file!==target.file||note.github?.url!==prefix&&!note.github?.url?.startsWith(prefix+'#')),imported); }reviewThreadStates.remember(providerStateScope(),result);if(!background&&!refresh)setCommentCategory(kind,false);if(!background)renderConversations();renderComments();draw();if(!background)threadStatus.textContent=[`${result.comments.length} comments loaded.`,...(result.warnings||[])].join(' ');return result;}catch(error){if(!background&&ticket===threadTicket){threadStatus.classList.toggle('error',true);threadStatus.textContent=error.message;showThreadNotice(refresh?'Couldn’t refresh this thread.':'Couldn’t load this thread.',error.message);}return false;}finally{if(!background&&ticket===threadTicket)threadLoad.disabled=false;}}
+    async function readThread(kind,number,{refresh=false,history=true,background=false,atMarker=false}={}){if(!remoteAvailable)return;if(!refresh&&!atMarker)closeLocatedComment();if(provider==='gitlab')kind='issue';if(singleReviewIssue&&(kind!=='issue'||number!==singleReviewIssue)){
+      threadStatus.textContent=`This repository uses review issue #${singleReviewIssue}.`;return false;
+    }if(!['issue','discussion'].includes(kind)||!Number.isSafeInteger(number)||number<1){threadStatus.textContent='Enter a positive Issue or Discussion number.';showThreadNotice('Enter an issue or discussion number.');return;}if(refresh){const route=commentNavigation.current();if(route.page!=='thread'||route.kind!==kind||route.number!==number||!loadedThread||loadedThread.kind!==kind||loadedThread.number!==number)return false;}if(!refresh){if(history)commentNavigation.push({page:'thread',kind,number,category:kind});syncCommentNavigation();if(loadedThread&&(loadedThread.kind!==kind||loadedThread.number!==number)){loadedThread=null;renderThread();}}const ticket=++threadTicket,file=currentFile();if(!background){threadKind.value=kind;threadNumber.value=String(number);threadLoad.disabled=true;}if(!chatPanel){loadedThread=null;threadMessages.replaceChildren();}if(!background)threadStatus.classList.toggle('error',false);if(!refresh&&!background){threadStatus.textContent='Loading '+providerName+' thread…';if(!atMarker)inspector('comments','view');}try{const result=await requestComment('github-thread-read',{...scope(),repository:options.pullRepository||repository,kind,number,includeCapabilities:true});if(ticket!==threadTicket||file!==currentFile())return;if(result?.kind!==kind||result.number!==number||!Array.isArray(result.comments))throw Error("The provider returned a different or incomplete conversation. Your draft is kept.");const messageList=threadMessages.querySelector?.('.chat-messages');if(background&&messageList&&readingIn(messageList))return true;const hadThread=Boolean(loadedThread);loadedThread=result;if(!hadThread)annotationSync?.visibilityChanged();markThreadSeen(kind,number,result.updatedAt||new Date().toISOString());rememberPeople([result.author,...result.comments.map(c=>c.author)].filter(Boolean).map(login=>({login,role:'Thread participant'})));if(!background)showThreadNotice();if(repository!=='local/workspace'){const target=scope(),imported=KiCadReviewComments.threadAnnotations(result,target,{repository:options.pullRepository||repository}),prefix=result.url,complete=!(result.warnings||[]).some(w=>/truncat|pagination|incomplete|omitted|missing|not included/i.test(w));remoteNotes=KiCadReviewComments.mergeAnnotations(remoteNotes.filter(note=>!complete||note.anchor?.repository!==target.repository||note.anchor?.ref!==target.ref||note.anchor?.file!==target.file||note.github?.url!==prefix&&!note.github?.url?.startsWith(prefix+'#')),imported); }reviewThreadStates.remember(providerStateScope(),result);if(!background&&!refresh)setCommentCategory(kind,false);if(!background)renderConversations();renderComments();draw();if(!background)threadStatus.textContent=[`${result.comments.length} comments loaded.`,...(result.warnings||[])].join(' ');return result;}catch(error){if(!background&&ticket===threadTicket){threadStatus.classList.toggle('error',true);threadStatus.textContent=error.message;showThreadNotice(refresh?'Couldn’t refresh this thread.':'Couldn’t load this thread.',error.message);}return false;}finally{if(!background&&ticket===threadTicket)threadLoad.disabled=false;}}
     let inlineToken=null,inlineIndex=-1,pasteGeneration=0,pasteBusy=false,pastePreviewUrl=null;
     function releasePastePreview(){if(pastePreviewUrl){root.URL?.revokeObjectURL?.(pastePreviewUrl);pastePreviewUrl=null;}}
     function closeInlineMentions(){inlineMentions.hidden=true;inlineToken=null;inlineIndex=-1;$('commentText').setAttribute('aria-expanded','false');$('commentText').removeAttribute?.('aria-activedescendant');}
@@ -1352,7 +1476,10 @@
     function suggestInlineComment(){const box=$('commentText');$('editorTitle').value=root.KiCadCommentCompose?.titleFromText(box.value)||'';inlineToken=root.KiCadCommentCompose?.autocompleteAt(box.value,box.selectionStart??box.value.length);mentionGeneration++;clearTimeout(mentionTimer);if(!inlineToken){closeInlineMentions();return;}showInlineMentions([]);if(inlineToken.kind==='tag')return;mentionQuery.value=inlineToken.query;mentionSource.value='repository';const text=box.value,cursor=box.selectionStart;mentionTimer=setTimeout(()=>{if(box.value===text&&box.selectionStart===cursor)void lookupMentions();},200);}
     $('commentText').addEventListener('input',suggestInlineComment);$('commentText').addEventListener('click',suggestInlineComment);$('commentText').addEventListener('keyup',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key))suggestInlineComment();});
     $('commentText').addEventListener('keydown',event=>{if(event.isComposing||event.keyCode===229||inlineMentions.hidden)return;if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();event.stopPropagation();const size=inlineMentions.children.length;inlineIndex=inlineIndex<0?(event.key==='ArrowDown'?0:size-1):(inlineIndex+(event.key==='ArrowDown'?1:-1)+size)%size;for(const [i,row]of [...inlineMentions.children].entries())row.setAttribute('aria-selected',String(i===inlineIndex));$('commentText').setAttribute('aria-activedescendant',inlineMentions.children[inlineIndex].id);}else if(['Enter','Tab'].includes(event.key)&&inlineIndex>=0){event.preventDefault();event.stopPropagation();inlineMentions.children[inlineIndex].click();}else if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeInlineMentions();}});
-    $('commentText').addEventListener('paste',async event=>{const image=[...(event.clipboardData?.items||[])].find(item=>item.kind==='file'&&item.type?.startsWith('image/'))?.getAsFile?.()||[...(event.clipboardData?.files||[])].find(file=>file.type?.startsWith('image/'));if(!image||!editor)return;event.preventDefault();const ticket=++pasteGeneration,draft=editor;pasteBusy=true;releasePastePreview();try{pastePreviewUrl=root.URL?.createObjectURL?.(image)||null;}catch{}capturePreview();$('captureStatus').textContent='Preparing pasted screenshot…';try{const capture=await root.KiCadCommentCompose.normalizeCapture(image);if(ticket!==pasteGeneration||editor!==draft)return;editor.capture=capture;delete editor.attachments;releasePastePreview();capturePreview();}catch(error){if(ticket===pasteGeneration&&editor===draft){releasePastePreview();capturePreview();commentStatus(error.message,true);}}finally{if(ticket===pasteGeneration)pasteBusy=false;}});
+    $('commentText').addEventListener('paste',async event=>{const clipboard=event.clipboardData,compose=root.KiCadCommentCompose;
+      const image=compose.clipboardImage(clipboard);if(!image||!editor)return;event.preventDefault();
+      if(compose.insertClipboardText($('commentText'),clipboard)){suggestInlineComment();refreshEditorMetadata();}
+      const ticket=++pasteGeneration,draft=editor;pasteBusy=true;releasePastePreview();try{pastePreviewUrl=root.URL?.createObjectURL?.(image)||null;}catch{}capturePreview();$('captureStatus').textContent='Preparing pasted screenshot…';try{const capture=await root.KiCadCommentCompose.normalizeCapture(image);if(ticket!==pasteGeneration||editor!==draft)return;editor.capture=capture;delete editor.attachments;releasePastePreview();capturePreview();}catch(error){if(ticket===pasteGeneration&&editor===draft){releasePastePreview();capturePreview();commentStatus(error.message,true);}}finally{if(ticket===pasteGeneration)pasteBusy=false;}});
     function colorCommentControls(){for(const [id,prefix]of [['editorThreadType','type'],['commentSeverity','severity'],['commentState','state']])$(id).className='comment-choice '+prefix+'-'+$(id).value;}
     $('commentSeverity').onchange=$('commentState').onchange=colorCommentControls;
     const connectionsHeading=$("netMembers").querySelector?.('h3');connectionsHeading?.remove();$("netMembers").append(collapsible("Connections",[$("netMemberList")],true,'property:connections'));
@@ -1411,7 +1538,7 @@
     function hideInspector(){hideSidebar('properties');hideSidebar('comments');}
     let crossSelectionDepth=0;
     function withCrossSelection(update){crossSelectionDepth++;try{return update();}finally{crossSelectionDepth--;}}
-    function inspector(pane,tab,explicit=false){if(rightDockApi){if(pane==='properties'&&!explicit&&traceImpedanceVisible())return;if(pane==='properties'&&!explicit&&(rightDockApi.allowsAutomaticInspection?.()??rightDockApi.isOpen?.())===false)return;restoreFocusView();const isComments=pane!=='properties';sidebarState.comments=isComments;sidebarState.properties=!isComments;if(tab)showCommentTab(tab);if(pane==='github'){showCommentTab('view');commentSettings.hidden=false;collaborationGroup.open=true;}rightDockApi.activate(isComments?'comments':'inspect');if(isComments){annotationSync?.visibilityChanged();if(commentTab==='view'&&remoteAvailable&&!loadedThread&&!conversationLoaded&&!browseConversations.disabled)void loadConversations(false);}return;}if(pane==='properties'&&crossSelectionDepth&&!pinnedSidebars.has('properties'))return;restoreFocusView();const name=pane==='properties'?'properties':'comments';activatePane(name);cancelAutoHide(name);sidebarState[name]=true;activeSidebar=name;if(tab)showCommentTab(tab);if(pane==='github'){showCommentTab('view');commentSettings.hidden=false;collaborationGroup.open=true;}layoutSidebars();if(name==='comments')annotationSync?.visibilityChanged();if(name==='comments'&&commentTab==='view'&&remoteAvailable&&!loadedThread&&!conversationLoaded&&!browseConversations.disabled){void loadConversations(false);}}
+    function inspector(pane,tab,explicit=false){if(!commentingEnabled&&pane!=='properties')return;if(pane!=='properties')closeLocatedComment();if(rightDockApi){if(pane==='properties'&&!explicit&&traceImpedanceVisible())return;if(pane==='properties'&&!explicit&&(rightDockApi.allowsAutomaticInspection?.()??rightDockApi.isOpen?.())===false)return;restoreFocusView();const isComments=pane!=='properties';sidebarState.comments=isComments;sidebarState.properties=!isComments;if(tab)showCommentTab(tab);if(pane==='github'){showCommentTab('view');commentSettings.hidden=false;collaborationGroup.open=true;}rightDockApi.activate(isComments?'comments':'inspect');if(isComments){annotationSync?.visibilityChanged();if(commentTab==='view'&&remoteAvailable&&!loadedThread&&!conversationLoaded&&!browseConversations.disabled)void loadConversations(false);}return;}if(pane==='properties'&&crossSelectionDepth&&!pinnedSidebars.has('properties'))return;restoreFocusView();const name=pane==='properties'?'properties':'comments';activatePane(name);cancelAutoHide(name);sidebarState[name]=true;activeSidebar=name;if(tab)showCommentTab(tab);if(pane==='github'){showCommentTab('view');commentSettings.hidden=false;collaborationGroup.open=true;}layoutSidebars();if(name==='comments')annotationSync?.visibilityChanged();if(name==='comments'&&commentTab==='view'&&remoteAvailable&&!loadedThread&&!conversationLoaded&&!browseConversations.disabled){void loadConversations(false);}}
     function autoHide(name){
       if(dockDisposed||rightDockApi)return;cancelAutoHide(name);if(pinnedSidebars.has(name)||name==='comments'&&commentsFloating)return;
       hideTimers.set(name,setTimeout(()=>{hideTimers.delete(name);const panel=$(paneIds[name]);if(!rightDockApi&&!pinnedSidebars.has(name)&&!hoveredSidebars.has(name)&&!draggingSidebars.has(name)&&!panel.contains(document.activeElement))hideSidebar(name);},350));
@@ -1499,7 +1626,7 @@
       try{const at=KiCadReviewComments.normalizeAnchor({...anchor(object?.position,object),reviewTarget:{surface,field,value:String(value),...(references?{references}:{})}});editComment(null,at);}catch(error){commentStatus(error.message,true);inspector('comments');}
     }
     function fieldCommentButton(surface,field,value,object,references){
-      const action=button('',()=>commentOnField(surface,field,value,object,references));action.hidden=Boolean(options.bomCompanion);action.className='icon-only field-comment-action';action.setAttribute('data-icon','comment-add');action.title='Comment on '+field;action.setAttribute('aria-label','Comment on '+field);if(root.KiCadUIIcons)action.append(root.KiCadUIIcons.icon('comment-add'));else action.textContent='+';return action;
+      const action=button('',()=>commentOnField(surface,field,value,object,references));action.hidden=!commentingEnabled||Boolean(options.bomCompanion);action.className='icon-only field-comment-action';action.setAttribute('data-icon','comment-add');action.title='Comment on '+field;action.setAttribute('aria-label','Comment on '+field);if(root.KiCadUIIcons)action.append(root.KiCadUIIcons.icon('comment-add'));else action.textContent='+';return action;
     }
     function nativePropertyTable(entries,provenance={}){
       const table=make('table');table.className='kicad-field-table';table.setAttribute('aria-label','KiCad fields and values');
@@ -1543,7 +1670,7 @@
       return out;
     }
     function sheetBusIndex(path){
-      if(pcb||!path)return {groups:[],byUuid:new Map(),byPrimitive:new WeakMap(),byNetId:new Map()};
+      if(pcb||!path)return {groups:[],byUuid:new Map(),byPrimitive:new WeakMap()};
       const design=getCanvas()?.design;
       if(busIndexCache?.model===netModel&&busIndexCache.design===design&&busIndexCache.path===path)return busIndexCache.value;
       const prims=Array.isArray(design?.primitives)?design.primitives:[];
@@ -1628,7 +1755,7 @@
           standalone.push({name:parsed.busName,members:parsed.members,prims:[p],uuids:new Set([p.uuid,p.pinUuid].filter(Boolean)),tappedNets:new Set()});
         }
       }
-      const groups=[],byUuid=new Map(),byPrimitive=new WeakMap(),byNetId=new Map();
+      const groups=[],byUuid=new Map(),byPrimitive=new WeakMap();
       let ordinal=0;
       const finalizeGroup=(name,members,groupPrims,extraUuids,tapped)=>{
         const uniqMembers=[...new Set(members)];
@@ -1651,7 +1778,6 @@
         groups.push(grp);
         for(const id of uuids)if(!byUuid.has(id))byUuid.set(id,grp);
         for(const gp of cleanPrims)if(typeof gp==='object')byPrimitive.set(gp,grp);
-        for(const n of grp.nets){if(!byNetId.has(n.id))byNetId.set(n.id,[]);byNetId.get(n.id).push(grp);}
       };
       for(const isl of islands.values()){
         const names=isl.parsed.map(p=>p.busName);
@@ -1662,7 +1788,7 @@
         finalizeGroup(fallbackName,members,primList,uuids,isl.tappedNets);
       }
       for(const st of standalone)finalizeGroup(st.name,st.members,st.prims,st.uuids,st.tappedNets);
-      const value={groups,byUuid,byPrimitive,byNetId};
+      const value={groups,byUuid,byPrimitive};
       busIndexCache={model:netModel,design,path,value};
       return value;
     }
@@ -2134,7 +2260,7 @@
       const placements=sheetPlacements().entries.get(path)?.placements||[];
       const instance=placements.find(p=>p.nativePath===nativePath)||placements[0];
       const matches=new Map();
-      for(const match of graph.matches)if(match.net.path===path&&(!instance||match.instanceId===instance.id))matches.set(match.net.id,match.net);
+      for(const match of graph.matches)if(!match.net.busLane&&match.net.path===path&&(!instance||match.instanceId===instance.id))matches.set(match.net.id,match.net);
       // The directly picked net is still valid when the connectivity graph reaches its size limit.
       for(const net of netHighlightSources()){
         const seedInstance=netInstances.get(net);
@@ -2256,10 +2382,15 @@
       const currentPart=!selectedPin&&selected?.path===path&&['symbol','footprint','pad'].includes(selected.kind)?[selected.kind==='pad'?objects.find(o=>o.path===path&&o.id===selected.parentId)||selected:selected]:[];const parts=[...new Map([...highlightObjects.filter(o=>o.path===path),...currentPart,...dnp,...testpoints].map(o=>[o.id,o])).values()],ids=new Set(parts.map(o=>o.uuid).filter(Boolean)),primitives=ids.size?primitivesForUuids(canvas?.primitives||[],ids):[];
       if(selected?.path===path&&!['symbol','footprint','pad'].includes(selected.kind)&&selected.uuid)for(const p of primitivesForUuids(canvas?.primitives||[],[selected.uuid]))if((p.pinUuid||p.uuid)===selected.uuid&&!primitives.includes(p))primitives.push(p);
       if(!pcb){
-        const busIdx=sheetBusIndex(path),busPrimSet=new Set(primitives);
+        const busPrimSet=new Set(primitives);
         const addBusPrims=grp=>{for(const bp of grp.primitives||[])if(!busPrimSet.has(bp)){busPrimSet.add(bp);primitives.push(bp);}};
         if(selectedBus?.path===path)addBusPrims(selectedBus);
-        for(const n of nets)if(n.path===path)for(const grp of busIdx.byNetId.get(n.id)||[])addBusPrims(grp);
+        const placements=sheetPlacements().entries.get(path)?.placements||[];
+        const nativePath=options.getSheetInstance?.(path);
+        const instance=placements.find(item=>item.nativePath===nativePath)||placements[0];
+        for(const match of overviewConnectivity()?.matches||[]){
+          if(match.net.busLane&&match.net.path===path&&match.instanceId===instance?.id)addBusPrims(match.net);
+        }
       }
       const terminals=selectedPin?.path===path?selectedPin.primitives:[];
       const groups=[...nets,...(primitives.length?[{primitives}]:[]),...(terminals.length?[{primitives:terminals}]:[])];
@@ -2485,7 +2616,7 @@
         if(Number.isFinite(origin?.x)&&Number.isFinite(origin?.y))netOrigins.set(net,{x:origin.x,y:origin.y});else netOrigins.delete(net);
       }
       if(net&&multi){if(selectedNet&&selectedNet!==followedNet&&!pinnedNets.has(selectedNet.id)&&pinnedNets.size<200)pinnedNets.set(selectedNet.id,selectedNet);if(toggle&&pinnedNets.has(net.id)){pinnedNets.delete(net.id);selectedNet=null;}else{if(pinnedNets.size>=200){notice('At most 200 networks can be highlighted.');return;}pinnedNets.set(net.id,net);selectedNet=net;}}
-      else{pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=net;if(!selectedBus||!selectedBus.nets?.some(n=>n.id===net?.id))selectedBus=null;}
+      else{pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=net;selectedBus=null;}
       followedNet=null;selected=null;nativePick=null;connectionCursor=-1;activeConnection=null;
       if(selectedNet&&move)focusNet(selectedNet,false);
       updateHighlights();$('selectionStatus').textContent=selectedNet?`${netDisplayName(selectedNet)} · ${selectedNet.kind==='pcb'?'PCB net':'sheet network'}`:'Net highlight cleared';properties();renderNets();renderObjects();if(!powerPane.hidden)renderPowerTree();if(selectedNet){if(inspect)inspector('properties');if(!multi)publishSelection(root.KiCadPairedReview.netSelection(selectedNet,objects,{instancePath:options.getSheetInstance?.(selectedNet.path)}));}if(multi)emitHighlightGroup();showSimulation(selectedNet);
@@ -2969,7 +3100,7 @@
     }
     function anchorLabel(value) { return `${value.reviewTarget?.references?.length>1?value.reviewTarget.references.join(", "):value.reference || value.netName || value.kind || "Drawing"}${value.reviewTarget?` · ${value.reviewTarget.surface==='bom'?'BoM':'Property'}: ${value.reviewTarget.field} = ${value.reviewTarget.value}`:""} · ${value.file}${value.position ? ` · ${value.position.x.toFixed(2)}, ${value.position.y.toFixed(2)} mm` : ""}${value.variant && value.variant !== "default" ? ` · ${value.variant}` : ""}`; }
     function editComment(note = null, at = null) {
-      if(options.bomCompanion)return;
+      if(!commentingEnabled||options.bomCompanion)return;
       const draftLocation=!note&&at&&editor&&!$('commentEditor').hidden;
       const conversation=!note&&loadedThread?{kind:loadedThread.kind,number:loadedThread.number}:null;
       const destinationBefore=draftLocation?{value:$('editorDestination').value,number:$('editorThreadNumber').value,category:$('editorCategory').value}:null;
@@ -2979,15 +3110,46 @@
       catch (error) { commentStatus(error.message,true); inspector("comments"); return; }
       const type=KiCadReviewComments.commentType(editor);if(type){editor.threadType=type;$("githubCommentType").value=type;chooseCommentType();setCommentCategory(type,false);} $("commentEditor").hidden = false; syncComposerAnchor(); $("commentText").value = editor.text; $("commentSeverity").value = editor.severity || "info";$("commentState").value=editor.state||"open";$("commentTags").value=(editor.tags||[]).join(", ");$("commentMentions").value=(editor.mentions||[]).map(login=>"@"+login).join(", ");
       inspector("comments","add"); $("commentText").focus();
-      $("editorThreadType").value=editor.threadType||"issue";colorCommentControls();closeInlineMentions();releasePastePreview();pasteGeneration++;pasteBusy=false;$("editorTitle").value=root.KiCadCommentCompose?.titleFromText(editor.text)||"";configureEditorDestination();$("editorMarkdown").hidden=true;
-      if(!destinationBefore)$('commentPublishSettings').querySelector?.('.publication-recovery')?.remove();
+      $("editorThreadType").value=editor.threadType||"issue";colorCommentControls();closeInlineMentions();releasePastePreview();pasteGeneration++;pasteBusy=false;$("editorTitle").value=root.KiCadCommentCompose?.titleFromText(editor.text)||"";configureEditorDestination();refreshEditorMetadata();$("editorMarkdown").hidden=true;
+      if(!destinationBefore){
+        sendMenu.querySelector?.('.publication-recovery')?.remove();
+        sendMenu.querySelector?.('.publication-fallback')?.remove();
+        sendOptions.open=false;
+      }
       if(destinationBefore){$('editorDestination').value=destinationBefore.value;$('editorThreadNumber').value=destinationBefore.number;$('editorCategory').value=destinationBefore.category;editorDestinationChanged();}
       else if(conversation){editor.threadType=conversation.kind;$('editorThreadType').value=conversation.kind;$('githubCommentType').value=conversation.kind;configureEditorDestination();$('editorDestination').value='existing-'+conversation.kind;$('editorThreadNumber').value=String(conversation.number);editorDestinationChanged();}
       capturePreview();draw();
     }
     function syncComposerAnchor(){if(!editor)return;const anchor=editor.anchor;$("commentAnchor").textContent=anchor.area?'Selected area':anchor.reference||anchor.netName||(anchor.position?'Selected point':'Drawing');$("commentAnchor").title=anchorLabel(anchor);}
-    function capturePreview(){const image=$("capturePreview"),source=pastePreviewUrl||editor?.capture?.dataUrl||editor?.attachments?.[0]?.url;image.hidden=!source;if(source){image.src=source;image.referrerPolicy='no-referrer';}else image.removeAttribute?.('src');$("removeCapture").hidden=!source;$("captureComment").disabled=!editor?.anchor.area;$("captureStatus").hidden=true;$("captureStatus").textContent='';$("captureComment").title=editor?.anchor.area?'Capture the selected drawing area':'Draw a comment area first, or paste an image into the message';}
-    function setCommentMode(mode){if(options.bomCompanion)return;commentMode=commentMode===mode?null:mode;areaStart=areaEnd=null;measureMode=false;measurePoints=[];getCanvas()?.canvas.classList?.toggle("ruler-mode",false);measurePreview=rulerSnap=boardMeasure=null;$("rulerControls").hidden=true;$("measureButton").setAttribute('aria-pressed','false');for(const [id,value] of [['pointComment','point'],['areaComment','area'],['drawCommentArea','area']])$(id).setAttribute('aria-pressed',String(commentMode===value));getCanvas()?.canvas.classList?.toggle('area-mode',Boolean(commentMode));commentStatus(commentMode==='area'?'Drag a rectangle on the drawing to comment.':commentMode==='point'?'Click the drawing to place a comment.':'');draw();}
+    function removeEditorAttachment(item){
+      if(!editor||!item)return;
+      if(item.kind==='paste'||item.kind==='capture'){releasePastePreview();pasteGeneration++;pasteBusy=false;}
+      if(item.kind==='capture')delete editor.capture;
+      if(item.kind==='remote')editor.attachments=editor.attachments.filter(attachment=>attachment!==item.attachment);
+      capturePreview();$('commentText').focus?.();
+    }
+    function capturePreview(){
+      const image=$('capturePreview'),remove=$('removeCapture'),items=[];
+      if(pastePreviewUrl)items.push({kind:'paste',source:pastePreviewUrl});
+      else if(editor?.capture)items.push({kind:'capture',source:editor.capture.dataUrl});
+      for(const attachment of editor?.attachments||[])items.push({kind:'remote',source:attachment.url,attachment});
+      const [first,...rest]=items;
+      editorThumbnails.hidden=firstEditorThumbnail.hidden=image.hidden=remove.hidden=!first;
+      if(first){image.src=first.source;image.referrerPolicy='no-referrer';}
+      else image.removeAttribute?.('src');
+      remove.onclick=()=>removeEditorAttachment(first);
+      editorThumbnails.replaceChildren(firstEditorThumbnail,...rest.map((item,index)=>{
+        const preview=make('div'),photo=make('img'),x=button('×',()=>removeEditorAttachment(item));
+        preview.className='comment-attachment-thumbnail';
+        photo.alt='Attached drawing image';photo.src=item.source;photo.referrerPolicy='no-referrer';
+        x.className='comment-attachment-remove';x.title='Remove attached image '+(index+2);x.setAttribute('aria-label',x.title);
+        preview.append(photo,x);return preview;
+      }));
+      $('captureComment').disabled=!editor?.anchor.area;
+      $('captureStatus').hidden=true;$('captureStatus').textContent='';
+      $('captureComment').title=editor?.anchor.area?'Capture the selected drawing area':'Draw a comment area first, or paste an image into the message';
+    }
+    function setCommentMode(mode){if(!commentingEnabled||options.bomCompanion)return;commentMode=commentMode===mode?null:mode;areaStart=areaEnd=null;measureMode=false;measurePoints=[];getCanvas()?.canvas.classList?.toggle("ruler-mode",false);measurePreview=rulerSnap=boardMeasure=null;$("rulerControls").hidden=true;$("measureButton").setAttribute('aria-pressed','false');for(const [id,value] of [['pointComment','point'],['areaComment','area'],['drawCommentArea','area']])$(id).setAttribute('aria-pressed',String(commentMode===value));getCanvas()?.canvas.classList?.toggle('area-mode',Boolean(commentMode));commentStatus(commentMode==='area'?'Drag a rectangle on the drawing to comment.':commentMode==='point'?'Click the drawing to place a comment.':'');draw();}
     let localNotesScope=null;
     function rememberSavedNote(note, target){
       if(localNotesScope!==JSON.stringify(target)||target.file!==currentFile())return;
@@ -2996,6 +3158,7 @@
       loadId++;
     }
     async function refreshComments() {
+      if(!commentingEnabled)return false;
       const run = ++loadId, target = scope(), key=JSON.stringify(target);
       if(localNotesScope!==key){localNotesScope=key;notes=[];sharedNotes=[];}
       try {
@@ -3069,10 +3232,14 @@
       let recoveryMessage,acceptedRef=null;
       const noteScope=scope(note.anchor.file);
       action.disabled=true;try{
-        if(!hasAcceptedTerms())throw Error('Accept the content rules before publishing.');if(!publication)assertNoteDestination(note);const value=publication?.value||$("commentDestination").value,destination={issue:"new-issue",discussion:"new-discussion","existing-issue":"issue","existing-discussion":"discussion","pull-request":"issue"}[value];
+        if(!hasAcceptedTerms())throw Error('Accept the content rules before publishing.');if(!publication&&!singleReviewIssue)assertNoteDestination(note);const value=singleReviewIssue?'existing-issue':publication?.value||$("commentDestination").value,destination={issue:"new-issue",discussion:"new-discussion","existing-issue":"issue","existing-discussion":"discussion","pull-request":"issue"}[value];
         if(!remoteAvailable)throw new Error(`${providerName} publication is unavailable in this viewer.`);if(provider==='gitlab'&&!["issue","existing-issue"].includes(value))throw new Error("GitLab reviews use new issues or discussions on existing issues.");
-        const number=value==="pull-request"?options.pullNumber:value.startsWith("existing-")?Number(publication?.number||$("threadNumber").value):undefined;
+        const number=value==="pull-request"?options.pullNumber:value.startsWith("existing-")?Number(singleReviewIssue||publication?.number||$("threadNumber").value):undefined;
         if(!destination||(destination==="issue"||destination==="discussion")&&(!Number.isSafeInteger(number)||number<=0))throw new Error(`Choose a valid ${providerName} issue or discussion number.`);
+        if(singleReviewIssue){
+          if(recoveryNumber!==null&&recoveryNumber!==singleReviewIssue)throw Error(`This repository uses review issue #${singleReviewIssue}.`);
+          if(note.threadType==='discussion')note=KiCadReviewComments.validateComment({...note,threadType:'issue'});
+        }
         recoveryMessage={comment:note,destination,repository:options.pullRepository||repository,...(publication?.title?{title:publication.title}:{}),...(provider==='gitlab'&&note.threadType==='discussion'?{discussion:true}:{}),...(number?{number}:{}),...(destination==="new-discussion"?{categoryId:publication?.category||$("discussionCategory").value}:{})};
         const result=await requestComment(recoveryNumber!==null?'github-recover-publication':provider==='gitlab'?'comment-publish':'github-publish-comment',{...recoveryMessage,confirmedSend:true,...(recoveryNumber!==null?{recoveryNumber}:{})});
         acceptedRef=result.remoteRef;const refs=[...(note.remoteRefs||[])];if(!refs.some(ref=>ref.url===result.remoteRef.url))refs.push(result.remoteRef);
@@ -3081,24 +3248,25 @@
         const refKind=result.remoteRef.kind==='discussion'?'discussion':'issue',upsertedTitle=publication?.title||root.KiCadCommentCompose?.titleFromText(note.text)||`${refKind==='discussion'?'Discussion':'Issue'} #${result.remoteRef.number}`,publishedStamp=result.remoteRef.publishedAt||new Date().toISOString();
         const existingIdx=conversationItems.findIndex(item=>item.kind===refKind&&item.number===result.remoteRef.number);
         const summaryItem={kind:refKind,number:result.remoteRef.number,title:existingIdx>=0?(conversationItems[existingIdx].title||upsertedTitle):upsertedTitle,state:existingIdx>=0?(conversationItems[existingIdx].state||'open'):'open',author:existingIdx>=0&&conversationItems[existingIdx].author?conversationItems[existingIdx].author:(receiptUser!=='local-profile'?receiptUser:''),url:result.remoteRef.url,updatedAt:publishedStamp};
-        conversationItems=[summaryItem,...conversationItems.filter((_,idx)=>idx!==existingIdx)].slice(0,100);conversationLoaded=true;markThreadSeen(refKind,result.remoteRef.number,publishedStamp);
+        conversationItems=[summaryItem,...conversationItems.filter((_,idx)=>idx!==existingIdx)];conversationLoaded=true;markThreadSeen(refKind,result.remoteRef.number,publishedStamp);
         renderConversations();renderComments();draw();
         await request("comment-save",{comment:linked,expectedUpdatedAt:note.updatedAt||note.createdAt});options.onCommentsChanged?.();$("githubCommentType").value=provider==="gitlab"?(note.threadType||"issue"):result.remoteRef.kind;chooseCommentType();$("commentDestination").value=provider==="gitlab"||result.remoteRef.kind==="issue"?"existing-issue":"existing-discussion";$("threadNumber").value=String(result.remoteRef.number);destinationChanged();if(result.recovered)action.closest('.publication-recovery')?.remove();commentStatus(`${result.recovered?'Recovered link to':'Posted to'} ${providerName} ${result.remoteRef.kind} #${result.remoteRef.number}. The linked conversation is saved below.`);void readThread(result.remoteRef.kind,result.remoteRef.number);return true;
       }catch(error){if(acceptedRef){const refs=[...(note.remoteRefs||[])];if(!refs.some(ref=>ref.url===acceptedRef.url))refs.push(acceptedRef);const linked={...note,remoteRefs:refs};rememberSavedNote(linked,noteScope);try{renderComments();}catch{}try{options.onCommentsChanged?.();}catch{}try{commentStatus(`Posted to ${providerName} ${acceptedRef.kind} #${acceptedRef.number}. Local linkage or readback needs retry: ${error.message}`);}catch{}return true;}
         const explanation=error.message||'Could not publish the comment.';
         const knownUnsent=/\b(?:nothing (?:was )?(?:sent|posted)|no (?:comment was sent|issue was created|discussion was created))\b/i.test(explanation);
         commentStatus(explanation+(/\bdraft\b/i.test(explanation)?'':' Your draft is saved.'),true);
-        if(knownUnsent&&recoveryNumber===null)action.parentElement?.querySelector('.publication-recovery')?.remove();
-        if(websiteHandoffAvailable&&/\b(?:sign in|signed out|token|account|composer|no longer connected|Keep the matching|Open this GitLab|SAML|SSO|OAuth|HTTP 401|HTTP 403|HTTP 404|Contents read|Require authentication|policy)\b/i.test(explanation)&&action.parentElement&&!action.parentElement.querySelector('.publication-fallback')){
+        const actions=action===postButton?sendMenu:action.parentElement;
+        if(knownUnsent&&recoveryNumber===null)actions?.querySelector('.publication-recovery')?.remove();
+        if(websiteHandoffAvailable&&/\b(?:sign in|signed out|token|account|composer|no longer connected|Keep the matching|Open this GitLab|SAML|SSO|OAuth|HTTP 401|HTTP 403|HTTP 404|Contents read|Require authentication|policy)\b/i.test(explanation)&&actions&&!actions.querySelector('.publication-fallback')){
           const bar=make('div');bar.className='publication-fallback inspector-actions';
           if(note.capture&&/Require authentication to view media files|screenshot/i.test(explanation))bar.append(button('Post without upload (keep PNG)',()=>{bar.remove();if(editor){delete editor.capture;capturePreview();}const textOnly={...note};delete textOnly.capture;void publishNote(textOnly,action,publication,null);}));
           bar.append(button('Review account settings',()=>{request('open-options').catch(error=>commentStatus(error.message,true));}));
-          action.parentElement.append(bar);
+          actions.append(bar);
         }
-        if(!knownUnsent&&provider==='github'&&recoveryMessage&&recoveryNumber===null&&action.parentElement&&!action.parentElement.querySelector('.publication-recovery')){
+        if(!knownUnsent&&provider==='github'&&recoveryMessage&&recoveryNumber===null&&actions&&!actions.querySelector('.publication-recovery')){
           const row=make('details');row.className='publication-recovery';const label=make('label','GitHub thread number'),input=make('input');input.type='number';input.min='1';input.step='1';input.setAttribute('aria-label','GitHub thread number for publication recovery');if(recoveryMessage.number)input.value=String(recoveryMessage.number);label.append(input);
           const selected={value:publication?.value||$('commentDestination').value,title:recoveryMessage.title,number:recoveryMessage.number,category:recoveryMessage.categoryId};
-          const check=button('Find comment',()=>publishNote(note,check,selected,Number(input.value)));row.append(make('summary','Find a previously posted comment'),label,check,make('small','This check never creates another post.'));action.parentElement.append(row);
+          const check=button('Find comment',()=>publishNote(note,check,selected,Number(input.value)));row.append(make('summary','Find a previously posted comment'),label,check,make('small','This check never creates another post.'));actions.append(row);
         }
         return false;}finally{action.disabled=false;}
     }
@@ -3168,7 +3336,7 @@
         if(note.mentions?.length)card.append(make("small",`Mentions: ${note.mentions.map(login=>"@"+login).join(", ")}`));
         if(note.github?.createdAt)card.append(make('small',`${providerName} posted ${new Date(note.github.createdAt).toLocaleString()}${note.github.updatedAt?` · edited ${new Date(note.github.updatedAt).toLocaleString()}`:''}`));
         const actions=make("div");actions.className="inspector-actions";
-        const goTo=button('Go to',()=>{if(!locateChatAnchor(note.anchor,note.text.split(/\r?\n/)[0].slice(0,100)))commentStatus('This saved comment location is unavailable in the current drawing revision.',true);});goTo.className='icon-only comment-goto';goTo.setAttribute('data-icon','locate');goTo.setAttribute('aria-label','Go to comment location');goTo.title='Go to comment location';root.KiCadUIIcons?.decorate?.(goTo);
+        const goTo=button('Go to',()=>{if(!locateChatAnchor(note.anchor,note.text.split(/\r?\n/)[0].slice(0,100),note.id))commentStatus('This saved comment location is unavailable in the current drawing revision.',true);});goTo.className='icon-only comment-goto';goTo.setAttribute('data-icon','locate');goTo.setAttribute('aria-label','Go to comment location');goTo.title='Go to comment location';root.KiCadUIIcons?.decorate?.(goTo);
         card.onclick=event=>{if(event?.defaultPrevented||event?.ctrlKey||event?.metaKey||event?.shiftKey||event?.altKey||event?.button>0||root.getSelection?.()?.toString?.().trim())return;for(let node=event?.target;node&&node!==card;node=node.parentElement)if(['BUTTON','A','INPUT','SELECT','TEXTAREA','SUMMARY','DETAILS'].includes(node.tagName))return;goTo.click();};
         actions.append(goTo,
           button(unread?"Mark read":"Mark unread",()=>markRead(note,unread)));
@@ -3200,8 +3368,18 @@
         if(note.github||note.remoteRefs?.length)actions.append(button(commentState(note)==='skipped'?'Follow issue state':'Skip review',()=>setNoteState(note,commentState(note)==='skipped'?'open':'skipped')));
         if(!note.github&&!note.remoteRefs?.length&&remoteAvailable){if(!rightDockApi)actions.append(button(`Choose ${providerName} destination`,()=>inspector("github")));const publish=button(`Publish to ${providerName}`,()=>{try{if(!rightDockApi)assertNoteDestination(note);const destination=$('commentDestination').value,number=$('threadNumber').value,category=$('discussionCategory').value;editComment(note);$('editorDestination').value=destination;$('editorThreadNumber').value=number;$('editorCategory').value=category;editorDestinationChanged();reviewPost();}catch(error){commentStatus(error.message,true);}});publish.className="github-publish-action";publish.disabled=policyStatus?.allowed===false;if(publish.disabled)publish.title=policyStatus.reason||"Repository comment policy restricts publishing.";actions.append(publish);}
         if(!note.github){if(note.tags?.length)card.append(make("small",`Tags: ${note.tags.join(", ")}`));for(const ref of note.remoteRefs||[]){const link=make("a",`${ref.kind} #${ref.number}`);link.href=ref.url;link.target="_blank";link.rel="noopener noreferrer";card.append(link);if(remoteAvailable)card.append(button('View thread',()=>readThread(ref.kind==='discussion'?'discussion':'issue',ref.number)));}}
-        if(note.capture){const image=make('img');image.src=note.capture.dataUrl;image.alt='Captured drawing area for this annotation';card.append(image);const download=make('a','Download screenshot');download.href=note.capture.dataUrl;download.download=`kicad-review-${note.id}.png`;actions.append(download);}
-        else for(const attachment of note.attachments||[]){const image=make('img');image.src=attachment.url;image.alt='Published drawing screenshot';image.loading='lazy';image.referrerPolicy='no-referrer';card.append(image);}
+        const attachments=make('div');attachments.className='comment-attachment-thumbnails';
+        for(const source of note.capture?[note.capture.dataUrl]:(note.attachments||[]).map(item=>item.url)){
+          const link=make('a'),image=make('img'),fallback=make('span',note.capture?'Download screenshot':'Open screenshot');
+          link.className='comment-attachment-thumbnail';link.href=source;
+          link.title=note.capture?'Download screenshot':'Open screenshot';link.setAttribute('aria-label',link.title);
+          if(note.capture)link.download='kicad-review-'+note.id+'.png';
+          else{link.target='_blank';link.rel='noopener noreferrer';image.loading='lazy';image.referrerPolicy='no-referrer';}
+          image.alt='';fallback.hidden=true;fallback.className='comment-attachment-fallback';
+          image.onerror=()=>{image.hidden=true;fallback.hidden=false;};
+          image.src=source;link.append(image,fallback);attachments.append(link);
+        }
+        if(attachments.children.length)card.append(attachments);
         const primaryKeep=new Set(['Go to','Highlight change','View thread','Reply','Edit']);
         const send=rightDockApi&&actions.querySelector('.github-publish-action');
         if(send){
@@ -3275,6 +3453,7 @@
       if(!urls.size)linked.append(make("p",`No linked conversations for this drawing. Publish a saved note or load ${providerName} annotations.`));
     }
     async function loadGitHub({apply=true}={}) {
+      if(singleReviewIssue)return readThread('issue',singleReviewIssue,{refresh:loadedThread?.number===singleReviewIssue});
       const run=++remoteLoad,target=scope();$("refreshGitHub").disabled=true;
       try{const result=await requestComment(provider==='gitlab'?"comment-remote-list":"github-annotations",{...target,includeDiscussions:$("commentDestination").value.includes("discussion"),...(options.pullNumber?{pullNumber:options.pullNumber,pullRepository:options.pullRepository}:{}),
           ...(['existing-issue','existing-discussion'].includes($("commentDestination").value)&&Number.isSafeInteger(Number($("threadNumber").value))&&Number($("threadNumber").value)>0?{[$("commentDestination").value==='existing-discussion'?'discussionNumber':'issueNumber']:Number($("threadNumber").value)}:{})});
@@ -3307,6 +3486,49 @@
     }
     function svg(tag, attrs) { const node = document.createElementNS("http://www.w3.org/2000/svg",tag); for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,String(value)); return node; }
     const populationOverlays=populationOverlayCache(),populationBounds=new WeakMap();
+    let variantPreview=false,variantTextState=null;
+    function syncVariantFields(canvas,path,records){
+      const primitives=canvas?.primitives;
+      if(!primitives)return new Map();
+      if(variantTextState?.canvas===canvas&&variantTextState.primitives===primitives&&variantTextState.objects===objects&&variantTextState.path===path)return variantTextState.byPart;
+      const values=new Map(),byPart=new Map();
+      for(const {item,fields} of records){
+        if(!fields.length||!item.uuid)continue;
+        const owned=getPrimitiveUuidIndex(primitives)?.get(item.uuid)||[];
+        const matching=owned.filter(p=>p.type==='text'&&!p.hidden&&fields.includes(p.property));
+        if(!matching.length)continue;
+        const resolver=matching.some(p=>String(item.properties[p.property]).includes('${'))?variableResolver(path).resolver:null;
+        for(const primitive of matching){
+          const value=String(item.properties[primitive.property]??'');
+          const text=resolver?.resolve(value,item.properties)??value;
+          values.set(primitive,text);
+        }
+        byPart.set(item.id,matching);
+      }
+      const hasPrevious=Boolean(canvas.variantFieldText?.size);
+      canvas.variantFieldText=values;
+      variantTextState={canvas,primitives,objects,path,byPart};
+      if(hasPrevious||values.size)canvas.requestDraw?.();
+      return byPart;
+    }
+    function drawVariantPreview(overlay,records,project,fieldsByPart,canvas){
+      if(!variantPreview)return;
+      const addBox=(part,points,round=false)=>{
+        const corners=points.map(point=>project(point,part));
+        if(corners.some(p=>!p))return;
+        const xs=corners.map(p=>p.x),ys=corners.map(p=>p.y);
+        const x=Math.min(...xs),y=Math.min(...ys),width=Math.max(...xs)-x,height=Math.max(...ys)-y;
+        overlay.append(svg('rect',{x:x-4-(round?6:0),y:y-4-(round?6:0),width:width+8+(round?12:0),height:height+8+(round?12:0),rx:round?10:4,
+          fill:'#ffab40','fill-opacity':'.12',stroke:'#ef9c28','stroke-width':'1.5','data-variant-change':part.id}));
+      };
+      for(const {item,fields,placementChanged} of records){
+        if(!fields.length&&!placementChanged)continue;
+        const visible=(fieldsByPart?.get(item.id)||[]).filter(p=>canvas.geometryVisible?.(p)!==false&&(!p.layer||canvas.visibleLayers?.has(p.layer)!==false));
+        const boxes=visible.map(p=>canvas.textBounds?.(p)||root.KiCadOwnedCanvas?.bounds([{...p,text:canvas.variantFieldText?.get(p)??p.text}])).filter(box=>box?.w>0&&box.h>0);
+        for(const box of boxes)addBox(item,[{x:box.x,y:box.y},{x:box.x+box.w,y:box.y},{x:box.x,y:box.y+box.h},{x:box.x+box.w,y:box.y+box.h}]);
+        if(placementChanged||boxes.length<fields.length)addBox(item,[item.position],true);
+      }
+    }
     function populationMark(record,canvas,origin){
       const {item}=record,primitives=canvas?.primitives;
       let cached=populationBounds.get(record);
@@ -3332,6 +3554,60 @@
     function traceImpedanceVisible(){
       return Boolean(traceImpedanceView&&traceImpedancePane&&!traceImpedancePane.hidden&&rightDockApi?.isOpen());
     }
+    let traceProbeViewport=null,tracePickGesture=null;
+    function tracePicking(){
+      return traceImpedanceVisible()&&traceImpedanceSource?.path===currentFile()&&traceImpedanceView.isPicking();
+    }
+    function tracePickMode(active){
+      if(!active){
+        traceProbeViewport?.setProbeMode?.(false);
+        traceProbeViewport=tracePickGesture=null;
+        return true;
+      }
+      if(!traceImpedanceVisible()||fastPISession?.isPicking())return false;
+      if(commentMode)setCommentMode(null);
+      if(measureMode)$('measureButton').click();
+      if(scene?.measurementState?.().mode)scene.setMeasurementMode(false);
+      if(!scene)return Boolean(getCanvas()?.canvas);
+      traceProbeViewport=scene.getDCViewport?.()||null;
+      if(!traceProbeViewport?.setProbeMode?.(true)){
+        traceProbeViewport=null;
+        notice('This 3D view cannot pick pads. Choose a saved pad or switch to Layout.');
+        return false;
+      }
+      return true;
+    }
+    function pickTraceLayout(canvas,event){
+      if(!tracePicking()||scene)return false;
+      const at=point(event);
+      const hits=at?canvas.query?.(at,event.pointerType==='mouse'?2:5,
+        p=>p.kind==='pad'&&!p.hole&&p.layer?.endsWith('.Cu'),{ignoreSelectionMode:true}):[];
+      return traceImpedanceView.pickPad(hits||[]);
+    }
+    function trace3DPointer(event){
+      if(!tracePicking()||!traceProbeViewport)return;
+      if(event.type==='pointercancel'){tracePickGesture=null;return;}
+      if(event.type==='pointerdown'){
+        if(tracePickGesture){tracePickGesture.cancelled=true;return;}
+        if(event.button!==0||event.target!==traceProbeViewport.canvas)return;
+        tracePickGesture={id:event.pointerId,x:event.clientX,y:event.clientY,cancelled:false};
+        return;
+      }
+      const tap=tracePickGesture;
+      if(!tap||event.pointerId!==tap.id)return;
+      if(Math.hypot(event.clientX-tap.x,event.clientY-tap.y)>8)tap.cancelled=true;
+      if(event.type!=='pointerup')return;
+      tracePickGesture=null;
+      if(tap.cancelled||event.target!==traceProbeViewport.canvas)return;
+      const hits=traceProbeViewport.pick(event.clientX,event.clientY);
+      const first=hits.find(hit=>hit.record?.type==='Pad');
+      const pads=first?hits.filter(hit=>hit.layer===first.layer&&hit.record?.type==='Pad').map(hit=>hit.record):[];
+      traceImpedanceView.pickPad(pads);
+    }
+    for(const type of ['pointerdown','pointermove','pointerup','pointercancel']){
+      $('drawingHost').addEventListener(type,trace3DPointer);
+      resizeCleanups.push(()=>$('drawingHost').removeEventListener(type,trace3DPointer));
+    }
     function traceSelection(path, source, primitive, pickedNet){
       const netPick=selectedNet&&tracePickedCopper?.net===selectedNet?tracePickedCopper.copper:null;
       const picks=primitive?[primitive]:scene?[netPick||nativePick,...highlightObjects]:[netPick||getCanvas()?.selected,...highlightObjects,selected];
@@ -3346,16 +3622,21 @@
       const copper=primitive||getCanvas()?.selected;
       const viewNet=scene?savedNetFor3D(netModel.nets,path,nativePick):netForPrimitive(netModel,path,copper);
       const name=pickedNet?.name||(selectedNet?.path===path?selectedNet.name:null)||tracks[0]?.netName||viewNet?.name;
-      const routedName=name||undefined;
-      return {name:routedName,tracks,key:JSON.stringify([routedName,...tracks.map(track=>track.uuid)])};
+      const highlighted=[...new Set([
+        ...[...pinnedNets.values()].filter(net=>net.path===path).map(net=>net.name),
+        ...tracks.map(track=>track.netName)
+      ])];
+      const routedName=name||highlighted[0]||undefined;
+      return {name:routedName,tracks,highlighted,key:JSON.stringify([routedName,highlighted,...tracks.map(track=>track.uuid)])};
     }
     function syncTraceImpedanceSelection(){
       const path=currentFile();
       if(traceImpedanceSource?.path!==path){openTraceImpedance();return;}
-      const {name,tracks,key}=traceSelection(path,traceImpedanceSource);
+      if(tracePicking())return;
+      const {name,tracks,highlighted,key}=traceSelection(path,traceImpedanceSource);
       if(key===traceSelectionKey)return;
       traceSelectionKey=key;
-      traceImpedanceView.followSelection(name,tracks);
+      traceImpedanceView.followSelection(name,tracks,highlighted);
     }
     function openTraceImpedance(primitive=null, pickedNet=null) {
       try {
@@ -3374,11 +3655,14 @@
             const net=atom(node.find(item=>Array.isArray(item)&&item[0]==='net')?.[1]);
             if(id&&names.has(net))trackNames.set(id,names.get(net));
           }
-          traceImpedanceSource={path,content:file.content,ast,trackNames};
+          const design=getCanvas()?.design;
+          const routeIndex=root.KiCadTraceImpedance.createRouteIndex(ast,design?.path===path?design:undefined);
+          traceImpedanceSource={path,content:file.content,ast,trackNames,routeIndex};
         }
-        const {name,tracks,key}=traceSelection(path,traceImpedanceSource,primitive,pickedNet);
+        const {name,tracks,highlighted,key}=traceSelection(path,traceImpedanceSource,primitive,pickedNet);
         const next=panel.open(document,{
-          ast:traceImpedanceSource.ast,file:path,netName:name,tracks,host:rightDockApi?traceImpedancePane:null,
+          ast:traceImpedanceSource.ast,routeIndex:traceImpedanceSource.routeIndex,file:path,netName:name,tracks,highlighted,
+          host:rightDockApi?traceImpedancePane:null,onPickMode:rightDockApi?tracePickMode:undefined,
           findPartner:name=>pairForNet(netModel.nets.find(net=>net.kind==='pcb'&&net.path===path&&net.name===name))?.name,
           tuningProfile:name=>root.KiCadProjectSearch?.netTuningProfile?.(name,classConfig||savedTuningConfig)
         });
@@ -3390,29 +3674,113 @@
       } catch(error){notice(error.message);}
     }
     function drawingNotes(){return visibleNotes().filter(note=>note.anchor.file===(currentFile()||rootFile));}
+    function closeLocatedComment(){
+      if(!locatedComment)return;
+      locatedComment=null;
+      commentFocus?.hide();
+    }
+    function linkedCommentThread(note){
+      return note?.github
+        ?{kind:note.github.source.startsWith('discussion')?'discussion':'issue',number:note.github.number,url:note.github.url}
+        :note?.remoteRefs?.at(-1);
+    }
+    function showLocatedComment(location,label,note){
+      if(!commentFocus||!commentMarkersVisible){
+        inspector('comments','view');
+        return;
+      }
+      locatedComment=location;
+      commentFocus.show(location,label);
+      const linked=linkedCommentThread(note);
+      const matchesThread=loadedThread&&(!note||linked?.kind===loadedThread.kind&&linked.number===loadedThread.number);
+      if(matchesThread){
+        commentFocus.setContent(threadMessages,true);
+      }else if(linked&&remoteAvailable){
+        const status=make('p','Loading conversation…');
+        status.className='comment-focus-status';status.setAttribute('role','status');
+        commentFocus.setContent(status);
+        void readThread(linked.kind,linked.number,{atMarker:true}).then(thread=>{
+          if(locatedComment!==location)return;
+          if(!thread){status.textContent=threadStatus.textContent||'Conversation unavailable.';return;}
+          commentFocus.setContent(threadMessages,true);
+          if(linked.url)chatPanel?.focusMessage?.(linked.url);
+        });
+      }else if(note){
+        const card=make('article');card.className='comment-focus-note';
+        card.append(make('small',KiCadReviewComments.severityOptions.find(level=>level.value===note.severity)?.label||'Info'),make('p',note.text));
+        if(!note.github)card.append(button('Edit comment',()=>editComment(note)));
+        commentFocus.setContent(card);
+      }else{
+        commentFocus.setContent(make('p',label));
+      }
+      draw();
+    }
     function openDrawingComment(note){
-      selectedCommentId=note.id;inspector('comments','view');draw();
-      const card=[...$('commentList').children].find(node=>node.getAttribute('data-note-id')===note.id);card?.scrollIntoView?.({block:'nearest',behavior:'smooth'});
-      const linked=note.github?{kind:note.github.source.startsWith('discussion')?'discussion':'issue',number:note.github.number,url:note.github.url}:note.remoteRefs?.at(-1);if(remoteAvailable&&linked)void readThread(linked.kind,linked.number).then(result=>{if(result)chatPanel?.focusMessage?.(linked.url);});
+      selectedCommentId=note.id;
+      const anchor=note.anchor,position=root.KiCadCommentFocus.anchorPosition(anchor);
+      if(!position&&(!scene||!anchor.uuid&&!anchor.reference)){
+        inspector('comments','view');draw();
+        const card=[...$('commentList').children].find(node=>node.getAttribute('data-note-id')===note.id);
+        card?.scrollIntoView?.({block:'nearest'});
+        const linked=linkedCommentThread(note);
+        if(remoteAvailable&&linked)void readThread(linked.kind,linked.number);
+        return;
+      }
+      showLocatedComment({...anchor,position,noteId:note.id},note.text.split(/\r?\n/)[0],note);
     }
     function commentProject(position,side){if(!scene)return screen(position);const pixel=scene.projectAnchor?.({position,side,clip:false});return pixel?hostPoint(pixel):null;}
     function drawCommentArea(area,color,project,noteId){const points=root.KiCadCommentFocus.projectArea(area,project);if(points)$('reviewOverlay').append(svg('polygon',{points:points.map(p=>`${p.x},${p.y}`).join(' '),fill:color+'18',stroke:color,'stroke-width':noteId===selectedCommentId?3:1.5,'stroke-dasharray':noteId===selectedCommentId?'':'6 3','pointer-events':'none',...(noteId?{'data-note-id':noteId,'class':'comment-area'+(noteId===selectedCommentId?' selected':'')}:{})}));}
     function selectCommentArea(event){
-      if(!commentMarkersVisible||!(event.ctrlKey||event.metaKey)||event.altKey||event.shiftKey||event.button>0||commentMode||measureMode)return;
+      if(tracePicking()||!commentMarkersVisible||!(event.ctrlKey||event.metaKey)||event.altKey||event.shiftKey||event.button>0||commentMode||measureMode)return;
       for(let node=event.target;node&&node!==$('drawingHost');node=node.parentElement)if(['BUTTON','INPUT','SELECT','TEXTAREA','A'].includes(node.tagName))return;
       const rect=$('drawingHost').getBoundingClientRect(),pixel={x:event.clientX-rect.left,y:event.clientY-rect.top};
       const matches=drawingNotes().filter(note=>note.anchor.area&&root.KiCadCommentFocus.hitArea(note.anchor.area,p=>commentProject(p,note.anchor.side),pixel)).sort((a,b)=>a.anchor.area.width*a.anchor.area.height-b.anchor.area.width*b.anchor.area.height);
       if(!matches.length)return;event.preventDefault();event.stopImmediatePropagation();openDrawingComment(matches[0]);
     }
     $('drawingHost').addEventListener('click',selectCommentArea,true);resizeCleanups.push(()=>$('drawingHost').removeEventListener('click',selectCommentArea,true));
-    function drawCommentPins(project){if(!commentMarkersVisible)return;const pins=$('commentPins'),notes=drawingNotes();let drawingCount=0;pins.setAttribute('aria-label',scene&&notes.length>64?'First 64 visible 3D comment anchors':'Comment anchors');(scene?notes.slice(0,64):notes).forEach((note,index)=>{let p=project(note);const wholeDrawing=!p&&note.anchor.kind==='drawing'&&!note.anchor.position&&!note.anchor.area&&!note.anchor.uuid&&!note.anchor.reference;if(wholeDrawing)p={x:20,y:24+28*drawingCount++};if(!p)return;const pin=button(String(index+1),()=>openDrawingComment(note));pin.addEventListener('pointerdown',event=>event.stopPropagation());pin.addEventListener('click',event=>event.stopPropagation());pin.className='pin'+(wholeDrawing?' drawing-comment-pin':'')+(note.id===selectedCommentId?' selected':'')+(root.KiCadAndroidRuntime?' android-comment-pin '+(KiCadReviewComments.commentType(note)==='discussion'?'discussion':'issue'):'');pin.setAttribute('data-note-id',note.id);pin.setAttribute('data-severity',note.severity||'info');pin.title=(note.severity||'info')+' · '+(wholeDrawing?'Whole drawing · ':'')+note.text.split(/\r\n|\r|\n/)[0];pin.style.background=severityColors[note.severity||'info'];pin.setAttribute('aria-label',`${wholeDrawing?'Drawing comment':'Comment'} ${index+1}: ${note.text.slice(0,60)}`);pin.style.left=p.x+'px';pin.style.top=p.y+'px';pins.append(pin);});}
+    function drawCommentPins(project){
+      if(!commentMarkersVisible){closeLocatedComment();commentFocus?.setVisibility(false,false);return;}
+      const pins=$('commentPins'),notes=drawingNotes();
+      let drawingCount=0,hasSavedMarker=false;
+      pins.setAttribute('aria-label',scene&&notes.length>64?'First 64 visible 3D comment anchors':'Comment anchors');
+      (scene?notes.slice(0,64):notes).forEach((note,index)=>{
+        const anchor=note.anchor, position=root.KiCadCommentFocus.anchorPosition(anchor);
+        let p=project(note);
+        const wholeDrawing=!p&&anchor.kind==='drawing'&&!position&&!anchor.uuid&&!anchor.reference;
+        if(wholeDrawing)p={x:20,y:24+28*drawingCount++};
+        if(!p)return;
+        const at=locatedComment?.position;
+        const focused=!!locatedComment&&(locatedComment.noteId
+          ?note.id===locatedComment.noteId
+          :position&&at&&position.x===at.x&&position.y===at.y&&(!anchor.side||anchor.side===locatedComment.side));
+        hasSavedMarker ||= focused;
+        const pin=button(String(index+1),()=>openDrawingComment(note));
+        pin.addEventListener('pointerdown',event=>event.stopPropagation());
+        pin.addEventListener('click',event=>event.stopPropagation());
+        pin.className='pin'+(wholeDrawing?' drawing-comment-pin':'')+(focused||note.id===selectedCommentId?' selected':'')
+          +(root.KiCadAndroidRuntime?' android-comment-pin '+(KiCadReviewComments.commentType(note)==='discussion'?'discussion':'issue'):'');
+        pin.setAttribute('data-note-id',note.id);
+        const severity=note.severity||'info';
+        pin.setAttribute('data-severity',severity);
+        pin.title=severity+' · '+(wholeDrawing?'Whole drawing · ':'')+note.text.split(/\r\n|\r|\n/)[0];
+        pin.style.setProperty?.('--comment-marker-ink',severityColors[severity]);
+        pin.setAttribute('aria-label',`${wholeDrawing?'Drawing comment':'Comment'} ${index+1}: ${note.text.slice(0,60)}`);
+        pin.style.left=p.x+'px';pin.style.top=p.y+'px';pins.append(pin);
+      });
+      commentFocus?.setVisibility(true,hasSavedMarker);
+    }
     function draw() {
       netQuickView?.refreshLinks?.();
       fastPISession?.draw();
-      if(locatedComment?.file!==currentFile()){locatedComment=null;commentFocus?.hide();}else commentFocus?.refresh();
+      if(traceProbeViewport){
+        if(tracePicking())traceProbeViewport.setProbeMode(true);
+        else traceImpedanceView?.cancelPick();
+      }
+      if(locatedComment?.file!==currentFile())closeLocatedComment();
       const overlay = $("reviewOverlay"), pins = $("commentPins"); overlay.replaceChildren(); pins.replaceChildren();
-      if(scene){const rect=$('drawingHost').getBoundingClientRect?.();if(rect){const project=(position,side,clip=true)=>{const p=scene.projectAnchor?.({position,side,clip});return p?hostPoint(p):null;};if(commentMarkersVisible)for(const note of drawingNotes().slice(0,64))if(note.anchor.area)drawCommentArea(note.anchor.area,severityColors[note.severity||'info'],p=>project(p,note.anchor.side,false),note.id);if(commentDelta?.isActive?.())commentDelta.renderOverlay(at=>project(at,undefined,false));drawCommentPins(note=>{const anchor=note.anchor,position=root.KiCadCommentFocus.anchorPosition(anchor);if(position)return project(position,anchor.side);const p=scene.projectAnchor?.(anchor.uuid?{uuid:anchor.uuid}:anchor.reference?{reference:anchor.reference}:{});return p?hostPoint(p):null;});}return;}
-      const active = currentFile() || rootFile;if(!pcb)sheetVisits.visit(active);refreshNets();applyNetColors();
+      const active = currentFile() || rootFile, records=populationOverlays(objects,model,variant,active);
+      if(scene){const rect=$('drawingHost').getBoundingClientRect?.();if(rect){const project=(position,side,clip=true)=>{const p=scene.projectAnchor?.({position,side,clip});return p?hostPoint(p):null;};if(commentMarkersVisible)for(const note of drawingNotes().slice(0,64))if(note.anchor.area)drawCommentArea(note.anchor.area,severityColors[note.severity||'info'],p=>project(p,note.anchor.side,false),note.id);if(commentDelta?.isActive?.())commentDelta.renderOverlay(at=>project(at,undefined,false));drawVariantPreview(overlay,records,(at,part)=>project(at,String(part.layer||part.properties.Layer||'').startsWith('B.')?'back':'front'));drawCommentPins(note=>{const anchor=note.anchor,position=root.KiCadCommentFocus.anchorPosition(anchor);if(position)return project(position,anchor.side);const p=scene.projectAnchor?.(anchor.uuid?{uuid:anchor.uuid}:anchor.reference?{reference:anchor.reference}:{});return p?hostPoint(p):null;});}return;}
+      if(!pcb)sheetVisits.visit(active);refreshNets();applyNetColors();
       const variableContext=JSON.stringify([active,options.getSheetInstance?.(active)]);
       if(variableContext!==lastVariableContext){lastVariableContext=variableContext;variableResolvers.clear();properties();if(!pcb)updateSheetNavigation();if(variableDialog?.open)variableDialog.close();}
       if(showRatsnest&&pcb&&root.KiCadRatsnest){for(const line of savedRouting(active).lines){if(selectedNet&&line.netId!==selectedNet.id)continue;const a=screen(line.a),b=screen(line.b);if(a&&b)overlay.append(svg('line',{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:'#53a9d1','stroke-width':1,'stroke-dasharray':'5 4',opacity:.8}));}}
@@ -3421,12 +3789,16 @@
         $("sheetSelect").value = active;renderSheets();
         if (selected?.path !== active) {selected = null;nativePick = null;properties();}
         renderObjects(); renderBom(); refreshComments();
+        if(singleReviewIssue)annotationSync?.visibilityChanged();
       }
       let marks = 0;
       const canvas=getCanvas(),markerInk=canvas?.dark?'#ffa4af':'#b43655';
-      for (const record of populationOverlays(objects,model,variant,active)) {
+      const variantFields=syncVariantFields(canvas,active,records);
+      drawVariantPreview(overlay,records,screen,variantFields,canvas);
+      for (const record of records) {
+        if(record.item.populated)continue;
         if(++marks>1000)break;
-        const {item,changed}=record,p=screen(item.position);
+        const {item}=record,p=screen(item.position);
         if(!p)continue;
         if(!item.populated){
           const geometry=populationMark(record,canvas,p);
@@ -3446,9 +3818,6 @@
             }
             overlay.append(mark);
           }
-        }
-        if (changed) {
-          const label = svg("text",{x:p.x+14,y:p.y-12,fill:"#aa5c13","font-size":12,"paint-order":"stroke",stroke:"#fff","stroke-width":3}); label.textContent = `Variant: ${item.properties.Value || ""}`; overlay.append(label);
         }
       }
       const angleMode=$('rulerKind').value==='angle',required=angleMode?3:2;
@@ -3577,12 +3946,12 @@
         }
       }
       if(pickedNet)holder.append(button("Inspect net properties",()=>{selectNet(pickedNet,false,false,false,false);inspector('properties',undefined,true);holder.hidden=true;}),button("Highlight "+pickedNet.name,()=>{selectNet(pickedNet,false,true,undefined,false);holder.hidden=true;}));
-      if(!options.bomCompanion){
+      if(commentingEnabled&&!options.bomCompanion){
         const comment=button('Comment on '+targetName,()=>{editComment(null,targetAnchor);holder.hidden=true;});
         comment.className='viewer-context-divider';holder.append(comment);
       }
-      if(!options.bomCompanion&&pickedNet&&terminal)holder.append(button('Comment on net '+netDisplayName(pickedNet),()=>{editComment(null,KiCadReviewComments.normalizeAnchor({...anchor(at,{kind:'drawing'}),kind:'net',netName:pickedNet.name}));holder.hidden=true;}));
-      if(!options.bomCompanion)holder.append(button('Draw comment area',()=>{holder.hidden=true;setCommentMode('area');canvas.canvas.focus?.();}));
+      if(commentingEnabled&&!options.bomCompanion&&pickedNet&&terminal)holder.append(button('Comment on net '+netDisplayName(pickedNet),()=>{editComment(null,KiCadReviewComments.normalizeAnchor({...anchor(at,{kind:'drawing'}),kind:'net',netName:pickedNet.name}));holder.hidden=true;}));
+      if(commentingEnabled&&!options.bomCompanion)holder.append(button('Draw comment area',()=>{holder.hidden=true;setCommentMode('area');canvas.canvas.focus?.();}));
       const unselectAction=button('Unselect',()=>{clearSelection();holder.hidden=true;});
       unselectAction.className='viewer-context-divider';
       holder.append(unselectAction,button('Clear highlights',()=>{clearHighlights();holder.hidden=true;}));
@@ -3647,6 +4016,7 @@
       if(pcb)touchPcbNets=new Map(netModel.nets.filter(net=>net.path===path&&net.kind==="pcb").map(net=>[net.code,net]));
     }
     function touchNetPick(canvas,event){
+      if(pickTraceLayout(canvas,event))return true;
       dismissTouchPicker();if(scene||measureMode||commentMode||ignoreClick)return false;
       const path=currentFile(),model=netModel;updateTouchIndex(path);
       const at=point(event);if(!at)return false;
@@ -3732,13 +4102,14 @@
       const path=currentFile();
       updateTouchIndex(path);
       const direct=canvas.query?.(at,4,primitive=>touchIndex.has(primitive)&&!['zone','zone-outline'].includes(primitive.kind),{ignoreSelectionMode:true})?.[0];
-      let nets=direct?touchIndex.get(direct):null;
+      let nets=direct?touchIndex.get(direct):null,component=null;
       if(!direct){
         if(simulationOwnerIndex?.model!==netModel||simulationOwnerIndex.objects!==objects||simulationOwnerIndex.path!==path){
-          const owners=new Map(),references=new Map();
+          const owners=new Map(),references=new Map(),symbols=new Map();
           for(const object of objects){
             if(object.path!==path||!object.uuid||!['symbol','footprint'].includes(object.kind))continue;
             owners.set(object.uuid,[]);
+            if(object.kind==='symbol')symbols.set(object.uuid,object);
             if(object.reference)references.set(object.reference,references.has(object.reference)?null:object.uuid);
           }
           for(const net of netModel.nets){
@@ -3750,15 +4121,22 @@
               if(linked&&!linked.includes(net))linked.push(net);
             }
           }
-          simulationOwnerIndex={model:netModel,objects,path,owners};
+          simulationOwnerIndex={model:netModel,objects,path,owners,symbols};
         }
         const owners=simulationOwnerIndex.owners;
         const part=canvas.query?.(at,4,primitive=>owners.has(primitive.ownerUuid||primitive.uuid),{ignoreSelectionMode:true})?.[0];
-        if(part)nets=owners.get(part.ownerUuid||part.uuid);
+        if(part){
+          const uuid=part.ownerUuid||part.uuid;
+          nets=owners.get(uuid);
+          component=simulationOwnerIndex.symbols.get(uuid);
+        }
       }
-      const entries=[];
+      const reference=component?.reference;
+      const qualifiedReference=reference&&root.KiCadPairedReview?.qualifiedNetName({kind:'schematic',path,name:reference},objects);
+      const entries=reference?(root.KiCadSimulationResults.matchDevice?.(simulationReport,{reference,sourcePath:path,qualifiedReference})||[]).slice(0,4):[];
       const candidates=direct&&nets?.length!==1?[]:nets||[];
       for(const net of candidates){
+        if(entries.length>=4)break;
         const qualifiedNetName=root.KiCadPairedReview?.qualifiedNetName(net,objects);
         for(const entry of root.KiCadSimulationResults.match(simulationReport,{sourcePath:path,netName:net.name,qualifiedNetName})){
           if(!entries.includes(entry))entries.push(entry);
@@ -3782,6 +4160,7 @@
       const pick = (event) => {
         if(Date.now()<suppressTouchClickUntil){event.preventDefault();event.stopImmediatePropagation();return;}
         if(ignoreClick){ignoreClick=false;event.preventDefault();event.stopImmediatePropagation();return;}
+        if(pickTraceLayout(canvas,event)){event.preventDefault();event.stopImmediatePropagation();return;}
         if(commentMode==='point'){event.preventDefault();event.stopImmediatePropagation();const at=point(event);if(at){setCommentMode(null);editComment(null,anchor(at,null));}return;}
         if(!measureMode&&!commentMode&&!scene&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){const links=drawingLinks(event);if(links.length){event.preventDefault();event.stopImmediatePropagation();if(links.length===1)followTextLink(links[0]);else showTextLinks(links,event);return;}}
         if (!measureMode) {if(!commentMode&&!scene&&touchNetPick(canvas,{clientX:event.clientX,clientY:event.clientY,pointerType:'mouse',ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey,altKey:event.altKey})){event.preventDefault();event.stopImmediatePropagation();}return;} event.preventDefault();event.stopImmediatePropagation();const at=rulerPoint(event);if(!at)return;
@@ -3934,7 +4313,20 @@
     const variantSelect=$('variantSelect');
     const variantToolbar=make('label');variantToolbar.className='quick-variant';variantToolbar.append(make('span','Variant'),variantSelect);
     variantSelect.hidden=false;
-    variantRibbon.append(variantToolbar);$('frameControls').append(variantRibbon);
+    variantSelect.title='Hover to highlight changes from the saved design';
+    const showVariantChanges=event=>{if(event.pointerType==='touch')return;if(!variantPreview){variantPreview=true;draw();}};
+    const hideVariantChanges=()=>{if(variantPreview){variantPreview=false;draw();}};
+    const focusVariantChanges=()=>{if(variantSelect.matches?.(':focus-visible'))showVariantChanges({});};
+    variantToolbar.addEventListener('pointerenter',showVariantChanges);
+    variantToolbar.addEventListener('pointerleave',hideVariantChanges);
+    variantSelect.addEventListener('focus',focusVariantChanges);
+    variantSelect.addEventListener('blur',hideVariantChanges);
+    root.addEventListener?.('blur',hideVariantChanges);
+    resizeCleanups.push(()=>{variantToolbar.removeEventListener('pointerenter',showVariantChanges);variantToolbar.removeEventListener('pointerleave',hideVariantChanges);
+      variantSelect.removeEventListener('focus',focusVariantChanges);variantSelect.removeEventListener('blur',hideVariantChanges);root.removeEventListener?.('blur',hideVariantChanges);});
+    variantRibbon.append(variantToolbar);
+    if(options.bomCompanion)$('frameControls').insertBefore(variantRibbon,selectionMode);
+    else $('frameControls').append(variantRibbon);
     const extraControls=make("div");extraControls.id="extraReviewControls";extraControls.className="review-control-popover";extraControls.hidden=true;extraControls.setAttribute('role','dialog');extraControls.setAttribute('aria-labelledby','reviewOptionsTitle');
     extraControls.append($("highlightControls"),$("diagnostics"));document.body?.append(extraControls);
     resizeCleanups.push(()=>extraControls.remove());
@@ -4108,7 +4500,6 @@
     $("readFilter").onchange=$("commentSearch").oninput=()=>{unreadCursor=-1;renderComments();draw();};
     $("nextUnread").onclick=nextUnread;
     $("captureComment").onclick=()=>{try{const c=getCanvas();c.draw();editor.capture=KiCadReviewTools.capture(c.canvas,c.viewport.camera,editor.anchor.area);capturePreview();}catch(error){$("captureStatus").textContent=error.message;$("captureStatus").hidden=false;}};
-    $("removeCapture").onclick=()=>{releasePastePreview();pasteGeneration++;pasteBusy=false;delete editor.capture;delete editor.attachments;capturePreview();};
     function configureEditorDestination(preserve=false){
       const discussion=$("editorThreadType").value==="discussion";
       const choices=discussion?(provider==='gitlab'?[["existing-issue","Discussion on an existing issue"]]:[["discussion","New discussion"],["existing-discussion","Existing discussion"]]):[["issue","New issue"],["existing-issue","Existing issue"],...(provider==='github'&&options.pullNumber?[["pull-request",`This pull request #${options.pullNumber}`]]:[])];
@@ -4150,11 +4541,22 @@
     };
     inlineThreadNumber.oninput=()=>{$('editorThreadNumber').value=inlineThreadNumber.value;editorDestinationChanged();};
     inlineSeveritySelect.onchange=()=>{$('commentSeverity').value=inlineSeveritySelect.value;colorCommentControls();syncInlinePublishControls();};
-    function editorDestinationChanged(){const value=$("editorDestination").value;$("editorNumberLabel").hidden=!value.startsWith("existing-");$("editorTitleLabel").hidden=true;$("editorCategoryLabel").hidden=$("editorLoadCategories").hidden=value!=="discussion";$("editorThreadNumber").placeholder=value.includes("discussion")?"Discussion number":"Issue number";syncInlinePublishControls();if(remoteAvailable&&provider==='github'&&value==='discussion')void loadDiscussionCategories('editor');}
+    function applySingleIssueDestination(){
+      inlineDestinationSelect.disabled=inlineThreadNumber.disabled=Boolean(singleReviewIssue);
+      if(!singleReviewIssue)return;
+      $('editorThreadType').value='issue';
+      if(editor)editor.threadType='issue';
+      const option=make('option',`Review issue #${singleReviewIssue}`);option.value='existing-issue';
+      $('editorDestination').replaceChildren(option);
+      $('editorDestination').value='existing-issue';
+      $('editorThreadNumber').value=String(singleReviewIssue);
+    }
+    function editorDestinationChanged(){applySingleIssueDestination();const value=$("editorDestination").value;$("editorNumberLabel").hidden=!value.startsWith("existing-");$("editorTitleLabel").hidden=true;$("editorCategoryLabel").hidden=$("editorLoadCategories").hidden=value!=="discussion";$("editorThreadNumber").placeholder=value.includes("discussion")?"Discussion number":"Issue number";syncInlinePublishControls();if(remoteAvailable&&provider==='github'&&value==='discussion')void loadDiscussionCategories('editor');}
     const websiteHandoff=button('Export draft for '+providerName+' website',prepareWebsiteHandoff);websiteHandoff.id='commentWebsiteHandoff';websiteHandoff.title='Manual draft export. This does not publish a comment.';websiteHandoff.hidden=!websiteHandoffAvailable;composerExtras.append(websiteHandoff);
     async function prepareWebsiteHandoff(){
       if(!websiteHandoffAvailable){commentStatus('Website handoff is available in the browser extension viewer.',true);return;}
       if(pasteBusy){commentStatus('Wait for the pasted screenshot to finish preparing.',true);return;}
+      applySingleIssueDestination();
       const active=editor,source=JSON.stringify(scope());websiteHandoff.disabled=true;
       try{
         const saved=editorNote(),value=$('editorDestination').value,number=Number($('editorThreadNumber').value);
@@ -4183,6 +4585,7 @@
     }
     quickOpenWebComposer=async()=>{
       if(!websiteHandoffAvailable||pasteBusy||quickWebComposer.disabled)return;
+      applySingleIssueDestination();
       const active=editor,source=JSON.stringify(scope());quickWebComposer.disabled=true;
       try{
         const saved=editorNote(),value=$('editorDestination').value,number=Number($('editorThreadNumber').value);
@@ -4208,16 +4611,15 @@
       try{
         if(pasteBusy)throw Error('Wait for the pasted screenshot to finish preparing.');
         if(!remoteAvailable)throw Error(`${providerName} publication is unavailable in this viewer.`);
+        applySingleIssueDestination();
         const note=editorNote();
         if(hasAcceptedTerms()){
           const destination=$('editorDestination').value,number=Number($('editorThreadNumber').value);
           if(destination.startsWith('existing-')&&(!Number.isSafeInteger(number)||number<=0)){
-            if(rightDockApi)sendOptions.open=true;
             inlineThreadNumber.focus?.();
             throw Error(`Enter a positive ${providerName} thread number before sending.`);
           }
           if(destination==='discussion'&&!discussionCategories?.some(category=>category.id===$('editorCategory').value)){
-            if(rightDockApi)sendOptions.open=true;
             void loadDiscussionCategories('editor',true);
             $('editorCategory').focus?.();
             throw Error('Choose a discussion category before sending.');
@@ -4228,13 +4630,13 @@
           const dialog=make('dialog');dialog.id='commentPostReview';dialog.className='comment-post-review';dialog.setAttribute('aria-label','Review comment destination');
           const header=make('header'),body=make('section'),summary=make('p'),preview=make('p'),error=make('p'),actions=make('div');body.className='android-sheet-content';summary.className='hint';preview.className='comment-post-preview';error.setAttribute('role','status');error.className='error';actions.className='inspector-actions';
           const close=()=>{dialog.close?.();dialog.open=false;restore();};
-          const restore=()=>{const destination=$('editorDestination').closest?.('label')||$('editorDestination');destination.hidden=false;legacyFields.append(destination,destinationDetails);inlinePublishBar.append($('editorCategoryLabel'),$('editorLoadCategories'));if(rightDockApi)sendMenu.insertBefore(composerExtras,inlinePublishBar.nextSibling);else postRow.parentElement.insertBefore(composerExtras,markdownPreview);configureEditorDestination(true);};
+          const restore=()=>{const destination=$('editorDestination').closest?.('label')||$('editorDestination');destination.hidden=false;legacyFields.append(destination,destinationDetails);inlinePublishBar.append($('editorCategoryLabel'),$('editorLoadCategories'));if(!rightDockApi)postRow.parentElement.insertBefore(composerExtras,markdownPreview);configureEditorDestination(true);};
           header.append(make('strong','Choose where to post'),button('Close',close));
           const destinationLabel=make('label','Destination '),destinationSelect=make('select');destinationSelect.id='commentPostDestination';destinationSelect.setAttribute('aria-label','Comment destination');
           const destinations=provider==='gitlab'?[
             ['issue','New issue','issue','issue'],['existing-issue','Comment on an existing issue','issue','existing-issue'],['issue-discussion','Discussion on an existing issue','discussion','existing-issue']
           ]:[['issue','New issue','issue','issue'],['existing-issue','Comment on an existing issue','issue','existing-issue'],['discussion','New discussion','discussion','discussion'],['existing-discussion','Comment on an existing discussion','discussion','existing-discussion'],...(options.pullNumber?[['pull-request',`This pull request #${options.pullNumber}`,'issue','pull-request']]:[])];
-          for(const [value,label]of destinations){const item=make('option',label);item.value=value;destinationSelect.append(item);}
+          for(const [value,label]of singleReviewIssue?[['existing-issue',`Review issue #${singleReviewIssue}`]]:destinations){const item=make('option',label);item.value=value;destinationSelect.append(item);}
           destinationSelect.onchange=()=>{const selected=destinations.find(item=>item[0]===destinationSelect.value);if(!selected)return;const [, ,type,value]=selected;
             $('editorThreadType').value=type;if(editor)editor.threadType=type;$('githubCommentType').value=type;
             // Keep the transport's provider-specific destinations, using one visible selector.
@@ -4258,16 +4660,17 @@
         destinationSelect.value=provider==='gitlab'&&note.threadType==='discussion'?'issue-discussion':$('editorDestination').value;
         summary.textContent=options.pullRepository||repository;
         preview.textContent=note.text;error.textContent='';
-        const oldDestination=$('editorDestination').closest?.('label')||$('editorDestination');oldDestination.hidden=true;destinationDetails.insertBefore($('editorCategoryLabel'),destinationDetails.children[0]);destinationDetails.append($('editorLoadCategories'));body.insertBefore(oldDestination,actions);body.insertBefore(destinationDetails,actions);body.insertBefore(composerExtras,actions);editorDestinationChanged();
+        const oldDestination=$('editorDestination').closest?.('label')||$('editorDestination');oldDestination.hidden=true;destinationDetails.insertBefore($('editorCategoryLabel'),destinationDetails.children[0]);destinationDetails.append($('editorLoadCategories'));body.insertBefore(oldDestination,actions);body.insertBefore(destinationDetails,actions);if(!rightDockApi)body.insertBefore(composerExtras,actions);editorDestinationChanged();
         $('commentText').blur?.();if(!dialog.open){if(dialog.showModal)dialog.showModal();else dialog.open=true;}
         destinationSelect.focus?.();
       }catch(error){commentStatus(error.message,true);}
     }
-    function editorNote(){if(!editor)throw new Error("Create or select a note first.");const next=KiCadReviewComments.validateComment({...editor,threadType:remoteAvailable?$("editorThreadType").value||"issue":editor.threadType,text:$("commentText").value,severity:$("commentSeverity").value,state:$("commentState").value,tags:$("commentTags").value.split(",").map(tag=>tag.trim()).filter(Boolean),mentions:[...new Set([...$("commentMentions").value.split(/[\s,]+/).map(login=>login.trim()).filter(Boolean),...(root.KiCadCommentCompose?.extractMentions($("commentText").value,provider)||[])])],updatedAt:editor.updatedAt||editor.createdAt});if(editorBaseline&&JSON.stringify(next)===editorBaseline)return next;return KiCadReviewComments.validateComment({...next,updatedAt:new Date(Math.max(Date.now(),Date.parse(editor.updatedAt||editor.createdAt)+1)).toISOString()});}
+    function editorNote(text=$("commentText").value){if(!text.trim()&&editor?.capture)text="Screenshot";if(!editor)throw new Error("Create or select a note first.");const next=KiCadReviewComments.validateComment({...editor,threadType:remoteAvailable?$("editorThreadType").value||"issue":editor.threadType,text,severity:$("commentSeverity").value,state:$("commentState").value,tags:$("commentTags").value.split(",").map(tag=>tag.trim()).filter(Boolean),mentions:[...new Set([...$("commentMentions").value.split(/[\s,]+/).map(login=>login.trim()).filter(Boolean),...(root.KiCadCommentCompose?.extractMentions($("commentText").value,provider)||[])])],updatedAt:editor.updatedAt||editor.createdAt});if(editorBaseline&&JSON.stringify(next)===editorBaseline)return next;return KiCadReviewComments.validateComment({...next,updatedAt:new Date(Math.max(Date.now(),Date.parse(editor.updatedAt||editor.createdAt)+1)).toISOString()});}
     async function saveEditor(post=false){
+      if(!commentingEnabled)return;
 
       if(pasteBusy){commentStatus("Wait for the pasted screenshot to finish preparing.",true);return;}if(!editor||$("saveComment").disabled)return;$("saveComment").disabled=$("postComment").disabled=true;
-      try{const saved=editorNote();let publication;
+      try{if(post)applySingleIssueDestination();const saved=editorNote();let publication;
         if(post&&fileStore){
           if(!fileConnection)await chooseCommentFolder(true);
           await fileStore.save(saved,editorSharedUpdatedAt);
@@ -4276,7 +4679,7 @@
           commentStatus('Sent to the shared comment file.');
           return;
         }
-        if(post){if(!remoteAvailable)throw new Error(`${providerName} publication is unavailable in this viewer.`);const value=$("editorDestination").value,number=Number($("editorThreadNumber").value),category=$("editorCategory").value,title=root.KiCadCommentCompose?.titleFromText($("commentText").value)||$("editorTitle").value.trim();
+        if(post){if(!remoteAvailable)throw new Error(`${providerName} publication is unavailable in this viewer.`);KiCadReviewComments.toMarkdown(saved,{pendingUpload:true});const value=$("editorDestination").value,number=Number($("editorThreadNumber").value),category=$("editorCategory").value,title=root.KiCadCommentCompose?.titleFromText(saved.text)||$("editorTitle").value.trim();
           if(value.startsWith("existing-")&&(!Number.isSafeInteger(number)||number<=0))throw new Error(`Enter a positive ${providerName} thread number.`);if(value==="discussion"&&!category)throw new Error("Load and select a discussion category.");publication={value,number,category,title};try{localStorage.setItem(JSON.stringify(['kivi-post-destination',provider,host,targetRepository]),JSON.stringify({type:saved.threadType,destination:value,number:Number.isSafeInteger(number)?number:0}));}catch{}}
         const target=scope(saved.anchor.file);
         await request("comment-save",{comment:saved,...(editor.updatedAt?{expectedUpdatedAt:editor.updatedAt}:{})});
@@ -4304,8 +4707,9 @@
       if(sidecar&&new TextEncoder().encode(content).length>4*1024*1024)throw Error("Review file exceeds 4 MiB.");
       engineeringExport(sidecar?".kicad-review.json":"kicad-review-comments.json",content,'application/json');
     }catch(error){commentStatus(error.message,true);}};
-    $("importComments").onclick=()=>$("commentFile").click();
+    $("importComments").onclick=()=>{if(commentingEnabled)$("commentFile").click();};
     $("commentFile").onchange=async()=>{
+      if(!commentingEnabled)return;
       const file=$("commentFile").files?.[0];if(!file)return;let saved=0;
       try{
         const sidecar=file.name===".kicad-review.json";
@@ -4324,7 +4728,7 @@
       if(bomManager?.open){bomManager.focus?.();return;}
       let manager;const onLocate=object=>{pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectObject(object,true,true);highlightObjects=[object];updateHighlights();};
       let onEdit,onExport;try{if(root.top.KiCadAndroidPartEditor?.canEdit(root.top.KiCadAndroidProject))onEdit=object=>root.top.KiCadAndroidPartEditor.open(object);if((root.top.AndroidKiCad||root.top.KiViewIOS)?.exportText)onExport=(name,text,mime)=>{if(new TextEncoder().encode(text).length>4*1024*1024)throw Error('BoM export exceeds 4 MiB; narrow the filters.');(root.top.AndroidKiCad||root.top.KiViewIOS).exportText(name,text,mime.split(';')[0]);};}catch{}
-      manager=root.KiCadBomManager.open({objects,modal:false,selectedId:selected?.id,scope:JSON.stringify([provider,host,repository,ref,rootFile,...(variant==='default'?[]:[variant])]),variants:model.variants,variant,onComment:(object,field,value,references)=>{manager?.close();commentOnField('bom',field,value,object,references);},onVariant:id=>{manager?.close();$('variantSelect').value=id;$('variantSelect').onchange();openBomManager();},storage:root.localStorage,onLocate,...(onEdit?{onEdit}:{}),...(onExport?{onExport}:{})});
+      manager=root.KiCadBomManager.open({objects,modal:false,selectedId:selected?.id,scope:JSON.stringify([provider,host,repository,ref,rootFile,...(variant==='default'?[]:[variant])]),variants:model.variants,variant,onComment:commentingEnabled?(object,field,value,references)=>{manager?.close();commentOnField('bom',field,value,object,references);}:undefined,onVariant:id=>{manager?.close();$('variantSelect').value=id;$('variantSelect').onchange();openBomManager();},storage:root.localStorage,onLocate,...(onEdit?{onEdit}:{}),...(onExport?{onExport}:{})});
       bomManager=manager;manager.addEventListener('close',()=>{if(bomManager===manager)bomManager=null;},{once:true});
     }
     function openReviewHandoff(){
@@ -4333,14 +4737,14 @@
       const metadataScope=id=>api.bomScope(scope(rootFile),id),storageKey=id=>'kicad-bom-manager:v1:'+metadataScope(id);
       const getTarget=id=>{if(scene)throw Error('Switch to the 2D drawing before importing a view.');return {scope:scope(rootFile),bomScope:metadataScope(id),activeFile:currentFile(),config};};
       api.open({getFiles:()=>files,getTarget,onExport:engineeringExport,getState:async()=>{
-        const savedNotes=await request('comment-list',scope()),parts=root.KiCadBomManager.validateMetadata(root.localStorage.getItem(storageKey(variant))||JSON.stringify({version:1,scope:metadataScope(variant),parts:{}}),metadataScope(variant));
+        const savedNotes=commentingEnabled?await request('comment-list',scope()):[],parts=root.KiCadBomManager.validateMetadata(root.localStorage.getItem(storageKey(variant))||JSON.stringify({version:1,scope:metadataScope(variant),parts:{}}),metadataScope(variant));
         const kind=$('rulerKind').value==='angle'?'angle':'distance',ruler=measureMode&&measurePoints.length===(kind==='angle'?3:2)?{kind,points:measurePoints.map(p=>({x:p.x,y:p.y}))}:null;
         return {scope:scope(rootFile),variant,config,bom:{scope:metadataScope(variant),parts},comments:savedNotes,view:{file:currentFile(),camera:root.KiCadViewState.read(getCanvas()?.viewport?.camera),selection:selectedNet?{kind:'net',netCode:String(selectedNet.code)}:selected?.uuid?{kind:selected.kind,uuid:selected.uuid}:null,ruler}};
       },onApply:async prepared=>{
         const {data}=prepared,key=storageKey(data.variant),previous=root.localStorage.getItem(key),previousConfig=chrome.storage?.local?(await chrome.storage.local.get(variantKey))[variantKey]:undefined,old=root.KiCadBomManager.validateMetadata(previous||JSON.stringify({version:1,scope:metadataScope(data.variant),parts:{}}),metadataScope(data.variant));
         const merged=Object.create(null);for(const [id,part]of Object.entries(prepared.parts))merged[id]={...part};for(const [id,part]of Object.entries(old)){merged[id]??={};for(const [field,value]of Object.entries(part))if(value!=='')merged[id][field]=value;}
         const incoming=[];let skipped=0;
-        for(const file of new Set(prepared.comments.map(n=>n.anchor.file))){const existing=await request('comment-list',scope(file)),ids=new Set(existing.map(n=>n.id));const additions=prepared.comments.filter(n=>n.anchor.file===file&&!ids.has(n.id));skipped+=prepared.comments.filter(n=>n.anchor.file===file&&ids.has(n.id)).length;if(existing.length+additions.length>100)throw Error('Import would exceed 100 notes on '+file+'. Existing review was retained.');incoming.push(...additions);}
+        if(commentingEnabled)for(const file of new Set(prepared.comments.map(n=>n.anchor.file))){const existing=await request('comment-list',scope(file)),ids=new Set(existing.map(n=>n.id));const additions=prepared.comments.filter(n=>n.anchor.file===file&&!ids.has(n.id));skipped+=prepared.comments.filter(n=>n.anchor.file===file&&ids.has(n.id)).length;if(existing.length+additions.length>100)throw Error('Import would exceed 100 notes on '+file+'. Existing review was retained.');incoming.push(...additions);}
         try{root.localStorage.setItem(key,root.KiCadBomManager.metadataJSON(metadataScope(data.variant),merged));if(chrome.storage?.local)await chrome.storage.local.set({[variantKey]:prepared.config});}catch(error){try{if(previous===null)root.localStorage.removeItem(key);else root.localStorage.setItem(key,previous);if(chrome.storage?.local){if(previousConfig===undefined&&chrome.storage.local.remove)await chrome.storage.local.remove(variantKey);else await chrome.storage.local.set({[variantKey]:previousConfig??null});}}catch{}throw Error('Review storage failed: '+error.message);}
         installConfig(prepared.config);selectAssemblyVariant(data.variant,true);
         let saved=0;try{for(const note of incoming){await request('comment-save',{comment:note});saved++;}}catch(error){await refreshComments();if(saved)options.onCommentsChanged?.();throw Error(`${saved} notes and assembly metadata imported before the save failed: ${error.message}. Retry retains existing IDs.`);}
@@ -4422,7 +4826,7 @@
         classify:path=>root.KiCadAnalysisData.family(path),
         loadPreview:root.KiCadVSCodeContext?undefined:async(path,snapshot)=>{
           const result=await request('project-file',{repository,ref:snapshot||ref,file:path,previewOnly:true},{quiet:true});
-          return root.KiCadSimulationResults.preview(path,typeof result==='string'?result:result.content);
+          return root.KiCadSimulationResults.preview(path,root.KiCadAnalysisData.projectContent(result));
         },
         openLocal:!root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime&&typeof root.open==='function'?()=>root.open(root.chrome.runtime.getURL('analysis-viewer.html'),'_blank','noopener'):undefined,
         openReport:(path,snapshot,resultView)=>root.KiCadEngineeringLauncher.open('analysis-viewer.html',{repository,ref:snapshot||ref,file:path,drawingFile:currentFile(),...providerContext,...(resultView?{resultView}:{})}),
@@ -4525,6 +4929,7 @@
     function openSelectedProbe(){const rows=root.KiCadNetQuickView?.occurrences?.(probeEntries())||[];if(rows.length===1)return netQuickView?.openProbe(rows[0],{mode:scene?'3d':pcb?'layout':'schematic'});if(!netQuickView?.open())notice('Select a saved part, pin or net first.');}
     for(const [id,label,icon,direction]of [['rotateViewCCW','Rotate view counterclockwise 15° (Shift+R)','rotate-ccw',-1],['rotateViewCW','Rotate view clockwise 15° (R)','rotate-cw',1]]){const control=button(label,()=>rotateDrawing(direction));control.id=id;control.className='icon-only';control.title=label;control.setAttribute('aria-label',label);control.setAttribute('data-icon',icon);$('drawingTools').append(control);root.KiCadUIIcons?.decorate?.(control);}
     const reviewKeydown=event=>{
+      if(event.key==='Escape'&&traceImpedanceView?.cancelPick()){event.preventDefault();return;}
       if(event.defaultPrevented||event.repeat||event.isComposing||event.composedPath().some(node=>node?.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(node?.tagName||'')))return;
       if(event.key==='Escape'){if(!extraControls.hidden){event.preventDefault();dismissViewOptions(true);return;}if(navigationHelp?.isOpen()){event.preventDefault();navigationHelp.close();return;}if(scene?.measurementState?.().mode)scene.setMeasurementMode(false);$('objectMenu').hidden=true;extraControls.hidden=companionChooser.hidden=true;controlsButton.setAttribute('aria-expanded','false');document.body?.classList?.remove('drawing-focused');try{root.parent?.postMessage({type:'kicad-review:focus',focused:false},location.origin);}catch{}focusCaption('Focus view');if(commentMode)setCommentMode(null);if(selectedNet||pinnedNets.size||pinnedClasses.size||highlightObjects.length||testpointHighlight)clearHighlights();if(measureMode)$('measureButton').click();return;}
       if(event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='f'&&!event.altKey&&!event.metaKey){event.preventDefault();const focused=document.body?.classList?.toggle('drawing-focused');focusCaption(focused?'Restore controls':'Focus view');try{root.parent?.postMessage({type:'kicad-review:focus',focused:Boolean(focused)},location.origin);}catch{}if(!rightDockApi){showNavigator(false);hideInspector();}return;}
@@ -4541,7 +4946,7 @@
       else if(key==='/'){event.preventDefault();searchInput.focus();}
       else if(!pcb&&!scene&&(key==='~'||event.shiftKey&&(key==='`'||event.code==='Backquote'))){event.preventDefault();if(!highlightedNets().length&&!pinnedNets.size)highlightPointerNet();root.KiCadSheetOverview?.openNetMap?.();}
       else if(key==='h'||key==='`'||key==='~'||event.code==='Backquote'){event.preventDefault();highlightPointerNet(key==='h'&&event.shiftKey||$('multiHighlight').checked);}
-      else if(key==='c'){event.preventDefault();const item=selected||(!scene?objectAt(pointerWorld):null);editComment(null,item?anchor(item.position,item):!scene&&pointerWorld?anchor(pointerWorld,null):null);}
+      else if(key==='c'&&commentingEnabled){event.preventDefault();const item=selected||(!scene?objectAt(pointerWorld):null);editComment(null,item?anchor(item.position,item):!scene&&pointerWorld?anchor(pointerWorld,null):null);}
       else if(key==='m'&&(pcb||event.shiftKey||!root.KiCadSheetOverview)&&(!scene||scene.setMeasurementMode)){event.preventDefault();$('measureButton').click();}
       else if(event.key==='Enter'&&!measureMode&&!commentMode&&!scene&&event.target===getCanvas()?.canvas&&getCanvas()?.selected?.links?.length===1){event.preventDefault();followTextLink(getCanvas().selected.links[0]);}
       else if(event.key==='Enter'&&!pcb&&!scene&&selected?.kind==='sheet'&&!event.composedPath().some(node=>/^(BUTTON|A)$/.test(node?.tagName||''))){event.preventDefault();openSubsheet();}
@@ -4572,7 +4977,7 @@
       locateRule:target=>{if(!files.some(f=>f.path===target.file)){notice('Open the drawing associated with the report item first.');return false;}if(/\.(?:kicad_pcb|pcbdoc)$/i.test(target.file)!==pcb){notice('Open the matching drawing viewer to navigate this report item.');return false;}if(scene){notice('Rule arrows are available in 2D.');return false;}if(root.innerWidth<720||root.innerWidth<900&&root.innerHeight<500){ruleWindow.hidden=true;ruleButton.setAttribute('aria-expanded','false');}if(target.file!==currentFile())openSheet(target.file,target.position);else focus(target.position);return true;}
     });
     void navigation?.discoverReports?.();
-    const copyDrawingText=()=>{const canvas=getCanvas(),lines=(canvas?.primitives||[]).filter(p=>p.type==='text'&&!p.hidden&&(!p.layer||!canvas.visibleLayers||canvas.visibleLayers.has(p.layer))).slice(0,5000).map(p=>String(p.text||'')).filter(Boolean);root.dispatchEvent?.(new CustomEvent('kicad:drawing-text-result',{detail:{text:lines.join('\n').slice(0,262144)}}));};
+    const copyDrawingText=()=>{const canvas=getCanvas(),lines=(canvas?.primitives||[]).filter(p=>p.type==='text'&&!p.hidden&&(!p.layer||!canvas.visibleLayers||canvas.visibleLayers.has(p.layer))).slice(0,5000).map(p=>canvas.drawingText?.(p)??String(p.text||'')).filter(Boolean);root.dispatchEvent?.(new CustomEvent('kicad:drawing-text-result',{detail:{text:lines.join('\n').slice(0,262144)}}));};
     root.addEventListener?.('kicad:request-drawing-text',copyDrawingText);resizeCleanups.push(()=>root.removeEventListener?.('kicad:request-drawing-text',copyDrawingText));
     const netColorSelect=$('netHighlightColor');
     if(netColorSelect){
@@ -4715,6 +5120,7 @@
       openFastPI,
       closeFastPI:()=>fastPISession?.close(),
       isFastPIPicking:()=>fastPISession?.isPicking(),
+      cancelTracePick:()=>traceImpedanceView?.cancelPick(),
       setRightDock(api){
         rightDockApi=api;
         if(api&&!commentsSidebar.classList.contains('compact-comments')){
@@ -4754,20 +5160,37 @@
           $('commentsPane').insertBefore(catalogActions,commentSettings);
           api.setCommentHeaderControls?.(headerNavigation,...(commentSyncButton.hidden?[]:[commentSyncButton]));
           postRow.insertBefore(inlineSeveritySelect,publishSettings);
-          if(remoteAvailable){
-            inlinePublishBar.hidden=false;
-            sendMenu.insertBefore(inlinePublishBar,sendMenu.firstChild);
-            sendMenu.insertBefore(composerExtras,inlinePublishBar.nextSibling);
+          legacySeverity.hidden=true;
+          $('editorAccount').hidden=true;
+          $('editorPreview').textContent='Preview Markdown';
+          websiteHandoff.textContent='Export draft';
+          const reviewSummary=composerExtras.querySelector('summary');
+          if(reviewSummary){
+            reviewSummary.textContent='Review details';
+            reviewSummary.title='Review details';
+            reviewSummary.setAttribute('aria-label','Review details');
+            reviewSummary.setAttribute('data-icon','gear');
+            const fields=make('div');fields.className='comment-review-details-fields';
+            for(const child of [...composerExtras.children])if(child!==reviewSummary)fields.append(child);
+            composerExtras.append(fields);
+            root.KiCadUIIcons?.decorate?.(reviewSummary);
+            composerExtras.onkeydown=event=>{
+              if(event.key!=='Escape'||!composerExtras.open)return;
+              event.stopPropagation();composerExtras.open=false;reviewSummary.focus?.();
+            };
           }
+          composeTop.insertBefore(composerExtras,draftTools);
+          if(remoteAvailable)$('commentEditor').insertBefore(inlinePublishBar,composeBox);
           $('saveComment')?.classList.remove('icon-only');
           const saveLbl=$('saveComment')?.querySelector?.('.button-label');
-          if(saveLbl)saveLbl.textContent=remoteAvailable||fileStore?'Save local':'Save';
+          if(saveLbl)saveLbl.textContent=remoteAvailable||fileStore?'Save locally':'Save';
           syncInlinePublishControls();
           api.setCommentCount?.(allNotes().length||conversationItems.length);
         }
         renderSheets();
       },
       quickAddComment(){
+        if(!commentingEnabled)return;
         rightDockApi?.activate?.('comments');
         editComment(null,selectedNet?anchor(selectedNet.members.find(m=>m.position)?.position,{path:selectedNet.path,id:selectedNet.id,kind:'net',reference:selectedNet.name.slice(0,100)}):null);
       },
@@ -4782,6 +5205,7 @@
       renderObjects:()=>renderObjects(),
       renderComments:()=>renderComments(),
       activateComments(){
+        if(!commentingEnabled)return;
         sidebarState.comments=true;sidebarState.properties=false;
         $('commentsPane').hidden=false;
         renderComments();annotationSync?.visibilityChanged();
@@ -4809,7 +5233,11 @@
     // Later polling remains limited to the visible comments pane. Ordinary Issue
     // messages stay in conversations; only validated metadata creates drawing pins.
     let initialReviewsPending=true;
-    if(!options.bomCompanion&&remoteAvailable&&root.KiCadReviewSync){annotationSync=root.KiCadReviewSync.create({intervalMs:15000,load:async()=>{if(loadedThread)return null;const refreshCatalog=forceCatalogSync||Date.now()-lastCatalogSync>20000;forceCatalogSync=false;const catalog=refreshCatalog?loadConversations(false,true).then(applied=>{if(applied)lastCatalogSync=Date.now();}):Promise.resolve();const results=await Promise.allSettled([catalog,loadGitHub({apply:false})]);if(results[1].status==='rejected')throw results[1].reason;return {...results[1].value,...(results[0].status==='rejected'?{catalogError:results[0].reason}:{})};},onUpdate:(result,meta)=>{
+    if(!options.bomCompanion&&remoteAvailable&&root.KiCadReviewSync){annotationSync=root.KiCadReviewSync.create({intervalMs:15000,load:async()=>{if(loadedThread)return null;if(singleReviewIssue){
+      const loaded=await loadConversations(false,true);
+      if(!loaded&&!loadedThread)throw Error(`Could not load review issue #${singleReviewIssue}.`);
+      return null;
+    }const refreshCatalog=forceCatalogSync||Date.now()-lastCatalogSync>20000;forceCatalogSync=false;const catalog=refreshCatalog?loadConversations(false,true).then(applied=>{if(applied)lastCatalogSync=Date.now();}):Promise.resolve();const results=await Promise.allSettled([catalog,loadGitHub({apply:false})]);if(results[1].status==='rejected')throw results[1].reason;return {...results[1].value,...(results[0].status==='rejected'?{catalogError:results[0].reason}:{})};},onUpdate:(result,meta)=>{
       if(meta?.participants?.length)rememberPeople(meta.participants);
       if(result&&result.syncFile===currentFile()&&!readingIn($('commentList'))&&!readingIn(conversationRows)){
         const before=remoteNotes;applyRemoteAnnotations(result);
@@ -4823,7 +5251,7 @@
       if(!manualCommentSync)updateCommentSync(state.status,state.error);
       if(state.status==='error'&&initialReviewsPending){initialReviewsPending=false;commentStatus(state.error?.message||'Repository reviews could not refresh.',true);}
     },isVisible:()=>!document.hidden&&commentSettings.hidden&&(initialReviewsPending||sidebarState.comments&&commentTab==='view')&&!loadedThread,isOnline:()=>root.navigator?.onLine!==false});annotationSync.start(scope());const resumeSync=()=>annotationSync.visibilityChanged();document.addEventListener('visibilitychange',resumeSync);root.addEventListener?.('online',resumeSync);resizeCleanups.push(()=>{annotationSync.dispose();document.removeEventListener('visibilitychange',resumeSync);root.removeEventListener?.('online',resumeSync);});}
-    if(provider!=='github')refreshCommentPolicy();else $('commentPolicyStatus').textContent='Repository conversations and drawing annotations load when this project opens. Live refresh runs while Comments is visible.';if(netColorsEnabled)loadNetColors();
+    if(provider!=='github')refreshCommentPolicy();else $('commentPolicyStatus').textContent='Check whether your connected account can publish to this repository.';if(netColorsEnabled)loadNetColors();
     if(!options.bomCompanion&&root.KiCadWorkspaceSearch&&new URLSearchParams(root.KiCadVSCodeContext?.search||root.location?.search||'').get('headerSearch')!=='1'){
       const holder=make('div');holder.className='workspace-search-holder';searchBox.parentNode.insertBefore(holder,searchBox);searchBox.hidden=true;
       const searchScope={repository,ref,file:rootFile,provider:repository==='local/workspace'?'local':provider,host:host||'https://github.com'};
@@ -4843,16 +5271,17 @@
         return instanceId||position?{netId:n.id,instanceId,position}:n.id;
       }),key=JSON.stringify(sources);
       if(overviewCache?.model===netModel&&overviewCache.objects===objects&&overviewCache.key===key)return overviewCache.result;
-      const result=sources.length?root.KiCadOverviewConnectivity.resolve(netModel.nets,sources,sheetPlacements().placements):{matches:[],links:[],limits:[]};result.active=sources.length>0;
+      const result=sources.length?root.KiCadOverviewConnectivity.resolve(netModel.busNets?netModel.nets.concat(netModel.busNets):netModel.nets,sources,sheetPlacements().placements):{matches:[],links:[],limits:[]};result.active=sources.length>0;
       overviewCache={model:netModel,objects,key,result};return result;
     }
-    return {openRightTab(tab,sub){rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,highlightComparison(path,uuids,focusUuid){const ids=new Set(uuids);pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focus=highlightObjects.find(o=>o.uuid===focusUuid);if(focus)selectObject(focus,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,refreshVariantInstance(){if(!pcb&&KiCadDesignModel.isNativeVariantId(variant)){updateVariantObjects(variant);variants();}},enableSimulationProbes,attachCanvas,draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,
-      overviewNetworks(){refreshNets(true);return netModel.nets;},overviewSheets(){const hier=effectiveSheetHierarchy();return sheetOverviewEntries(hier.sheets,hier.links);},
+    return {commentingEnabled,openRightTab(tab,sub){if(tab!=='comments'||commentingEnabled)rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,highlightComparison(path,uuids,focusUuid){const ids=new Set(uuids);pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focus=highlightObjects.find(o=>o.uuid===focusUuid);if(focus)selectObject(focus,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,refreshVariantInstance(){if(!pcb&&KiCadDesignModel.isNativeVariantId(variant)){updateVariantObjects(variant);variants();}},enableSimulationProbes,attachCanvas,draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,
+      overviewNetworks(){refreshNets(true);return netModel.busNets?netModel.nets.concat(netModel.busNets):netModel.nets;},overviewSheets(){const hier=effectiveSheetHierarchy();return sheetOverviewEntries(hier.sheets,hier.links);},
       overviewSelection(path,instanceId){if(pcb){const matches=pcbHighlightedSheetMatches();const hit=matches.has(path);const inv=hit?getBlockInventory(path,null):null;const hiPartIds=new Set(highlightObjects.map(o=>o.id));if(selected?.kind==='footprint')hiPartIds.add(selected.id);const partUuids=inv?inv.parts.filter(p=>hiPartIds.has(p.id)).map(p=>p.uuid).filter(Boolean):[];const netIds=hit?(matches.get(path)||[]).map(n=>n.id):(partUuids.length?['__parts__']:[]);return {netIds:netIds.length?netIds:(hit?['__parts__']:[]),instanceIds:[],limits:[],uuids:partUuids,mode:highlightMode,netActive:matches.size>0};}const graph=overviewConnectivity();return {netIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path&&(!instanceId||m.instanceId===instanceId)).map(m=>m.net.id))]:(netSheetMatches().get(path)||[]).map(n=>n.id),instanceIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path).map(m=>m.instanceId))]:[],limits:graph?.limits||[],uuids:highlightObjects.filter(o=>o.path===path).map(o=>o.uuid).filter(Boolean),mode:highlightMode,netActive:graph?graph.active:netSheetMatches().size>0};},
       selectOverviewNet(path,uuid,instanceId,multi=$('multiHighlight').checked,origin=null){const matches=netModel.nets.filter(n=>n.path===path&&n.uuids.includes(uuid));if(matches.length===1){selectNet(matches[0],false,multi,multi,false,instanceId,origin);return true;}return false;},
       overviewNetLinks(){return overviewConnectivity()?.links||overviewNetLinks(netModel.nets,netHighlightSources().filter(n=>n.kind==='schematic').map(n=>n.id),objects.filter(o=>o.kind==='sheet').map(o=>({path:o.path,target:sheetTarget(o),sheetId:o.uuid||o.id})));},
       inspect3D(record){nativePick=record;const object=resolveObject(objects,rootFile,record);if(object)selectObject(object,false,false,true);else if(record?.net!=null){const net=savedNetFor3D(netModel.nets,currentFile(),record);if(net)selectNet(net,false,false,false,false);}properties();inspector("properties",undefined,true);},
       select3D(record,gesture={}){
+        if(tracePicking()){traceImpedanceView.pickPad(record?.type==='Pad'?record:null);return;}
         nativePick=record;
         const object=resolveObject(objects,rootFile,record),pinNumber=record?.pinNumber||(record?.type==='Pad'?record.name:null);
         const individual=gesture.individual===true,mode=individual&&pinNumber!=null?'pin':$('selectionMode').value||'all';
@@ -4881,8 +5310,8 @@
       },
       hoverBomPart,
       comment3D(record){let object=resolveObject(objects,rootFile,record);const pinNumber=record?.pinNumber??(record?.type==='Pad'?record.name:null);if(object&&pinNumber!=null){const position=object.position;if(object.parentId)object=objects.find(o=>o.id===object.parentId&&o.path===rootFile);if(object)editComment(null,anchor(position,{...object,kind:'pad',reference:object.reference+'.'+pinNumber,uuid:record.uuid||object.uuid}));return;}if(object){editComment(null,anchor(object.position,object));return;}const net=savedNetFor3D(netModel.nets,rootFile,record);if(net){editComment(null,KiCadReviewComments.normalizeAnchor({...anchor(null,{path:rootFile,kind:'drawing'}),kind:'net',netName:net.name}));return;}notice("This 3D object has no unambiguous saved anchor; switch to 2D to place a comment.");},
-      setScene(next){attach?.hideMagnifier?.();scene=next;fastPISession?.viewportChanged?.();applyObjectVisibility();if(simulationNet)showSimulation(simulationNet);scene?.setSelectionMode?.($('selectionMode').value||'all');$("measureButton").setAttribute("aria-pressed","false");$("highlightControls").hidden=Boolean(scene&&!scene.setSelection);$("highlightDnp").disabled=Boolean(scene);$("measureButton").disabled=Boolean(scene&&!scene.setMeasurementMode);for(const id of ["navLayers","pointComment","areaComment","drawCommentArea"])$(id).disabled=Boolean(scene);$("navNets").disabled=Boolean(scene&&!scene.setSelection);if(scene&&!["parts","files","bom"].includes(navigatorTab))navigate("parts",!$("designNavigator").hidden);if(scene){setCommentMode(null);measureMode=false;measurePoints=[];getCanvas()?.canvas.classList?.toggle("ruler-mode",false);measurePreview=rulerSnap=boardMeasure=null;$("rulerControls").hidden=true;$("measureButton").setAttribute("aria-pressed","false");$("measurementStatus").textContent="";scene.setPopulation(objects.filter((item)=>item.kind==="footprint").map((item)=>({reference:item.reference,populated:item.populated})));}rightDockApi?.syncVisibility?.();updateHighlights();draw();},
-      dispose(){closeProjectAnalytics?.();closeProjectAnalytics=null;pinFunctionsDialog?.remove();variableDialog?.remove();variableButton?.remove();variableResolvers.clear();navigationHelp?.dispose();fastPISession?.dispose();draftsmanSession?.dispose();reviewStatesDisposed=true;reviewThreadStates.clear();commentFocus?.dispose();commentDelta?.dispose();deltaSourceCache.clear();projectFilesDisposed=true;objectVisibilityDisposed=true;root.removeEventListener?.('kicad-review:analysis-net-focus',analysisNetFocus);simulationTicket++;simulationView?.dispose();chatPanel?.dispose();conversationTicket++;if(root.KiCadChatDraft===chatDraftFacade){if(previousChatDraft)root.KiCadChatDraft=previousChatDraft;else delete root.KiCadChatDraft;}root.removeEventListener?.('pointerdown',outsideTouchPicker,true);dismissTouchPicker();netColorDisposed=true;netColorTicket++;threadTicket++;releasePastePreview();pasteGeneration++;mentionDisposed=true;mentionGeneration++;clearTimeout(mentionTimer);loadId++;remoteLoad++;netBuilder?.clear();reviewToolsObserver?.disconnect();sidebarObserver?.disconnect();root.removeEventListener?.('resize',layoutSidebars);root.removeEventListener?.('resize',ruleResize);ruleWindowObserver?.disconnect();for(const cleanup of resizeCleanups)cleanup();root.removeEventListener?.('keydown',reviewKeydown);narrowPanels.removeEventListener?.("change",keepDrawingVisible);navigation?.dispose();attach?.dispose();}}
+      setScene(next){traceImpedanceView?.cancelPick();attach?.hideMagnifier?.();scene=next;fastPISession?.viewportChanged?.();applyObjectVisibility();if(simulationNet)showSimulation(simulationNet);scene?.setSelectionMode?.($('selectionMode').value||'all');$("measureButton").setAttribute("aria-pressed","false");$("highlightControls").hidden=Boolean(scene&&!scene.setSelection);$("highlightDnp").disabled=Boolean(scene);$("measureButton").disabled=Boolean(scene&&!scene.setMeasurementMode);for(const id of ["navLayers","pointComment","areaComment","drawCommentArea"])$(id).disabled=Boolean(scene);$("navNets").disabled=Boolean(scene&&!scene.setSelection);if(scene&&!["parts","files","bom"].includes(navigatorTab))navigate("parts",!$("designNavigator").hidden);if(scene){setCommentMode(null);measureMode=false;measurePoints=[];getCanvas()?.canvas.classList?.toggle("ruler-mode",false);measurePreview=rulerSnap=boardMeasure=null;$("rulerControls").hidden=true;$("measureButton").setAttribute("aria-pressed","false");$("measurementStatus").textContent="";scene.setPopulation(objects.filter((item)=>item.kind==="footprint").map((item)=>({reference:item.reference,populated:item.populated})));}rightDockApi?.syncVisibility?.();updateHighlights();draw();},
+      dispose(){closeProjectAnalytics?.();closeProjectAnalytics=null;pinFunctionsDialog?.remove();variableDialog?.remove();variableButton?.remove();variableResolvers.clear();navigationHelp?.dispose();fastPISession?.dispose();traceImpedanceView?.dispose();draftsmanSession?.dispose();reviewStatesDisposed=true;reviewThreadStates.clear();commentFocus?.dispose();commentDelta?.dispose();deltaSourceCache.clear();projectFilesDisposed=true;objectVisibilityDisposed=true;root.removeEventListener?.('kicad-review:analysis-net-focus',analysisNetFocus);simulationTicket++;simulationView?.dispose();chatPanel?.dispose();conversationTicket++;if(root.KiCadChatDraft===chatDraftFacade){if(previousChatDraft)root.KiCadChatDraft=previousChatDraft;else delete root.KiCadChatDraft;}root.removeEventListener?.('pointerdown',outsideTouchPicker,true);dismissTouchPicker();netColorDisposed=true;netColorTicket++;threadTicket++;releasePastePreview();pasteGeneration++;mentionDisposed=true;mentionGeneration++;clearTimeout(mentionTimer);loadId++;remoteLoad++;netBuilder?.clear();reviewToolsObserver?.disconnect();sidebarObserver?.disconnect();root.removeEventListener?.('resize',layoutSidebars);root.removeEventListener?.('resize',ruleResize);ruleWindowObserver?.disconnect();for(const cleanup of resizeCleanups)cleanup();root.removeEventListener?.('keydown',reviewKeydown);narrowPanels.removeEventListener?.("change",keepDrawingVisible);navigation?.dispose();attach?.dispose();}}
   }
   function measurementCandidates(canvas,at,pixels=8,constrain=false){
     const radius=Math.max(4,Math.min(32,pixels))/Math.max(.001,canvas.viewport.camera.zoom),all=canvas.design?.primitives||canvas.primitives||[];

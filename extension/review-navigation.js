@@ -20,7 +20,10 @@
     const status=(text)=>{$('projectSearchStatus').textContent=text;};
     const currentObjects=()=>options.getObjects();
     function buildIndex(objects,nets,classes=null,sheets=[]){
-      const networkObjects=nets.map(net=>({id:net.id,path:net.path,kind:'net',label:net.name,position:net.members.find(m=>m.position)?.position,properties:{Net:net.name},netName:net.name}));
+      const networkObjects=nets.map(net=>{
+        const label=root.KiCadNetModel?.displayName?.(net)||net.displayName||net.name;
+        return {id:net.id,path:net.path,kind:'net',label,position:net.members.find(m=>m.position)?.position,properties:{Net:label},netName:net.name};
+      });
       const indexNets=nets.map(net=>({...net,objectIds:[...(net.objectIds||[]),net.id]}));
       const busObjects=KiCadProjectSearch.extractBuses?KiCadProjectSearch.extractBuses(objects,nets):[];
       const varObjects=KiCadProjectSearch.extractTextVariables?KiCadProjectSearch.extractTextVariables(objects):[];

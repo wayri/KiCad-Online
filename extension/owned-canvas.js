@@ -1739,9 +1739,10 @@ root.KiCadWebGL2 = KiCadWebGL2;
     // panning avoids both measuring and painting offscreen labels; zoom/flip
     // invalidate the entry, including minimum screen-size fonts. Without full
     // glyph metrics, retain the previous conservative always-visible behavior.
+    drawingText(p){return this.variantFieldText?.get(p)??String(p.text||'');}
     displayTextLines(p){
-      const lines=String(p.text||'').split('\n');if(!Number.isFinite(p.maxTextWidth))return lines;
-      const zoom=this.viewport.camera.zoom,cached=this.overviewTextCache?.get(p);if(cached?.zoom===zoom&&cached.text===p.text)return cached.lines;
+      const text=this.drawingText(p),lines=text.split('\n');if(!Number.isFinite(p.maxTextWidth))return lines;
+      const zoom=this.viewport.camera.zoom,cached=this.overviewTextCache?.get(p);if(cached?.zoom===zoom&&cached.text===text)return cached.lines;
       const height=p.fontHeight||p.size||1.27,scale=p.fontWidth&&height>0?p.fontWidth/height:1,width=p.maxTextWidth*zoom/scale;
       let result=[];
       if(p.maxTextWidth*zoom>=(p.minDisplayWidthPx||0)&&width>0){
@@ -1749,11 +1750,11 @@ root.KiCadWebGL2 = KiCadWebGL2;
         result=lines.map(line=>{const measure=text=>ctx.measureText(text)?.width;if(measure(line)<=width)return line;if(!(measure('…')<=width))return '';
           const chars=Array.from(line);let low=0,high=chars.length;while(low<high){const mid=Math.ceil((low+high)/2);if(measure(chars.slice(0,mid).join('')+'…')<=width)low=mid;else high=mid-1;}return chars.slice(0,low).join('')+'…';});ctx.restore();
       }
-      this.overviewTextCache||=new WeakMap();this.overviewTextCache.set(p,{zoom,text:p.text,lines:result});return result;
+      this.overviewTextCache||=new WeakMap();this.overviewTextCache.set(p,{zoom,text,lines:result});return result;
     }
     textBounds(p){
-      const c=this.viewport.camera,cached=this.textBoundsCache.get(p);
-      if(cached&&cached.zoom===c.zoom&&cached.flipped===c.flipped&&cached.quarterTurns===c.quarterTurns)return cached.box;
+      const c=this.viewport.camera,cached=this.textBoundsCache.get(p),text=this.drawingText(p);
+      if(cached&&cached.text===text&&cached.zoom===c.zoom&&cached.flipped===c.flipped&&cached.quarterTurns===c.quarterTurns)return cached.box;
       const ctx=this.ctx,height=p.fontHeight||p.size||1.27,scale=p.fontWidth&&height>0?p.fontWidth/height:1;
       let box=null,rects=[],minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
       ctx.save();
@@ -1773,7 +1774,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
           }
         }
         if([minX,minY,maxX,maxY].every(Number.isFinite))box={x:minX,y:minY,w:maxX-minX,h:maxY-minY};
-      }finally{ctx.restore();this.textBoundsCache.set(p,{zoom:c.zoom,flipped:c.flipped,quarterTurns:c.quarterTurns,box,rects});}
+      }finally{ctx.restore();this.textBoundsCache.set(p,{zoom:c.zoom,flipped:c.flipped,quarterTurns:c.quarterTurns,text,box,rects});}
       return box;
     }
     selectionBounds(selected=this.selected){
@@ -1794,7 +1795,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       const font=embedded?embedded+',sans-serif':p.fontFace?'sans-serif':'"Arial",sans-serif';
       return `${p.italic?'italic ':''}${p.bold?'bold ':''}${Math.max(1,p.minPixelSize||1,(p.fontHeight||p.size||1.27)*this.viewport.camera.zoom*4/3)}px ${font}`;
     }
-    textMaxSpan(p,zoom){return (String(p.text||'').length+3)*Math.max(p.fontHeight||p.size||1.27,p.fontWidth||0,(p.minPixelSize||1)/zoom)*1.6+4/zoom;}
+    textMaxSpan(p,zoom){return (this.drawingText(p).length+3)*Math.max(p.fontHeight||p.size||1.27,p.fontWidth||0,(p.minPixelSize||1)/zoom)*1.6+4/zoom;}
     inView(p,view){const zoom=this.viewport.camera.zoom,margin=3/zoom;let box;if(p.type==='text'){if(Number.isFinite(p.x)&&Number.isFinite(p.y)&&!Number.isFinite(p.maxTextWidth)){const s=this.textMaxSpan(p,zoom);if(p.x-s>=view.x-margin&&p.x+s<=view.x+view.w+margin&&p.y-s>=view.y-margin&&p.y+s<=view.y+view.h+margin)return true;}box=this.textBounds(p);}else{box=this.geometryBounds.get(p);if(box===undefined){box=spatialBounds(p);this.geometryBounds.set(p,box||null);}}if(!box)return true;return box.x+box.w>=view.x-margin&&box.x<=view.x+view.w+margin&&box.y+box.h>=view.y-margin&&box.y<=view.y+view.h+margin;}
     viewportCaptureLayers(){
       const win=this.canvas.ownerDocument.defaultView;

@@ -53,6 +53,7 @@
     if(overview)structure?.observe(overview,{childList:true,attributes:true,attributeFilter:['hidden']});
     if(viewer)structure?.observe(viewer,{attributes:true,attributeFilter:['data-compact']});
     if(toolbar3d?.parentNode)structure?.observe(toolbar3d.parentNode,{childList:true});
+    if(toolbar3d)structure?.observe(toolbar3d,{attributes:true,attributeFilter:['class','style']});
     if(moreTools)structure?.observe(moreTools,{attributes:true,attributeFilter:['hidden']});
     for(const element of [toolbar3d,stage,moreTools,overviewToolbar])if(element)sizes?.observe(element);
    }
@@ -71,8 +72,9 @@
    const inset=Math.max(0,Math.ceil(bottom-origin));
    if(inset!==topInset){topInset=inset;slot.style.setProperty('--viewport-ribbon-inset',inset+'px');}
   }
+  host.addEventListener?.('resize',update);
   update();
-  return ()=>{sizes?.disconnect();structure?.disconnect();};
+  return ()=>{host.removeEventListener?.('resize',update);sizes?.disconnect();structure?.disconnect();};
  }
 
  // A derived view of controller-owned highlights; never owns selection state.
@@ -85,15 +87,18 @@
    const bar=make('section'),label=make('strong'),chips=make('div'),dp=make('button','Highlight DP'),commentBtn=make('button','+ Comment'),fit=make('button','Fit highlights'),clear=make('button','Clear highlights');
    const multiControl=doc.getElementById('multiHighlight');
    const multi=make('button','Multi-highlight');
-   const syncMulti=()=>multi.setAttribute('aria-pressed',String(Boolean(multiControl?.checked)));
+   const syncMulti=()=>{
+    const enabled=Boolean(multiControl?.checked);
+    multi.setAttribute('aria-pressed',String(enabled));
+    multi.title=enabled?'Multi-highlight on':'Multi-highlight off';
+   };
    multi.hidden=!multiControl;
    multi.onclick=()=>{multiControl?.click();syncMulti();};
    multiControl?.addEventListener('change',syncMulti);
-   multi.title='Keep multiple highlights when selecting nets or parts';
    dp.className='workspace-highlight-dp';dp.hidden=true;
    commentBtn.className='workspace-highlight-comment';
    bar.className='workspace-highlight-bar';bar.setAttribute('aria-label','Current highlights');chips.className='workspace-highlight-chips';
-   for(const [node,icon,caption]of [[multi,'net','Multi-highlight'],[commentBtn,'comment-add','Add comment'],[fit,'fit','Fit highlights'],[clear,'close','Clear highlights']]){
+   for(const [node,icon,caption]of [[multi,'multi-highlight','Multi-highlight'],[commentBtn,'comment-add','Add comment'],[fit,'fit','Fit highlights'],[clear,'close','Clear highlights']]){
     node.classList?.add('icon-only');
     node.setAttribute('data-icon',icon);
     node.setAttribute('aria-label',caption);
@@ -138,6 +143,23 @@
  }
  function setFitAvailability(doc,enabled){const holder=doc.getElementById('reviewWorkspace'),view=holder&&highlightBars.get(holder);if(view)view.fit.disabled=!enabled;}
 
+ function mountHighlightSlot(doc,host){
+  const drawing=doc.getElementById('drawingHost'),holder=doc.getElementById('reviewWorkspace');
+  if(!drawing||!holder)return null;
+  const slot=doc.createElement('div');
+  slot.id='highlightBarSlot';slot.className='viewport-highlight-slot';
+  drawing.append(slot);
+  const cleanup=positionHighlightSlot(doc,host,drawing,slot);
+  const existing=highlightBars.get(holder);
+  if(existing)slot.append(existing.bar);
+  return ()=>{
+   cleanup();
+   const view=highlightBars.get(holder);
+   if(view){view.dispose();highlightBars.delete(holder);}
+   slot.remove();
+  };
+ }
+
  // The host owns workspace navigation; a BoM companion only locates parts.
  const workspaceActions=new Set(['projectButton','openProjectDashboard','openBomManager','openSavedReports','openProjectAnalytics','viewOppositeDrawing','navigationHelpButton','themeButton']);
  function controlContext(host=root){const params=new URLSearchParams(host.KiCadVSCodeContext?.search||host.location?.search||'');return params.get('bomCompanion')==='1'?'bom-companion':params.get('headerViews')==='1'?'pane':'standalone';}
@@ -162,7 +184,15 @@
   const context=controlContext(host);syncContextControls(doc,context);
   // Companion controls are provided by its compact stylesheet; do not construct
   // workspace menus, simulation dialogs or detach actions in that drawing.
-  if(context==='bom-companion'){const options=doc.getElementById('reviewToolsButton');if(options){options.title='Display and highlight options';options.setAttribute('aria-label','Display and highlight options');}return null;}
+  if(context==='bom-companion'){
+   const options=doc.getElementById('reviewToolsButton');
+   if(options){options.title='Display and highlight options';options.setAttribute('aria-label','Display and highlight options');}
+   const cleanup=mountHighlightSlot(doc,host);
+   if(!cleanup)return null;
+   const companion={dispose(){cleanup();installations.delete(toolbar);}};
+   installations.set(toolbar,companion);
+   return companion;
+  }
 
   const create=(tag,className,text)=>{const node=doc.createElement(tag);if(className)node.className=className;if(text)node.textContent=text;return node;};
   let activeController=controller;
@@ -253,6 +283,7 @@
    const panelKey='kicad:unified-dock:v1';
    let stored={};
    try{stored=JSON.parse(host.localStorage.getItem(panelKey)||'{}')||{};}catch{}
+   let commentsWide=stored.commentsWide===true;
    const panelState={
     left:{element:navigatorEl,label:'Sheets',open:false,pinned:stored.leftPinned===true},
     right:{element:inspectorEl,label:'Review panels',open:false,pinned:stored.rightPinned===true}
@@ -265,14 +296,15 @@
    const onDockSizeChange=()=>{
     const rightWasHidden=inspectorEl.hidden;
     syncPanels();
-    if(!panelShown('right')){activeController?.deactivateComments?.();panelState.right.pauseFastPI?.();}
+    if(!panelShown('right')){activeController?.cancelTracePick?.();activeController?.deactivateComments?.();panelState.right.pauseFastPI?.();}
     else if(rightWasHidden){panelState.right.resumeComments?.();panelState.right.resumeFastPI?.();}
    };
    compactDock?.addEventListener?.('change',onDockSizeChange);
    const savePanels=()=>{
     try{host.localStorage.setItem(panelKey,JSON.stringify({
      leftPinned:panelState.left.pinned,
-     rightPinned:panelState.right.pinned
+     rightPinned:panelState.right.pinned,
+     commentsWide
     }));}catch{}
    };
    function panelAction(icon,label,action){
@@ -281,6 +313,22 @@
     btn.setAttribute('aria-label',label);btn.setAttribute('data-icon',icon);btn.onclick=action;
     return btn;
    }
+   const commentWidthButton=panelAction('maximize','Widen Comments',()=>{
+    commentsWide=!commentsWide;
+    syncCommentWidth();
+    savePanels();
+   });
+   commentWidthButton.id='commentPanelWidth';
+   commentWidthButton.hidden=true;
+   commentWidthButton.setAttribute('aria-controls','commentsSidebar');
+   function syncCommentWidth(){
+    inspectorEl.setAttribute('data-comments-wide',String(commentsWide));
+    commentWidthButton.setAttribute('aria-pressed',String(commentsWide));
+    const label=commentsWide?'Restore Comments width':'Widen Comments';
+    commentWidthButton.title=label;
+    commentWidthButton.setAttribute('aria-label',label);
+   }
+   syncCommentWidth();
    function syncPanel(side){
     const p=panelState[side],shown=panelShown(side);
     p.element.hidden=!shown;
@@ -310,7 +358,7 @@
     p.open=open;
     if(open)preferredPanel=side;
     syncPanels();
-    if(!panelShown('right')){activeController?.deactivateComments?.();panelState.right.pauseFastPI?.();}
+    if(!panelShown('right')){activeController?.cancelTracePick?.();activeController?.deactivateComments?.();panelState.right.pauseFastPI?.();}
     else if(side==='left'&&rightWasHidden){panelState.right.resumeComments?.();panelState.right.resumeFastPI?.();}
     if(returnFocus)(panelState[side].openButton||panelState[side].activeButton?.())?.focus?.();
    }
@@ -333,6 +381,7 @@
     if(side==='left'&&navigatorEl.querySelector('.panel-heading')){
      navigatorEl.querySelector('.panel-heading').append(controls);
     }else p.element.insertBefore(controls,p.element.firstChild);
+    if(side==='right')controls.append(commentWidthButton);
     controls.append(p.pinButton,p.collapseButton);
     p.controls=controls;
     let hideTimer;
@@ -377,6 +426,7 @@
     compactDock?.removeEventListener?.('change',onDockSizeChange);
     leftRail.remove();rightRail.remove();
     for(const p of Object.values(panelState)){p.disposeHide();p.controls.remove();p.element.removeAttribute('data-dock-floating');}
+    inspectorEl.removeAttribute('data-comments-wide');
    };
    host.KiCadUIIcons?.decorate?.(leftRail);
    for(const p of Object.values(panelState))host.KiCadUIIcons?.decorate?.(p.controls);
@@ -413,8 +463,6 @@
    dockTabs.setAttribute('aria-label','Workspace panels');
    dockTabs.setAttribute('aria-orientation','vertical');
 
-   const highlightBarSlot=create('div','viewport-highlight-slot');
-   highlightBarSlot.id='highlightBarSlot';
    const rulerDockSlot=create('div','right-dock-ruler-slot');
    rulerDockSlot.id='rulerDockSlot';
 
@@ -514,10 +562,12 @@
     if(reveal)setPanelOpen('right',true);
     panelState.right.caption.textContent=tab==='inspect'?'Properties':tabButtons.get(tab).title;
     for(const control of panelState.right.commentHeaderControls||[])control.hidden=tab!=='comments';
+    commentWidthButton.hidden=tab!=='comments';
     panelState.right.syncTabs();
     if(propertiesPane)propertiesPane.hidden=tab!=='inspect';
     const impedancePane=doc.getElementById('traceImpedancePane');
     if(impedancePane)impedancePane.hidden=tab!=='impedance';
+    if(tab!=='impedance')activeController?.cancelTracePick?.();
     explorerContainer.hidden=tab!=='explorer';
     layersContainer.hidden=tab!=='layers';
     if(layersPane)layersPane.hidden=tab!=='layers';
@@ -585,16 +635,10 @@
    const firstInspectorChild=panelState.right.controls.nextSibling;
    const railActions=create('div','workspace-panel-rail-actions');
    rightRail.append(dockTabs,railActions);
-   drawingHost.append(highlightBarSlot);
-   highlightPlacementCleanup=positionHighlightSlot(doc,host,drawingHost,highlightBarSlot);
+   highlightPlacementCleanup=mountHighlightSlot(doc,host);
    inspectorEl.insertBefore(rulerDockSlot,firstInspectorChild);
    inspectorEl.append(explorerContainer,layersContainer,fastPIContainer,fastPILayoutNotice);
    host.KiCadUIIcons?.decorate?.(fastPILayoutNotice);
-
-   // Move an existing highlight bar into the drawing viewport.
-   const workspaceHolder=doc.getElementById('reviewWorkspace');
-   const existingBar=workspaceHolder&&highlightBars.get(workspaceHolder);
-   if(existingBar)highlightBarSlot.append(existingBar.bar);
 
    // Fixed-slot Top Net Names quick toggle synced with #showNetNames (disabled on Schematic so Row 2 never shifts)
    const netNamesCheck=doc.getElementById('showNetNames');
@@ -647,7 +691,7 @@
      panel.commentHeaderControls=controls;
      for(const control of controls){
       control.hidden=activeTab!=='comments';
-      panel.controls.insertBefore(control,panel.pinButton);
+      panel.controls.insertBefore(control,commentWidthButton);
      }
     },
     setCommentCount(count){
@@ -854,7 +898,6 @@
     const highlightHolder=doc.getElementById('reviewWorkspace');
     const highlightView=highlightHolder&&highlightBars.get(highlightHolder);
     if(highlightView){highlightView.dispose();highlightView.bar.remove();highlightBars.delete(highlightHolder);}
-    doc.getElementById('highlightBarSlot')?.remove();
     doc.getElementById('rulerDockSlot')?.remove();
     for(const item of moved.reverse())if(item.parent)item.parent.insertBefore(item.node,item.next?.parentNode===item.parent?item.next:null);
     doc.getElementById('explorerContainer')?.remove();

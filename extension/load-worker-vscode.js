@@ -1367,35 +1367,7 @@
   if(!feature.implemented)return {available:false,upgrade:false,reason:`${feature.label} is not implemented in this viewer. Upgrading KiCad alone will not enable it.`};
   return {available:true,upgrade:false,reason:feature.limitation||'Available for recognized saved data; existing geometry and connectivity limits still apply.'};
  }
- function mountStatus(host,read){
-  const doc=host.ownerDocument||root.document;
-  const button=doc.createElement('button');button.type='button';button.className='compatibility-button';button.title='Saved-file compatibility and feature availability';host.append(button);
-  const dialog=doc.createElement('dialog');dialog.className='compatibility-dialog';dialog.setAttribute('aria-label','Saved-file compatibility');doc.body.append(dialog);
-  const make=(tag,text)=>{const node=doc.createElement(tag);node.textContent=text;return node;};
-  function setHeading(label){
-   const heading=make('header','');heading.className='surface-close-heading';
-   const close=make('button','×');close.type='button';close.title='Close file compatibility';close.setAttribute('aria-label',close.title);close.className='surface-dismiss';close.onclick=()=>dialog.close();
-   heading.append(make('h2',label),close);dialog.replaceChildren(heading);
-  }
-  function explain(feature){
-   const result=capability(read(),feature.id);if(result.available)return true;
-   setHeading(feature.label);dialog.append(make('p',result.reason));
-   if(result.upgrade){const link=make('a','Get the latest stable KiCad');link.href='https://www.kicad.org/download/';link.target='_blank';link.rel='noopener noreferrer';dialog.append(link);}
-   if(!dialog.open)dialog.showModal();return false;
-  }
-  function show(){
-   const info=read();setHeading('Saved-file compatibility');dialog.append(make('p',info?.generatorVersion?`KiCad ${info.generatorVersion} · saved format ${info.formatVersion??'unknown'}`:'Generator version unknown; no major version inferred from the format date.'));
-   if(info?.restrictedPreview)dialog.append(make('p','Restricted legacy preview. Missing libraries, unsupported saved graphics and connectivity limits are reported by the drawing; feature availability does not imply complete format coverage.'));
-   for(const feature of features){const result=capability(info,feature.id),row=make('button',`${result.available?'Available':'Blocked'} · ${feature.label}${result.available?'':' · Why?'}`);row.type='button';row.className='compatibility-feature';row.setAttribute('data-blocked',String(!result.available));row.title=result.reason;row.onclick=()=>result.available?undefined:explain(feature);dialog.append(row);}
-   if(info?.unknown?.length)dialog.append(make('p','Omitted saved constructs: '+info.unknown.join(', ')+'. These are renderer limitations; upgrading alone is not a remedy.'));
-   if(!dialog.open)dialog.showModal();
-  }
-  dialog.addEventListener('click',event=>{if(event.target===dialog){const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close();}});
-  button.onclick=show;
-  const refresh=()=>{const info=read();button.textContent=info?.restrictedPreview?'Legacy · Restricted':info?.majorVersion?`KiCad ${info.majorVersion} · Features`:'File features';if(dialog.open)dialog.close();};refresh();
-  return {refresh,check(id){const feature=features.find(f=>f.id===id);return feature?explain(feature):false;},dispose(){dialog.remove();button.remove();}};
- }
- root.KiCadFileCompatibility={embeddedFonts,textResolver,textContext,textExpressions,textLinks,inspect,features,capability,mountStatus};if(typeof module==='object'&&module.exports)module.exports=root.KiCadFileCompatibility;
+ root.KiCadFileCompatibility={embeddedFonts,textResolver,textContext,textExpressions,textLinks,inspect,features,capability};if(typeof module==='object'&&module.exports)module.exports=root.KiCadFileCompatibility;
 })(typeof globalThis==='object'?globalThis:this);
 
 ;
@@ -2367,7 +2339,7 @@
     const warned = new Set();
     let unsupportedCoverageEdges = false;
     const warn = (label, node) => {
-      if (field(node,"layer") === "Edge.Cuts") unsupportedCoverageEdges = true;
+      if (field(node,"layer") === "Edge.Cuts" && /^(?:gr|fp)_(?!text|bitmap)/.test(kind(node))) unsupportedCoverageEdges = true;
       if (warned.has(label) || warnings.length >= 1000) return;
       warned.add(label);
       warnings.push(`${label}${uuid(node) ? ` (example ${uuid(node)})` : ""} is not drawn exactly.`);
@@ -2396,7 +2368,7 @@
     function drawShape(node, layer, transform = identity, owner = {}) {
       const type = kind(node), meta = base(node, layer, owner), width = strokeWidth(node);
       const withPoints = (typeName, pts, fill = false) => {
-        if (pts.some((p) => !p)) return;
+        if (pts.some((p) => !p)) { warn(type,node); return; }
         push({ type: typeName, points: pts.map(transform), width, fill, ...meta });
       };
       if (["gr_line", "fp_line"].includes(type)) withPoints("line", [point(node,"start"),point(node,"end")]);
@@ -2410,6 +2382,10 @@
         }
         if (start && mid && end) push({ type:"arc", start:transform(start), mid:transform(mid), end:transform(end), width, ...meta, ...(type==="arc"?{savedTrackWidthMm:savedTrackWidth(node)}:{}) });
         else warn(type, node);
+      } else if (["gr_curve", "fp_curve"].includes(type)) {
+        const controls=points(node);
+        if (controls.length===4) withPoints("bezier",controls);
+        else warn(type,node);
       } else if (["gr_rect", "fp_rect"].includes(type)) {
         const a = point(node,"start"), b = point(node,"end");
         if (a && b) withPoints("polygon", [{x:a.x,y:a.y},{x:b.x,y:a.y},{x:b.x,y:b.y},{x:a.x,y:b.y}], isFilled(node));
@@ -2555,8 +2531,9 @@
           const subType = kind(sub), subLayer = String(field(sub,"layer") || layer);
           if(options.silkscreenOnly && !["F.SilkS","B.SilkS"].includes(subLayer))continue;
           if (subType === "pad") pad(sub,owner,transform);
-          else if (["fp_line","fp_arc","fp_rect","fp_circle","fp_poly","fp_text"].includes(subType)) drawShape(sub,subLayer,transform,owner);
+          else if (["fp_line","fp_arc","fp_rect","fp_circle","fp_poly","fp_curve","fp_text"].includes(subType)) drawShape(sub,subLayer,transform,owner);
           else if (subType === "property") drawShape(sub,subLayer,transform,owner);
+          else if (subLayer==="Edge.Cuts" && subType.startsWith("fp_")) warn(subType,sub);
         }
         const padPrimitives = primitives.slice(firstPrimitive).filter((part) => part.type === "pad");
         const coordinates = padPrimitives.flatMap((part) => part.points || (part.r ? [
@@ -2603,8 +2580,8 @@
               uuid:uuid(node)||undefined,kind:'zone-outline',zoneName,zoneOutlineAreaMm2:outlineArea,...netMeta(node)});
           }
         }
-      } else if (["gr_line","gr_arc","gr_rect","gr_circle","gr_poly","gr_text"].includes(type)) drawShape(node,layer);
-      else if (["gr_curve","gr_text_box","gr_bitmap","dimension","target"].includes(type)) warn(type,node);
+      } else if (["gr_line","gr_arc","gr_rect","gr_circle","gr_poly","gr_curve","gr_text"].includes(type)) drawShape(node,layer);
+      else if ((["gr_text_box","gr_bitmap","dimension","target"].includes(type)||layer==="Edge.Cuts"&&type.startsWith("gr_"))) warn(type,node);
     }
     const priority = (item) => item.frame ? -100 : item.kind === "footprint-hit" ? -20 :
       item.kind === "zone" ? -10 : item.kind === "zone-outline" ? -9 :
@@ -2910,8 +2887,163 @@
     }
     return {netClasses,objectClasses};
   }
-  function schematic(path, ast, records, primitives, warn, objectClasses) {
-    warn(`${path}: schematic nets show per-file source connectivity only; cross-sheet hierarchy, implicit hidden power pins and bus expansion are not resolved. This is not a KiCad netlist.`);
+  function savedBusAliases(ast) {
+    return children(ast,"bus_alias").map(node=>[value(node[1]),child(node,"members")?.slice(1).map(value)||[]])
+      .filter(([name,members])=>typeof name==="string"&&members.every(member=>typeof member==="string"));
+  }
+  function projectBusAliases(sources) {
+    const aliases=new Map();
+    for (const source of sources) for (const [name,members] of source) {
+      const ordered=[...new Set(members)].sort();
+      if (!aliases.has(name)) aliases.set(name,ordered);
+      else if (JSON.stringify(aliases.get(name))!==JSON.stringify(ordered)) aliases.set(name,[]);
+    }
+    return aliases;
+  }
+  // Bus lanes are graph nodes, separate from the scalar nets offered in the
+  // picker. Every lane shares the trunk geometry but has its own port identity.
+  function schematicBusLanes(path, records, primitivesByUuid, scalarAt, scalarByName, aliases, warn) {
+    const buses=records.filter(record=>record.kind==="bus");
+    if (!buses.length) return [];
+    const entries=records.filter(record=>record.kind==="bus_entry");
+    const edges=[], points=buses.map((record,index)=>{
+      const vertices=children(child(record.form,"pts"),"xy").map(xy=>({x:value(xy[1]),y:value(xy[2])}));
+      if (vertices.length<2 || !vertices.every(validPoint)) return [];
+      for (let i=1;i<vertices.length;i++) edges.push({a:vertices[i-1],b:vertices[i],index});
+      return vertices;
+    });
+    if (edges.length>30000) {warn(path+": bus geometry exceeds the connectivity limit."); return [];}
+    const tree=spatialIndex(edges), parents=buses.map((_,index)=>index);
+    function find(index) {
+      while (parents[index]!==index) {parents[index]=parents[parents[index]];index=parents[index];}
+      return index;
+    }
+    let checks=0, memberships=0;
+    function busAt(position) {
+      const hits=new Set();
+      function visit(node) {
+        if (!node || position.x<node.minX-EPS || position.x>node.maxX+EPS ||
+          position.y<node.minY-EPS || position.y>node.maxY+EPS) return;
+        if (!node.edges) {visit(node.left);visit(node.right);return;}
+        for (const edge of node.edges) {
+          if (++checks>2000000) throw new Error("bus attachment limit");
+          if (onSegment(position,edge)) hits.add(find(edge.index));
+        }
+      }
+      visit(tree);
+      return hits;
+    }
+    function members(name) {
+      if (/[$~^_]\{/.test(name)) return [];
+      const vector=/^([^[\]{}]+)\[(\d+)\.\.(\d+)\]$/.exec(name);
+      if (vector) {
+        const first=Number(vector[2]), last=Number(vector[3]), count=Math.abs(last-first)+1;
+        if (!Number.isSafeInteger(first)||!Number.isSafeInteger(last)||count>1024) return [];
+        return Array.from({length:count},(_,i)=>vector[1]+(Math.min(first,last)+i));
+      }
+      const group=/^([^{}]*)\{([^{}]+)\}$/.exec(name);
+      if (!group) return [];
+      const result=new Set();
+      for (const token of group[2].trim().split(/\s+/).flatMap(token=>aliases.get(token)||[token])) {
+        const signals=token.includes("[") ? members(token) : [token];
+        for (const signal of signals) {
+          if (signal) result.add(group[1]?group[1]+"."+signal:signal);
+          if (result.size>1024) return [];
+        }
+      }
+      return [...result];
+    }
+    const shapes=(uuid,k)=> (primitivesByUuid.get(uuid)||[]).filter(p=>p.kind===k||p.electricalKind===k);
+    try {
+      points.forEach((vertices,index)=>{
+        for (const position of vertices) for (const hit of busAt(position)) parents[find(hit)]=find(index);
+      });
+      const islands=new Map();
+      function islandAt(position) {
+        if (!position) return null;
+        const hits=busAt(position);
+        return hits.size===1?islands.get(hits.values().next().value):null;
+      }
+      buses.forEach((record,index)=>{
+        if (!points[index].length) return;
+        const id=find(index);
+        if (!islands.has(id)) islands.set(id,{id,primitives:[],ports:[],taps:[]});
+        islands.get(id).primitives.push(...shapes(record.metadata.uuid,"bus"));
+      });
+      function port(name,position,kind,uuid,sheetId,direction) {
+        if (typeof name!=="string"||!name) return;
+        const island=islandAt(position);
+        if (!island) return;
+        const signals=members(name);
+        if (!signals.length) return;
+        memberships+=signals.length;
+        if (memberships>32768) throw new Error("bus membership limit");
+        island.ports.push({name,position,kind,sheetId,direction,signals});
+        island.primitives.push(...shapes(uuid,kind==="sheet_pin"?"sheet-pin":kind));
+      }
+      for (const record of records) {
+        if (LABELS.has(record.kind)) port(value(record.form[1]),point(record.form,"at"),record.kind,record.metadata.uuid,null,field(record.form,"shape"));
+        if (record.kind==="sheet") {
+          const sheetId=record.metadata.uuid||record.id||record.key;
+          for (const pin of children(record.form,"pin")) port(value(pin[1]),point(pin,"at"),"sheet_pin",field(pin,"uuid"),sheetId,value(pin[2]));
+        }
+      }
+      for (const record of entries) {
+        const start=point(record.form,"at"), size=point(record.form,"size");
+        if (!start||!size) continue;
+        const end={x:start.x+size.x,y:start.y+size.y}, left=islandAt(start), right=islandAt(end);
+        if (Boolean(left)===Boolean(right)) continue;
+        const net=scalarAt(left?end:start);
+        if (net) (left||right).taps.push({net,primitives:shapes(record.metadata.uuid,"bus_entry")});
+      }
+      const lanes=[];
+      for (const island of islands.values()) {
+        const byName=new Map();
+        for (const port of island.ports) for (const name of port.signals) {
+          if (!byName.has(name)) byName.set(name,[]);
+          byName.get(name).push(port);
+        }
+        const tapsByName=new Map(), localTaps=new Map();
+        for (const tap of island.taps) {
+          const matching=(tap.net.names||[]).filter(name=>byName.has(name));
+          const name=matching.length===1?matching[0]:tap.net.id;
+          const target=matching.length===1?tapsByName:localTaps;
+          if (!target.has(name)) target.set(name,[]);
+          target.get(name).push(tap);
+        }
+        const trunk=[...new Set(island.primitives)];
+        function addLane(name,ports,taps,scalar) {
+          if (lanes.length>=8192) throw new Error("bus lane limit");
+          const lane=fresh(path,"bus-lane:"+JSON.stringify([island.id,name]),name,"schematic");
+          lane.busLane=true;
+          lane.localBusNames=[];
+          lane.localNetIds=scalar?[scalar.id]:[...new Set(taps.map(tap=>tap.net.id))];
+          lane.primitives=taps.length?[...trunk,...taps.flatMap(tap=>tap.primitives)]:trunk;
+          lane.globalNames=[];lane.hierarchicalNames=[];lane.sheetPins=[];
+          for (const {name:bus,kind,sheetId,position,direction} of ports) {
+            const portName="\0bus:"+JSON.stringify([bus,name]);
+            if (kind!=="sheet_pin") lane.localBusNames.push(portName);
+            if (kind==="global_label") lane.globalNames.push(portName);
+            if (kind==="hierarchical_label") lane.hierarchicalNames.push(portName);
+            if (kind==="sheet_pin") lane.sheetPins.push({sheetId,name:portName});
+            lane.members.push({name:portName,kind,sheetId,position,direction});
+          }
+          lanes.push(lane);
+        }
+        // KiCad connects members by label. A diagonal entry is optional
+        // and only contributes the drawing geometry of the selected branch.
+        for (const [name,ports] of byName) addLane(name,ports,tapsByName.get(name)||[],scalarByName.get(name));
+        // An unmatched physical entry highlights its trunk locally.
+        for (const [id,taps] of localTaps) addLane(id,[],taps);
+      }
+      return lanes;
+    } catch {
+      warn(path+": bus highlighting exceeded its connectivity limit and was omitted.");
+      return [];
+    }
+  }
+  function schematic(path, ast, records, primitives, warn, objectClasses, busNets, aliases) {
+    warn(`${path}: schematic nets show per-file source connectivity only; hierarchy is resolved separately for highlighting; implicit hidden power pins are omitted. This is not a KiCad netlist.`);
     const entries=[], edges=[], anchors=[], areas=[], directives=[];
     const add=(entry)=> {entry.index=entries.length; entries.push(entry); return entry;};
     for (const record of records) {
@@ -2976,7 +3108,7 @@
       const key=JSON.stringify([owner,String(p.pinNumber),p.connectPoint.x,p.connectPoint.y]);
       if (pins.has(key)) {pins.get(key).primitives.push(p); continue;}
       const power=powerSymbols.get(owner), isPower=power && power.pinNumber===String(p.pinNumber);
-      const entry=add({record,kind:"pin",position:p.connectPoint,pin:String(p.pinNumber),primitives:[p],direction:p.pinType,
+      const entry=add({record,kind:"pin",position:p.connectPoint,pin:String(p.pinNumber),pinName:typeof p.pinName==='string'?p.pinName.trim():'',primitives:[p],direction:p.pinType,
         name:isPower ? power.name : null,namePriority:isPower ? 1 : undefined,power:!!isPower,flag:powerFlags.has(owner),global:!!(isPower && power.global)});
       pins.set(key,entry); anchors.push({p:p.connectPoint,index:entry.index});
     }
@@ -3022,7 +3154,7 @@
     for (const entry of entries) {const key=find(entry.index);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(entry);}
     const byUuid=new Map();
     for (const p of primitives) for(const id of new Set([p.uuid,p.pinUuid].filter(Boolean))) {if(!byUuid.has(id))byUuid.set(id,[]);byUuid.get(id).push(p);}
-    const nets=[];
+    const nets=[], netsByGroup=new Map(), scalarByName=new Map();
     for (const [groupId, group] of groups) {
       if (!group.some((e)=>e.kind === "wire" || e.name || e.sheetPin)) continue; // Isolated pins/junctions are not inferred nets.
       const names=[...new Set(group.map((e)=>e.name).filter(Boolean))].sort();
@@ -3030,12 +3162,12 @@
       const first=group.filter((e)=>e.kind === "wire" || e.sheetPin).map((e)=>e.record.id || e.record.key).sort()[0], code=names.length ? `label:${names[0]}` : `source:${first}`;
       const net=fresh(path,code,preferred || `Unnamed network (${group.find((e)=>e.kind === "wire")?.record.metadata.uuid || "wire"})`,"schematic");
       if (rules.netClasses.has(groupId)) net.classAssignments = Object.freeze([...rules.netClasses.get(groupId)]);
-      // Sheet-pin text is useful for display but is not a global/local label:
-      // never merge different child-sheet ports solely because their names match.
-      const sheetNames=[...new Set(group.map(e=>e.sheetPin?.name).filter(Boolean))].sort();
+      // Endpoint names describe this network in the UI without affecting connectivity.
+      const endpointNames=[...new Set(group.flatMap(e=>[e.sheetPin?.name,e.pinName]).filter(name=>name&&name!=='~'))].sort();
       const connections=[...new Set(group.filter(e=>e.kind==='pin' && e.record.metadata.properties.Reference)
         .map(e=>`${e.record.metadata.properties.Reference} pin ${e.pin}`))].sort();
-      net.displayName=preferred || (sheetNames.length?sheetNames.join(' / '):
+      net.displayName=preferred || (endpointNames.length?
+        endpointNames.slice(0,3).join(' / ')+(endpointNames.length>3?' …':''):
         'Unnamed network'+(connections.length?' · '+connections.slice(0,2).join(', ')+(connections.length>2?' …':''):''));
       net.scope="file";net.names=names;
       net.globalNames=[...new Set(group.filter((e)=>e.kind === "global_label" || e.global).map((e)=>e.name).filter(Boolean))].sort();
@@ -3052,10 +3184,21 @@
         net.stats.lengthMm+=entry.length || 0;
       }
       nets.push(net);
+      netsByGroup.set(groupId,net);
+      for (const entry of group) if (LABELS.has(entry.kind)&&entry.name) scalarByName.set(entry.name,net);
     }
+    const scalarAt=position=>{
+      const hits=new Set();
+      query(index,position,hits);
+      const anchor=exact.get(coordinate(position));
+      if (anchor!==undefined) hits.add(anchor);
+      const matches=new Set([...hits].map(index=>netsByGroup.get(find(index))).filter(Boolean));
+      return matches.size===1?matches.values().next().value:null;
+    };
+    for (const lane of schematicBusLanes(path,records,byUuid,scalarAt,scalarByName,aliases,warn)) busNets.push(lane);
     return nets;
   }
-  function build(files, designs=new Map(), snapshot=null) {
+  function build(files, designs=new Map(), snapshot=null, projectAliases=null) {
     if (!diff?.projectObjects || !diff?.parse) throw new Error("KiCadDesignDiff is required for net extraction.");
     const parsedFiles=new Map(),rawRecords=diff.projectObjects(files,(file,ast)=>parsedFiles.set(file.path,ast),snapshot,{forConnectivity:true}), counts=new Map(), recordsByPath=new Map();
     // Keep duplicate saved object IDs aligned with the design-model convention.
@@ -3064,18 +3207,19 @@
       recordsByPath.get(record.path).push(record);
       const count=(counts.get(record.key)||0)+1;counts.set(record.key,count);record.id=count===1 ? record.key : `${record.key}#${count}`;}
     counts.clear();
-    const nets=[], warnings=[], seenWarnings=new Set(), objectClasses=new Map();
+    const aliases=projectAliases||projectBusAliases([...parsedFiles.values()].map(savedBusAliases));
+    const nets=[], busNets=[], warnings=[], seenWarnings=new Set(), objectClasses=new Map();
     const warn=(message)=> {if(warnings.length<1000 && !seenWarnings.has(message)){seenWarnings.add(message);warnings.push(message);}};
     for (const file of files) {
       const ast=parsedFiles.get(file.path), records=recordsByPath.get(file.path) || [];
       const design=designs instanceof Map ? designs.get(file.path) : designs?.[file.path];
       const primitives=Array.isArray(design?.primitives) ? design.primitives : [];
       if (primitives.length>diff.MAX_RENDER_PRIMITIVES) throw new Error("Too many render primitives for net selection.");
-      nets.push(...(kind(ast)==="kicad_pcb" ? pcb(file.path,ast,records,primitives,warn) : schematic(file.path,ast,records,primitives,warn,objectClasses)));
+      nets.push(...(kind(ast)==="kicad_pcb" ? pcb(file.path,ast,records,primitives,warn) : schematic(file.path,ast,records,primitives,warn,objectClasses,busNets,aliases)));
     }
     for (const net of nets) {net.objectIds=[...new Set(net.objectIds)];net.uuids=[...new Set(net.uuids)];net.primitives=[...new Set(net.primitives)];}
     nets.sort((a,b)=>a.path.localeCompare(b.path)||a.name.localeCompare(b.name)||a.code.localeCompare(b.code));
-    return {nets,warnings,...(objectClasses.size ? {objectClasses} : {})};
+    return {nets,warnings,...(busNets.length ? {busNets} : {}),...(objectClasses.size ? {objectClasses} : {})};
   }
   // Only loaded files from one schematic project should be supplied. Local
   // names are never cross-sheet evidence, even when a global name matches them.
@@ -3146,7 +3290,7 @@
         if(!p||typeof p!=="object")entry=[typeof p,String(p)];
         else {
         if(!primitiveIds.has(p))primitiveIds.set(p,++nextPrimitiveId);
-          entry=[primitiveIds.get(p),p.kind,p.uuid,p.ownerUuid,p.name,p.pinNumber,p.connectPoint?.x,p.connectPoint?.y,Boolean(p.frame)];
+          entry=[primitiveIds.get(p),p.kind,p.uuid,p.ownerUuid,p.name,p.pinNumber,p.pinName,p.connectPoint?.x,p.connectPoint?.y,Boolean(p.frame)];
         }
         const chunk=JSON.stringify(entry);chars+=chunk.length+1;
         if(chars>4*1024*1024)return null; // Large render metadata is processed without caching.
@@ -3171,25 +3315,30 @@
         if(size>diff.sourceByteLimit(file.path)||sourceBytes>diff.MAX_PROJECT)throw new Error("KiCad project exceeds browser comparison size limits.");
         const design=designs instanceof Map?designs.get(file.path):designs?.[file.path],primitives=Array.isArray(design?.primitives)?design.primitives:[];
         if(primitives.length>diff.MAX_RENDER_PRIMITIVES)throw new Error("Too many render primitives for net selection.");
-        inputs.push({file,sourceBytes:size,primitives,design});
+        const aliasDefinitions=previous?.content===file.content?previous.aliasDefinitions:
+          /\(\s*bus_alias(?=\s|\))/.test(file.content)?savedBusAliases(diff.parse(file.content,{libraries:file.legacyLibraries})):[];
+        inputs.push({file,sourceBytes:size,primitives,design,aliasDefinitions});
       }
       for(const path of cache.keys())if(!paths.has(path))cache.delete(path);
-      const nets=[],warnings=[],seenWarnings=new Set(),objectClasses=new Map();let retainedBytes=0;
+      const aliases=projectBusAliases(inputs.map(input=>input.aliasDefinitions));
+      const aliasSignature=JSON.stringify([...aliases]);
+      const nets=[],busNets=[],warnings=[],seenWarnings=new Set(),objectClasses=new Map();let retainedBytes=0;
       for(const input of inputs) {
-        const {file,primitives,design}=input,signature=primitiveSignature(primitives),previous=cache.get(file.path);
+        const {file,primitives,design,aliasDefinitions}=input,signature=primitiveSignature(primitives),previous=cache.get(file.path);
         let snapshot;
-        if(signature!==null&&previous?.content===file.content&&previous.signature===signature)snapshot=previous.snapshot;
-        else snapshot=build([file],new Map([[file.path,design]]));
+        if(signature!==null&&previous?.content===file.content&&previous.signature===signature&&previous.aliasSignature===aliasSignature)snapshot=previous.snapshot;
+        else snapshot=build([file],new Map([[file.path,design]]),null,aliases);
         const bytes=input.sourceBytes+(signature===null?Infinity:signature.length*2);
         if(retainedBytes+bytes<=CACHE_LIMIT) {
-          cache.set(file.path,{content:file.content,sourceBytes:input.sourceBytes,signature,snapshot});retainedBytes+=bytes;
+          cache.set(file.path,{content:file.content,sourceBytes:input.sourceBytes,signature,aliasSignature,aliasDefinitions,snapshot});retainedBytes+=bytes;
         }else cache.delete(file.path);
         nets.push(...snapshot.nets.map(cloneNet));
+        for (const lane of snapshot.busNets||[]) busNets.push(lane);
         for (const [id, assignments] of snapshot.objectClasses || []) objectClasses.set(id, assignments);
         for(const warning of snapshot.warnings)if(warnings.length<1000&&!seenWarnings.has(warning)){seenWarnings.add(warning);warnings.push(warning);}
       }
       nets.sort((a,b)=>a.path.localeCompare(b.path)||a.name.localeCompare(b.name)||a.code.localeCompare(b.code));
-      return {nets,warnings,...(objectClasses.size ? {objectClasses} : {})};
+      return {nets,warnings,...(busNets.length ? {busNets} : {}),...(objectClasses.size ? {objectClasses} : {})};
     }
     function clear(){cache.clear();primitiveIds=new WeakMap();nextPrimitiveId=0;}
     return {build:cachedBuild,clear};

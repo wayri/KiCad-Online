@@ -81,6 +81,26 @@ const KiCadCommentCompose = (() => {
     }).sort((a,b)=>a.score-b.score||a.index-b.index).slice(0,12).map(entry=>entry.row);
   }
 
+  function clipboardImage(clipboard) {
+    for (const item of Array.from(clipboard?.items || [])) {
+      if (item.kind !== 'file' || !item.type?.startsWith('image/')) continue;
+      const image = item.getAsFile?.();
+      if (image) return image;
+    }
+    return Array.from(clipboard?.files || []).find(file => file.type?.startsWith('image/')) || null;
+  }
+
+  function insertClipboardText(input, clipboard) {
+    const text = clipboard?.getData?.('text/plain');
+    if (!text) return false;
+    const start = input.selectionStart ?? input.value.length, end = input.selectionEnd ?? start;
+    const available = input.maxLength > 0 ? Math.max(0, input.maxLength - (input.value.length - (end - start))) : text.length;
+    const insert = text.slice(0, available);
+    input.value = input.value.slice(0, start) + insert + input.value.slice(end);
+    input.setSelectionRange?.(start + insert.length, start + insert.length);
+    return true;
+  }
+
   async function normalizeCapture(blob, {decode = value => globalThis.createImageBitmap(value), createCanvas = (width,height) => {
     const canvas = globalThis.document.createElement('canvas'); canvas.width=width; canvas.height=height; return canvas;
   }} = {}) {
@@ -121,7 +141,7 @@ const KiCadCommentCompose = (() => {
     const current=()=>({...routes[index]});
     return {current,push(route){const value=clean(route);if(JSON.stringify(value)===JSON.stringify(routes[index]))return current();routes=routes.slice(0,index+1);routes.push(value);if(routes.length>limit)routes.shift();index=routes.length-1;return current();},back(){if(index>0)index--;return current();},forward(){if(index<routes.length-1)index++;return current();},canBack:()=>index>0,canForward:()=>index<routes.length-1,reset(){routes=[clean({page:'catalog'})];index=0;return current();}};
   }
-  return {titleFromText,mentionAt,insertMention,extractMentions,tagAt,autocompleteAt,insertTag,rankSuggestions,normalizeCapture,createNavigation};
+  return {titleFromText,mentionAt,insertMention,extractMentions,tagAt,autocompleteAt,insertTag,rankSuggestions,clipboardImage,insertClipboardText,normalizeCapture,createNavigation};
 })();
 if (typeof globalThis === 'object') globalThis.KiCadCommentCompose=KiCadCommentCompose;
 if (typeof module === 'object' && module.exports) module.exports=KiCadCommentCompose;

@@ -135,7 +135,7 @@ test('manual refresh keeps thread options open and asks for a refresh-only read'
 test('image attachment has an immediate removable preview while normalization is pending',async()=>{
  let finish;const released=[],h=harness();h.host.URL={createObjectURL:()=> 'blob:bounded-preview',revokeObjectURL:url=>released.push(url)};h.host.KiCadCommentCompose={...require('../comment-compose.js'),normalizeCapture:()=>new Promise(resolve=>{finish=resolve;})};h.api.render(thread());
  const blob={type:'image/png',size:80,arrayBuffer:async()=>new ArrayBuffer(80)},pending=h.byId('chatMessageText').onpaste({clipboardData:{items:[{kind:'file',type:'image/png',getAsFile:()=>blob}]},preventDefault(){}});await new Promise(setImmediate);
- assert.equal(h.byId('chatCapturePreview').hidden,false);assert.equal(h.byId('chatCapturePreview').src,'blob:bounded-preview');assert.equal(h.find('chat-send').disabled,true);h.find('chat-remove-capture').onclick();assert.equal(h.byId('chatCapturePreview').hidden,true);assert.deepEqual(released,['blob:bounded-preview']);
+ assert.equal(h.byId('chatCapturePreview').hidden,false);assert.equal(h.byId('chatCapturePreview').src,'blob:bounded-preview');const remove=h.find('chat-remove-capture');assert.equal(remove.parentElement,h.byId('chatCapturePreview').parentElement);assert.equal(remove.textContent,'\u00d7');assert.equal(remove.getAttribute('aria-label'),'Remove attached image');assert.equal(h.find('chat-send').disabled,true);h.find('chat-remove-capture').onclick();assert.equal(h.byId('chatCapturePreview').hidden,true);assert.deepEqual(released,['blob:bounded-preview']);
  finish({mime:'image/png',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB',width:1,height:1});await pending;assert.equal(h.api.draft().capture,null);assert.equal(h.requests.length,0);h.api.dispose();
 });
 function messageAction(h,className){const action=h.find(className);assert.ok(action);const menu=action.parentElement.parentElement;assert.equal(menu.className,'chat-message-more');assert.equal(menu.parentElement.className,'chat-byline');menu.children[0].onclick(event('click'));assert.equal(menu.open,true);action.onclick();assert.equal(menu.open,false);return action;}
@@ -396,6 +396,43 @@ test('provider shortcut accepts only the selected HTTPS provider origin',()=>{
  h.api.render(thread(1,{url:'https://attacker.example/thread'}));assert.equal(h.find('chat-provider-link').hidden,true);
  h.api.render(thread(1,{url:'javascript:alert(1)'}));assert.equal(h.find('chat-provider-link').hidden,true);
 });
+test('an image pasted into a discussion reply keeps the discussion and parent message',async()=>{
+ const h=harness(),url='https://github.com/owner/board/discussions/6';
+ const entry=thread(6,{kind:'discussion',url,capabilities:{create:true,reply:true},comments:[
+  {...thread().comments[0],url:url+'#discussioncomment-12'}]});
+ h.host.KiCadCommentCompose={normalizeCapture:async()=>imageCapture};
+ h.api.render(entry);
+ messageAction(h,'chat-reply-action');
+ await h.byId('chatMessageText').onpaste({clipboardData:{files:[{type:'image/png'}]},preventDefault(){}});
+ assert.equal(h.find('chat-capture-preview').hidden,false);
+ await h.find('chat-send').onclick();
+ const {payload}=h.requests.find(request=>request.type==='chat-message-write');
+ assert.deepEqual(payload.thread,{kind:'discussion',number:6});
+ assert.equal(payload.replyTo,'12');
+ assert.equal(payload.body,'Screenshot');
+ assert.deepEqual(payload.annotation.capture,imageCapture);
+ h.api.dispose();
+});
+
+test('reply metadata links fetched web posts inside the same issue without inferring replies from mentions',()=>{
+ for(const provider of ['github','gitlab']){
+  const h=harness({provider}),base=provider==='github'?'https://github.com/owner/board/issues/1':'https://gitlab.com/owner/board/-/issues/1';
+  const fragment=provider==='github'?'#issuecomment-':'#note_';
+  const first={...thread().comments[0],url:base+fragment+'12'};
+  const later={...first,id:'13',url:base+fragment+'13',author:'reviewer2',createdAt:'2026-10-27T04:15:00.000Z'};
+  h.api.render(thread(1,{url:base,comments:[first,
+   {...later,body:`> Reply to [reviewer](${first.url})\n\nReply from the website`},
+   {...later,id:'14',url:base+fragment+'14',body:'@reviewer New top-level comment'},
+   {...later,id:'15',url:base+fragment+'15',body:`> Reply to [reviewer](${first.url.replace('/1#','/2#')})\n\nDifferent issue`},
+  ]}));
+  const rows=walk(h.container).filter(node=>node.messageKey?.startsWith('message:'));
+  assert.equal(rows.filter(row=>row.className.split(' ').includes('chat-reply')).length,1);
+  assert.match(rows.find(row=>row.messageKey==='message:13').textContent,/Reply from the website/);
+  assert.match(rows.find(row=>row.messageKey==='message:13').textContent,/@reviewer/);
+  h.api.dispose();
+ }
+});
+
 test('mixed clipboard text and image are retained and an image alone can be sent',async()=>{
  const h=harness();h.host.KiCadCommentCompose={normalizeCapture:async()=>({mime:'image/png',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAAA',width:10,height:10})};h.api.render(thread());h.type('Before after');h.byId('chatMessageText').setSelectionRange(7,7);
  const paste=text=>({clipboardData:{getData:()=>text,items:[{kind:'file',type:'image/png',getAsFile:()=>({type:'image/png'})}]},preventDefault(){}});
@@ -461,5 +498,28 @@ test('nested replies group beneath their parent comment with parent author refer
  assert.deepEqual(articles.map(a=>a.messageKey),['root:1','message:12','message:18','message:15']);
  assert.match(articles[0].textContent,/Issue OP/);
  assert.match(articles[2].textContent,/↳ @reviewer/);
+ h.api.dispose();
+});
+
+test('thread screenshot metadata renders as a thumbnail with a link fallback',()=>{
+ const h=harness();
+ const url='https://github.com/user-attachments/assets/11111111-2222-3333-4444-555555555555';
+ const body=comments.toMarkdown(comments.validateComment({
+  id:'attachment-test',text:'See the drawing',createdAt:'2026-10-27T04:00:00.000Z',
+  anchor:{repository:'owner/board',ref:'a'.repeat(40),file:'board.kicad_pcb'},
+  attachments:[{provider:'github',repository:'owner/board',url,width:1024,height:320,mime:'image/png'}],
+ }));
+ h.api.render(thread(1,{body,comments:[]}));
+ const link=h.find('chat-attachment-link');
+ assert.ok(link.className.includes('comment-attachment-thumbnail'));
+ assert.equal(link.href,url);
+ const [image,fallback]=link.children;
+ assert.equal(image.src,url);
+ assert.equal(image.referrerPolicy,'no-referrer');
+ assert.equal(fallback.hidden,true);
+ image.onerror();
+ assert.equal(image.hidden,true);
+ assert.equal(fallback.hidden,false);
+ assert.equal(link.href,url);
  h.api.dispose();
 });

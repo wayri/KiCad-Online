@@ -52,8 +52,11 @@ test('camera input rejects invalid coordinates, dimensions and unbounded output'
 
 function fixture() {
   class Node {
-    constructor(tag) {this.tagName = tag; this.style = {}; this.children = []; this.attributes = {}; this.listeners = new Map(); this.clientWidth = 360; this.clientHeight = 640;}
-    append(...children) {for (const child of children) {child.parent = this; this.children.push(child);}}
+    constructor(tag) {this.tagName = tag; this.style = {}; this.children = []; this.attributes = {}; this.listeners = new Map(); this.clientWidth = 800; this.clientHeight = 640;}
+    get parentNode() {return this.parent;}
+    append(...children) {for (const child of children) this.insertBefore(child, null);}
+    insertBefore(child, next) {child.remove(); child.parent = this; this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, child);}
+    replaceChildren() {for (const child of [...this.children]) child.remove();}
     remove() {if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); this.parent = null;}
     setAttribute(key, value) {this.attributes[key] = value;}
     addEventListener(event, handler) {if (!this.listeners.has(event)) this.listeners.set(event, new Set()); this.listeners.get(event).add(handler);}
@@ -74,10 +77,15 @@ test('focus marker projects host pixels, keeps source text literal and reproject
   assert.equal(h.controller.show(anchor, '<img onerror=alert(1)>'), true);
   assert.equal(h.projected(), anchor); assert.equal(h.overlay.hidden, false);
   assert.equal(h.ring.style.left, '40px'); assert.equal(h.ring.style.top, '70px');
-  assert.equal(h.chip.children[0].textContent, '<img onerror=alert(1)>');
+  assert.equal(h.chip.children[0].children[0].textContent, '<img onerror=alert(1)>');
   assert.equal(h.ring.style.pointerEvents, 'none');
-  const controls = h.chip.children[1]; assert.equal(controls.children[0].style.pointerEvents, 'auto');
-  assert.match(h.chip.style.maxWidth, /320px/); assert.equal(h.chip.style.display, 'grid');
+  assert.equal(h.chip.style.pointerEvents, 'auto');
+  assert.equal(h.chip.style.width, '380px'); assert.equal(h.chip.style.height, '440px');
+  assert.equal(h.chip.style.left, '58px');
+  h.setPixel({x: 760, y: 610}); assert.equal(h.controller.refresh(), true);
+  assert.equal(h.chip.style.left, '362px'); assert.equal(h.chip.style.top, '192px');
+  h.controller.setVisibility(true, true); assert.equal(h.ring.hidden, true); assert.equal(h.overlay.hidden, false);
+  h.controller.setVisibility(true, false);
   h.setPixel({x: 100, y: 120}); h.win.fire('resize');
   assert.equal(h.ring.style.left, '100px'); assert.equal(h.ring.style.top, '120px');
   h.setPixel({x: NaN, y: 0}); assert.equal(h.controller.refresh(), false); assert.equal(h.ring.hidden, true);
@@ -86,14 +94,21 @@ test('focus marker projects host pixels, keeps source text literal and reproject
 });
 
 test('return and close controls hide the marker; disposal removes DOM and owned listeners', () => {
-  const h = fixture(), controls = h.chip.children[1], [back, close] = controls.children;
-  h.controller.show({uuid: 'a'}); back.fire('click');
-  assert.equal(h.returned(), 1); assert.equal(h.overlay.hidden, true); assert.equal(h.chip.children[0].textContent, '');
+  const h = fixture(), [label, back, close] = h.chip.children[0].children;
+  const thread = new h.host.constructor('thread');
+  h.host.append(thread);
+  h.controller.show({uuid: 'a'});
+  h.controller.setContent(thread, true);
+  assert.equal(thread.parentNode, h.chip.children[1]);
+  back.fire('click');
+  assert.equal(thread.parentNode, h.host);
+  thread.remove();
+  assert.equal(h.returned(), 1); assert.equal(h.overlay.hidden, true); assert.equal(label.textContent, '');
   h.controller.show({uuid: 'a'}); close.fire('click');
   assert.equal(h.returned(), 1); assert.equal(h.overlay.hidden, true);
   h.controller.show({uuid: 'a'}); h.controller.hide(); assert.equal(h.controller.refresh(), false);
   h.controller.dispose(); h.controller.dispose();
   assert.equal(h.host.children.length, 0); assert.equal(h.host.style.position, '');
-  for (const node of [h.host, h.win, back, close]) for (const listeners of node.listeners.values()) assert.equal(listeners.size, 0);
+  for (const node of [h.host, h.win, h.chip, back, close]) for (const listeners of node.listeners.values()) assert.equal(listeners.size, 0);
   assert.equal(h.controller.show({uuid: 'a'}), false);
 });

@@ -159,7 +159,7 @@
     const warned = new Set();
     let unsupportedCoverageEdges = false;
     const warn = (label, node) => {
-      if (field(node,"layer") === "Edge.Cuts") unsupportedCoverageEdges = true;
+      if (field(node,"layer") === "Edge.Cuts" && /^(?:gr|fp)_(?!text|bitmap)/.test(kind(node))) unsupportedCoverageEdges = true;
       if (warned.has(label) || warnings.length >= 1000) return;
       warned.add(label);
       warnings.push(`${label}${uuid(node) ? ` (example ${uuid(node)})` : ""} is not drawn exactly.`);
@@ -188,7 +188,7 @@
     function drawShape(node, layer, transform = identity, owner = {}) {
       const type = kind(node), meta = base(node, layer, owner), width = strokeWidth(node);
       const withPoints = (typeName, pts, fill = false) => {
-        if (pts.some((p) => !p)) return;
+        if (pts.some((p) => !p)) { warn(type,node); return; }
         push({ type: typeName, points: pts.map(transform), width, fill, ...meta });
       };
       if (["gr_line", "fp_line"].includes(type)) withPoints("line", [point(node,"start"),point(node,"end")]);
@@ -202,6 +202,10 @@
         }
         if (start && mid && end) push({ type:"arc", start:transform(start), mid:transform(mid), end:transform(end), width, ...meta, ...(type==="arc"?{savedTrackWidthMm:savedTrackWidth(node)}:{}) });
         else warn(type, node);
+      } else if (["gr_curve", "fp_curve"].includes(type)) {
+        const controls=points(node);
+        if (controls.length===4) withPoints("bezier",controls);
+        else warn(type,node);
       } else if (["gr_rect", "fp_rect"].includes(type)) {
         const a = point(node,"start"), b = point(node,"end");
         if (a && b) withPoints("polygon", [{x:a.x,y:a.y},{x:b.x,y:a.y},{x:b.x,y:b.y},{x:a.x,y:b.y}], isFilled(node));
@@ -347,8 +351,9 @@
           const subType = kind(sub), subLayer = String(field(sub,"layer") || layer);
           if(options.silkscreenOnly && !["F.SilkS","B.SilkS"].includes(subLayer))continue;
           if (subType === "pad") pad(sub,owner,transform);
-          else if (["fp_line","fp_arc","fp_rect","fp_circle","fp_poly","fp_text"].includes(subType)) drawShape(sub,subLayer,transform,owner);
+          else if (["fp_line","fp_arc","fp_rect","fp_circle","fp_poly","fp_curve","fp_text"].includes(subType)) drawShape(sub,subLayer,transform,owner);
           else if (subType === "property") drawShape(sub,subLayer,transform,owner);
+          else if (subLayer==="Edge.Cuts" && subType.startsWith("fp_")) warn(subType,sub);
         }
         const padPrimitives = primitives.slice(firstPrimitive).filter((part) => part.type === "pad");
         const coordinates = padPrimitives.flatMap((part) => part.points || (part.r ? [
@@ -395,8 +400,8 @@
               uuid:uuid(node)||undefined,kind:'zone-outline',zoneName,zoneOutlineAreaMm2:outlineArea,...netMeta(node)});
           }
         }
-      } else if (["gr_line","gr_arc","gr_rect","gr_circle","gr_poly","gr_text"].includes(type)) drawShape(node,layer);
-      else if (["gr_curve","gr_text_box","gr_bitmap","dimension","target"].includes(type)) warn(type,node);
+      } else if (["gr_line","gr_arc","gr_rect","gr_circle","gr_poly","gr_curve","gr_text"].includes(type)) drawShape(node,layer);
+      else if ((["gr_text_box","gr_bitmap","dimension","target"].includes(type)||layer==="Edge.Cuts"&&type.startsWith("gr_"))) warn(type,node);
     }
     const priority = (item) => item.frame ? -100 : item.kind === "footprint-hit" ? -20 :
       item.kind === "zone" ? -10 : item.kind === "zone-outline" ? -9 :

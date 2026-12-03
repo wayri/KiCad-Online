@@ -141,6 +141,17 @@ test('native project variants load asynchronously and retain a linked selection 
  view.workspace.dispose();
 });
 
+test('BoM puts the native variant selector before the drawing selection tools',()=>{
+ const source='(kicad_pcb (variants (variant (name "Bench"))))';
+ const events=[],view=workspaceRuntime(undefined,{source,bomCompanion:true,onAssemblyVariant:value=>events.push(value)});
+ const selector=view.get('variantSelect');
+ assert.equal(selector.hidden,false);
+ assert.equal(selector.parentElement.parentElement.nextSibling.id,'selectionMode');
+ assert.deepEqual(selector.children.map(option=>option.textContent),['Saved design','Bench']);
+ selector.value='native:Bench';selector.onchange();
+ assert.equal(events.at(-1).variant,'native:Bench');
+ view.workspace.dispose();
+});
 test('a saved board variant sends the same DNP state to the Layout and 3D workspace',()=>{
  const source='(kicad_pcb (variants (variant (name "Bench"))) (footprint "Resistor" (at 30 40) (uuid "fp") (property "Reference" "R1") (variant (name "Bench") (dnp yes))))';
  const events=[],view=workspaceRuntime(undefined,{source,onAssemblyVariant:value=>events.push(value)});
@@ -312,7 +323,9 @@ test('comment options expose a read-only publishing check without sending or alt
  const calls=[],view=workspaceRuntime(async request=>{calls.push(request);return request.type==='comment-policy-status'?{mode:'default',allowed:true,login:'reviewer'}:[];});
  view.load();view.get('newComment').click();view.get('commentText').value='Keep this draft unchanged';
  assert.equal(view.get('refreshCommentPolicy').textContent,'Check publishing');
- assert.equal(view.get('commentPolicyStatus').parentElement,view.get('commentSettings'));
+ assert.equal(view.get('commentPolicyStatus').parentElement,view.get('commentPublishingAccess'));
+ assert.equal(view.get('commentDateRange').open,false);
+ assert.ok(view.get('commentDateRange').contains(view.get('commentCreatedTo')));
  await view.get('refreshCommentPolicy').click();await new Promise(setImmediate);
  assert.equal(view.get('commentText').value,'Keep this draft unchanged');assert.match(view.get('commentPolicyStatus').textContent,/you may publish/);
  assert.equal(calls.filter(call=>call.type==='comment-policy-status').length,1);assert.equal(calls.some(call=>['github-publish-comment','chat-message-write','comment-save'].includes(call.type)),false);
@@ -415,7 +428,9 @@ test('comment areas render pass-through geometry and Ctrl-click selects the smal
  const host=view.get('drawingHost'),click=new Event('click',{cancelable:true});Object.assign(click,{clientX:420,clientY:320,button:0});host.dispatchEvent(click);assert.equal(click.defaultPrevented,false);
  const ctrl=new Event('click',{cancelable:true});Object.assign(ctrl,{clientX:420,clientY:320,button:0,ctrlKey:true});host.dispatchEvent(ctrl);assert.equal(ctrl.defaultPrevented,true);
  assert.equal(areas().find(node=>node.getAttribute('class').includes('selected')).getAttribute('data-note-id'),'inner');
- assert.equal(view.get('commentsSidebar').hidden,false);view.workspace.dispose();
+ assert.equal(view.get('commentsSidebar').hidden,true);
+ assert.match(host.querySelector('.comment-focus-body').textContent,/inner area/);
+ view.workspace.dispose();
 });
 
 test('whole-drawing comments have a labelled edge marker without inventing source coordinates',async()=>{
@@ -886,7 +901,7 @@ test('standalone viewer never offers current PR and VS Code remote collaboration
  const github=workspaceRuntime();assert.deepEqual(Array.from(github.get('commentDestination').children,e=>e.value),['issue','existing-issue']);
  for(const hooks of [{vscode:true},{provider:'gitlab',repository:'group/sub/project',vscode:true}]){
   const calls=[];const view=workspaceRuntime(async m=>{calls.push(m);return[];},hooks);view.load();await new Promise(resolve=>setImmediate(resolve));view.get('showGitHub').click();
-  assert.equal(view.get('githubPane').hidden,false);assert.equal(view.get('githubAvailableControls').hidden,true);assert.match(view.get('githubAvailability').textContent,/VS Code viewer/);
+  assert.equal(view.get('githubPane').hidden,false);assert.equal(view.get('githubAvailableControls').hidden,true);assert.match(view.get('githubAvailability').textContent,/GitHub and GitLab projects/);
   assert.equal(calls.some(m=>m.type.startsWith('github-')||m.type==='comment-policy-status'),false);
  }
 });
@@ -894,7 +909,7 @@ test('standalone viewer never offers current PR and VS Code remote collaboration
 test('Android local projects explain phone repository collaboration without extension-only messaging',async()=>{
  const calls=[];const view=workspaceRuntime(async m=>{calls.push(m);return[];},{android:true,androidOnline:false,vscode:true});view.load();await new Promise(resolve=>setImmediate(resolve));view.get('showGitHub').click();
  const message=view.get('githubAvailability').textContent;
- assert.match(message,/Library and accounts/);assert.match(message,/open the repository/);assert.doesNotMatch(message,/extension|VS Code/);
+ assert.match(message,/GitHub and GitLab projects/);assert.doesNotMatch(message,/extension|VS Code/);
  assert.equal(view.get('githubAvailableControls').hidden,true);assert.equal(calls.some(m=>m.type==='comment-policy-status'),false);
 });
 test('new discussion publication requires the selected category and saved notes expose linked conversations',async()=>{
@@ -1028,14 +1043,16 @@ test('a blocked policy check preserves the draft without offering recovery',asyn
  view.load();view.get('newComment').click();view.get('commentText').value='Check the thermal jumpers';await sendComment(view);
  assert.equal(notes[0].text,'Check the thermal jumpers');assert.equal(view.get('commentEditor').hidden,false);
  assert.match(view.get('commentStatus').textContent,/Nothing was posted\. Your draft is saved\./);
- assert.equal(view.get('postComment').parentElement.querySelector('.publication-recovery'),null);view.workspace.dispose();
+ assert.equal(view.get('postComment').parentElement.querySelector('.publication-recovery'),null);
+ assert.ok(view.get('commentSendOptions').querySelector('.publication-fallback'));
+ assert.equal(Boolean(view.get('commentSendOptions').open),false);view.workspace.dispose();
 });
 
 test('uncertain posting exposes a read-only recovery control and saves its confirmed link without another publication',async()=>{
  let notes=[];const calls=[],ref={kind:'issue',repository:'wayri/fixture',number:19,url:'https://github.com/wayri/fixture/issues/19',publishedAt:'2026-10-05T01:00:00.000Z'};
  const view=workspaceRuntime(async m=>{calls.push(m);if(m.type==='comment-list')return notes;if(m.type==='comment-save'){notes=[m.comment];return m.comment;}if(m.type==='github-publish-comment')throw Error('Unconfirmed outcome');if(m.type==='github-recover-publication')return{remoteRef:ref,recovered:true};return[];});
  view.load();await new Promise(setImmediate);view.get('newComment').click();view.get('commentText').value='Check connection';await sendComment(view);
- const row=view.get('postComment').parentElement.querySelector('.publication-recovery');assert.ok(row);assert.match(row.textContent,/never creates another post/);row.querySelector('input').value='19';await row.querySelector('button').click();
+ const row=view.get('commentSendOptions').querySelector('.publication-recovery');assert.ok(row);assert.match(row.textContent,/never creates another post/);row.querySelector('input').value='19';await row.querySelector('button').click();
  const recovery=calls.find(m=>m.type==='github-recover-publication');assert.equal(recovery.recoveryNumber,19);assert.equal(recovery.destination,'new-issue');assert.equal(calls.filter(m=>m.type==='github-publish-comment').length,1);assert.equal(notes[0].remoteRefs[0].url,ref.url);assert.match(view.get('commentStatus').textContent,/Recovered link to/);assert.equal(view.get('postComment').parentElement.querySelector('.publication-recovery'),null);
 });
 
@@ -1164,10 +1181,25 @@ test('compact Comments keeps search and primary actions together and routes seco
   assert.equal(formatMenu.hidden,true);
   assert.equal(formatToggle.focused,true);
   const sendOptions=view.get('commentSendOptions');
-  assert.equal(sendOptions.contains(view.get('inlineDestinationSelect')),true);
+  assert.equal(sendOptions.contains(view.get('inlineDestinationSelect')),false);
+  assert.equal(view.get('commentComposerOptions').parentNode,view.get('commentComposeTop'));
+  assert.equal(sendOptions.contains(view.get('saveComment')),true);
+  const composer=view.get('commentEditor');
+  assert.ok(composer.children.indexOf(view.get('commentInlinePublishBar'))<composer.children.indexOf(view.get('commentText')));
+  assert.equal((view.get('commentSeverity').closest('label')||view.get('commentSeverity')).hidden,true);
   const severity=view.get('inlineSeveritySelect');
   assert.equal(severity.parentNode,view.get('commentPostRow'));
   view.get('commentText').value='Keep this draft';
+  const width=view.get('commentPanelWidth');
+  assert.equal(width.hidden,false);
+  assert.equal(width.getAttribute('aria-pressed'),'false');
+  width.click();
+  assert.equal(view.get('designInspector').getAttribute('data-comments-wide'),'true');
+  assert.equal(width.getAttribute('aria-label'),'Restore Comments width');
+  assert.equal(view.get('commentText').value,'Keep this draft');
+  assert.equal(JSON.parse(view.receipts.get('kicad:unified-dock:v1')).commentsWide,true);
+  width.click();
+  assert.equal(view.get('designInspector').getAttribute('data-comments-wide'),'false');
   severity.value='major';
   severity.onchange();
   view.get('commentHome').click();
@@ -1457,6 +1489,32 @@ test('tag completion uses existing annotation tags and chat receives the same lo
 test('pasted screenshot is saved with a draft and cancelled conversions cannot contaminate another draft',async()=>{
  let notes=[],finish;const view=workspaceRuntime(async m=>{if(m.type==='comment-list')return notes;if(m.type==='comment-save'){notes=[m.comment];return m.comment;}return[];},{compose:{normalizeCapture:()=>new Promise(r=>finish=r)}});view.load();await new Promise(r=>setImmediate(r));view.get('newComment').click();view.get('commentText').value='Evidence';
  const paste=()=>{const event=new Event('paste',{cancelable:true});Object.defineProperty(event,'clipboardData',{value:{items:[{kind:'file',type:'image/png',getAsFile:()=>new Blob(['image'],{type:'image/png'})}]}});view.get('commentText').dispatchEvent(event);assert.equal(event.defaultPrevented,true);};paste();assert.equal(view.get('capturePreview').hidden,false);assert.match(view.get('capturePreview').src,/^blob:/);assert.equal(view.get('removeCapture').hidden,false);assert.equal(view.get('capturePreview').closest('details'),null);await view.get('saveComment').click();assert.equal(notes.length,0);assert.match(view.get('commentStatus').textContent,/Wait for/);view.get('cancelComment').click();view.get('newComment').click();finish({dataUrl:'data:image/png;base64,aGVsbG8=',width:1,height:1});await new Promise(r=>setImmediate(r));assert.equal(view.get('capturePreview').hidden,true);
+});
+
+test('the drawing composer preserves pasted captions and can save a screenshot by itself',async()=>{
+ let saved=[];
+ const capture={mime:'image/png',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAAA',width:10,height:10};
+ const view=workspaceRuntime(async message=>{
+  if(message.type==='comment-list')return saved;
+  if(message.type==='comment-save'){saved.push(message.comment);return message.comment;}
+  return [];
+ },{compose:{normalizeCapture:async()=>capture}});
+ view.load();
+ for(const caption of ['Check U3','']){
+  view.get('newComment').click();
+  const event=new Event('paste',{cancelable:true});
+  Object.defineProperty(event,'clipboardData',{value:{
+   files:[new Blob(['image'],{type:'image/png'})],getData:()=>caption}});
+  const input=view.get('commentText');
+  input.dispatchEvent(event);
+  assert.equal(event.defaultPrevented,true);
+  assert.equal(input.value,caption);
+  await new Promise(setImmediate);
+  await view.get('saveComment').click();
+  assert.equal(saved.at(-1).text,caption||'Screenshot');
+  assert.equal(saved.at(-1).capture.dataUrl,capture.dataUrl);
+ }
+ view.workspace.dispose();
 });
 
 test('thread reader shows ordinary text safely, filters dates, and prepares a reply without posting',async()=>{
@@ -1767,6 +1825,55 @@ test('unselect retains net highlights, while clearing highlights resets 2D and 3
  assert.equal(view.canvas.selected,null);assert.equal(view.canvas.netHighlight,null);assert.deepEqual(Array.from(state.references),[]);assert.deepEqual(Array.from(state.netCodes),[]);
 });
 
+test('single review issue is saved per repository and forces annotations into the existing issue',async()=>{
+ const calls=[];let notes=[];
+ const remoteRef={kind:'issue',repository:'wayri/fixture',number:42,url:'https://github.com/wayri/fixture/issues/42#issuecomment-7',publishedAt:'2026-11-01T00:00:00Z'};
+ const view=workspaceRuntime(async m=>{
+  calls.push(m);
+  if(m.type==='comment-list')return notes;
+  if(m.type==='comment-save'){notes=[m.comment];return m.comment;}
+  if(m.type==='github-publish-comment')return {remoteRef};
+  if(m.type==='github-thread-read')return {kind:'issue',number:42,title:'Review',url:remoteRef.url.split('#')[0],comments:[],warnings:[]};
+  return [];
+ });
+ view.load();view.get('commentSettingsButton').click();
+ const field=view.get('singleReviewIssue');
+ const controls=field.parentNode.parentNode;
+ field.value='42';controls.children.find(node=>node.textContent==='Save').click();
+ assert.equal(view.receipts.get(JSON.stringify(['kivi-review-issue','github','https://github.com','wayri/fixture'])),'42');
+ view.get('newComment').click();view.get('commentText').value='Review the board';
+ assert.equal(view.get('editorDestination').value,'existing-issue');
+ assert.equal(view.get('editorThreadNumber').value,'42');
+ view.get('editorThreadNumber').value='8';
+ await view.get('postComment').click();
+ const post=calls.find(message=>message.type==='github-publish-comment');
+ assert.equal(post.destination,'issue');assert.equal(post.number,42);
+ assert.ok(calls.some(message=>message.type==='github-thread-read'&&message.number===42));
+ field.value='';controls.children.find(node=>node.textContent==='Save').click();
+ view.get('newComment').click();
+ assert.equal(view.get('editorDestination').value,'existing-issue');
+ view.workspace.dispose();
+});
+
+test('GitLab shared review issue reads site comments on refresh without turning plain text into pins',async()=>{
+ const host='https://gitlab.example.com',repository='group/project',url=host+'/'+repository+'/-/issues/24';
+ const chat=captureChat(),calls=[];let comments=[];
+ const prefs={[JSON.stringify(['kivi-review-issue','gitlab',host,repository])]:'24'};
+ const view=workspaceRuntime(async m=>{
+  calls.push(m);
+  if(m.type==='github-thread-read')return {kind:'issue',number:24,title:'Shared review',url,author:'owner',state:'open',comments,warnings:[]};
+  return [];
+ },{provider:'gitlab',host,repository,chatPanel:chat.panel,savedPreferences:prefs});
+ view.load();view.get('commentsButton').click();await new Promise(setImmediate);
+ comments=[{id:'50',author:'teammate',createdAt:'2026-11-01T00:00:00Z',body:'Sent from GitLab',url:url+'#note_50'}];
+ await view.get('commentSyncButton').click();
+ assert.equal(chat.calls.at(-1).comments[0].body,'Sent from GitLab');
+ assert.equal(view.get('commentPins').children.length,0);
+ assert.ok(calls.filter(message=>message.type==='github-thread-read').every(message=>message.number===24));
+ assert.equal(calls.some(message=>message.type==='chat-thread-list'),false);
+ view.workspace.dispose();
+});
+
 test('content rules must be accepted before final publication',async()=>{
  const calls=[];const view=workspaceRuntime(async m=>{calls.push(m);return[];},{unacceptedRules:true});view.load();await new Promise(r=>setImmediate(r));view.get('newComment').click();view.get('commentText').value='A safe review';await sendComment(view);assert.equal(calls.some(m=>m.type==='comment-save'||m.type==='github-publish-comment'),false);assert.match(view.get('commentPostReview').textContent,/Accept the content rules/);view.get('acceptContentRules').checked=true;await view.get('confirmCommentPost').click();const acceptance=view.receipts.get('kivi:content-rules');assert.equal(acceptance,'accepted');assert.equal(calls.filter(m=>m.type==='github-publish-comment').length,1);view.workspace.dispose();
  const reopened=workspaceRuntime(async m=>{calls.push(m);return[];},{unacceptedRules:true,savedPreferences:{'kivi:content-rules':acceptance}});reopened.load();reopened.get('newComment').click();reopened.get('commentText').value='Review after reopening';await sendComment(reopened);assert.equal(reopened.get('commentPostReview').open,undefined);assert.equal(calls.filter(m=>m.type==='github-publish-comment').length,2);reopened.workspace.dispose();
@@ -1887,41 +1994,22 @@ test('handoff persists variants through host storage and refuses overfull note i
 });
 
 
-test('local browser review remains offline after asynchronous mounting',async()=>{
- const calls=[];const view=workspaceRuntime(async m=>{calls.push(m);return[];},{localRuntime:true});view.load();await new Promise(r=>setImmediate(r));
- assert.equal(view.get('githubPane').hidden,true);assert.equal(view.get('commentPublishSettings').hidden,true);assert.equal(view.get('postComment').hidden,true);assert.match(view.get('reviewStorageHint').textContent,/Notes stay in this browser/);assert.equal(calls.some(m=>m.type.startsWith('github-')||m.type==='comment-policy-status'),false);view.workspace.dispose();
-});
-
-
-test('Send creates a shared sidecar and Sync reads it without replacing an open draft',async()=>{
- const comments=require('../review-comments.js'),calls=[];
- let text='',handle,picks=0;
- const target={kind:'file',name:'.kicad-review.json',queryPermission:async()=>'granted',getFile:async()=>({size:Buffer.byteLength(text),text:async()=>text}),async createWritable(){let next;return {write:async value=>{next=value;},close:async()=>{text=next;}};}};
- const store=require('../review-file-store.js').createStore({validator:comments,getHandle:async()=>handle,setHandle:async value=>{handle=value;},lock:fn=>fn()});
- const view=workspaceRuntime(async message=>{calls.push(message);return [];},{localRuntime:true,fileStore:store,directoryPicker:async({mode})=>{
-   assert.equal(mode,'readwrite');picks++;
-   return {getFileHandle:async(name,options)=>{assert.equal(name,target.name);assert.equal(options.create,true);return target;}};
- }});
- try{
-   view.load();await new Promise(setImmediate);
-   view.get('newComment').click();view.get('commentText').value='Shared annotation';
-   assert.equal(view.get('postComment').attributes['aria-label'],'Send');
-   assert.equal(view.get('postComment').hidden,false);
-   await view.get('postComment').click();await new Promise(setImmediate);
-   assert.equal(picks,1);
-   const [note]=comments.parseSidecar(text);
-   assert.equal(note.text,'Shared annotation');
-   assert.equal(note.anchor.file,'board.kicad_pcb');
-   assert.match(view.get('commentStatus').textContent,/Sent to the shared comment file/);
-   view.get('newComment').click();view.get('commentText').value='An unfinished draft';
-   text=comments.serializeSidecar([{...note,text:'Changed by teammate'}, {...note,id:'foreign',anchor:{...note.anchor,ref:'other'},text:'Different revision'}]);
-   await view.get('commentSyncButton').click();
-   assert.equal(view.get('commentText').value,'An unfinished draft');
-   await view.get('cancelComment').click();
-   assert.match(view.get('commentList').textContent,/Changed by teammate/);
-   assert.doesNotMatch(view.get('commentList').textContent,/Different revision/);
-   assert.equal(calls.some(m=>m.type==='comment-save'||m.type==='github-publish-comment'),false);
- }finally{view.workspace.dispose();}
+test('non-provider review cannot load comments, open a composer or write a sidecar',async()=>{
+ for(const hooks of [{localRuntime:true},{provider:'gitea'},{provider:'bitbucket'},{provider:'drive'},{vscode:true},{android:true,androidOnline:false}]){
+  const calls=[],view=workspaceRuntime(async m=>{calls.push(m);return[];},{...hooks,fileStore:{status(){throw Error('No sidecar access');}},directoryPicker(){throw Error('No folder picker');}});
+  view.load();await new Promise(setImmediate);
+  assert.equal(view.workspace.commentingEnabled,false);
+  view.get('commentsButton').click();
+  view.get('newComment').click();
+  view.get('pointComment').click();
+  assert.equal(view.get('commentsSidebar').hidden,true);
+  assert.equal(view.get('commentEditor').hidden,true);
+  view.get('commentText').value='Unpublished annotation';
+  await view.get('saveComment').click();
+  await view.workspace.refreshComments();
+  assert.equal(calls.some(m=>/^(?:comment-|chat-|github-publish)/.test(m.type)),false);
+  view.workspace.dispose();
+ }
 });
 
 test('iOS review export uses native Share with the same bounded payload as Android',async()=>{
@@ -2078,6 +2166,34 @@ test('GitLab annotation polling mounts with foreground lifecycle and source-scop
  view.workspace.dispose();assert.equal(disposed,true);
 });
 
+test('Comments keeps issues and discussions openable past the old catalogue cap',async()=>{
+ const requests=[];
+ const view=workspaceRuntime(async m=>{
+  if(m.type==='github-thread-read'){
+   requests.push(m);
+   return {kind:m.kind,number:m.number,title:'Discussion opened',state:'open',comments:[]};
+  }
+  if(m.type!=='chat-thread-list')return [];
+  const offset=(m.page-1)*20;
+  return {threads:Array.from({length:20},(_,i)=>({
+   kind:m.kind,number:offset+i+1,title:m.kind+' '+(offset+i+1),state:i%2?'closed':'open'
+  })),hasMore:m.page<6,...(m.kind==='discussion'&&m.page<6?{cursor:'page-'+(m.page+1)}:{})};
+ });
+ try{
+  view.load();view.get('commentsButton').click();await new Promise(setImmediate);
+  const reader=view.get('commentThreadReader'),rows=reader.querySelector('.chat-conversation-list'),more=action(reader,'Load more');
+  for(let page=2;page<=6;page++)await more.click();
+  assert.equal(rows.children.length,240);
+  assert.equal(more.hidden,true);
+  const issue=rows.children.find(row=>row.getAttribute('data-thread-key')==='issue:119');
+  const discussion=rows.children.find(row=>row.getAttribute('data-thread-key')==='discussion:119');
+  assert.match(issue.textContent,/issue 119/);
+  await discussion.click();
+  assert.equal(requests.at(-1).kind,'discussion');
+  assert.equal(requests.at(-1).number,119);
+ }finally{view.workspace.dispose();}
+});
+
 test('background comment sync keeps loaded pages, scroll, and the existing navigation control',async()=>{
  let sync,latest=false;const pages=[];
  const view=workspaceRuntime(async m=>{
@@ -2115,9 +2231,19 @@ test('phone comment Locate centers the saved point, clears obstructing panes and
  const chat=captureChat(),view=workspaceRuntime(undefined,{chatPanel:chat.panel,android:true,width:390});view.load();
  view.get('commentsButton').click();assert.equal(view.get('commentsSidebar').hidden,false);
  const anchor={...chat.options.getScope(),kind:'net',netName:'SIGNAL',position:{x:30,y:40}};
+ view.canvas.viewport.camera.world_to_screen=()=>({x:190,y:300});
  assert.equal(chat.options.onLocate(anchor),true);assert.equal(view.get('commentsSidebar').hidden,true);assert.equal(view.get('designInspector').hidden,true);
  const box=view.canvas.viewport.camera.bbox;assert.ok(Math.abs(box.x+box.w/2-30)<1e-8);assert.ok(Math.abs(box.y+box.h/2-40)<1e-8);assert.equal(box.w,8);assert.ok(box.h<20);
  const overlay=view.get('drawingHost').querySelector('.comment-focus-overlay');assert.equal(overlay.hidden,false);assert.equal(overlay.querySelector('.comment-focus-ring').hidden,false);
+ const toggle=view.get('frameControls').children.find(node=>node.id==='toggleCommentMarkers');
+ toggle.click();
+ assert.equal(overlay.hidden,true);
+ assert.equal(overlay.querySelector('.comment-focus-ring').hidden,true);
+ toggle.click();
+ assert.equal(overlay.hidden,true);
+ assert.equal(chat.options.onLocate(anchor),true);
+ assert.equal(overlay.hidden,false);
+ assert.equal(overlay.querySelector('.comment-focus-ring').hidden,false);
  overlay.querySelector('.comment-focus-return').dispatchEvent(new Event('click'));assert.equal(view.get('commentsSidebar').hidden,false);assert.equal(overlay.hidden,true);assert.equal(view.chatDraft().hasDraft(),true);assert.deepEqual(chat.calls,[]);view.workspace.dispose();
 });
 
@@ -2161,8 +2287,8 @@ test('next affected item keeps a selected marker and note beyond the first twent
 });
 
 
-test('KiCad local composer shares visible review levels and primary save with the extension without remote publication',async()=>{
- const calls=[],view=workspaceRuntime(async m=>{calls.push(m);return[];},{localRuntime:true});view.load();view.get('addCommentTab').click();const top=view.get('commentComposeTop');assert.equal(top.parentElement.id,'commentEditor');assert.equal(top.closest('#commentComposerMenu'),null);assert.equal(view.get('saveComment').parentElement.id,'commentPostRow');assert.equal(view.get('commentPublishSettings').hidden,true);
+test('GitHub composer retains the local draft option and does not publish on Save draft',async()=>{
+ const calls=[],view=workspaceRuntime(async m=>{calls.push(m);return[];});view.load();view.get('addCommentTab').click();assert.equal(view.workspace.commentingEnabled,true);
  assert.ok(view.get('commentSeverity').children.some(n=>n.value==='level-1'));view.get('commentSeverity').value='level-1';view.get('commentSeverity').onchange();assert.ok(view.get('commentSeverity').className.includes('severity-level-1'));view.get('commentText').value='Inspect resistor\nCheck its rating';await view.get('saveComment').click();assert.equal(calls.find(m=>m.type==='comment-save').comment.severity,'level-1');assert.equal(calls.some(m=>m.type==='github-publish-comment'||m.type==='comment-publish'),false);view.workspace.dispose();
 });
 
@@ -2728,7 +2854,30 @@ test('placing and replacing a point retains conversation destination and unsent 
  place();assert.equal(view.get('editorDestination').value,'existing-issue');assert.equal(view.get('editorThreadNumber').value,'12');view.get('commentText').value='Keep this draft';place();assert.equal(view.get('commentText').value,'Keep this draft');assert.equal(view.get('editorDestination').value,'existing-issue');assert.equal(view.get('editorThreadNumber').value,'12');assert.equal(calls.some(m=>m.type==='github-publish-comment'),false);view.workspace.dispose();
 });
 
-test('comment bubble pointer gestures do not dismiss its pane; linked local marker opens its thread',async()=>{
+test('locating a saved comment reuses its marker and Hide removes it after redraw',async()=>{
+ const chat=captureChat();
+ const note={id:'located-pin',text:'Review the selected pad',severity:'major',createdAt:'2026-10-01T00:00:00Z',
+  anchor:{repository:'wayri/fixture',ref:'main',file:'board.kicad_pcb',kind:'point',position:{x:8,y:10}}};
+ const view=workspaceRuntime(async message=>message.type==='comment-list'?[note]:[],{chatPanel:chat.panel});
+ view.load();await view.workspace.refreshComments();
+ assert.equal(chat.options.onLocate(note.anchor),true);
+ const focused=view.get('drawingHost').querySelector('.comment-focus-ring');
+ const saved=()=>view.get('commentPins').children.filter(node=>node.getAttribute('data-note-id')===note.id);
+ assert.equal(saved().length,1);
+ assert.match(saved()[0].className,/selected/);
+ assert.equal(focused.hidden,true);
+ const toggle=view.get('frameControls').children.find(node=>node.id==='toggleCommentMarkers');
+ await toggle.click();
+ await view.workspace.refreshComments();
+ assert.equal(saved().length,0);
+ assert.equal(focused.hidden,true);
+ await toggle.click();
+ assert.equal(saved().length,1);
+ assert.equal(focused.hidden,true);
+ view.workspace.dispose();
+});
+
+test('linked markers show the existing thread at the marker and return it to the sidebar',async()=>{
  const calls=[],note={id:'linked-bubble',text:'Review here',severity:'major',createdAt:'2026-10-01T00:00:00Z',anchor:{repository:'wayri/fixture',ref:'main',file:'board.kicad_pcb',kind:'point',position:{x:0,y:0}},remoteRefs:[{kind:'issue',repository:'wayri/fixture',number:12,url:'https://github.com/wayri/fixture/issues/12',publishedAt:'2026-10-01T00:00:00Z'}]};
  const view=workspaceRuntime(async m=>{calls.push(m);if(m.type==='comment-list')return[note];if(m.type==='github-thread-read')return{kind:'issue',number:12,title:'Review',url:note.remoteRefs[0].url,state:'open',author:'wayri',createdAt:note.createdAt,body:'Review',comments:[],warnings:[]};return[];});view.load();await view.workspace.refreshComments();
  const toggle=view.get('frameControls').children.find(node=>node.id==='toggleCommentMarkers');
@@ -2738,7 +2887,14 @@ test('comment bubble pointer gestures do not dismiss its pane; linked local mark
  assert.equal(view.get('commentPins').children.some(node=>node.attributes['data-note-id']===note.id),false);
  await toggle.click();
  assert.equal(toggle.attributes['aria-pressed'],'true');
- const pin=view.get('commentPins').children.find(n=>n.attributes['data-note-id']===note.id);assert.ok(pin);assert.equal(pin.attributes['data-severity'],'major');const down=new Event('pointerdown',{bubbles:true,cancelable:true});pin.dispatchEvent(down);assert.equal(down.cancelBubble,true);await pin.click();await new Promise(setImmediate);assert.ok(calls.some(m=>m.type==='github-thread-read'&&m.number===12));assert.equal(view.get('commentsSidebar').hidden,false);view.workspace.dispose();
+ const pin=view.get('commentPins').children.find(n=>n.attributes['data-note-id']===note.id);assert.ok(pin);assert.equal(pin.attributes['data-severity'],'major');const down=new Event('pointerdown',{bubbles:true,cancelable:true});pin.dispatchEvent(down);assert.equal(down.cancelBubble,true);await pin.click();await new Promise(setImmediate);assert.ok(calls.some(m=>m.type==='github-thread-read'&&m.number===12));
+ const overlay=view.get('drawingHost').querySelector('.comment-focus-overlay'),thread=view.get('commentThreadMessages');
+ assert.equal(thread.parentNode,overlay.querySelector('.comment-focus-body'));
+ assert.equal(view.get('commentsSidebar').hidden,true);
+ assert.match(thread.textContent,/Review/);
+ overlay.querySelector('.comment-focus-return').dispatchEvent(new Event('click'));
+ assert.equal(thread.parentNode,view.get('commentThreadReader'));
+ assert.equal(view.get('commentsSidebar').hidden,false);view.workspace.dispose();
 });
 
 
@@ -3069,4 +3225,74 @@ test('Layout ratsnest shows only pad islands separated by saved copper gaps',()=
  view.get('ratsnestToggle').click();
  assert.equal(wires().length,0);
  view.workspace.dispose();
+});
+
+test('variant updates existing schematic fields and highlights differences only over the selector',()=>{
+ const source='(kicad_sch (version 20250114) (lib_symbols (symbol "Device:R"))'+
+  ' (symbol (lib_id "Device:R") (at 30 40 0) (unit 1) (uuid "r1") (property "Reference" "R1" (at 30 37 0))'+
+  ' (property "Value" "10k" (at 30 43 0)) (property "Footprint" "Resistor:R_0402" (at 30 47 0) (effects (hide yes))))'+
+  ' (symbol (lib_id "Device:R") (at 50 40 0) (unit 1) (uuid "r2") (property "Reference" "R2" (at 50 37 0)) (property "Value" "10k" (at 50 43 0))))';
+ const file={path:'root.kicad_sch',content:source};
+ const initialModel=require('../design-model.js').buildProject([file],{schemaVersion:1,variants:[
+  {id:'bench',name:'Bench',parts:[{path:file.path,reference:'R1',properties:{Value:'22k',Footprint:'Resistor:R_0603'}}]}
+ ]});
+ const view=workspaceRuntime(undefined,{pcb:false,files:[file],initialModel});
+ try{
+  view.load();
+  const select=view.get('variantSelect'),toolbar=select.parentElement;
+  const saved=view.design.primitives.find(p=>p.property==='Value'&&p.uuid==='r1');
+  const other=view.design.primitives.find(p=>p.property==='Value'&&p.uuid==='r2');
+  assert.ok(saved&&other);
+  const changes=()=>descendants(view.get('reviewOverlay')).filter(node=>node.hasAttribute('data-variant-change'));
+  select.value='bench';select.onchange();
+  assert.equal(saved.text,'10k');
+  assert.equal(view.canvas.variantFieldText.get(saved),'22k');
+  assert.equal(view.canvas.variantFieldText.has(other),false);
+  assert.equal(changes().length,0);
+  assert.doesNotMatch(view.get('reviewOverlay').textContent,/Variant:/);
+  toolbar.dispatchEvent(new Event('pointerenter'));
+  assert.equal(changes().length,2,'the visible value and the part with a hidden changed field are marked');
+  assert.ok(changes().every(node=>node.getAttribute('data-variant-change').includes('r1')));
+  toolbar.dispatchEvent(new Event('pointerleave'));
+  assert.equal(changes().length,0);
+  assert.equal(view.canvas.variantFieldText.get(saved),'22k');
+  select.value='default';select.onchange();
+  assert.equal(view.canvas.variantFieldText.size,0);
+  toolbar.dispatchEvent(new Event('pointerenter'));
+  assert.equal(changes().length,0);
+ }finally{view.workspace.dispose();}
+});
+
+test('comment attachment thumbnails can remove one image independently',async()=>{
+ const attachments=['11111111-2222-3333-4444-555555555555','22222222-3333-4444-5555-666666666666'].map(id=>({
+  provider:'github',repository:'wayri/fixture',mime:'image/png',width:900,height:300,url:'https://github.com/user-attachments/assets/'+id
+ }));
+ const note={id:'attached-note',text:'Two examples',createdAt:'2026-10-27T04:00:00.000Z',severity:'info',state:'open',
+  anchor:{repository:'wayri/fixture',ref:'main',file:'board.kicad_pcb'},attachments};
+ const saved=[];
+ const view=workspaceRuntime(async message=>{
+  if(message.type==='comment-list')return [note];
+  if(message.type==='comment-save')saved.push(message.comment||message.note);
+  return [];
+ });
+ try{
+  view.load();await view.workspace.refreshComments();
+  const list=view.get('commentList'),buttons=descendants(list).filter(n=>n.tagName==='BUTTON');
+  const cards=descendants(list).filter(n=>n.tagName==='A'&&n.className==='comment-attachment-thumbnail');
+  assert.deepEqual(cards.map(n=>n.href),attachments.map(a=>a.url));
+  buttons.find(n=>n.textContent==='Edit').click();
+  const preview=view.get('capturePreview'),remove=view.get('removeCapture');
+  assert.equal(preview.parentElement,remove.parentElement);
+  assert.equal(remove.textContent,'×');
+  const listOfPreviews=preview.parentElement.parentElement;
+  assert.equal(listOfPreviews.children.length,2);
+  const secondRemove=descendants(listOfPreviews.children[1]).find(n=>n.tagName==='BUTTON');
+  secondRemove.click();
+  assert.equal(listOfPreviews.children.length,1);
+  assert.equal(preview.src,attachments[0].url);
+  assert.equal(view.get('commentText').value,note.text);
+  await view.get('saveComment').click();
+  assert.equal(saved.length,1);
+  assert.deepEqual(Array.from(saved[0].attachments,a=>a.url),[attachments[0].url]);
+ }finally{view.workspace.dispose();}
 });

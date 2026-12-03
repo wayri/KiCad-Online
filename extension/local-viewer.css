@@ -22,10 +22,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .host-pill-btn{min-height:calc(28px * var(--ui-scale,1));padding:0 9px;font-size:12px;background:var(--surface);border:1px solid var(--line);color:var(--muted)}
 .host-pill-btn:hover:not(:disabled){color:var(--text);background:var(--hover)}
 
-.workspace-project-name{display:inline-flex;align-items:center;min-width:0;max-width:clamp(110px,18vw,280px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--text);padding-left:8px;border-left:1px solid var(--line)}
+.workspace-project-name{display:block;flex:0 1 auto;min-width:0;max-width:clamp(140px,28vw,440px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--text);padding-left:8px;border-left:1px solid var(--line)}
 @media(min-width:1280px){.workspace-project-name[data-active-file]::after{content:' · ' attr(data-active-file);font-weight:450;color:var(--muted);margin-left:4px}}
 
 .altium-experimental-badge{display:inline-flex;align-items:center;height:23px;padding:0 9px;border-radius:999px;font-size:11px;font-weight:650;white-space:nowrap;background:rgba(245,158,11,.14);color:#fbbf24;border:1px solid rgba(245,158,11,.45);flex:0 0 auto}
+.altium-experimental-badge:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 body[data-ui-theme="light"] .altium-experimental-badge{background:rgba(217,119,6,.12);color:#b45309;border-color:rgba(217,119,6,.4)}
 
 .workspace-view-navigation{display:inline-flex;align-items:center;gap:2px;padding:2px;background:var(--surface);border:1px solid var(--line);border-radius:8px;flex:0 1 auto;overflow-x:auto;scrollbar-width:none;margin-inline:auto}

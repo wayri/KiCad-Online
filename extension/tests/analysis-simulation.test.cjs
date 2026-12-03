@@ -48,9 +48,43 @@ test('raw rejects ambiguous layouts and malformed indices without inventing samp
   ['0.005,0.006','NaN,0.006',/sample value/],
   ['Values:','Binary:',/Binary/]
  ])assert.throws(()=>data.parse('bad.raw',raw.replace(from,to)),pattern);
- assert.throws(()=>data.parse('multiple.raw',raw+'\n'+raw),/Incomplete/);
+ const multiple=data.parse('multiple.raw',raw+'\n'+raw.replace('AC Analysis','Second AC Analysis'));
+ assert.deepEqual(multiple.plots.map(plot=>plot.title),['AC Analysis','Second AC Analysis']);
+ assert.throws(()=>data.parse('multiple.raw',raw+'\n'+raw.replace('No. Points: 3','No. Points: 4')),/SPICE/);
  const budget=raw.replace('No. Variables: 3','No. Variables: 11').replace('No. Points: 3','No. Points: 200000');
  assert.throws(()=>data.parse('oversized.raw',budget),/dimensions/); // 4.4m real/imag cells, before allocating rows.
+});
+
+test('saved QSPICE binary AC uses a real frequency axis and preserves complex trace samples',()=>{
+ const header='Title: QSPICE fixture\nCommand: QSPICE\nPlotname: AC Analysis\nFlags: complex\nNo. Variables: 2\nNo. Points: 2\nVariables:\n0 frequency frequency\n1 V(out) voltage\nBinary:\n';
+ const samples=Buffer.alloc(48);
+ [10,.25,.5,100,.5,-.75].forEach((value,index)=>samples.writeDoubleLE(value,index*8));
+ const report=data.parse('test.qraw',Buffer.concat([Buffer.from(header),samples]));
+ assert.equal(report.family,'spice');
+ assert.deepEqual(report.plots[0].series.map(series=>series.points),[[{x:10,y:.25},{x:100,y:.5}],[{x:10,y:.5},{x:100,y:-.75}]]);
+ assert.equal(data.parse('source.qsch',Buffer.from([255,216,255,219,171,...Buffer.from('schematic\n')])).kind,'QSPICE schematic source');
+});
+
+test('saved ngspice binary analyses retain each plot boundary',()=>{
+ const block=(title,axis,x,y)=>{
+  const header='Title: test\nPlotname: '+title+'\nFlags: real\nNo. Variables: 2\nNo. Points: 1\nVariables:\n0 '+axis+' '+axis+'\n1 v(out) voltage\nBinary:\n';
+  const values=Buffer.alloc(16);values.writeDoubleLE(x);values.writeDoubleLE(y,8);
+  return Buffer.concat([Buffer.from(header),values]);
+ };
+ const a=block('Transient Analysis','time',0,1),b=block('DC sweep','voltage',12,8);
+ const report=data.parse('multiple.raw',Buffer.concat([a,b]));
+ assert.deepEqual(report.plots.map(plot=>plot.series[0].points[0]),[{x:0,y:1},{x:12,y:8}]);
+ assert.throws(()=>data.parse('multiple.raw',Buffer.concat([a,b.subarray(0,-1)])),/Incomplete/);
+});
+
+test('schematic hover reads the selected saved sweep and safely matches bare root signals',()=>{
+ const report=data.parse('saved.csv','time,V(OUT)\n0,1\n1,2\n0,3\n1,4\n');
+ report.probeCursor={x:1,sweep:1};
+ const matches=simulation.match(report,{netName:'OUT',qualifiedNetName:'/OUT'});
+ assert.equal(matches.length,1);
+ assert.deepEqual(simulation.cursorSample(matches[0]),{x:1,y:4});
+ assert.equal(simulation.cursorSample({...matches[0],cursor:{x:1,sweep:null}}),null);
+ assert.deepEqual(simulation.match(report,{netName:'OUT',qualifiedNetName:'/child/OUT'}),[]);
 });
 
 test('all declared raw signals are visible beyond generic table preview limit',()=>{
@@ -159,4 +193,15 @@ test('cards load real previews only for visible entries and cap concurrent and t
  assert.ok(requests.every(([path])=>path!==paths[0]));
  library.close();
  assert.equal(observer.observed.size,0);
+});
+
+test('saved branch currents probe only the exact scoped component',()=>{
+ const report=data.parse('branch.csv','time,I(V1),I(/child/V2)\n0,1,3\n1,2,4');
+ assert.equal(simulation.hasProbes(report),true);
+ assert.equal(simulation.catalogue(report).length,0);
+ assert.equal(simulation.matchDevice(report,{reference:'V1',qualifiedReference:'/V1'}).length,1);
+ assert.equal(simulation.matchDevice(report,{reference:'V1',qualifiedReference:'/child/V1'}).length,0);
+ const [branch]=simulation.matchDevice(report,{reference:'V2',qualifiedReference:'/child/V2'});
+ assert.equal(branch.series.signal.unit,'A');
+ assert.equal(branch.series.points.at(-1).y,4);
 });

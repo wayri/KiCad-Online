@@ -33,7 +33,7 @@ FILES.update({'managed-policy.js','managed-policy-schema.json','managed-policy-o
 FILES.add('chunked-replies.js')
 FILES.update(MODEL_FILES)
 FILES.update({'repository-explorer.js','repository-explorer.css','layer-colors.js'})
-FILES.update({'engineering-launcher.js', 'review-handoff.js', 'local-project.js', 'local-import.js', 'local-handoff.js', 'local-runtime.js', 'local-viewer.html', 'local-viewer.js', 'local-viewer.css', 'local-layout.js'})
+FILES.update({'engineering-launcher.js', 'review-handoff.js', 'local-project.js', 'local-import.js', 'eagle-import.js', 'local-handoff.js', 'local-runtime.js', 'local-viewer.html', 'local-viewer.js', 'local-viewer.css', 'local-layout.js'})
 FILES.update({'power-tree.js', 'altium-importer.js'})
 FILES.update({'analysis-spatial.js', 'analysis-overlay.js'})
 FILES.update({'project-analytics.html', 'project-analytics.css', 'project-analytics.js', 'project-analytics-session.js', 'project-analytics-stackup.js', 'project-analytics-stackup.css', 'copper-coverage.js'})

@@ -317,7 +317,7 @@ async function githubJson(url,signal) {
   return response.json();
 }
 
-async function githubFile(repository, ref, path, signal, previewOnly=false) {
+async function githubFile(repository, ref, path, signal, previewOnly=false, analysisBytes=false) {
   if (!KiCadBrowserData.validRepository(repository) || !KiCadBrowserData.validRef(ref) ||
       typeof path !== "string" || !path || path.startsWith("/") || path.split("/").some(part => !part || part === "." || part === ".." || /[\\:\x00-\x1f\x7f]/.test(part))) throw new Error("Invalid GitHub file location.");
   const limit = previewOnly?KiCadBrowserData.PREVIEW_BYTE_LIMIT:KiCadBrowserData.fileByteLimit(path);
@@ -336,8 +336,9 @@ async function githubFile(repository, ref, path, signal, previewOnly=false) {
     }
     if ([401,403,404].includes(response.status)) {
       const pinned=SHA.test(ref)?{sha:ref}:await githubSessionRead(repository,ref,'resolve','',8*1024*1024,signal);
-      const session=pinned&&await githubSessionRead(repository,pinned.sha,previewOnly?'asset':'file',path,limit,signal);
+      const session=pinned&&await githubSessionRead(repository,pinned.sha,(previewOnly||analysisBytes)?'asset':'file',path,limit,signal);
       if(session){
+        if(analysisBytes)return {encoding:'base64',base64:session.base64};
         if(!previewOnly)return session.content;
         const bytes=Uint8Array.from(atob(session.base64),character=>character.charCodeAt(0));
         if(bytes.byteLength>limit)throw Error('Project preview exceeds 512 KiB.');
@@ -368,10 +369,11 @@ async function githubFile(repository, ref, path, signal, previewOnly=false) {
       if (typeof data.content !== "string" || data.encoding !== "base64" || !/^[A-Za-z0-9+/=\r\n]*$/.test(data.content)) throw new Error("GitHub did not return KiCad file contents.");
       const binary = atob(data.content.replace(/\s/g, ""));
       if (binary.length > limit) throw new Error("KiCad file exceeds the browser preview size limit.");
+      if(analysisBytes)return {encoding:'base64',base64:data.content.replace(/\s/g,'')};
       return new TextDecoder().decode(Uint8Array.from(binary, ch => ch.charCodeAt(0)));
     }
     if (count > limit) throw new Error("KiCad file exceeds the browser preview size limit.");
-    return body;
+    return analysisBytes?KiCadBrowserData.savedAnalysisPayload(bytes):body;
   } catch (error) {
     if (error.name === "AbortError") throw new Error("GitHub file retrieval timed out.");
     throw error;
@@ -653,13 +655,15 @@ async function repositoryModelIndex(repository,ref){
     return {paths:listing.files.map(item=>item.path),snapshotRef:ref,warnings:listing.warnings};
   }
 }
-async function projectFile(repository,ref,file,signal,previewOnly=false){
+async function projectFile(repository,ref,file,signal,previewOnly=false,analysisBytes=false){
   if(!KiCadBrowserData.validRepository(repository)||!KiCadBrowserData.validRef(ref)||!KiCadGitHub.filePath(file))throw new Error('Invalid project file.');
   if(previewOnly&&/\.(?:schdoc|pcbdoc)$/i.test(file))throw Error('Converted Altium drawings do not support a bounded text preview.');
   const pinned=previewOnly&&!SHA.test(ref)?(await githubJson('https://api.github.com/repos/'+repository+'/commits/'+encodeURIComponent(ref),signal)).sha:ref;
   if(previewOnly&&!SHA.test(pinned||''))throw Error('No stable project revision.');
-  const content=await githubFile(repository,pinned,file,signal,previewOnly);
+  const binary=analysisBytes&&KiCadBrowserData.simulationBinaryPath(file);
+  const content=await githubFile(repository,pinned,file,signal,previewOnly,binary);
   if(content===null)throw Error('Project file unavailable.');
+  if(binary)return {path:file,...content,...(previewOnly?{snapshotRef:pinned}:{})};
   if(new TextEncoder().encode(content).byteLength>(previewOnly?KiCadBrowserData.PREVIEW_BYTE_LIMIT:KiCadBrowserData.fileByteLimit(file)))throw Error('Project file exceeds its size limit.');
   return {path:file,content,...(previewOnly?{snapshotRef:pinned}:{})};
 }
@@ -1442,9 +1446,9 @@ async function gitlabDispatch(message, sender,signal) {
       const snapshot=await api.resolve(repository,ref,file);
       return recentSnapshot(await KiCadBrowserData.loadProject(repository,snapshot.sha,file,api.file,api.directory,'gitlab',api.schematics),snapshot.sha);
     }
-    case 'project-inventory': return api.inventory(repository,ref,file,{analysisOnly:message.analysisOnly===true});
+    case 'project-inventory': return api.inventory(repository,ref,file,{analysisOnly:message.analysisOnly===true,formatOnly:message.formatOnly===true});
     case 'repo-model-index': return api.modelIndex(repository,ref);
-    case 'project-file': return api.projectFile(repository,ref,file,{previewOnly:message.previewOnly===true});
+    case 'project-file': return api.projectFile(repository,ref,file,{previewOnly:message.previewOnly===true,analysisBytes:message.analysisBytes===true});
     case 'project-search-files': return api.search(repository,ref,file);
     case 'revision-resolve': return api.resolve(repository,ref,file);
     case 'revision-branches': return api.branches(repository,ref,file);
@@ -1839,7 +1843,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       if(message.type==='chat-thread-list'){
        if(!['issue','discussion'].includes(message.kind))throw Error('Choose an Issue or Discussion.');
-       return websiteReviews().list(repository,message.kind);
+       return websiteReviews().list(repository,message.kind,message.cursor??null);
       }
       if(message.type==='github-discussion-categories')return websiteReviews().categories(repository);
       if(message.type==='github-annotations'){
@@ -2013,7 +2017,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'revision-resolve':
         if(!viewerSender(sender))throw new Error('Only extension viewers can resolve revisions.');return revisionResolve(message.repository,message.ref,message.file);
       case "project-file":
-        if(!viewerSender(sender)&&!pdfSender(sender)&&!analysisSender(sender)&&!fabricationSender(sender)&&!bomSender(sender))throw new Error('Only extension viewers can read project settings.');return projectFile(message.repository,message.ref,message.file,undefined,message.previewOnly===true);
+        if(!viewerSender(sender)&&!pdfSender(sender)&&!analysisSender(sender)&&!fabricationSender(sender)&&!bomSender(sender))throw new Error('Only extension viewers can read project settings.');return projectFile(message.repository,message.ref,message.file,undefined,message.previewOnly===true,message.analysisBytes===true);
       case "open-project-overview":
         if(!viewerSender(sender))throw new Error('Only extension viewers can open projects.');return openProjectWindow(message.repository,message.ref,message.file);
       case "project-search-files":

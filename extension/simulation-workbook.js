@@ -28,7 +28,7 @@
  function normalizeFiles(files){
   if(!Array.isArray(files)||files.length>limits.maxFiles)throw Error('Supply at most 64 simulation files.');
   let total=0;const seen=new Set();return files.map(file=>{
-   if(!file||typeof file.path!=='string'||!file.path||file.path.length>2048||/[\x00-\x1f\x7f]/.test(file.path)||!(/\.(wbk|txt)$/i.test(file.path)||data().waveformPath(file.path)))throw Error('Supply named workbooks or saved SPICE waveforms.');
+   if(!file||typeof file.path!=='string'||!file.path||file.path.length>2048||/[\x00-\x1f\x7f]/.test(file.path)||!(/\.(wbk|txt)$/i.test(file.path)||data().waveformPath(file.path)||data().spiceSourcePath(file.path)))throw Error('Supply named workbooks, SPICE sources or saved waveforms.');
    if(seen.has(file.path))throw Error('Duplicate simulation file path: '+file.path);seen.add(file.path);
    const size=fileSize(file.content);if(size===undefined||size>limits.maxFileBytes||(total+=size)>limits.maxTotalBytes)throw Error('Simulation input exceeds the 64 MiB file / 128 MiB total budget.');
    return {path:file.path,content:file.content};
@@ -65,7 +65,7 @@
  }
  function createSession(input,options={}){
   const files=normalizeFiles(input),workbooks=files.filter(f=>/\.wbk$/i.test(f.path));if(workbooks.length>1)throw Error('Open one workbook at a time.');
-  const workbook=workbooks.length?readWorkbook(workbooks[0].path,workbooks[0].content):null,results=files.filter(f=>! /\.wbk$/i.test(f.path)),byPath=new Map(results.map(f=>[f.path,f])),cache=new Map();
+  const workbook=workbooks.length?readWorkbook(workbooks[0].path,workbooks[0].content):null,sources=files.filter(f=>data().spiceSourcePath(f.path)),results=files.filter(f=>! /\.wbk$/i.test(f.path)&&!data().spiceSourcePath(f.path)),byPath=new Map(results.map(f=>[f.path,f])),cache=new Map();
   if(options.preloadedResult&&byPath.has(options.preloadedResult.path))cache.set(options.preloadedResult.path,options.preloadedResult);
   const warnings=[...(workbook?.warnings||[])],availableResults=[];let tabs=workbook?.tabs||[],activeTabId=tabs[0]?.id||null;
   let inputBytes;
@@ -83,6 +83,12 @@
   function report(path){if(cache.has(path)){const r=cache.get(path);cache.delete(path);cache.set(path,r);return r;}const f=byPath.get(path);if(!f)throw Error('Saved result is not loaded: '+path);const r=data().parse(path,f.content);if(!r.plots.length||r.plots.some(p=>p.type))throw Error('This file has no supported circuit waveforms.');cache.set(path,r);if(cache.size>2)cache.delete(cache.keys().next().value);return r;}
   // Preflight every result. Retain at most two parsed datasets, not all plot copies.
   for(const f of results){const r=report(f.path);for(const [plotIndex,p]of r.plots.entries())availableResults.push({path:f.path,plotIndex,title:p.title,analysis:kind(p.xLabel+' '+p.title)});if(!workbook)for(const [index,p]of r.plots.entries()){if(tabs.length>=limits.maxTabs)throw Error('Too many simulation plots.');tabs.push({id:'tab-'+tabs.length,title:p.title||f.path,analysis:kind(p.xLabel+' '+p.title),commands:[],saved:{traces:[]},binding:{path:f.path,plotIndex:index},selected:null,selectionEdited:false,cursorsEdited:false,cursorsRestored:false,xScale:kind(p.xLabel)==='AC'?'log':'linear',yScale:'linear',view:'auto',showGrid:true,sweepIndex:-1,range:null,cursors:{A:null,B:null}});}}
+  for(const file of sources){
+   if(tabs.length>=limits.maxTabs)throw Error('Too many simulation tabs.');
+   const source=data().parse(file.path,file.content);
+   const commands=source.fields.map(field=>field.value);
+   tabs.push({id:'source-'+tabs.length,title:source.title,analysis:'SOURCE',commands,saved:{traces:[]},binding:null,selected:[],cursors:{A:null,B:null}});
+  }
   activeTabId??=tabs[0]?.id||null;
   const getTab=id=>{const tab=tabs.find(t=>t.id===id);if(!tab)throw Error('Unknown workbook tab.');return tab;};
   function plotFor(tab){return tab.binding?report(tab.binding.path).plots[tab.binding.plotIndex]:null;}
@@ -94,7 +100,7 @@
   if(options.bindings!==undefined){if(!options.bindings||typeof options.bindings!=='object'||Array.isArray(options.bindings))throw Error('Invalid workbook result bindings.');for(const [id,binding]of Object.entries(options.bindings)){if(!binding||typeof binding.path!=='string')throw Error('Invalid result binding.');bindResult(id,binding.path,binding.plotIndex??0);}}
   function active(){const tab=tabs.find(t=>t.id===activeTabId)||null;if(!tab)return {tab:null,plot:null,traces:[]};return {tab,plot:plotFor(tab),traces:initialize(tab)};}
   function selectTab(id){getTab(id);activeTabId=id;active();return getState();}
-  function getState(){return {activeTabId,tabs:tabs.map(t=>({id:t.id,title:t.title,analysis:t.analysis,binding:t.binding?{...t.binding}:null,selected:[...(t.selected||[])],xScale:t.xScale,yScale:t.yScale,view:t.view,showGrid:t.showGrid,sweepIndex:t.sweepIndex,range:t.range?{...t.range}:null})),cursors:copy(tabs.find(t=>t.id===activeTabId)?.cursors||{A:null,B:null}),warnings:[...warnings]};}
+  function getState(){return {activeTabId,tabs:tabs.map(t=>({id:t.id,title:t.title,analysis:t.analysis,binding:t.binding?{...t.binding}:null,selected:[...(t.selected||[])],xScale:t.xScale,yScale:t.yScale,view:t.view,showGrid:t.showGrid,sweepIndex:t.sweepIndex,hasMultipleSweeps:t.id===activeTabId&&Boolean(t.cursors.A||t.cursors.B)&&segments(tracesFor(t)[0]||{}).length>1,range:t.range?{...t.range}:null})),cursors:copy(tabs.find(t=>t.id===activeTabId)?.cursors||{A:null,B:null}),warnings:[...warnings]};}
   function exportWorkbook(){if(!workbook)throw Error('No workbook is loaded.');if(workbook.legacy)return {path:workbook.path,content:workbook.content,warnings:['Legacy workbook exported unchanged; plot presentation edits are not written to this format.']};
    if(!tabs.some(t=>t.selectionEdited||t.cursorsEdited||t.showGrid!==t.saved.showGrid&&!(t.saved.showGrid===undefined&&t.showGrid)))return {path:workbook.path,content:workbook.content,warnings:[]};
    const exportWarnings=[];const document=copy(workbook.document);for(const tab of tabs){const saved=document.tabs[tab.sourceIndex];saved.showGrid=tab.showGrid;if(!tab.binding)continue;

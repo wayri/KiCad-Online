@@ -90,3 +90,15 @@ test('preview uses bounded raw GitHub bytes and never falls back to text retriev
  content=null;
  await assert.rejects(api.read(request),/preview is unavailable/);
 });
+
+test('metadata-only detection can find Altium beside a KiCad project without fetching drawings',async()=>{
+ const api=create({data,paths,buffer:{
+  inventory:async(_repository,sha,_signal,{scoped})=>{
+   assert.equal(scoped,false);
+   return {snapshotRef:sha,files:[{path:'design/KiCad.kicad_pro'},{path:'other/Altium.PrjPcb'}],warnings:[]};
+  },
+  file:async()=>{throw Error('Format detection must not read file contents');}
+ }});
+ const result=await api.read({type:'project-inventory',repository:'public/board',ref:fixture.sha,file:'design/KiCad.kicad_pro',formatOnly:true});
+ assert.deepEqual(result,{format:'mixed',snapshotRef:fixture.sha});
+});

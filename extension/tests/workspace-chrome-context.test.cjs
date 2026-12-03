@@ -28,3 +28,41 @@ test('light and VS Code workspace chrome preserve readable selected ink and head
  const printViewCss=fs.readFileSync(path.join(__dirname,'..','draftsman-workspace.css'),'utf8');
  assert.match(printViewCss,/body\[data-ui-theme=light\]\s+\.draftsman/);
 });
+
+test('BoM companion installs the viewport slot and remeasures the shadowed 3D toolbar',()=>{
+ const {nodes,doc}=fixture(),values=new Map();
+ let resize,mutate,cleaned=0;
+ const drawing={getBoundingClientRect:()=>({top:72}),append(child){nodes.set(child.id,child);child.parentNode=this;}};
+ const three={hidden:true,children:[]};
+ nodes.set('drawingHost',drawing);nodes.set('reviewWorkspace',{});nodes.set('threePane',three);
+ doc.createElement=tag=>{
+  assert.equal(tag,'div');
+  return {style:{setProperty:(key,value)=>values.set(key,value)},toggleAttribute:(key,value)=>values.set(key,value),
+   remove(){nodes.delete(this.id);}};
+ };
+ const host={location:{search:'?bomCompanion=1'},
+  ResizeObserver:class{constructor(cb){resize=cb;}observe(){}disconnect(){cleaned++;}},
+  MutationObserver:class{constructor(cb){mutate=cb;}observe(){}disconnect(){}},
+ };
+ const mounted=install(doc,host);
+ assert.equal(install(doc,host),mounted);
+ const slot=nodes.get('highlightBarSlot');
+ assert.equal(slot.parentNode,drawing);
+ assert.equal(slot.className,'viewport-highlight-slot');
+ assert.equal(values.get('--viewport-ribbon-inset'),'0px');
+ three.hidden=false;mutate();
+ assert.equal(values.get('data-awaiting-3d'),true);
+ let ribbonBottom=109;
+ const bar={getBoundingClientRect:()=>({bottom:ribbonBottom})};
+ const stage={getBoundingClientRect:()=>({top:ribbonBottom})};
+ three.children=[{children:[{shadowRoot:{querySelector:sel=>sel==='.stage'?stage:bar}}]}];mutate();
+ assert.equal(values.get('data-awaiting-3d'),false);
+ assert.equal(values.get('--viewport-ribbon-inset'),'37px');
+ ribbonBottom=153;resize();
+ assert.equal(values.get('--viewport-ribbon-inset'),'81px');
+ three.hidden=true;mutate();
+ assert.equal(values.get('--viewport-ribbon-inset'),'0px');
+ mounted.dispose();
+ assert.ok(cleaned>0);
+ assert.equal(nodes.has('highlightBarSlot'),false);
+});

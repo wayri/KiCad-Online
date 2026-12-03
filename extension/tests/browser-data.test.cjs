@@ -276,3 +276,20 @@ test('legacy child entry resolves its saved root before looking up the root cach
  const files=await data.loadProject('Ttl/vna2','2cf0efb22da56a168a7f07bf5e2c30631343997b','hw/sub/power.sch',async(_r,_s,path)=>{reads.push(path);return sources[path]??null;},null,'github',async()=>['hw/main.sch','hw/sub/power.sch']);
  assert.deepEqual(files.map(f=>f.path),['hw/main.sch','hw/sub/power.sch']);assert.equal(data.rootSheetPath(files,'hw/sub/power.sch'),'hw/main.sch');assert.equal(reads.filter(p=>p==='hw/main-cache.lib').length,1);assert.ok(!reads.includes('hw/sub/power-cache.lib'));assert.equal(files[0].legacyLibraries,files[1].legacyLibraries);
 });
+
+test('project formats distinguish Altium, native KiCad, and mixed source trees',()=>{
+ const {projectFormat,projectLoadingTitle,updateAltiumBadge}=require('../browser-data.js');
+ const converted={path:'Layout.kicad_pcb',content:'(kicad_pcb (generator "kicad-online-altium-experimental"))'};
+ assert.equal(projectFormat([converted,{path:'Layout.PcbDoc'},{path:'README.md'}]),'altium');
+ assert.equal(projectFormat(['hardware/Root.kicad_pro']),'kicad');
+ assert.equal(projectFormat(['artwork.gbr']),null);
+ assert.equal(projectFormat([{name:'Root.PrjPcb'},{name:'Root.kicad_sch'}]),'mixed');
+ assert.equal(projectFormat(['Other/Root.SchDoc'],'kicad'),'mixed');
+ assert.equal(projectLoadingTitle('altium'),'Loading an Altium project…');
+ const badge={setAttribute(name,value){this[name]=value;}};
+ updateAltiumBadge(badge,'altium');
+ assert.equal(badge.textContent,'A!');
+ assert.match(badge['aria-label'],/Altium support is experimental/);
+ updateAltiumBadge(badge,'kicad');
+ assert.equal(badge.hidden,true);
+});

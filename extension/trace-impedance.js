@@ -3,7 +3,7 @@
   "use strict";
 
   const c = 299792458;
-  const copperResistivityOhmMm = 1.72e-5;
+  const copperResistivityOhmMm = 1.724e-5; // WayriCAD Quick RLC nominal copper at 20 C.
   const eta = 376.73031366857;
   const maxObjects = 1000000;
   const maxTracks = 50000;
@@ -215,7 +215,249 @@
     const degrees = 360 * (delayPs * 1e-12) * frequencyHz;
     return Number.isFinite(degrees) ? degrees : null;
   }
-  const vertex = (layer, point) => JSON.stringify([layer, ...point]);
+  const vertex = (layer, point) => JSON.stringify([layer, ...point.map(n=>Math.round(n*1e6))]);
+  const savedId = node => field(node,"uuid") ?? field(node,"tstamp");
+  const mmLength = x => Number.isFinite(x) && x >= 0;
+
+  function viaSteps(stack, assumedCopperMm, assumedEr) {
+    const half = row => (positive(row.thicknessMm) ? row.thicknessMm : assumedCopperMm) / 2;
+    return stack.layers.slice(1).map((row,i) => {
+      const gap=stack.gaps[i], copperMm=half(stack.layers[i])+half(row);
+      if (gap?.length && gap.every(part=>positive(part.thicknessMm)) &&
+        [stack.layers[i],row].every(layer=>positive(layer.thicknessMm)||positive(assumedCopperMm))) {
+        const lengthMm=gap.reduce((sum,part)=>sum+part.thicknessMm,copperMm);
+        const delayPs=gap.every(part=>Number.isFinite(part.er)&&part.er>=1)
+          ? gap.reduce((sum,part)=>sum+part.thicknessMm*Math.sqrt(part.er),0) * lengthMm/(lengthMm-copperMm)*1e9/c
+          : null;
+        return {lengthMm,delayPs,spanSource:"saved copper-layer elevations"};
+      }
+      // Quick RLC uses the saved board thickness when its stackup is absent.
+      // Across multiple inner layers that fallback cannot give the actual span.
+      if (stack.layers.length===2 && positive(stack.boardThicknessMm)) {
+        const er=gap?.[0]?.er ?? assumedEr;
+        return {lengthMm:stack.boardThicknessMm,delayPs:er>=1?stack.boardThicknessMm*Math.sqrt(er)*1e9/c:null,spanSource:"saved board thickness"};
+      }
+      return {lengthMm:null,delayPs:null,spanSource:null};
+    });
+  }
+
+  // A binary heap keeps route selection proportional to routed edges on the
+  // chosen nets. Pads are terminal nodes and never act as intermediate vias.
+  function shortestRoutes(graph,start,targets,budget) {
+    const queue=[], distances=new Map([[start,0]]), parents=new Map(), remaining=new Set(targets);
+    function push(item) {
+      let i=queue.length;queue.push(item);
+      while(i>0){
+        const j=(i-1)>>1;
+        if(queue[j][0]<=item[0])break;
+        queue[i]=queue[j];i=j;
+      }
+      queue[i]=item;
+    }
+    function pop(){
+      const first=queue[0], last=queue.pop();
+      if(queue.length){
+        let i=0;
+        for(let child=1;child<queue.length;child=2*i+1){
+          if(child+1<queue.length&&queue[child+1][0]<queue[child][0])child++;
+          if(queue[child][0]>=last[0])break;
+          queue[i]=queue[child];i=child;
+        }
+        queue[i]=last;
+      }
+      return first;
+    }
+    push([0,start]);
+    while(queue.length&&remaining.size){
+      const [cost,node]=pop();
+      if(cost!==distances.get(node))continue;
+      if(--budget.remaining<0)throw new Error("Too many candidate paths to recommend endpoints. Pick both pads.");
+      remaining.delete(node);
+      if(node!==start&&node.startsWith("pad:"))continue;
+      for(const edge of graph.get(node)||[]){
+        const candidate=cost+edge.cost;
+        if(candidate >= (distances.get(edge.to)??Infinity))continue;
+        distances.set(edge.to,candidate);parents.set(edge.to,{from:node,edge});
+        push([candidate,edge.to]);
+      }
+    }
+    return {distances,parents};
+  }
+
+  function createRouteIndex(ast,design) {
+    checkBoard(ast);
+    const nets=listNets(ast),stack=readStackup(ast), copperOrder=stack.layers.map(layer=>layer.name);
+    const routes=new Map(nets.map(net=>[net.id,[]])), padShapes=new Map(), compiled=new Map();
+    for(const node of ast) if(["segment","arc","via","zone"].includes(tag(node))){
+      routes.get(field(node,"net"))?.push(node);
+    }
+    let havePads=Array.isArray(design?.primitives);
+    const recordPads=()=>{
+      if(!havePads){
+        havePads=true;
+        const renderer=root.KiCadPCBRenderer || (typeof require==="function"?require("./pcb-renderer.js"):null);
+        design=renderer?.build(ast,"",{packedZones:true});
+      }
+      for(const p of design?.primitives||[]){
+        if(p.type!=="pad" || p.kind!=="pad" || p.hole || p.padType==="np_thru_hole" ||
+          !copper(p.layer) || !routes.has(p.netId) || !p.padCenter || p.pinNumber==null)continue;
+        if(!padShapes.has(p.netId))padShapes.set(p.netId,[]);
+        padShapes.get(p.netId).push(p);
+      }
+    };
+    let indexedPads=false;
+    function compile(id){
+      if(compiled.has(id))return compiled.get(id);
+      if(!indexedPads){recordPads();indexedPads=true;}
+      const graph=new Map(), cells=new Map(), pads=new Map(), trackLocations=new Map();
+      const cellKey=(layer,x,y)=>JSON.stringify([layer,x,y]);
+      const connect=(a,b,value,reverse=value)=>{
+        if(!graph.has(a))graph.set(a,[]);
+        if(!graph.has(b))graph.set(b,[]);
+        graph.get(a).push({...value,to:b});graph.get(b).push({...reverse,to:a});
+      };
+      const at=(layer,point)=>{
+        const key=vertex(layer,point);
+        if(!trackLocations.has(key)){
+          trackLocations.set(key,{layer,point});
+          const [x,y]=point,cell=cellKey(layer,Math.floor(x),Math.floor(y));
+          if(!cells.has(cell))cells.set(cell,[]);
+          cells.get(cell).push(key);
+        }
+        return key;
+      };
+      const objects=routes.get(id)||[];
+      if(objects.length>maxTracks)throw new Error("Selected net routing graph exceeds the track budget.");
+      const viaContacts=new Map();
+      // Only track ends and actual ends of co-located stacked vias determine
+      // where a barrel can enter or leave the graph.
+      for(const node of objects) if(tag(node)==="via"){
+        const position=point(node,"at"), declared=(child(node,"layers")||[]).slice(1).map(value);
+        if(position.every(Number.isFinite)){
+          const key=vertex("",position);
+          if(!viaContacts.has(key))viaContacts.set(key,new Set());
+          for(const layer of declared)if(copperOrder.includes(layer))viaContacts.get(key).add(layer);
+        }
+      }
+      for(const node of objects) if(["segment","arc"].includes(tag(node))){
+        const start=point(node,"start"),end=point(node,"end"),layer=field(node,"layer");
+        const length=trackLength(node,start,end);
+        if(copper(layer)&&positive(length))connect(at(layer,start),at(layer,end),{track:node,cost:length});
+      }
+      // Vias connect only the layers used at this coordinate or their saved
+      // ends, including stacked microvias. No charge is made for a dangling stub.
+      const viaTrust=new Map();
+      for(const [i,node] of objects.entries()) if(tag(node)==="via"){
+        const position=point(node,"at"),ds=(child(node,"layers")||[]).slice(1).map(value);
+        const [from,to]=ds.map(layer=>copperOrder.indexOf(layer)).sort((a,b)=>a-b);
+        if(!position.every(Number.isFinite)||ds.length!==2||from<0||from===to)continue;
+        const drillMm=Number(field(node,"drill")),viaId=savedId(node)||"via-"+i;
+        const contacts=[];
+        for(let n=from;n<=to;n++){
+          const layer=copperOrder[n];
+          if(viaContacts.get(vertex("",position))?.has(layer)||trackLocations.has(vertex(layer,position)))contacts.push(n);
+        }
+        for(let j=1;j<contacts.length;j++){
+          const a=contacts[j-1],b=contacts[j],fromLayer=copperOrder[a],toLayer=copperOrder[b];
+          const via={id:viaId,start:a,end:b,fromLayer,toLayer,drillMm};
+          const edge={via,cost:0.001};
+          const x=vertex(fromLayer,position),y=vertex(toLayer,position);
+          const key=JSON.stringify([x,y]);
+          const overlapping=viaTrust.get(key);
+          if(overlapping)throw new Error("Overlapping saved via barrels make the routed path ambiguous.");
+          viaTrust.set(key,viaId);
+          connect(x,y,edge,{...edge,via:{...via,fromLayer:toLayer,toLayer:fromLayer}});
+        }
+      }
+      const hit=root.KiCadOwnedCanvas?.hitPrimitive || (typeof require==="function"?require("./owned-canvas.js").hitPrimitive:null);
+      for(const p of padShapes.get(id)||[]){
+        const {x,y}=p.padCenter;
+        if(![x,y].every(Number.isFinite))continue;
+        const number=String(p.pinNumber), reference=p.reference||"", uuid=p.uuid||null, ownerUuid=p.ownerUuid||null;
+        const padId=JSON.stringify([uuid,ownerUuid,reference,number,x,y]), padKey="pad:"+padId;
+        const radius=Math.min(7,Math.hypot(p.padWidth||0,p.padHeight||0)/2+0.000002);
+        const attached=new Set();
+        const center=vertex(p.layer,[x,y]);
+        if(graph.has(center))attached.add(center);
+        if(hit&&radius>0){
+          const shape={...p,width:Number.MIN_VALUE};
+          for(let col=Math.floor(x-radius);col<=Math.floor(x+radius);col++)for(let row=Math.floor(y-radius);row<=Math.floor(y+radius);row++){
+            for(const key of cells.get(cellKey(p.layer,col,row))||[]){
+              const [x,y]=trackLocations.get(key).point;
+              if(hit(shape,{x,y},0.000002))attached.add(key);
+            }
+          }
+        }
+        if(!attached.size)continue;
+        if(!pads.has(padId))pads.set(padId,{id:padId,uuid,ownerUuid,reference,number,label:reference?reference+"."+number:"Pad "+number,at:[x,y]});
+        for(const key of attached)if(!graph.get(padKey)?.some(edge=>edge.to===key))connect(padKey,key,{cost:1e-12});
+      }
+      const bound={graph,pads,latest:null};
+      compiled.set(id,bound);return bound;
+    }
+    function route(id,endpoints,steps,preferredRefs){
+      const {graph,pads}=compile(id);
+      const {start,end}=endpoints||{};
+      if(start&&!pads.has(start)||end&&!pads.has(end)) throw new Error("Pick a routed pad on the selected net.");
+      if(start&&start===end)throw new Error("Start and end pads must differ.");
+      if(pads.size<2){
+        if(start||end)throw new Error("This net has fewer than two connected routed pads.");
+        return null;
+      }
+      const compiledNet=compiled.get(id);
+      const key=JSON.stringify([start,end,preferredRefs,steps.map(row=>row.lengthMm)]);
+      if(compiledNet.latest?.key===key)return compiledNet.latest.route;
+      // Different stackup options can change the physical length of via edges.
+      for(const edges of graph.values())for(const edge of edges)if(edge.via){
+        const span=steps.slice(edge.via.start,edge.via.end);
+        edge.cost=span.every(row=>mmLength(row.lengthMm))?span.reduce((n,row)=>n+row.lengthMm,0):
+          (stack.boardThicknessMm??1.6)*span.length/Math.max(1,stack.layers.length-1);
+      }
+      const ordered=[...pads.values()].sort((a,b)=>a.label.localeCompare(b.label,undefined,{numeric:true})||a.id.localeCompare(b.id));
+      const atRef=ref=>ref?ordered.filter(pad=>pad.reference===ref):[];
+      const [preferStart,preferEnd]=preferredRefs||[];
+      const starts=start?[pads.get(start)]:atRef(preferStart);
+      const ends=end?[pads.get(end)]:atRef(preferEnd);
+      function longest(sources,sinks,reverse=false){
+        if(!reverse && sinks.length<sources.length){
+          const back=longest(sinks,sources,true);
+          if(!back)return null;
+          const edges=back.edges.reverse().map(edge=>edge.via?{...edge,via:{...edge.via,
+            fromLayer:edge.via.toLayer,toLayer:edge.via.fromLayer}}:edge);
+          return {...back,startPad:back.endPad,endPad:back.startPad,edges};
+        }
+        if(sources.length>128)throw new Error("This net has many terminals. Pick a source pad to recommend an endpoint.");
+        const budget={remaining:2000000};
+        let best=null;
+        for(const a of sources){
+          const from="pad:"+a.id;
+          const candidates=sinks.filter(b=>b.id!==a.id);
+          const {distances,parents}=shortestRoutes(graph,from,candidates.map(b=>"pad:"+b.id),budget);
+          for(const b of candidates){
+            let cursor="pad:"+b.id;
+            const distance=distances.get(cursor);
+            if(distance===undefined||best&&distance<=best.distance+1e-10)continue;
+            const edges=[];
+            while(cursor!==from){
+              const step=parents.get(cursor);
+              edges.push(step.edge);cursor=step.from;
+            }
+            if(!edges.some(edge=>edge.track))continue;
+            best={startPad:a,endPad:b,edges:edges.reverse(),distance,routeSelection:start&&end?"picked":"recommended"};
+          }
+        }
+        return best;
+      }
+      let result=longest(starts.length?starts:ordered,ends.length?ends:ordered);
+      if(!result&&(preferStart||preferEnd)){
+        result=longest(start?starts:ordered,end?ends:ordered);
+      }
+      if(!result&&(start||end))throw new Error("No routed trace path joins the selected pads.");
+      compiledNet.latest={key,route:result};
+      return result;
+    }
+    return {ast,nets,stack,pads:id=>[...compile(id).pads.values()],route,objects:id=>routes.get(id)||[]};
+  }
 
   function selection(ids) {
     if (ids == null) return null;
@@ -225,7 +467,35 @@
     return ids.length === 0 || ids.size === 0 ? null : new Set(ids);
   }
 
-  function measure(ast, net, geometryByLayer, copperByLayer, assumedCopperMm, frequencyHz, ids) {
+  // WayriCAD Quick RLC uses the saved finished drill as the inner
+  // diameter. The conductive cross-section is the full plated annulus.
+  function viaSections(route,steps,platingMm) {
+    const groups=new Map();
+    for(const {via} of route?.edges||[]){
+      if(!via)continue;
+      const span=steps.slice(via.start,via.end);
+      const lengthMm=span.every(row=>row.lengthMm!==null)?span.reduce((sum,row)=>sum+row.lengthMm,0):null;
+      const delayPs=span.every(row=>row.delayPs!==null)?span.reduce((sum,row)=>sum+row.delayPs,0):null;
+      const area=positive(via.drillMm)&&positive(platingMm)?Math.PI*platingMm*(via.drillMm+platingMm):null;
+      const existing=groups.get(via.id);
+      if(existing){
+        existing.toLayer=via.toLayer;
+        existing.lengthMm=existing.lengthMm===null||lengthMm===null?null:existing.lengthMm+lengthMm;
+        existing.delayPs=existing.delayPs===null||delayPs===null?null:existing.delayPs+delayPs;
+      }else{
+        groups.set(via.id,{id:via.id,fromLayer:via.fromLayer,toLayer:via.toLayer,lengthMm,delayPs,
+          drillMm:positive(via.drillMm)?via.drillMm:null,platingMm,crossSectionMm2:area,
+          spanSource:lengthMm===null?null:span[0]?.spanSource});
+      }
+    }
+    return [...groups.values()].map(via=>({...via,resistanceOhm:via.lengthMm!==null&&via.crossSectionMm2!==null?
+      copperResistivityOhmMm*via.lengthMm/via.crossSectionMm2:null}));
+  }
+  function sumKnown(rows,property){
+    return rows.every(row=>Number.isFinite(row[property]))?rows.reduce((sum,row)=>sum+row[property],0):null;
+  }
+
+  function measure(objects, net, geometryByLayer, copperByLayer, assumedCopperMm, frequencyHz, ids, routedPath, steps, platingMm) {
     const sections = new Map();
     const vertices = new Map();
     const seenIds = new Set();
@@ -234,8 +504,9 @@
     let invalidTracks = 0;
     let lengthMm = 0;
     let routedZone = false;
-    let straight = null;
-    for (const node of ast) {
+    const straightSegments = [];
+    const pathTracks=routedPath?new Set(routedPath.edges.flatMap(edge=>edge.track?[edge.track]:[])):null;
+    for (const node of pathTracks||objects) {
       const kind = tag(node);
       if (!["segment", "arc", "via", "zone"].includes(kind) || field(node, "net") !== net.id) continue;
       if (ids) {
@@ -264,7 +535,7 @@
         invalidTracks++;
         continue;
       }
-      if (tracks === 1 && kind === "segment") straight = { start, end, widthMm, length };
+      if (kind === "segment") straightSegments.push({start,end,layer,widthMm,length});
       lengthMm += length;
       const a = vertex(layer, start);
       const b = vertex(layer, end);
@@ -314,18 +585,27 @@
       }
       simpleRoute = visited.size === vertices.size;
     }
-    const delayPs = simpleRoute && rows.every(section => section.delayPs !== null)
-      ? rows.reduce((sum, section) => sum + section.delayPs, 0) : null;
-    const seriesResistance = simpleRoute && rows.every(section => section.resistanceOhm !== null)
-      ? rows.reduce((sum, section) => sum + section.resistanceOhm, 0) : null;
+    if (routedPath) simpleRoute=true;
+    if (routedPath) routedZone=objects.some(node=>tag(node)==="zone");
+    const vias=viaSections(routedPath,steps,platingMm);
+    const viaLengthMm=routedPath?sumKnown(vias,"lengthMm"):null;
+    const viaDelayPs=sumKnown(vias,"delayPs");
+    const viaResistanceOhm=routedPath?sumKnown(vias,"resistanceOhm"):null;
+    const trackDelayPs=simpleRoute?sumKnown(rows,"delayPs"):null;
+    const traceResistanceOhm=simpleRoute?sumKnown(rows,"resistanceOhm"):null;
+    const delayPs=trackDelayPs===null||viaDelayPs===null?null:trackDelayPs+viaDelayPs;
+    const seriesResistance=traceResistanceOhm===null||routedPath&&viaResistanceOhm===null?null:traceResistanceOhm+(viaResistanceOhm??0);
     const result = {
       resistanceOhm: positive(seriesResistance) ? seriesResistance : null,
-      net: net.name, id: net.id, lengthMm: invalidTracks ? null : lengthMm,
+      traceResistanceOhm,viaResistanceOhm,viaLengthMm,vias,
+      startPad:routedPath?.startPad??null,endPad:routedPath?.endPad??null,routeSelection:routedPath?.routeSelection??null,
+      net: net.name, id: net.id, lengthMm: invalidTracks ? null : lengthMm+(viaLengthMm??0),
+      traceLengthMm:invalidTracks?null:lengthMm,
       delayPs, phaseDeg: phase(delayPs, frequencyHz), tracks, invalidTracks,
-      viaCount, routedZone, simpleRoute, sections: rows,
-      scope: ids ? "selected tracks" : "total routed copper"
+      viaCount: routedPath?vias.length:viaCount, routedZone, simpleRoute, sections: rows,
+      scope: routedPath?"pad-to-pad":ids?"selected tracks":"total routed copper"
     };
-    return { result, straight: tracks === 1 ? straight : null };
+    return { result, straightSegments };
   }
 
   function parallelGap(first, second) {
@@ -346,14 +626,69 @@
     return positive(gap) ? gap : null;
   }
 
+  function routedGap(first,second,width,height) {
+    const longest=segments=>segments.slice().sort((a,b)=>b.length-a.length).slice(0,160);
+    const candidates=[],longestSecond=longest(second);
+    for(const a of longest(first)){
+      const dx=(a.end[0]-a.start[0])/a.length,dy=(a.end[1]-a.start[1])/a.length;
+      let best=null;
+      for(const b of longestSecond){
+        const project=([x,y])=>[(x-a.start[0])*dx+(y-a.start[1])*dy,(y-a.start[1])*dx-(x-a.start[0])*dy];
+        const [[left,s1],[right,s2]]=[project(b.start),project(b.end)].sort((a,b)=>a[0]-b[0]);
+        const length=Math.min(right,a.length)-Math.max(left,0);
+        const gap=Math.abs((s1+s2)/2)-width;
+        if(length<Math.min(a.length,b.length)*0.4||Math.abs(s1-s2)>0.002||!positive(gap)||gap>Math.max(5*width,3*height))continue;
+        if(!best||length>best.length)best={gap,length};
+      }
+      if(best)candidates.push(best);
+    }
+    if(!candidates.length)return null;
+    candidates.sort((a,b)=>a.gap-b.gap);
+    const midpoint=candidates.reduce((sum,item)=>sum+item.length,0)/2;
+    let seen=0;
+    for(const item of candidates)if((seen+=item.length)>=midpoint)return item.gap;
+    return null;
+  }
+
+  function pairSections(first,second,pairGapMm,selected) {
+    const a=first.result,b=second.result,sections=[];
+    if(!a.simpleRoute||!b.simpleRoute)return sections;
+    const corresponding=new Map(b.sections.map(row=>[JSON.stringify([row.layer,row.widthMm]),row]));
+    for(const row of a.sections){
+      const peer=corresponding.get(JSON.stringify([row.layer,row.widthMm]));
+      const geometry=row.geometry;
+      if(!peer||!geometry||!positive(row.impedanceOhm)||!positive(row.widthMm))continue;
+      const local=route=>route.straightSegments.filter(item=>item.layer===row.layer&&item.widthMm===row.widthMm);
+      const left=local(first),right=local(second);
+      const exact=left.length===1&&right.length===1?parallelGap(left[0],right[0]):null;
+      const sample=exact===null&&(a.routeSelection||b.routeSelection)?routedGap(left,right,row.widthMm,geometry.heightMm):null;
+      const gapMm=pairGapMm??exact??sample;
+      if(gapMm===null)continue;
+      const microstrip=geometry.topology==="microstrip";
+      // TI LVDS Owner's Manual, SNLA187, edge-coupled microstrip.
+      const differentialOhm=microstrip
+        ? 2*row.impedanceOhm*(1-0.48*Math.exp(-0.96*gapMm/geometry.heightMm))
+        : idealPair(row.widthMm,gapMm,geometry);
+      if(!positive(differentialOhm))continue;
+      sections.push({layer:row.layer,widthMm:row.widthMm,gapMm,differentialOhm,
+        gapSource:pairGapMm!==null?"supplied":exact!==null?(selected?"selected parallel segments":"parallel routed segments"):"measured parallel sections",
+        model:microstrip?"Edge-coupled microstrip approximation":"Ideal zero-thickness edge-coupled symmetric stripline"});
+    }
+    return sections;
+  }
+
   function analyze(ast, {
-    net, pairNet, frequencyHz = null, referenceLayers, pairGapMm = null, trackIds, pairTrackIds, assumedCopperMm = null, assumedEr = null
+    net, pairNet, frequencyHz = null, referenceLayers, pairGapMm = null, trackIds, pairTrackIds, assumedCopperMm = null, assumedEr = null,
+    routeIndex, endpoints, pairEndpoints, viaPlatingMm = .025
   } = {}) {
     if (frequencyHz !== null && !positive(frequencyHz)) throw new Error("Frequency must be positive and finite in Hz.");
     if (pairGapMm !== null && !positive(pairGapMm)) throw new Error("Pair edge gap must be positive and finite in mm.");
     if (assumedCopperMm !== null && !positive(assumedCopperMm)) throw new Error("Assumed copper thickness must be positive and finite.");
     if (assumedEr !== null && (!Number.isFinite(assumedEr) || assumedEr < 1)) throw new Error("Relative permittivity must be at least 1.");
-    const nets = listNets(ast);
+    if (viaPlatingMm !== null && !positive(viaPlatingMm)) throw new Error("Via wall plating thickness must be positive.");
+    routeIndex??=createRouteIndex(ast);
+    if(routeIndex.ast!==ast)throw new Error("Routed pads belong to a different PCB revision.");
+    const {nets,stack}=routeIndex;
     const resolve = selector => {
       const exact = nets.find(item => item.id === selector);
       if (exact) return exact;
@@ -364,48 +699,55 @@
     const first = resolve(net);
     const second = pairNet == null ? null : resolve(pairNet);
     if (second?.id === first.id) throw new Error("Select two distinct differential pair nets.");
-    const stack = readStackup(ast);
     const geometryByLayer = new Map(stack.layers.map(({ name }) => [name, crossSection(stack, name, referenceLayers, assumedCopperMm, assumedEr)]));
     const copperByLayer = new Map(stack.layers.map(({ name, thicknessMm }) => [name, thicknessMm]));
-    const firstRoute = measure(ast, first, geometryByLayer, copperByLayer, assumedCopperMm, frequencyHz, selection(trackIds));
-    const secondRoute = second ? measure(ast, second, geometryByLayer, copperByLayer, assumedCopperMm, frequencyHz, selection(pairTrackIds)) : null;
+    const steps=viaSteps(stack,assumedCopperMm,assumedEr);
+    const firstIds=selection(trackIds),secondIds=selection(pairTrackIds);
+    let firstPath=firstIds?null:routeIndex.route(first.id,endpoints,steps);
+    const refs=path=>path?[path.startPad.reference,path.endPad.reference]:null;
+    const secondPath=second&&!secondIds?routeIndex.route(second.id,pairEndpoints,steps,refs(firstPath)):null;
+    if (secondPath && (pairEndpoints?.start||pairEndpoints?.end) && !firstIds && !(endpoints?.start&&endpoints?.end)){
+      firstPath=routeIndex.route(first.id,endpoints,steps,refs(secondPath));
+    }
+    const report=(route,ids,path)=>measure(routeIndex.objects(route.id),route,geometryByLayer,copperByLayer,assumedCopperMm,frequencyHz,ids,path,steps,viaPlatingMm);
+    const firstRoute=report(first,firstIds,firstPath),secondRoute=second?report(second,secondIds,secondPath):null;
     const primary = firstRoute.result;
     const secondary = secondRoute?.result ?? null;
     let pair = null;
     if (secondary) {
       const simple = primary.simpleRoute && secondary.simpleRoute;
-      const [a] = primary.sections;
-      const [b] = secondary.sections;
-      const sameSection = simple && primary.sections.length === 1 && secondary.sections.length === 1 &&
-        a.layer === b.layer && a.widthMm === b.widthMm;
+      const fullLengths=simple&&[primary,secondary].every(path=>!path.viaCount||path.viaLengthMm!==null);
       const skewPs = primary.delayPs === null || secondary.delayPs === null ? null : primary.delayPs - secondary.delayPs;
-      const measuredGap = sameSection ? parallelGap(firstRoute.straight, secondRoute.straight) : null;
-      const gapMm = pairGapMm ?? measuredGap;
+      const sections=pairSections(firstRoute,secondRoute,pairGapMm,Boolean(firstIds&&secondIds));
+      const uniform=sections.length===1&&primary.sections.length===1&&secondary.sections.length===1?sections[0]:null;
+      const originalEnds=refs(firstPath), otherEnds=refs(secondPath);
+      const endpointMatch=originalEnds?.every(Boolean)&&otherEnds?.every(Boolean)?
+        originalEnds.slice().sort().join("\0")===otherEnds.slice().sort().join("\0"):null;
       pair = {
-        skewMm: simple ? primary.lengthMm - secondary.lengthMm : null,
-        skewPs,
-        phaseSkewDeg: phase(skewPs, frequencyHz),
-        differentialOhm: sameSection && a.impedanceOhm !== null ? idealPair(a.widthMm, gapMm, a.geometry) : null,
-        gapMm,
-        gapSource: pairGapMm !== null ? "supplied" : measuredGap !== null ? (trackIds && pairTrackIds ? "selected parallel segments" : "parallel routed segments") : null,
-        model: "Ideal zero-thickness edge-coupled symmetric stripline"
+        skewMm: simple ? (fullLengths?primary.lengthMm-secondary.lengthMm:primary.traceLengthMm-secondary.traceLengthMm) : null,
+        lengthBasis:fullLengths?"full path":"planar trace length only",
+        skewPs,phaseSkewDeg: phase(skewPs, frequencyHz),
+        differentialOhm:uniform?.differentialOhm??null,gapMm:uniform?.gapMm??pairGapMm,
+        gapSource:uniform?.gapSource??null,model:uniform?.model??null,sections,endpointMatch,
+        meanLengthMm:fullLengths?(primary.lengthMm+secondary.lengthMm)/2:null,
+        meanDelayPs:skewPs===null?null:(primary.delayPs+secondary.delayPs)/2
       };
     }
     return {
       frequencyHz, primary, secondary, pair,
       limitations: [
-        "Quasi-static estimates assume continuous user-selected reference planes. Copper coverage and return path continuity are unverified.",
-        "Routed length sums saved segment and arc centerlines. Delay and positive unwrapped phase lag require a single connected, unbranched track route without vias or zones.",
-        "DC resistance uses saved copper thickness or the supplied assumption for layers with missing thickness, with nominal copper resistivity at 20 °C. Section values sum trace copper only. A route total requires one continuous, unbranched path, with no via or zone contribution.",
-        "Skew is primary minus secondary. Time and phase skew use uncoupled per-net delay.",
-        "Differential impedance uses the gap from matching parallel straight segments or a supplied uniform edge gap. It assumes zero-thickness symmetric stripline.",
-        "Two-layer dielectric estimates show the assumed permittivity and the derived height. Confirm the reference plane and fabrication stackup before relying on the estimate.",
-        "Pad and via transitions, solder mask, nearby copper, dielectric loss and frequency dispersion are outside these models."
+        "Pad-to-pad routing follows saved trace endpoints, arcs and via spans. The recommendation uses the longest of the shortest connected pad paths. A source label identifies measurement direction, not necessarily the circuit driver.",
+        "Route resistance is a series estimate. Copper pours, alternate paths, package and pad contact resistance are outside this estimate.",
+        "DC resistance uses nominal copper resistivity at 20 °C. Via resistance uses the full annular plating area and the traversed layer-to-layer span. Confirm assumed plating with the fabricator.",
+        "Via delay estimates dielectric transit only. Antipads, stubs, return current and discontinuities are outside the signal model.",
+        "Impedance assumes continuous reference planes. Differential estimates apply to sections with equal trace widths and measured or supplied spacing.",
+        "Skew compares the calculated lengths and uncoupled per-net delays. Confirm that both legs use corresponding endpoint components.",
+        "Two-layer dielectric estimates show the assumed permittivity and the derived height. Confirm the fabrication stackup and reference plane."
       ]
     };
   }
 
-  const api = { analyze, listNets, readStackup };
+  const api = { analyze, listNets, readStackup, createRouteIndex };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.KiCadTraceImpedance = api;
 })(globalThis);

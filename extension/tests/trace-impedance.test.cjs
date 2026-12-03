@@ -9,7 +9,7 @@ const copper = name => `(layer "${name}" (type "copper") (thickness .035))`;
 const dielectric = (index, thickness) => `(layer "dielectric ${index}" (type "core") (thickness ${thickness}) (epsilon_r 4.2))`;
 const stack = [copper("F.Cu"), dielectric(1, .18), copper("In1.Cu"), dielectric(2, .2),
   copper("In2.Cu"), dielectric(3, .2), copper("B.Cu")].join(" ");
-const board = (routes, stackup = stack) => parse(`(kicad_pcb
+const board = (routes, stackup = stack) => parse(`(kicad_pcb (version 20260206)
   (layers (0 "F.Cu" signal) (4 "In1.Cu" power) (6 "In2.Cu" signal) (2 "B.Cu" power))
   (setup (stackup ${stackup}))
   (net 3 "legacy")
@@ -49,7 +49,7 @@ test("DC trace resistance uses each saved section and needs no reference plane",
   const route = track("a", 3, "F.Cu", .25, "0 0", "10 0") +
     track("b", 3, "F.Cu", .5, "10 0", "30 0");
   const { primary } = analyze(board(route), { net: 3 });
-  const section = 1.72e-8 * .01 / (.00025 * 35e-6);
+  const section = 1.724e-8 * .01 / (.00025 * 35e-6);
   close(primary.sections[0].resistanceOhm, section);
   close(primary.sections[1].resistanceOhm, section);
   close(primary.resistanceOhm, 2 * section);
@@ -72,7 +72,7 @@ test("DC trace resistance uses each saved section and needs no reference plane",
 test("major and minor routed arcs use the saved middle point", () => {
   const major = analyze(board(arc("1 0", "-1 0", "0 1")), { net: 3 });
   close(major.primary.lengthMm, 1.5 * Math.PI);
-  close(major.primary.resistanceOhm, 1.72e-8 * (1.5 * Math.PI / 1000) / (.00032 * 35e-6));
+  close(major.primary.resistanceOhm, 1.724e-8 * (1.5 * Math.PI / 1000) / (.00032 * 35e-6));
   const minor = analyze(board(arc("0 1", ".7071067811865476 .7071067811865476", "1 0")), { net: 3 });
   close(minor.primary.lengthMm, Math.PI / 2);
   const invalid = analyze(board(arc("0 0", "1 0", "2 0")), { net: 3 });
@@ -132,7 +132,7 @@ test("routed branch, disconnected segments and vias cannot produce end-to-end de
   }
 });
 
-test("outer pair reports skew and rejects invented differential impedance", () => {
+test("outer pair reports skew and uses the coupled microstrip approximation", () => {
   const ast = board(track("a", 3, "F.Cu", .32, "0 0", "10 0") +
     track("b", '"minus"', "F.Cu", .32, "0 .5", "8 .5"));
   const { pair } = analyze(ast, { net: 3, pairNet: "minus", referenceLayers: outer,
@@ -140,7 +140,8 @@ test("outer pair reports skew and rejects invented differential impedance", () =
   close(pair.skewMm, 2);
   close(pair.skewPs, 2e9 * Math.sqrt(3.0476264573048075) / 299792458);
   close(pair.phaseSkewDeg, 0.72 * pair.skewPs);
-  assert.equal(pair.differentialOhm, null);
+  close(pair.differentialOhm,2*52.03423575997775*(1-0.48*Math.exp(-0.96)));
+  assert.match(pair.model,/microstrip/);
   assert.throws(() => analyze(ast, { net: 3, pairNet: "legacy" }), /distinct/);
   assert.throws(() => analyze(ast, { net: 3, frequencyHz: Infinity }), /frequency/i);
 });
@@ -148,7 +149,7 @@ test("outer pair reports skew and rejects invented differential impedance", () =
 test("standalone script exposes the same browser-safe API", () => {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync(require.resolve("../trace-impedance.js"), "utf8"), context);
-  assert.deepEqual(Object.keys(context.KiCadTraceImpedance), ["analyze", "listNets", "readStackup"]);
+  assert.deepEqual(Object.keys(context.KiCadTraceImpedance), ["analyze", "listNets", "readStackup", "createRouteIndex"]);
 });
 
 test("two-layer defaults use saved thickness and require a chosen reference for signal estimates", () => {
@@ -156,7 +157,7 @@ test("two-layer defaults use saved thickness and require a chosen reference for 
   const ast=parse('(kicad_pcb (general (thickness 1.6)) (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) '+route+')');
   const options={net:3,assumedCopperMm:.035,assumedEr:4.2};
   const res=analyze(ast,options).primary;
-  close(res.resistanceOhm,1.72e-5*10/(.32*.035));
+  close(res.resistanceOhm,1.724e-5*10/(.32*.035));
   assert.equal(res.sections[0].geometry,null);
   const estimated=analyze(ast,{...options,referenceLayers:{"F.Cu":["B.Cu"]}}).primary;
   const row=estimated.sections[0];
@@ -188,11 +189,73 @@ test("docked calculator follows board selections, preloads resistance and leaves
   let output=host.find(node=>node.className==="trace-impedance-output").text();
   assert.match(output,/Picked traces/);
   assert.match(output,/35 µm assumed/);
-  assert.ok(output.includes("15.357 mΩ"));
+  assert.ok(output.includes("15.393 mΩ"));
   assert.doesNotMatch(output,/Differential pair|unrelated/);
   view.followSelection("unrelated",[]);
   await new Promise(resolve=>setTimeout(resolve,175));
   output=host.find(node=>node.className==="trace-impedance-output").text();
   assert.match(output,/unrelated Entire net/);
   assert.doesNotMatch(output,/legacy|Picked traces/);
+});
+
+const pad = (ref, pin, net, layer, position) => '(footprint "Test:Pad" (layer "'+layer+'") (at '+position+') (uuid "'+ref+'-owner-'+pin+'")'
+  +' (property "Reference" "'+ref+'" (at 0 0) (layer "'+layer+'")) (pad "'+pin+'" smd rect (at 0 0) (size 0.6 0.6) (layers "'
+  +layer+'") (net '+net+') (uuid "'+ref+'-'+pin+'")))';
+const via = (id,net,position,from,to,extra='') => '(via '+extra+' (at '+position+') (size .55) (drill .3) (layers "'
+  +from+'" "'+to+'") (net '+net+') (uuid "'+id+'"))';
+
+test("recommendation picks the longest reachable pad route and charges only traversed barrel spans",()=>{
+  const ast=board([
+    pad('U1',1,3,'F.Cu','0 0'),pad('J1',1,3,'B.Cu','40 0'),pad('TP1',1,3,'F.Cu','5 4'),
+    pad('J9',1,3,'F.Cu','100 0'),pad('J9',2,3,'F.Cu','101 0'),
+    track('start',3,'F.Cu',.2,'0 0','5 0'),track('arm',3,'F.Cu',.2,'5 0','5 4'),
+    track('front',3,'F.Cu',.2,'5 0','10 0'),via('through',3,'10 0','F.Cu','B.Cu'),
+    track('inner',3,'In2.Cu',.2,'10 0','20 0'),via('buried',3,'20 0','In2.Cu','B.Cu','blind'),
+    track('back',3,'B.Cu',.2,'20 0','40 0'),track('isolated',3,'F.Cu',.2,'100 0','101 0'),
+  ].join(' '));
+  const routeIndex=require("../trace-impedance.js").createRouteIndex(ast);
+  const byLabel=new Map(routeIndex.pads(3).map(pad=>[pad.label,pad.id]));
+  const run=options=>analyze(ast,{net:3,routeIndex,referenceLayers:{...outer,...inner,"B.Cu":["In2.Cu"]},...options}).primary;
+  const recommended=run({});
+  assert.deepEqual([recommended.startPad.label,recommended.endPad.label],['J1.1','U1.1']);
+  assert.equal(recommended.routeSelection,'recommended');
+  assert.equal(recommended.viaCount,2);
+  assert.equal(recommended.traceLengthMm,40);
+  assert.equal(recommended.tracks,4);
+  const distance=.18+.2+.2+3*.035;
+  const conductanceArea=Math.PI*((.15+.025)**2-(.15)**2);
+  close(recommended.viaLengthMm,distance);
+  close(recommended.viaResistanceOhm,1.724e-5*distance/conductanceArea);
+  close(recommended.resistanceOhm,1.724e-5*40/(.2*.035)+1.724e-5*distance/conductanceArea);
+  assert.ok(recommended.delayPs>0);
+  const through=recommended.vias.find(via=>via.id==='through');
+  assert.deepEqual([through.fromLayer,through.toLayer],['In2.Cu','F.Cu']);
+  close(through.lengthMm,.18+.2+2*.035);
+  close(through.crossSectionMm2,conductanceArea);
+  const picked=run({endpoints:{start:byLabel.get('U1.1'),end:byLabel.get('TP1.1')},viaPlatingMm:.02});
+  assert.equal(picked.routeSelection,'picked');
+  assert.equal(picked.viaCount,0);
+  assert.equal(picked.lengthMm,9);
+  assert.throws(()=>run({endpoints:{start:byLabel.get('U1.1'),end:byLabel.get('J9.1')}}),/no routed trace path/i);
+  const thinner=run({viaPlatingMm:.015});
+  assert.ok(thinner.viaResistanceOhm>recommended.viaResistanceOhm);
+});
+
+test("routed pair uses parallel sections of each path and compares corresponding pad endpoints",()=>{
+  const ast=board([
+    pad('A',1,3,'F.Cu','0 0'),pad('B',1,3,'F.Cu','10 0'),
+    pad('A',2,'"minus"','F.Cu','0 .5'),pad('B',2,'"minus"','F.Cu','10 .5'),
+    track('a1',3,'F.Cu',.25,'0 0','6 0'),track('a2',3,'F.Cu',.25,'6 0','10 0'),
+    track('b1','"minus"','F.Cu',.25,'0 .5','4 .5'),track('b2','"minus"','F.Cu',.25,'4 .5','10 .5'),
+  ].join(' '));
+  const {pair,primary,secondary}=analyze(ast,{net:3,pairNet:'minus',referenceLayers:outer,frequencyHz:1e9});
+  assert.equal(primary.scope,'pad-to-pad');
+  assert.deepEqual([primary.startPad.label,secondary.startPad.label],['A.1','A.2']);
+  assert.equal(pair.endpointMatch,true);
+  close(pair.meanLengthMm,10);
+  close(pair.skewMm,0);
+  close(pair.phaseSkewDeg,0);
+  close(pair.gapMm,.25);
+  assert.ok(pair.differentialOhm>0);
+  assert.equal(pair.gapSource,'measured parallel sections');
 });

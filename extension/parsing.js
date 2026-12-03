@@ -1,7 +1,7 @@
 /* Shared, side-effect-free Git host route parsing. */
 ((root) => {
   "use strict";
-  const filePattern = /(?:\.kicad_(?:sch|pcb|pro|prl|dru|wks)|\.(?:prjpcb|schdoc|pcbdoc|sch|brd|pro|lib|gbr|ger|gerber|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|drl|xln|exc|nc|xnc|gbrjob|html?|json|csv|tsv|txt|wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|egres|s[1-9][0-9]?p|pdf)|(?:^|\/)(?:fp|sym)-lib-table)$/i;
+  const filePattern = /(?:\.kicad_(?:sch|pcb|pro|prl|dru|wks)|\.(?:prjpcb|schdoc|pcbdoc|sch|brd|pro|lib|gbr|ger|gerber|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|drl|xln|exc|nc|xnc|gbrjob|html?|json|csv|tsv|txt|wbk|raw|qraw|fft|prn|asc|qsch|cir|net|sp|spi|spice|ckt|scs|plt|egres|s[1-9][0-9]?p|pdf)|(?:^|\/)(?:fp|sym)-lib-table)$/i;
   const ownerPattern = /^[A-Za-z0-9_.-]+$/;
   const repoPattern = /^[A-Za-z0-9_.-]+$/;
 

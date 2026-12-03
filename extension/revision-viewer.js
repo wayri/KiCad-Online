@@ -19,9 +19,25 @@
   let loadFinished=false;
   const stopLoading=(message='Loading stopped.')=>{if(loadFinished||loadController?.signal.aborted)return;loadController?.abort(Object.assign(new Error(message),{name:'AbortError'}));};
   const loading=globalThis.KiCadLoading?.indicator(document.body,{fullscreen:true,onStop:()=>stopLoading()});
+  let sourceFormat=KiCadBrowserData.projectFormat([rootFile],params.get('projectFormat')==='mixed'?'mixed':null);
+  function setAltiumIdentity(moreFiles,hint=sourceFormat){
+    sourceFormat=KiCadBrowserData.projectFormat(moreFiles,hint);
+    const title=KiCadBrowserData.projectLoadingTitle(sourceFormat);
+    loading?.setTitle?.(title);
+    if(status&&!workspace)status.textContent=title;
+    const toolbar=document.getElementById('frameControls');
+    if(!toolbar)return;
+    let badge=document.getElementById('altiumExperimentalBadge');
+    if(!badge&&(sourceFormat==='altium'||sourceFormat==='mixed')){
+      badge=document.createElement('span');badge.id='altiumExperimentalBadge';badge.className='altium-experimental-badge';
+      (toolbar.querySelector?.('.drawing-title')||toolbar).append(badge);
+      globalThis.KiCadWorkspaceChrome?.install?.(document,globalThis);
+    }
+    KiCadBrowserData.updateAltiumBadge(badge,sourceFormat);
+  }
   function loadWait(promise){return new Promise((resolve,reject)=>{const signal=loadController?.signal,abort=()=>reject(signal?.reason||Object.assign(Error('Loading stopped.'),{name:'AbortError'}));if(signal?.aborted){abort();return;}signal?.addEventListener('abort',abort,{once:true});Promise.resolve(promise).then(value=>{signal?.removeEventListener('abort',abort);signal?.aborted?abort():resolve(value);},error=>{signal?.removeEventListener('abort',abort);reject(error);});});}
   const loadSend=message=>{const pending=send({...message,...(remoteLoad?{loadId}:{})});const signal=loadController?.signal,abort=()=>{if(remoteLoad)void send({type:'load-cancel',loadId}).catch(()=>{});};signal?.addEventListener('abort',abort,{once:true});return loadWait(pending).finally(()=>signal?.removeEventListener('abort',abort));};
-  let sheetOverview=null,compatibilityUI=null,windowLink=null,probeMaster=null,probeMasterHost=null,probeAssets=null;
+  let sheetOverview=null,windowLink=null,probeMaster=null,probeMasterHost=null,probeAssets=null;
   const viewSession=/^[a-zA-Z0-9_-]{32,128}$/.test(params.get('viewSession')||'')?params.get('viewSession'):globalThis.crypto?.randomUUID?.()||null;
   let dark=pcb,workspace=null,canvas=null,scene=null,modelAssetCache=null,disposed=false,applying=false,crossApplying=false,lastView='',lastFile='';
 
@@ -42,15 +58,25 @@
 
     const kind=document.body.dataset.viewer;if(kind&&kind!=='auto'&&kind!==(pcb?'pcb':'schematic'))throw new Error('This file belongs in the other dedicated viewer.');
 
+    setAltiumIdentity([rootFile]);
     loading?.show('Resolving drawing revision…');
     if(!globalThis.KiCadVSCodeContext&&!/^[a-f0-9]{40}$/i.test(ref)){const resolved=await loadSend({type:'revision-resolve',repository,ref,file:rootFile});if(!resolved?.ok||!/^[a-f0-9]{40}$/i.test(resolved.result?.sha||''))throw new Error(resolved?.error||'Git revision could not be resolved.');ref=resolved.result.sha;}
     loading?.show('Fetching drawing files and discovering sheets…');
+    try{
+      if(parent!==globalThis){
+        const inventory=parent.KiCadWorkspaceProjectFormat?.(repository,ref);
+        if(inventory)void Promise.resolve(inventory).then(format=>{
+          if(!disposed&&!loadController?.signal.aborted&&format==='mixed')setAltiumIdentity([],'mixed');
+        }).catch(()=>{});
+      }
+    }catch{/* This viewer can be embedded by a different origin. */}
     let sharedSource=null;
     try{if(parent!==globalThis)sharedSource=parent.KiCadWorkspaceDrawingSource?.(globalThis,repository,ref,rootFile);}catch{/* A site embedding this viewer has a different origin. */}
     const reply=sharedSource?null:await loadSend({type:'project',repository,ref,file:rootFile});
     if(!sharedSource&&!reply?.ok)throw new Error(reply?.error||'Could not retrieve the KiCad project.');
     const files=sharedSource?await loadWait(sharedSource):reply.result;if(!Array.isArray(files)||!files.some(file=>file.path===rootFile))throw new Error('No KiCad file at this revision.');
 
+    setAltiumIdentity(files);
     if(!pcb){const resolvedRoot=KiCadBrowserData.rootSheetPath(files,requestedFile);if(resolvedRoot)rootFile=resolvedRoot;else if(files.length&&!files.some(file=>file.discoveryWarning))files[0].discoveryWarning='The saved schematic hierarchy has no unambiguous root. Choose a sheet in the navigator.';}
     const focusedEntry=params.has('focusX')&&params.has('focusY')&&['focusX','focusY'].every(key=>Number.isFinite(Number(params.get(key)))&&Math.abs(Number(params.get(key)))<=1e6);
     const sheetPreferenceKey=!pcb&&!bomCompanion&&!params.has('pullNumber')&&!params.has('detached')?
@@ -61,6 +87,9 @@
       if(candidate?.path===rootFile||(KiCadBrowserData.validPath(candidate?.path)&&KiCadBrowserData.rootSheetPath(files,candidate.path)===rootFile))savedSheet=candidate;
     }catch{/* Storage may be unavailable in embedded or managed contexts. */}
     const initialFile=focusedEntry?requestedFile:savedSheet?.path||rootFile;
+    const importedEagle=files.some(file=>file.path===initialFile&&
+      file.content?.slice(0,512).includes('(generator "kicad-online-eagle-experimental")'));
+    if(importedEagle)loading?.setTitle?.('Loading an EAGLE board…');
     document.title=rootFile.split('/').at(-1).replace(/\.(?:kicad_(?:sch|pcb)|sch|brd|schdoc|pcbdoc)$/i,'')+' · '+(pcb?'Layout':'Schematic')+' — KiCad Online';
 
     const preferenceKey=JSON.stringify(['kicad-review-preferences',...(provider==='gitlab'?['gitlab',providerContext.host]:[]),repository,rootFile]);
@@ -94,8 +123,11 @@
 
     const variableAsts=new Map();function parseVariableSource(content,file){const cached=variableAsts.get(file.path);if(cached?.content===content)return cached.ast;const ast=(KiCadDesignDiff.parseMetadata||KiCadDesignDiff.parse)(content,{libraries:file.legacyLibraries});if(variableAsts.size>=256)variableAsts.delete(variableAsts.keys().next().value);variableAsts.set(file.path,{content,ast});return ast;}
     const designs=new Map(prepared.design?[[initialFile,prepared.design]]:[]),host=$('drawingHost');globalThis.KiCadUIIcons?.decorate();$('frameControls').hidden=false;
-    const isAltiumExperimental=/\.(?:schdoc|pcbdoc)$/i.test(rootFile||'')||files.some(file=>/\.(?:schdoc|pcbdoc)$/i.test(file?.path||'')||typeof file?.content==='string'&&file.content.includes('kicad-online-altium-experimental'));
-    if(isAltiumExperimental){const badge=document.createElement('span');badge.id='altiumExperimentalBadge';badge.className='mode-badge altium-experimental-badge';badge.textContent='Experimental · Altium';badge.title='Converted in-browser from Altium Designer (.PrjPcb / .SchDoc / .PcbDoc). Verify critical dimensions in native tools.';($('frameControls').querySelector?.('.drawing-title')||$('frameControls')).append?.(badge);globalThis.KiCadWorkspaceChrome?.install?.(document,globalThis);}
+    if(importedEagle){
+      const badge=document.createElement('span');badge.className='mode-badge altium-experimental-badge';
+      badge.textContent='EAGLE preview';badge.tabIndex=0;badge.title=prepared.design.page?.comments?.[0]||'Experimental EAGLE preview';
+      $('frameControls').prepend(badge);
+    }
     const sheetInstances=new Map(),designInstances=new Map(),sheetContexts=new Map();
     function sheetContext(path,instancePath){
       const key=JSON.stringify([path,instancePath]);if(sheetContexts.has(key))return sheetContexts.get(key);
@@ -122,7 +154,6 @@
     syncSheetInstance(initialFile);
 
     canvas=KiCadOwnedCanvas.mount(host,{dark,pcb,acceleration:preferences.acceleration,worksheet:preferences.worksheet!==false});status.remove();
-    compatibilityUI=globalThis.KiCadFileCompatibility?.mountStatus($('frameControls'),()=>canvas.design?.compatibility);
 
     const currentFile=()=>canvas.document?.filename||initialFile;
 
@@ -143,7 +174,7 @@
 
     const setStatusText=(id,value)=>{const node=$(id);if(node&&node.textContent!==value)node.textContent=value;};
     let syncFloatingLayers=()=>{};
-    const afterFrame=()=>{syncFloatingLayers();workspace?.draw();if(!scene)setStatusText('renderMode',canvas.motionActive?'2D · WebGL':'2D');const backend=canvas.motionActive?'webgl-motion':'canvas2d';if(host.dataset.renderBackend!==backend)host.dataset.renderBackend=backend;setStatusText('accelerationStatus',canvas.motionFailed?'WebGL unavailable; using Canvas2D.':canvas.acceleration==='off'?'Canvas2D only.':'Gesture previews use a bounded drawing while moving and restore full detail when movement ends.');setStatusText('viewScale',Math.round(canvas.viewport.camera.zoom/4*100)+'%');setStatusText('drawingViewLabel',canvas.netHighlight?(canvas.highlightCount>1?`${canvas.highlightCount} highlight groups`:canvas.netHighlight.name?'Highlighted net · '+canvas.netHighlight.name:'Highlighted components'):canvas.paperVisible?(pcb?'PCB worksheet':'Schematic sheet'):'Board view');report(false);};
+    const afterFrame=()=>{syncFloatingLayers();workspace?.draw();if(!scene)setStatusText('renderMode',canvas.motionActive?'2D · WebGL':'2D');const backend=canvas.motionActive?'webgl-motion':'canvas2d';if(host.dataset.renderBackend!==backend)host.dataset.renderBackend=backend;setStatusText('accelerationStatus',canvas.motionFailed?'WebGL unavailable; using Canvas2D.':canvas.acceleration==='off'?'Canvas2D only.':'Gesture previews use a bounded drawing while moving and restore full detail when movement ends.');setStatusText('viewScale',Math.round(canvas.viewport.camera.zoom/4*100)+'%');setStatusText('drawingViewLabel',canvas.netHighlight?(canvas.highlightCount>1?`${canvas.highlightCount} highlight groups`:canvas.netHighlight.name?'Highlighted net · '+(globalThis.KiCadNetModel?.displayName?.(canvas.netHighlight)||canvas.netHighlight.displayName||canvas.netHighlight.name):'Highlighted components'):canvas.paperVisible?(pcb?'PCB worksheet':'Schematic sheet'):'Board view');report(false);};
     const drawingOverlays=[$('reviewOverlay'),$('commentPins')];
     const showOverlays=visible=>{
       for(const node of drawingOverlays)if(node&&node.style.visibility!==(visible?'':'hidden'))node.style.visibility=visible?'':'hidden';
@@ -274,7 +305,7 @@
       return map;
     }
 
-    function layers(){
+    function layers(keepFocus){
 
       syncFloatingLayers();if(!layerList)return;layerList.replaceChildren();$('layerPanel').hidden=!pcb;
 
@@ -287,17 +318,47 @@
 
         if(!layer.toLowerCase().includes(query))continue;
 
-        const row=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span'),button=document.createElement('button');
-
-        row.className='layer-row';row.dataset.focused=String(canvas.focusedLayer===layer);input.type='checkbox';input.checked=canvas.visibleLayers.has(layer);input.disabled=Boolean(scene&&!sceneLayers?.visibility.includes(layer));if(input.disabled)label.title='This layer has no independent 3D display';text.textContent=layer;label.className='check';
-
-        const swatch=document.createElement('span');swatch.className='layer-swatch';swatch.style.background=KiCadPCBRenderer.colorFor?.(layer)||fallbackColors.get(layer)||'#8c9cab';
-
-        input.onchange=()=>{canvas.layerPresetName=null;input.checked?canvas.visibleLayers.add(layer):canvas.visibleLayers.delete(layer);if(!input.checked&&canvas.focusedLayer===layer)canvas.focusedLayer=null;layers();if(!scene)canvas.draw();};
-
-        label.append(input,swatch,text);button.textContent='Focus';button.setAttribute('aria-label','Focus layer '+layer);button.setAttribute('aria-pressed',String(canvas.focusedLayer===layer));button.disabled=Boolean(scene&&!sceneLayers?.focus.includes(layer));
-
-        button.onclick=()=>{canvas.focusLayer(layer,$('layerFocusMode').value||'dim');layers();if(!scene)canvas.draw();};row.append(label,button);layerList.append(row);
+        const row=document.createElement('div'),input=document.createElement('input'),button=document.createElement('button');
+        const text=document.createElement('span'),swatch=document.createElement('span');
+        const focused=canvas.focusedLayer===layer;
+        row.className='layer-row';
+        row.dataset.focused=String(focused);
+        input.type='checkbox';
+        input.checked=canvas.visibleLayers.has(layer);
+        input.setAttribute('aria-label','Show layer '+layer);
+        input.disabled=Boolean(scene&&!sceneLayers?.visibility.includes(layer));
+        if(input.disabled)input.title='This layer has no independent 3D display';
+        swatch.className='layer-swatch';
+        swatch.setAttribute('aria-hidden','true');
+        swatch.style.background=KiCadPCBRenderer.colorFor?.(layer)||fallbackColors.get(layer)||'#8c9cab';
+        button.type='button';
+        button.className='layer-row-name';
+        button.setAttribute('aria-label','Focus layer '+layer);
+        button.setAttribute('aria-pressed',String(focused));
+        button.disabled=Boolean(scene&&!sceneLayers?.focus.includes(layer));
+        text.textContent=layer;
+        button.append(swatch,text);
+        const refresh=control=>{
+          const keepFocus=document.activeElement===control;
+          layers(keepFocus?{layer,visibility:control===input}:null);
+          if(!scene)canvas.draw();
+        };
+        input.onchange=()=>{
+          canvas.layerPresetName=null;
+          if(input.checked)canvas.visibleLayers.add(layer);
+          else {
+            canvas.visibleLayers.delete(layer);
+            if(focused)canvas.focusedLayer=null;
+          }
+          refresh(input);
+        };
+        button.onclick=()=>{
+          canvas.focusLayer(layer,$('layerFocusMode').value||'dim');
+          refresh(button);
+        };
+        row.append(input,button);
+        layerList.append(row);
+        if(keepFocus?.layer===layer)(keepFocus.visibility?input:button).focus?.({preventScroll:true});
 
       }
 
@@ -343,9 +404,9 @@
       if(!instancePath&&context.viaSheet?.uuid){const parent=sheetContext(context.viaSheet.path,sheetInstances.get(context.viaSheet.path));if(parent.instancePath)instancePath=parent.instancePath+'/'+context.viaSheet.uuid;}
       buildSheet(path,instancePath||sheetInstances.get(path));syncSheetInstance(path);
 
-      workspace?.attachCanvas(canvas);canvas.setDocument(designs.get(path),path,prepared.projectFonts);workspace?.refreshVariantInstance?.();compatibilityUI?.refresh();layers();
+      workspace?.attachCanvas(canvas);canvas.setDocument(designs.get(path),path,prepared.projectFonts);workspace?.refreshVariantInstance?.();layers();
 
-      $('engineNotice').textContent=canvas.design.warnings?.join(' ')||'';$('engineNotice').hidden=!$('engineNotice').textContent;updateDiagnostics();
+      $('engineNotice').textContent=[...(canvas.design.warnings||[]),...(importedEagle?canvas.design.page?.comments||[]:[])].filter(Boolean).join(' ');$('engineNotice').hidden=!$('engineNotice').textContent;updateDiagnostics();
 
       if(position)focus(position);
       if(sheetPreferenceKey&&context.remember!==false)try{
@@ -391,10 +452,11 @@
         if(!schematicProbeContexts.has(source)){
           if(!probeModels.has(source))probeModels.set(source,KiCadDesignModel.buildProject(source));
           const model=probeModels.get(source),rendered=new Map(source.filter(f=>/\.(kicad_sch|sch|schdoc)$/i.test(f.path)).map(f=>[f.path,probeDesign(source,f.path,false)]));
-          const nets=KiCadNetModel.build(source,rendered).nets,placements=KiCadReviewWorkspace.sheetOverviewEntries(model.sheets.filter(s=>s.kind==='schematic'),model.objects.filter(o=>o.kind==='sheet')).flatMap(e=>e.placements||[]);
-          schematicProbeContexts.set(source,{model,rendered,nets,placements});
+          const {nets,busNets=[]}=KiCadNetModel.build(source,rendered);
+          const placements=KiCadReviewWorkspace.sheetOverviewEntries(model.sheets.filter(s=>s.kind==='schematic'),model.objects.filter(o=>o.kind==='sheet')).flatMap(e=>e.placements||[]);
+          schematicProbeContexts.set(source,{model,rendered,nets,busNets,placements});
         }
-        const {model,rendered,nets,placements}=schematicProbeContexts.get(source),canonical=selection?.canonical||row?.selection?.canonical||row?.group?.canonical;
+        const {model,rendered,nets,busNets,placements}=schematicProbeContexts.get(source),canonical=selection?.canonical||row?.selection?.canonical||row?.group?.canonical;
         const valid=KiCadPairedReview.validSelection(canonical),matching=new Map();
         if(valid&&canonical.kind==='net'){
           const schematic=/\.(?:kicad_sch|schdoc)$/i.test(canonical.path),bound=selection?.net||selection?.group||row?.group;let seeds=schematic?nets.filter(n=>n.path===canonical.path&&(n.name===canonical.netName||n.names?.includes(canonical.netName))):nets.filter(n=>n.globalNames?.includes(canonical.netName)||KiCadPairedReview.qualifiedNetName(n,model.objects)===canonical.netName);
@@ -402,7 +464,7 @@
         if(!schematic&&!seeds.length){const combined=[...new Map([...model.objects,...(selection?.objects||row?.entry?.objects||[])].map(o=>[JSON.stringify([o.kind,o.path,o.uuid||o.id]),o])).values()],mapped=KiCadPairedReview.relatedNetByTerminals(nets,combined,canonical,bound,{instancePath:row?.entry?.nativePath});if(mapped.net)seeds=[mapped.net];}
         const selected=[];
         for(const net of seeds){const instances=placements.filter(p=>p.path===net.path),active=row?.entry?.path===net.path?row.entry.instanceId:null;if(active&&instances.some(p=>p.id===active))selected.push({netId:net.id,instanceId:active});else if(!schematic||instances.length===1)for(const p of instances)selected.push({netId:net.id,instanceId:p.id});}
-        const graph=globalThis.KiCadOverviewConnectivity?.resolve(nets,selected,placements);
+        const graph=globalThis.KiCadOverviewConnectivity?.resolve(nets.concat(busNets),selected,placements);
         for(const hit of graph?.matches||[]){if(!matching.has(hit.instanceId))matching.set(hit.instanceId,[]);matching.get(hit.instanceId).push(hit.net);}
       }else if(valid){
         try{const resolved=await resolveProbeViews(row,selection,'schematic'),targets=placements.filter(p=>p.path===resolved.entry.path),identity=resolved.selection?.canonical;for(const p of targets)if(targets.length===1||identity?.tstampPath===p.nativePath+'/'+(identity.ownerUuid||identity.uuid))matching.set(p.id,[resolved.group]);}catch{ /* Manual sheet browsing remains available when a part has no safe mapping. */ }
@@ -469,7 +531,7 @@
         probeMasterHost=document.createElement('div');Object.assign(probeMasterHost.style,{position:'fixed',left:'-400px',top:'0',width:'320px',height:'320px',visibility:'hidden'});document.body.append(probeMasterHost);
         const assets=probeAssets=KiCadBrowserData.createModelAssetCache(async path=>{const reply=await send({type:'repo-asset',repository,ref,file:path});if(!reply?.ok)throw Error(reply?.error||'Saved model unavailable.');return reply.result;});
         const inventory=await send({type:'repo-model-index',repository,ref,file:entry.path});if(disposed){assets.clear();probeMasterHost.remove();throw Error('Workspace closed.');}
-        parentScene=probeMaster=engine.mountBoard3D(probeMasterHost,file.content,{dark,showPinOneMarkers:canvas.showPinOneMarkers,onPinOneMarkersChange:setPinOnePreference,boardPath:entry.path,assetPaths:inventory?.ok?inventory.result?.paths||[]:[],loadAsset:assets.load,externalInspector:true,selectionManagedExternally:true,onSelect:(record,gesture)=>workspace?.select3D(record,gesture),onInspect:record=>workspace?.inspect3D(record),onComment:bomCompanion?undefined:record=>workspace?.comment3D(record),onViewChange:()=>workspace?.sceneViewChanged()});probeMasterPath=entry.path;
+        parentScene=probeMaster=engine.mountBoard3D(probeMasterHost,file.content,{dark,showPinOneMarkers:canvas.showPinOneMarkers,onPinOneMarkersChange:setPinOnePreference,boardPath:entry.path,assetPaths:inventory?.ok?inventory.result?.paths||[]:[],loadAsset:assets.load,externalInspector:true,selectionManagedExternally:true,onSelect:(record,gesture)=>workspace?.select3D(record,gesture),onInspect:record=>workspace?.inspect3D(record),onComment:bomCompanion||workspace?.commentingEnabled===false?undefined:record=>workspace?.comment3D(record),onViewChange:()=>workspace?.sceneViewChanged()});probeMasterPath=entry.path;
         }catch(error){if(!probeMaster){probeAssets?.clear();probeMasterHost?.remove();}throw error;}finally{probeMasterLoading=false;}
       }
       if(!parentScene.createProbeViewport)throw Error('Update the 3D renderer to enable interactive probes.');
@@ -1448,7 +1510,7 @@
 
           if(probeMasterLoading)throw Error('Wait for the 3D probe to finish loading.');
           if(probeMaster&&probeMasterPath===rootFile){scene=probeMaster;probeMaster=null;if(probeMasterHost){Object.assign(probeMasterHost.style,{position:'absolute',left:'0',top:'0',width:'100%',height:'100%',visibility:'visible'});pane.append(probeMasterHost);}scene.fit?.();}
-          else scene=engine.mountBoard3D(pane,files.find(file=>file.path===rootFile).content,{dark,showPinOneMarkers:canvas.showPinOneMarkers,onPinOneMarkersChange:setPinOnePreference,showNetNames:canvas.showNetNames,showTerminalNumbers:canvas.showTerminalNumbers,onTerminalNumbersChange:visible=>{preferences.showTerminalNumbers=visible;applyTheme();savePreferences();},onTerminalLabelsChange:visible=>{preferences.showNetNames=visible;applyTheme();savePreferences();},boardPath:rootFile,assetPathsPromise:modelPaths,assetWarnings,loadAsset:modelAssetCache.load,externalInspector:true,selectionManagedExternally:true,onViewChange:()=>workspace?.sceneViewChanged(),onAnchor:({point})=>workspace?.positionSimulation(point),onMeasurementMode:active=>{$("measureButton").setAttribute("aria-pressed",String(active));$("measurementStatus").textContent=active?"3D measurement: select two model surface points.":"";},onSelect:(record,gesture)=>workspace?.select3D(record,gesture),onInspect:record=>workspace?.inspect3D(record),onComment:bomCompanion?undefined:record=>workspace?.comment3D(record)});
+          else scene=engine.mountBoard3D(pane,files.find(file=>file.path===rootFile).content,{dark,showPinOneMarkers:canvas.showPinOneMarkers,onPinOneMarkersChange:setPinOnePreference,showNetNames:canvas.showNetNames,showTerminalNumbers:canvas.showTerminalNumbers,onTerminalNumbersChange:visible=>{preferences.showTerminalNumbers=visible;applyTheme();savePreferences();},onTerminalLabelsChange:visible=>{preferences.showNetNames=visible;applyTheme();savePreferences();},boardPath:rootFile,assetPathsPromise:modelPaths,assetWarnings,loadAsset:modelAssetCache.load,externalInspector:true,selectionManagedExternally:true,onViewChange:()=>workspace?.sceneViewChanged(),onAnchor:({point})=>workspace?.positionSimulation(point),onMeasurementMode:active=>{$("measureButton").setAttribute("aria-pressed",String(active));$("measurementStatus").textContent=active?"3D measurement: select two model surface points.":"";},onSelect:(record,gesture)=>workspace?.select3D(record,gesture),onInspect:record=>workspace?.inspect3D(record),onComment:bomCompanion||workspace?.commentingEnabled===false?undefined:record=>workspace?.comment3D(record)});
 
           canvas.releaseTransientGeometry?.();workspace.setScene(scene);layers();$('drawingLegend').hidden=true;lock(true);mode.setAttribute('aria-pressed','true');if($('renderMode'))$('renderMode').textContent='3D';if(fit)workspace.fitSelection?.();
 
@@ -1480,6 +1542,7 @@
     addEventListener('message',event=>{
 
       if(event.source!==parent||event.origin!==ownOrigin||event.data?.type!=='kicad-review:command')return;
+      if(event.data.command==='project-format'&&event.data.format==='mixed'){setAltiumIdentity([],'mixed');return;}
 
       const msg=event.data;
       if(msg.command==='set-theme'){
@@ -1556,7 +1619,7 @@
 
     });
 
-    if(params.get('probeResult')&&!bomCompanion)workspace?.enableSimulationProbes?.(params.get('probeResult'));
+    if(params.get('probeResult')&&!bomCompanion)workspace?.enableSimulationProbes?.(params.get('probeResult'),KiCadBrowserData.simulationProbeOptions(params));
     if(params.get('focusNet'))workspace?.focusSignalNet(params.get('focusNet'));
     if(params.get('focusUuid'))workspace?.focusSaved(requestedFile,params.get('focusUuid'));
     if(params.get('view')==='3d'&&pcb&&!$('mode3d').disabled)$('mode3d').click();
@@ -1567,7 +1630,7 @@
 
   }
 
-  addEventListener('pagehide',()=>{windowLink?.dispose();disposed=true;loadController?.abort();loading?.dispose();modelAssetCache?.clear();sheetOverview?.dispose();compatibilityUI?.dispose();workspace?.dispose();probeMaster?.dispose();probeMasterHost?.remove();probeAssets?.clear();scene?.dispose();canvas?.dispose();});
+  addEventListener('pagehide',()=>{windowLink?.dispose();disposed=true;loadController?.abort();loading?.dispose();modelAssetCache?.clear();sheetOverview?.dispose();workspace?.dispose();probeMaster?.dispose();probeMasterHost?.remove();probeAssets?.clear();scene?.dispose();canvas?.dispose();});
 
   const deadline=setTimeout(()=>stopLoading('Loading stopped after 5 minutes. Retry or open a smaller project.'),300000);
   start().catch(error=>{loading?.hide();if(disposed)return;workspace?.dispose();canvas?.dispose();$('frameControls').hidden=true;const errMsg=loadController?.signal.aborted?(loadController.signal.reason?.message||'Loading stopped.'):error.message;status.textContent=errMsg+' ';if(error.name!=='AbortError')status.classList.add('error');if(remoteLoad&&repository&&/signed-in|website session|HTTP 404|HTTP 401|HTTP 403/i.test(errMsg)&&typeof chrome?.runtime?.sendMessage==='function'){const connect=document.createElement('button');connect.type='button';connect.textContent='Open & connect repo tab';connect.onclick=async()=>{connect.disabled=true;try{const origin=provider==='gitlab'?(providerContext.host||'https://gitlab.com'):'https://github.com';if(typeof chrome?.permissions?.request==='function')await chrome.permissions.request({origins:[origin+'/*']}).catch(()=>{});const res=await runtimeSend({type:'connect-repository-session',provider,host:origin,repository,openTab:true});if(!res?.ok)throw Error(res?.error||'Could not connect repository session.');location.reload();}catch(e){status.firstChild.textContent=(e?.message||String(e))+' ';connect.disabled=false;}};status.append(connect,' ');}const retry=document.createElement('button');retry.type='button';retry.textContent='Retry loading';retry.onclick=()=>location.reload();status.append(retry);if(!status.isConnected)$('drawingHost').append(status);}).finally(()=>{loadFinished=true;clearTimeout(deadline);});

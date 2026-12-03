@@ -8,7 +8,8 @@
     const SHA=/^[a-f0-9]{40}$/i;
     async function read(message,signal) {
       const {type,repository,ref='HEAD',file}=message;
-      const analysisOnly=type==='project-inventory'&&message.analysisOnly===true;
+      const formatOnly=type==='project-inventory'&&message.formatOnly===true;
+      const analysisOnly=type==='project-inventory'&&!formatOnly&&message.analysisOnly===true;
       if(!TYPES.has(type)||!data.validRepository(repository)||!data.validRef(ref))throw Error('Invalid GitHub project read.');
       if(type==='repository-tree'){
         const directory=message.directory,page=message.page??1;
@@ -89,12 +90,12 @@
       const scopedModels=type==='repo-model-index'&&file!==undefined&&typeof buffer.modelInventory==='function';
       let rawInventory;
       try{
-        rawInventory=scopedModels?await buffer.modelInventory(repository,sha,file,signal):await buffer.inventory(repository,sha,signal,['project-inventory','drawing-files','project-search-files'].includes(type)?{directory:file.split('/').slice(0,-1).join('/'),scoped:!analysisOnly,...(analysisOnly?{analysisOnly,sourceFile:file}:{})}:{});
+        rawInventory=scopedModels?await buffer.modelInventory(repository,sha,file,signal):await buffer.inventory(repository,sha,signal,['project-inventory','drawing-files','project-search-files'].includes(type)?{directory:file.split('/').slice(0,-1).join('/'),scoped:!analysisOnly&&!formatOnly,...(analysisOnly?{analysisOnly,sourceFile:file}:{})}:{});
       }catch(error){
         // A known project can open without folder HTML. Probe only its exact
         // same-stem companions, at the already resolved commit, through the same
         // bounded session transport. Never turn an access denial into discovery.
-        if(signal?.aborted||type!=='project-inventory'||!/(?:\.kicad_pro|\.pro)$/i.test(file)||!['GITHUB_PAGE_TOO_LARGE','GITHUB_TREE_UNAVAILABLE','GITHUB_TREE_INCOMPLETE','GITHUB_JSON_PAYLOAD_LIMIT'].includes(error?.code))throw error;
+        if(signal?.aborted||formatOnly||type!=='project-inventory'||!/(?:\.kicad_pro|\.pro)$/i.test(file)||!['GITHUB_PAGE_TOO_LARGE','GITHUB_TREE_UNAVAILABLE','GITHUB_TREE_INCOMPLETE','GITHUB_JSON_PAYLOAD_LIMIT'].includes(error?.code))throw error;
         if(await get(file)===null)throw Error('Project file is unavailable at this commit.');
         const verified=[{path:file,size:0}],modern=/\.kicad_pro$/i.test(file),stem=file.replace(modern?/\.kicad_pro$/i:/\.pro$/i,'');
         for(const suffix of modern?['.kicad_sch','.kicad_pcb']:['.sch','.brd']){
@@ -107,6 +108,7 @@
       const normalize=root.KiCadGitHubProjectBuffer?.normalizeInventory||(typeof require==='function'?require('./github-project-buffer.js').normalizeInventory:null),inventory=normalize?normalize(rawInventory,sha):rawInventory,warnings=[...(inventory.warnings||[])];
       const files=inventory.files.filter(item=>paths.filePath(item.path));
       if(type==='project-inventory'){
+        if(formatOnly)return {format:data.projectFormat([file,...files]),snapshotRef:sha};
         if(!analysisOnly)return {files,snapshotRef:sha,warnings};
         const candidates=data.sortAnalysisFiles(files.filter(item=>data.analysisPath(item.path)),file);
         const truncated=Boolean(inventory.truncated||warnings.some(warning=>/incomplete|limited|limit reached/i.test(warning)));

@@ -3,9 +3,10 @@
  'use strict';
  const MAX_BYTES=64*1024*1024,MAX_ROWS=200000,MAX_FIELDS=4000,MAX_CELLS=4000000;
  const emerge=root.KiCadAnalysisEMerge||(typeof require==='function'?require('./analysis-emerge.js'):null);
- const waveformPath=path=>/\.(raw|fft|prn|csv|tsv)$/i.test(path);
- const spiceSourcePath=path=>/\.(asc|cir|net|sp|spi|spice|ckt|scs|plt)$/i.test(path);
- const rawPath=path=>/\.(raw|fft)$/i.test(path);
+ const waveformPath=path=>/\.(raw|qraw|fft|prn|csv|tsv)$/i.test(path);
+ const spiceSourcePath=path=>/\.(asc|qsch|cir|net|sp|spi|spice|ckt|scs|plt)$/i.test(path);
+ const rawPath=path=>/\.(raw|qraw|fft)$/i.test(path);
+ const simulationExtensions='.wbk,.raw,.qraw,.fft,.prn,.csv,.tsv,.txt,.asc,.qsch,.cir,.net,.sp,.spi,.spice,.ckt,.scs,.plt';
  const candidate=path=>emerge?.candidate(path)||waveformPath(path)||spiceSourcePath(path)||/\.(wbk|html?|json|txt)$/i.test(path);
  const familyLabels={kicad:'KiCad / SPICE simulation',spice:'SPICE files and results',wayricad:'wayriCAD analysis',emerge:'EMerge results',other:'Other / unclassified exports'};
  // Classification is a presentation hint, never proof of producer or source identity.
@@ -17,7 +18,7 @@
    const producer=['schema','generator','tool'].map(key=>typeof source[key]==='string'?source[key].slice(0,512):'').join(' ');
    if(/(?:wayricad|quick[_. -]?(?:pi|si|therm)|mechanical[_. -]?check)/i.test(producer)||source.quick_therm||source.thermal_network||source.mesh?.triangles&&Array.isArray(source.result?.potential_V))return 'wayricad';
   }
-  if(report?.spice||spiceSourcePath(path)||/\.(fft|prn)$/i.test(path))return 'spice';
+  if(report?.spice||spiceSourcePath(path)||/\.(qraw|fft|prn)$/i.test(path))return 'spice';
   if(/\.(wbk|raw)$/i.test(path))return 'kicad';
   if(/\.pocket-kivi\.json$/i.test(path))return 'wayricad';
   if(/(?:^|[/_. -])(?:wayricad|quick[_. -]?(?:pi|si|therm)|mechanical[_. -]?check)(?:[/_. -]|$)/i.test(path))return 'wayricad';
@@ -184,6 +185,15 @@
   if(ArrayBuffer.isView(value))return new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
   return value instanceof ArrayBuffer?new Uint8Array(value):null;
  }
+ function projectContent(result){
+  if(typeof result==='string')return result;
+  if(result?.encoding==='base64'&&typeof result.base64==='string'&&result.base64.length<=Math.ceil(MAX_BYTES/3)*4){
+   const decoded=root.atob(result.base64);
+   if(decoded.length<=MAX_BYTES)return Uint8Array.from(decoded,char=>char.charCodeAt(0)).buffer;
+  }
+  if(typeof result?.content==='string')return result.content;
+  throw Error('No saved simulation data was returned.');
+ }
  function encoding(bytes){
   if(bytes[0]===0xff&&bytes[1]===0xfe||bytes[0]>0&&bytes[1]===0&&bytes[3]===0)return 'utf-16le';
   if(bytes[0]===0xfe&&bytes[1]===0xff||bytes[0]===0&&bytes[2]===0)return 'utf-16be';
@@ -219,20 +229,20 @@
   return {metadata:head.slice(0,marker.index),binary,
    data:binary?bytes.subarray(offset):bytes?decodeText(bytes).slice(bodyAt):input.slice(bodyAt)};
  }
- function binaryRows(bytes,{count,points,complex,fast,ltspice,ltTime,operatingPoint}){
-  const samples=bytes.byteLength/points;
+ function binaryRows(bytes,{count,points,complex,fast,ltspice,qspice,ltTime,operatingPoint,double}){
   const precision=complex?16:8;
-  const mixed=ltspice&&!complex&&samples===8+(count-1)*4;
-  const width=column=>mixed&&column!==0?4:precision;
-  if(samples!==(mixed?8+(count-1)*4:count*precision))
-   throw Error('Unsupported binary SPICE payload size. The file may contain multiple plots, unsupported precision, or incomplete data.');
+  const qFrequency=qspice&&complex&&!operatingPoint;
+  const mixed=ltspice&&!complex&&!double&&(bytes.byteLength===points*(8+(count-1)*4)||bytes.byteLength!==points*count*8);
+  const width=column=>column===0&&qFrequency?8:mixed&&column!==0?4:precision;
+  const samples=width(0)+(count-1)*width(1),length=points*samples;
+  if(bytes.byteLength<length)throw Error('Incomplete binary SPICE payload or unsupported precision.');
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),rows=[];
   for(let point=0;point<points;point++){
    const row=[];let before=0;
    for(let column=0;column<count;column++){
     const n=width(column),offset=fast?before*points+point*n:point*samples+before;
     const value=n===4?view.getFloat32(offset,true):view.getFloat64(offset,true);
-    const imaginary=complex?view.getFloat64(offset+8,true):0;
+    const imaginary=complex&&n===16?view.getFloat64(offset+8,true):0;
     if(!Number.isFinite(value)||!Number.isFinite(imaginary))throw Error('Invalid binary SPICE sample.');
     if(column===0&&!operatingPoint&&imaginary!==0)throw Error('Complex SPICE sweep axes are not supported.');
     row.push(column===0&&ltTime?Math.abs(value):value);
@@ -241,9 +251,9 @@
    }
    rows.push(row);
   }
-  return rows;
+  return {rows,tail:bytes.subarray(length)};
  }
- function raw(input){
+ function rawPlot(input,path,budget){
   const {metadata,data,binary}=rawHeader(input);
   const variableStart=metadata.search(/^Variables:[ \t]*\r?$/im);
   if(variableStart<0)throw Error('Missing SPICE variable header.');
@@ -253,24 +263,30 @@
   const count=Number(dimensions[0]),points=Number(dimensions[1]),flags=field('Flags').toLowerCase().split(/\s+/),complex=flags.includes('complex');
   if(flags.includes('real')===complex||flags.some(flag=>!['real','complex','forward','log','stepped','fastaccess','double','padded'].includes(flag)))
    throw Error('Unsupported SPICE flags; open a padded real or complex waveform.');
-  if(!dimensions.every(v=>/^\d+$/.test(v))||!count||count>256||!Number.isSafeInteger(points)||points<1||points>MAX_ROWS||points*count*(complex?2:1)>MAX_CELLS)throw Error('Invalid or excessive SPICE dimensions.');
+  if(!dimensions.every(v=>/^\d+$/.test(v))||!count||count>256||!Number.isSafeInteger(points)||points<1||points>MAX_ROWS||points*count*(complex?2:1)>budget)throw Error('Invalid or excessive SPICE dimensions.');
   const variables=[];for(const line of nonemptyLines(metadata,metadata.indexOf('\n',variableStart)+1)){const m=line.match(/^(\d+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/);if(variables.length>=count||!m||Number(m[1])!==variables.length)throw Error('Invalid SPICE variable declaration or index.');if(/\bdims=/.test(m[4]||''))throw Error('Variable-specific SPICE dimensions are not supported.');variables.push({name:m[2],unit:m[3],signal:signalMetadata(m[2],m[3])});}
   if(count!==variables.length||new Set(variables.map(v=>v.name)).size!==count)throw Error('Invalid or duplicate SPICE variables.');
   const fields=[];for(const line of nonemptyLines(header)){if(fields.length>=MAX_FIELDS)throw Error('Too many SPICE metadata fields.');const colon=line.indexOf(':');fields.push({path:colon<0?'Header':line.slice(0,colon),value:colon<0?line:line.slice(colon+1).trim()});}
   const title=fields.find(f=>f.path.toLowerCase()==='plotname')?.value||'SPICE waveform samples';
   const ltspice=/^Command:.*LTspice/im.test(header),ltTime=ltspice&&variables[0].unit==='time';
   const operatingPoint=points===1&&/operating point/i.test(title);
-  const rows=binary?binaryRows(data,{count,points,complex,fast:flags.includes('fastaccess'),ltspice,ltTime,operatingPoint}):[];
+  const qspice=/\.qraw$/i.test(path)||/^Command:.*QSPICE/im.test(header);
+  const decoded=binary?binaryRows(data,{count,points,complex,fast:flags.includes('fastaccess'),ltspice,qspice,ltTime,operatingPoint,double:flags.includes('double')}):null;
+  const rows=decoded?.rows||[];
+  let tail=decoded?.tail;
   if(!binary){
-   const lines=nonemptyLines(data);
+   const boundary=data.search(/^Title:/im);
+   const lines=nonemptyLines(data,0,boundary<0?data.length:boundary);
+   tail=boundary<0?'':data.slice(boundary);
    for(let p=0;p<points;p++){
     const row=[];
     for(let v=0;v<count;v++){
      const next=lines.next();if(next.done)throw Error('Incomplete SPICE raw samples.');let value=next.value;
      if(v===0){const m=value.match(/^(\d+)\s+(.*)$/);if(!m||Number(m[1])!==p)throw Error('Invalid SPICE sample index.');value=m[2];}
      const pair=value.split(',').map(numeric);
-     if(pair.some(n=>n===null)||pair.length!==(complex?2:1))throw Error('Invalid SPICE sample value.');
-     if(v===0&&!operatingPoint){if(complex&&pair[1]!==0)throw Error('Complex SPICE sweep axes are not supported.');row.push(ltTime?Math.abs(pair[0]):pair[0]);}
+     const realFrequency=qspice&&complex&&v===0&&!operatingPoint&&pair.length===1;
+     if(pair.some(n=>n===null)||(!realFrequency&&pair.length!==(complex?2:1)))throw Error('Invalid SPICE sample value.');
+     if(v===0&&!operatingPoint){if(complex&&!realFrequency&&pair[1]!==0)throw Error('Complex SPICE sweep axes are not supported.');row.push(ltTime?Math.abs(pair[0]):pair[0]);}
      else row.push(...pair);
     }
     rows.push(row);
@@ -279,14 +295,34 @@
   }
   const kind=(binary?'Binary':'ASCII')+' SPICE simulation',spice=ltspice||binary;
   const warnings=complex?['Complex traces are displayed as real and imaginary components in their saved units.']:[];
-  if(operatingPoint)return {kind,spice,fields,warnings,plots:[],tables:[{title,columns:complex?['Signal','Quantity','Real','Imaginary']:['Signal','Quantity','Value'],rows:variables.map((v,i)=>[v.name,v.signal.unit||v.unit,...rows[0].slice(i*(complex?2:1),(i+1)*(complex?2:1))])}]};
+  if(operatingPoint)return {kind,spice,fields,warnings,tail,cells:count*(complex?2:1),plots:[],tables:[{title,columns:complex?['Signal','Quantity','Real','Imaginary']:['Signal','Quantity','Value'],rows:variables.map((v,i)=>[v.name,v.signal.unit||v.unit,...rows[0].slice(i*(complex?2:1),(i+1)*(complex?2:1))])}]};
   const columns=[variables[0].name+' ('+variables[0].unit+')',...variables.slice(1).flatMap(v=>complex?[v.name+' real ('+v.unit+')',v.name+' imaginary ('+v.unit+')']:[v.name+' ('+v.unit+')'])];
   const table={title:'SPICE waveform samples',columns,rows},series=[];
   for(let v=1;v<count;v++)for(let part=0;part<(complex?2:1);part++){
    const column=1+(v-1)*(complex?2:1)+part;
    series.push({name:columns[column],signal:{...variables[v].signal,component:part?'imaginary':'real'},points:rows.map(row=>({x:row[0],y:row[column]}))});
   }
-  return {kind,spice,tables:[table],plots:series.length?[{title,xLabel:columns[0],series}]:[],fields,warnings};
+  return {kind,spice,tail,cells:points*count*(complex?2:1),tables:[table],plots:series.length?[{title,xLabel:columns[0],series}]:[],fields,warnings};
+ }
+ function raw(input,path){
+  const combined={kind:null,spice:/\.qraw$/i.test(path),tables:[],plots:[],fields:[],warnings:[]};
+  let next=fileBytes(input)||input,cells=0;
+  for(let count=0;next.length||next.byteLength;count++){
+   if(count>=64)throw Error('Too many saved SPICE plots.');
+   const {tail,cells:used,...plot}=rawPlot(next,path,MAX_CELLS-cells);
+   cells+=used;
+   combined.kind??=plot.kind;combined.spice||=plot.spice;
+   for(const name of ['plots','tables','fields','warnings'])combined[name].push(...plot[name]);
+   if(tail instanceof Uint8Array){
+    let offset=0;
+    while(tail[offset]===10||tail[offset]===13)offset++;
+    next=tail.subarray(offset);
+    if(next.length&&!/^Title:/i.test(new TextDecoder(encoding(next)).decode(next.subarray(0,32))))throw Error('Unexpected data after the binary SPICE payload.');
+   }else next=tail;
+  }
+  if(!combined.kind)throw Error('The SPICE result is empty.');
+  combined.warnings=[...new Set(combined.warnings)];
+  return combined;
  }
  function printTable(text,path){
   const lines=nonemptyLines(text),heading=lines.next().value;
@@ -311,6 +347,8 @@
  }
  function spiceSource(text,path){
   const schematic=/\.asc$/i.test(path),settings=/\.plt$/i.test(path);
+  const qspice=/\.qsch$/i.test(path);
+  if(qspice&&!/^(?:ÿØÿÛ)?«schematic\b/.test(text.trimStart()))throw Error('Expected a QSPICE .qsch schematic.');
   if(schematic&&!/^Version[ \t]+\d+[ \t]*\r?$/im.test(text))throw Error('Expected an LTspice .asc schematic.');
   const fields=[];
   for(const line of nonemptyLines(text)){
@@ -320,7 +358,7 @@
     fields.push({path:'Directive',value:directive.slice(0,8192)});
    }
   }
-  return {kind:schematic?'LTspice schematic source':settings?'LTspice plot settings':'SPICE netlist',
+  return {kind:schematic?'LTspice schematic source':qspice?'QSPICE schematic source':settings?'LTspice plot settings':'SPICE netlist',
    spice:true,fields,tables:[],plots:[],warnings:[settings?'Saved plot settings contain no samples.': 'Source is displayed as text. Run the circuit in your simulator, then open its saved result here.']};
  }
  function uncomment(text){let output='',quoted=false,escaped=false;for(let i=0;i<text.length;i++){const c=text[i];if(quoted){output+=c;if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')quoted=false;continue;}if(c==='"'){quoted=true;output+=c;}else if(c==='/'&&text[i+1]==='/'){while(i<text.length&&text[i]!=='\n')i++;output+='\n';}else if(c==='/'&&text[i+1]==='*'){const end=text.indexOf('*/',i+2);if(end<0)throw Error('Incomplete workbook comment.');i=end+1;output+=' ';}else output+=c;}return output;}
@@ -388,7 +426,7 @@
   let result;
   if(emerge?.candidate(path))return emerge.parse(path,content);
   if(/\.(csv|tsv)$/i.test(path))result=csv(content,path);
-  else if(rawPath(path))result=raw(content);
+  else if(rawPath(path))result=raw(content,path);
   else if(/\.prn$/i.test(path))result=printTable(content,path);
   else if(spiceSourcePath(path))result=spiceSource(content,path);
   else if(/\.txt$/i.test(path)&&/^(?:time|frequency|freq\.|v-sweep)\t[^\r\n]+/i.test(content))result={...csv(content,path),spice:true};
@@ -434,5 +472,5 @@
   if(!a||!b||a.name!==b.name||a.unit!==b.unit||a.axis!==b.axis)return null;
   return {dx:b.x-a.x,...(Number.isFinite(a.y)&&Number.isFinite(b.y)?{dy:b.y-a.y,distance:Math.hypot(b.x-a.x,b.y-a.y)}:{}),delta:a.value===null||b.value===null?null:b.value-a.value};
  }
- const API={htmlReport,parse,candidate,waveformPath,spiceSourcePath,rawPath,fileBytes,decodeText,family,familyLabels,numeric,delimited,tablePlot,cellBounds,frameValues,probe,probeDifference,MAX_BYTES};root.KiCadAnalysisData=API;if(typeof module==='object'&&module.exports)module.exports=API;
+ const API={htmlReport,parse,candidate,simulationExtensions,waveformPath,spiceSourcePath,rawPath,fileBytes,projectContent,decodeText,family,familyLabels,numeric,delimited,tablePlot,cellBounds,frameValues,probe,probeDifference,MAX_BYTES};root.KiCadAnalysisData=API;if(typeof module==='object'&&module.exports)module.exports=API;
 })(globalThis);

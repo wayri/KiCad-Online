@@ -496,6 +496,8 @@ const KiCadGitLabReviewApi = (() => {
           body=KiCadReviewComments.toMarkdown({...note,attachments:[attachment]});
         }else for(const attachment of note.attachments||[])checkedAttachment(attachment,host,repository,project.id);
       }
+      if(action==='reply')body=`> Reply to [${target.author||'message'}](${target.url})\n\n`+body;
+      if(new TextEncoder().encode(body).length>60000)throw fail('Message exceeds 60,000 UTF-8 bytes with its drawing context and reply link. Nothing posted.',true);
       if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
       await chrome.storage.local.set({[key]:{status:'pending',digest}});
       try{
@@ -504,7 +506,7 @@ const KiCadGitLabReviewApi = (() => {
         const value=await request(host,path,{...options,method:action==='edit'?'PUT':'POST',body:{body}}),result=action==='create'?value.notes?.[0]:value;
         if(!Number.isSafeInteger(result?.id)||result.id<1||action==='edit'&&String(result.id)!==target.id)throw fail('GitLab did not confirm the chat message. Inspect the thread before retrying.');
         if(typeof result.updated_at!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(result.updated_at)||!Number.isFinite(Date.parse(result.updated_at)))throw fail('GitLab did not confirm the message revision. Inspect the thread before retrying.');
-        const response={provider:'gitlab',kind,number,messageId:String(result.id),author:policy.login,createdAt:action==='edit'?target.createdAt:result.updated_at,url:`${host}/${repository}/-/issues/${number}#note_${result.id}`,updatedAt:result.updated_at,replyTo:action==='reply'?(target.replyTo||target.id):null};
+        const response={provider:'gitlab',kind,number,messageId:String(result.id),author:policy.login,createdAt:action==='edit'?target.createdAt:result.updated_at,url:`${host}/${repository}/-/issues/${number}#note_${result.id}`,updatedAt:result.updated_at,replyTo:action==='reply'?target.id:null};
         invalidateReadCapabilities();
         // Remote acceptance is authoritative even if local receipt storage is full.
         const receipt={status:'done',digest,result:response};
@@ -518,7 +520,7 @@ const KiCadGitLabReviewApi = (() => {
   async function chatThreadList(message={}) {
     const host=validateHost(message.host),repository=repositoryPath(message.repository),{kind,page=1,sessionRead=null}=message;
     KiCadReviewComments.normalizeScope({...message,provider:'gitlab',host,repository});
-    if(message.provider!==undefined&&message.provider!=='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(page)||page<1||page>5||message.cursor!==undefined&&message.cursor!==null)throw fail('Invalid chat conversation listing.',true);
+    if(message.provider!==undefined&&message.provider!=='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(page)||page<1||message.cursor!==undefined&&message.cursor!==null)throw fail('Invalid chat conversation listing.',true);
     if(kind==='discussion')return {threads:[],hasMore:false,supported:false,warnings:['GitLab conversations are listed under Issues.']};
     const sessionOnly=Boolean(message.reviewTransport==='website-session'&&typeof sessionRead==='function');
     const current=epoch(host),headers=sessionOnly?{}:await authorizationHeaders(host),token=sessionOnly?undefined:headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true,sessionRead,sessionOnly};
@@ -534,7 +536,7 @@ const KiCadGitLabReviewApi = (() => {
       threads.push({kind:'issue',number:row.iid,title:row.title.slice(0,1024),state:row.state==='opened'?'open':'closed',author:author?.username||null,updatedAt,url:`${host}/${repository}/-/issues/${row.iid}`});
     }
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
-    const more=rows.length===20;return {threads,hasMore:more&&page<5,...(more&&page<5?{nextPage:page+1}:{}),warnings,...(more&&page===5?{truncated:true}:{})};
+    const more=rows.length===20;return {threads,hasMore:more,...(more?{nextPage:page+1}:{}),warnings};
   }
   function boardScope(message) {
     const host=validateHost(message.host),repository=repositoryPath(message.repository);

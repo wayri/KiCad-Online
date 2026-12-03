@@ -307,3 +307,13 @@ test('review field context is bounded and cannot introduce arbitrary target kind
   assert.throws(()=>comments.normalizeAnchor({...sample().anchor,reviewTarget:target}),/comment/);
  }
 });
+
+test('encoded metadata is separated by two newlines and round trips an area',()=>{
+ const base=sample();
+ const note={...base,text:'Check this copper area',severity:'major',state:'resolved',
+  anchor:{...base.anchor,kind:'area',area:{x:1,y:2,width:3,height:4}}};
+ const footer=comments.metadataFooter(note);
+ assert.equal(comments.toMarkdown(note),note.text+'\n\n'+footer);
+ assert.match(footer,/^<!-- kicad-review:v2 [A-Za-z0-9_-]+ -->$/);
+ assert.deepEqual(comments.fromMarkdown(footer),[comments.validateComment(note)]);
+});

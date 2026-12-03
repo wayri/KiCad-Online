@@ -120,7 +120,6 @@ body[data-workspace-chrome] #frameControls .workspace-mode-switch[hidden]{displa
 body[data-workspace-chrome] #frameControls .workspace-mode-switch[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
 body[data-workspace-chrome]:not([data-unified-dock=true]):has(#mode3d[aria-pressed=true]) #frameControls .tool-group:has(#fitDrawing){display:none}
 body[data-workspace-chrome] .workspace-tools-menu .workspace-quick-tools{grid-template-columns:repeat(4,minmax(0,1fr))}
-body[data-workspace-chrome] .workspace-tools-menu .compatibility-button{margin-top:5px;border-top:1px solid var(--line);padding-top:8px;color:var(--muted);font-size:11px}
 body[data-workspace-chrome] #drawingTools{gap:4px;padding-block:6px}
 @media(pointer:coarse){body[data-workspace-chrome] #frameControls .workspace-mode-switch{height:44px;min-height:44px}}
 
@@ -231,6 +230,11 @@ body[data-workspace-chrome] #frameControls .quick-variant #variantSelect{width:a
 }
 .viewport-highlight-slot .workspace-highlight-actions button.icon-only{width:26px;min-width:26px;height:26px;padding:0}
 .viewport-highlight-slot .workspace-highlight-actions button .ui-icon{width:15px;height:15px;flex-basis:15px}
+.workspace-highlight-actions button[data-icon="multi-highlight"][aria-pressed="true"]{
+  color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 20%,var(--panel));
+  border-color:var(--accent);
+}
 .workspace-highlight-actions .workspace-highlight-dp{
   background:var(--selected);color:var(--accent);border-color:var(--accent);
 }
@@ -370,9 +374,9 @@ body[data-ui-theme=light] .workspace-highlight-chip,[data-theme=light] .workspac
 body[data-workspace-chrome] [data-context-hidden=true]{display:none!important}
 body[data-workspace-chrome][data-workspace-context=pane] #frameControls .drawing-title{display:none}
 
-.workspace-project-name{display:block;flex:0 0 auto;min-width:0;max-width:clamp(80px,18vw,240px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;font-weight:600;color:var(--text);padding-inline:2px 10px;border-inline-end:1px solid var(--line)}
+.workspace-project-name{display:block;flex:0 1 auto;min-width:0;max-width:clamp(140px,28vw,440px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;font-weight:600;color:var(--text);padding-inline:2px 10px;border-inline-end:1px solid var(--line)}
 @media(min-width:1200px){.workspace-project-name[data-active-file]::after{content:' · ' attr(data-active-file);font-weight:400;color:var(--muted)}}
-@media(max-width:700px){.workspace-project-name{min-width:0;max-width:120px;font-size:11px}}
+@media(max-width:700px){.workspace-project-name{max-width:clamp(130px,36vw,230px);font-size:11px}}
 
 /* Consistent viewer menus with compact rows and space for wrapped labels. */
 body[data-workspace-chrome] .workspace-tools-menu{
@@ -813,6 +817,8 @@ body[data-workspace-chrome] #highlightDifferentialPair:hover:not(:disabled){
   border:1px solid rgba(245,158,11,0.45)!important;
   font-weight:650!important;
 }
+.altium-experimental-badge[hidden]{display:none!important}
+.altium-experimental-badge:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 body[data-ui-theme=light] .altium-experimental-badge,[data-theme=light] .altium-experimental-badge{
   background:rgba(217,119,6,0.12)!important;
   color:#b45309!important;
@@ -1111,18 +1117,41 @@ body[data-workspace-chrome][data-unified-dock=true] #layersContainer:not([hidden
   padding:8px 10px;
 }
 
-/* Keep the review rail compact without squeezing its controls on short viewports. */
-body[data-workspace-chrome][data-unified-dock=true] #designInspector:has(>#commentsSidebar:not([hidden])){
-  min-inline-size:min(280px,var(--panel-overlay-width));
+/* Comments can widen independently of the other review tools. */
+body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused)
+  #designInspector:has(>#commentsSidebar:not([hidden])):not([hidden]){
+  --comments-width:clamp(342px,28vw,408px);
+  flex-basis:min(var(--comments-width),46vw);
+  width:min(var(--comments-width),46vw)!important;
+  max-width:none;
+  container:comments-dock / inline-size;
+}
+body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused)
+  #designInspector[data-comments-wide=true]:has(>#commentsSidebar:not([hidden])):not([hidden]){
+  --comments-width:clamp(470px,43vw,620px);
+}
+body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused)
+  #designInspector[data-dock-floating=true]:has(>#commentsSidebar:not([hidden])):not([hidden]){
+  width:min(var(--panel-overlay-width),var(--comments-width))!important;
+}
+@media(max-width:700px){
+  body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused)
+    #designInspector:has(>#commentsSidebar:not([hidden])):not([hidden]){
+    width:min(var(--panel-overlay-width),var(--comments-width))!important;
+  }
+  body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused)
+    #designInspector[data-comments-wide=true]:has(>#commentsSidebar:not([hidden])):not([hidden]){
+    width:min(calc(100% - var(--panel-rail-width)),var(--comments-width))!important;
+  }
 }
 body[data-workspace-chrome][data-unified-dock=true] #designInspector:has(>#commentsSidebar:not([hidden]))>.unified-panel-actions{
-  min-height:26px;padding:0 4px 0 8px;
+  min-height:34px;padding:2px 6px 2px 8px;gap:4px;
 }
-body[data-workspace-chrome][data-unified-dock=true] #designInspector:has(>#commentsSidebar:not([hidden]))>.unified-panel-actions>button{
-  width:26px;min-width:26px;height:26px;min-height:26px;padding:3px;
+#designInspector>.unified-panel-actions>#commentPanelWidth[hidden]{display:none}
+#designInspector>.unified-panel-actions>h2:has(+.comment-header-navigation:not([hidden])){
+  margin-inline-end:3px;white-space:nowrap;font-size:12px;color:var(--text);
 }
-#designInspector>.unified-panel-actions>h2:has(+.comment-header-navigation:not([hidden])){margin-inline-end:0}
-.comment-header-navigation{display:flex;flex:none;gap:1px;align-items:center}
+.comment-header-navigation{display:flex;flex:none;gap:1px;align-items:center;padding-inline-start:3px;border-inline-start:1px solid var(--line)}
 .comment-header-navigation:not(:has(+#commentSyncButton:not([hidden]))){margin-inline-end:auto}
 body[data-workspace-chrome] #designInspector .comment-header-navigation>button{
   width:22px;min-width:22px;height:24px;min-height:24px;padding:3px;
@@ -1131,12 +1160,16 @@ body[data-workspace-chrome] #designInspector .comment-header-navigation>button{
 body[data-workspace-chrome] #designInspector .comment-header-navigation>button:not(:disabled):hover{
   background:var(--hover);border-color:var(--line);
 }
-@media(max-width:370px){
+@container comments-dock (width < 310px){
   #designInspector>.unified-panel-actions>#commentSyncButton .comment-sync-label{display:none}
+}
+@container comments-dock (width < 245px){
+  #designInspector>.unified-panel-actions{flex-wrap:wrap}
+  #designInspector>.unified-panel-actions>.comment-header-navigation{order:1;margin-inline-end:auto}
 }
 body[data-workspace-chrome] #designInspector>.unified-panel-actions>#commentSyncButton{
   display:inline-flex;align-items:center;justify-content:center;gap:4px;
-  width:auto;min-width:0;height:22px;min-height:22px;margin-inline-end:auto;padding:0 5px;
+  width:auto;min-width:24px;height:26px;min-height:26px;margin-inline-end:auto;padding:0 5px;
   border-color:transparent;background:transparent;color:var(--muted);
   font-size:10px;line-height:1;white-space:nowrap;
 }
@@ -1277,6 +1310,17 @@ body[data-workspace-chrome] #drawingHost>.sheet-tree-miniature.maximized{
 .trace-impedance-result details>section{padding-block:6px;border-block-start:1px solid var(--line)}
 .trace-impedance-result small{color:var(--muted)}
 .trace-impedance-fields{display:grid;gap:6px}
+
+.trace-impedance-pad-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px;margin-block:6px}
+.trace-impedance-result dd{overflow-wrap:anywhere}
+.trace-impedance-pick:not([hidden]){display:grid;gap:6px;justify-items:start}
+.trace-impedance-report:has(.trace-impedance-pick:not([hidden]))>:not(.trace-impedance-pick){display:none}
+@media(max-width:700px){
+ body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused) #designInspector:has(.trace-impedance-pick:not([hidden])):not([hidden]){
+  width:min(var(--panel-overlay-width),max(138px,40vw))!important
+ }
+ .trace-impedance-pad-field button,.trace-impedance-pick button{min-height:40px}
+}
 .trace-impedance-report label{display:grid;gap:3px;min-width:0;color:var(--muted)}
 .trace-impedance-report :is(select,input[type=number]){width:100%;min-width:0;box-sizing:border-box}
 .trace-impedance-report>[role=status]{margin:0;color:var(--muted)}

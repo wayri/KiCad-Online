@@ -145,7 +145,11 @@
    if(store.size>16)store.delete(store.keys().next().value);
    try{return await entry.promise;}catch(error){if(store.get(id)===entry)store.delete(id);throw error;}finally{entry.pending=false;entry.at=now();}
   }
-  function list(repository,kind='issue'){return snapshot(catalogs,catalogKey(repository,kind),5000,()=>call({repository,kind,action:'list'}));}
+  function list(repository,kind='issue',cursor=null){
+   if(cursor!==null&&(typeof cursor!=='string'||cursor.length>280))throw Error('Invalid conversation page.');
+   return snapshot(catalogs,JSON.stringify([catalogKey(repository,kind),cursor]),5000,
+    ()=>call({repository,kind,action:'list',...(cursor?{cursor}:{})}));
+  }
   async function categories(repository){return (await call({repository,action:'categories',kind:'discussion'})).categories;}
   async function annotations(value,{repository,number,kind='issue'}={}){
    const scope=comments.normalizeScope(value);if(scope.repository!==repository)throw Error('Review annotation repository does not match.');

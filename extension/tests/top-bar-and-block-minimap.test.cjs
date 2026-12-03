@@ -78,7 +78,7 @@ function runLocalViewerHost(projectOverride, search = '') {
       identify: async () => ({ project, ref: 'b'.repeat(40) })
     },
     KiCadLocalProject: { transport: () => ({ scope: 'local/daq' }), drawing: () => true, fabricationFile: () => false },
-    KiCadBrowserData: { rootSheetPath: files => files.find(f => f.path.endsWith('.kicad_sch') || f.path.endsWith('.SchDoc'))?.path || null }
+    KiCadBrowserData: { ...require('../browser-data.js'), rootSheetPath: files => files.find(f => f.path.endsWith('.kicad_sch') || f.path.endsWith('.SchDoc'))?.path || null }
   };
   context.window = context;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../local-viewer.js'), 'utf8'), context);
@@ -145,6 +145,7 @@ test('local-viewer Row 1 hosts project name, Altium badge, view tabs, and bi-dir
   await altiumHost.load();
   assert.equal(altiumHost.get('localProjectName').textContent, 'Demo');
   assert.equal(altiumHost.get('localAltiumBadge').hidden, false);
+  assert.equal(altiumHost.get('localAltiumBadge').textContent, 'A!');
 });
 
 test('workspace-chrome mounts standalone Row 1 top bar, keeps Row 2 slots fixed across 2D/PCB/3D, and docks left minimap', () => {

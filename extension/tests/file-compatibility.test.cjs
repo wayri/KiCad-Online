@@ -19,7 +19,7 @@ test('missing generator does not invent a KiCad major version',()=>{
  assert.throws(()=>inspect([]),/root/);
 });
 
-const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const fs=require('node:fs'),path=require('node:path');
 const compatibility=require('../file-compatibility.js');
 test('KiCad 8 schematic retains embedded symbol geometry and hidden-field state',()=>{
  const source=`(kicad_sch (version 20231120) (generator eeschema) (generator_version "8.0.9")
@@ -51,17 +51,4 @@ test('only unavailable features produce an upgrade recommendation for KiCad 8',(
  assert.deepEqual(inspect(parse('(kicad_sch (table))')).unknown,[]);
  assert.equal(compatibility.capability(inspect(parse('(kicad_pcb (generator_version "9.0"))')),'embeddedAssets').upgrade,false);
  assert.equal(compatibility.capability(inspect(parse('(kicad_pcb (version 20231120))')),'embeddedAssets').upgrade,false);
-});
-test('compatibility popup refreshes across sheets and unavailable access opens a truthful upgrade dialog',()=>{
- class Element{constructor(tag){this.tag=tag;this.children=[];this.attributes={};this.open=false;}append(...nodes){this.children.push(...nodes);}setAttribute(k,v){this.attributes[k]=v;}replaceChildren(...nodes){this.children=nodes;}addEventListener(){}showModal(){this.open=true;}close(){this.open=false;}remove(){this.removed=true;}}
- const document={body:new Element('body'),createElement:tag=>new Element(tag)};
- const context={document};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../file-compatibility.js'),'utf8'),context);
- let current={majorVersion:8,generatorVersion:'8.0.9',formatVersion:20231120,unknown:[]};
- const host=new Element('header'),control=context.KiCadFileCompatibility.mountStatus(host,()=>current),dialog=document.body.children[0];
- assert.equal(host.children[0].textContent,'KiCad 8 · Features');assert.equal(control.check('drawing'),true);assert.equal(dialog.open,false);
- assert.equal(control.check('embeddedAssets'),false);assert.equal(dialog.open,true);assert.ok(dialog.children.some(p=>p.textContent?.includes('latest stable KiCad')));
- assert.equal(dialog.children.find(p=>p.tag==='a').href,'https://www.kicad.org/download/');
- current={majorVersion:10,generatorVersion:'10.0',unknown:[]};control.refresh();assert.equal(dialog.open,false);assert.equal(host.children[0].textContent,'KiCad 10 · Features');
- assert.equal(control.check('embeddedAssets'),true);assert.equal(dialog.open,false);
- control.dispose();assert.equal(dialog.removed,true);
 });

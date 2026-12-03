@@ -289,6 +289,9 @@ const KiCadReviewComments = (() => {
     else if(note.capture)lines.push('', 'A drawing screenshot is stored with the local review note. Download it and attach it manually if needed.');
     if(localAttachments)lines.push('', 'Attachments are saved locally. Attach them manually on the provider website.');
   }
+  const footer = note => `<!-- kicad-review:v2 ${encodeNote(compactNote(note))} -->`;
+  const metadataFooter = value => footer(validateComment(value));
+
   function toMarkdown(value, {severityBadge=true,stateBadge=true,layout='footer',localAttachments=false,pendingUpload=false} = {}) {
     const note = validateComment(value), anchor = note.anchor;
     if(layout==='footer'){
@@ -302,8 +305,7 @@ const KiCadReviewComments = (() => {
         if(extra.length)lines.push('',extra.map(login=>'@'+login).join(' '));
       }
       appendMedia(lines,note,localAttachments);
-      const encoded=encodeNote(compactNote(note));
-      const body=[...lines,'',`<!-- kicad-review:v2 ${encoded} -->`].join('\n');
+      const body=[...lines,'',footer(note)].join('\n');
       // The published image URL is also encoded in metadata, and GitLab
       // attachment records can repeat the host and repository path.
       const scope=collaborationScope(anchor);
@@ -499,7 +501,7 @@ const KiCadReviewComments = (() => {
     publicationReservations.set(key,work);
     try { await work; } finally { if (publicationReservations.get(key) === work) publicationReservations.delete(key); }
   }
-  return { stateOptions, stateInfo, isState, issueState, effectiveState, stateMatches, threadLinks, createThreadStateCache, mergeAnnotations, severityOptions, severityInfo, isSeverity, forWorkspace, sourceSheetUuid, threadAnnotations, normalizeScope, normalizeAnchor, validateComment, validateAttachment, toMarkdown, fromMarkdown, parseSidecar, serializeSidecar,
+  return { stateOptions, stateInfo, isState, issueState, effectiveState, stateMatches, threadLinks, createThreadStateCache, mergeAnnotations, severityOptions, severityInfo, isSeverity, forWorkspace, sourceSheetUuid, threadAnnotations, normalizeScope, normalizeAnchor, validateComment, validateAttachment, toMarkdown, metadataFooter, fromMarkdown, parseSidecar, serializeSidecar,
     reservePublication, exportComments, parseComments, receiptKey, isUnread, commentType, createdDateRange, sortAndFilter };
   }
   return create();

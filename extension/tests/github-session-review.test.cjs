@@ -50,8 +50,35 @@ test('website issue catalogue reports verified next-page coverage without follow
  const record={number:7,title:'Existing review',url:'https://github.com/owner/repo/issues/7',state:'OPEN',author:{login:'reviewer'}};let href='/owner/repo/issues?page=2&q=is%3Aissue';
  const doc={querySelector:()=>({getAttribute:()=> 'reviewer'}),querySelectorAll:query=>query.startsWith('script')?[{textContent:JSON.stringify({items:[record]})}]:[{getAttribute:()=>href}]};
  const calls=[],reader=api.create({location:{href:'https://github.com/owner/repo'},document:doc,parseHTML:()=>doc,fetch:async(url,init)=>{calls.push(url);assert.equal(init.credentials,'same-origin');assert.equal(init.redirect,'error');return new Response('<html></html>',{headers:{'Content-Type':'text/html'}});}});
- let result=await reader.dispatch({repository:'owner/repo',action:'list'});assert.equal(result.threads[0].number,7);assert.equal(result.hasMore,true);assert.equal(result.pagination,'website-only');assert.match(result.warnings.join(' '),/more Issues/);assert.equal(calls.length,1);
- for(href of ['https://evil.test/owner/repo/issues?page=2','/other/repo/issues?page=2','/owner/repo/pulls?page=2','https://name@github.com/owner/repo/issues?page=2','/owner/repo/issues?page=1','/owner/repo/issues?page=not-a-number']){result=await reader.dispatch({repository:'owner/repo',action:'list'});assert.equal(result.hasMore,false,href);assert.match(result.warnings.join(' '),/limited to the current result page/);}
+ let result=await reader.dispatch({repository:'owner/repo',action:'list'});assert.equal(result.threads[0].number,7);assert.equal(result.hasMore,true);assert.equal(result.cursor,'page=2');assert.equal(calls.length,1);
+ href='/owner/repo/issues?q=is%3Aissue&page=3';
+ result=await reader.dispatch({repository:'owner/repo',action:'list',cursor:result.cursor});
+ assert.equal(result.cursor,'page=3');
+ assert.equal(new URL(calls[1]).searchParams.get('page'),'2');
+ assert.equal(new URL(calls[1]).pathname,'/owner/repo/issues');
+ await assert.rejects(reader.dispatch({repository:'owner/repo',action:'list',cursor:'url=https://evil.test'}),/Invalid conversation page/);
+ assert.equal(calls.length,2);
+ for(href of ['https://evil.test/owner/repo/issues?page=2','/other/repo/issues?page=2','/owner/repo/pulls?page=2','https://name@github.com/owner/repo/issues?page=2','/owner/repo/issues?page=1','/owner/repo/issues?page=not-a-number','/owner/repo/issues?page=2&q=repo%3Aother%2Frepo']){result=await reader.dispatch({repository:'owner/repo',action:'list'});assert.equal(result.hasMore,false,href);}
+});
+
+test('website Discussion pagination preserves the provider cursor',async()=>{
+ const calls=[],next='Y3Vyc29yOkE=';
+ const doc={
+  querySelector:()=>null,
+  querySelectorAll:selector=>{
+   if(selector==='h3 a[href]')return [{textContent:'Design discussion',getAttribute:()=>'/owner/repo/discussions/42'}];
+   if(selector.startsWith('a[rel'))return [{getAttribute:()=>'/owner/repo/discussions?cursor='+encodeURIComponent(next)}];
+   return [];
+  },
+ };
+ const reader=api.create({location:{href:'https://github.com/owner/repo'},document:doc,parseHTML:()=>doc,
+  fetch:async url=>{calls.push(new URL(url));return new Response('<html></html>',{headers:{'Content-Type':'text/html'}});}});
+ const first=await reader.dispatch({repository:'owner/repo',action:'list',kind:'discussion'});
+ assert.equal(first.threads[0].kind,'discussion');assert.equal(first.cursor,'cursor='+next);
+ const second=await reader.dispatch({repository:'owner/repo',action:'list',kind:'discussion',cursor:first.cursor});
+ assert.equal(second.hasMore,false);
+ assert.equal(calls[1].pathname,'/owner/repo/discussions');
+ assert.equal(calls[1].searchParams.get('cursor'),next);
 });
 
 test('public website conversations load without login while writing stays denied',async()=>{

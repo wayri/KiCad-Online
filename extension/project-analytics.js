@@ -165,9 +165,13 @@
     renderer={dispose(){diagram?.dispose();leaders.dispose();}};
     panel.append(make('p','Thickness and material values are read from the saved PCB. Multiple thickness entries are shown individually. Display colors fill in where KiCad leaves color unspecified.','muted'));
   }
-  function bar(value,max,suffix=''){
-    const group=make('div',undefined,'layer-bar'),meter=make('meter');meter.min=0;meter.max=Math.max(1,max);meter.value=value;meter.setAttribute('aria-hidden','true');
-    group.append(meter,make('span',number(value)+suffix));return group;
+  function coverageBar(percent){
+    const group=make('div',undefined,'layer-bar'),track=make('span',undefined,'layer-bar-track'),fill=make('span');
+    track.setAttribute('aria-hidden','true');
+    fill.style.width=Math.min(100,Math.max(0,percent))+'%';
+    track.append(fill);
+    group.append(track,make('span',number(percent)+'%'));
+    return group;
   }
   function insightsView(data){
     const {board,bom,stackup,copper}=data;
@@ -185,7 +189,7 @@
       'Open the associated PCB to identify nets with the most routed copper.',longest?'#routed-nets':'#copper','Inspect routed nets');
     const top=copper?.layers?.find(layer=>layer.layer==='F.Cu'),bottom=copper?.layers?.find(layer=>layer.layer==='B.Cu');
     const narrow=board?.narrowestTracks?.reduce((best,item)=>!best||item.widthMm<best.widthMm?item:best,null);
-    const outer=top&&bottom?'Outer copper differs by '+number(Math.abs(top.percent-bottom.percent))+' percentage points. ':'';
+    const outer=Number.isFinite(top?.percent)&&Number.isFinite(bottom?.percent)?'Outer copper differs by '+number(Math.abs(top.percent-bottom.percent))+' percentage points. ':'';
     card('PCB layout',outer+(narrow?
       'The narrowest saved trace is '+fine(narrow.widthMm)+' mm on '+narrow.layer+' ('+narrow.net+'). Compare it with fabrication limits.':
       'Compare copper coverage across layers and check it against the fabricator’s requirements.'),'#copper','Inspect copper and widths');
@@ -206,13 +210,16 @@
     const {panel}=section('copper','Copper & routing');
     const measured=copper?.layers||[];
     if(!board&&!measured.length){panel.append(make('p',error||copper?.message||'Open Analytics from a PCB to view copper and routing.','muted'));return;}
-    if(measured.length){
-      metrics(panel,[['Board area',unit(copper.boardAreaMm2,'mm²')],['Sampling pitch',fine(copper.sampleMm)+' mm']]);
+    const hasBoardArea=Number.isFinite(copper?.boardAreaMm2);
+    if(measured.length&&Number.isFinite(copper.sampleMm)){
+      const sample=['Sampling pitch',fine(copper.sampleMm)+' mm'];
+      metrics(panel,hasBoardArea?[['Board area',unit(copper.boardAreaMm2,'mm²')],sample]:[sample]);
     }
     const omitted=measured.reduce((total,layer)=>total+layer.omitted,0);
-    const note=measured.length?
-      'Estimated from saved zone fills, routed tracks, pads, vias and supported copper graphics. Overlaps are counted once, drills remove copper, and coverage is divided by the board area inside Edge.Cuts, excluding cutouts.':copper?.message;
-    if(note)panel.append(make('p',note,'muted'));
+    if(copper?.message)panel.append(make('p',copper.message,'muted'));
+    if(measured.length)panel.append(make('p',hasBoardArea?
+      'Estimated from saved zone fills, routed tracks, pads, vias and copper graphics. Overlaps are counted once, drills remove copper, and coverage uses the area inside Edge.Cuts, excluding cutouts.':
+      'Saved copper area is shown before clipping to a board outline.', 'muted'));
     if(measured.length)panel.append(make('p','Coverage follows the viewer’s supported geometry. It omits copper text and any unsupported pad or artwork features.','muted'));
     if(omitted)panel.append(make('p',number(omitted)+' copper shapes could not be measured. Check the saved artwork before using these estimates for fabrication.','muted'));
     if(!board&&error)panel.append(make('p',error,'muted'));
@@ -226,7 +233,7 @@
     table(panel,['Layer','Total copper (mm²)','Board covered','Saved zone fill (mm²)','Routed area¹ (mm²)','Track length (mm)','Narrowest trace (mm)'],
       layers.map(layer=>{
         const put=coverage.get(layer), narrow=widths.get(layer);
-        const percent=put?bar(put.percent,100,'%'):'—';
+        const percent=Number.isFinite(put?.percent)?coverageBar(put.percent):'—';
         const trace=narrow?make('span',fine(narrow.widthMm)):null;
         if(trace)trace.title=narrow.net;
         return [layer,number(put?.areaMm2),percent,board.copperLayers.length?number(fill.get(layer)||0):'—',

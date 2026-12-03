@@ -77,10 +77,11 @@
     }catch(error){if(error.name==='AbortError')throw Error(signal?.aborted?'Project loading cancelled.':'GitLab retrieval timed out.');throw error;}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
   async function json(url){const result=await response(url);if(!result)throw new Error('GitLab resource was not found or access is unavailable.');return {...result,value:JSON.parse(new TextDecoder().decode(result.bytes))};}
-  async function file(repository,ref,path,maxBytes=Infinity){
+  async function file(repository,ref,path,maxBytes=Infinity,analysisBytes=false){
     scope(repository,ref,path);
     const result=await response(`${endpoint(repository)}/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(ref)}`,Math.min(root.KiCadBrowserData.fileByteLimit(path),maxBytes));
     if(!result)return null;
+    if(analysisBytes)return root.KiCadBrowserData.savedAnalysisPayload(result.bytes);
     if(/\.(?:schdoc|pcbdoc)$/i.test(path)){
       const altium=root.KiCadAltiumImporter||(typeof require==='function'?require('./altium-importer.js'):null);
       if(!altium)throw Error('Experimental Altium importer is unavailable; reload the extension.');
@@ -108,12 +109,13 @@
     if(files.length>root.KiCadBrowserData.PROJECT_MAX_FILES)throw new Error('More than 128 parent-sheet candidates; open the project root directly.');
     return files.sort();
   }
-  async function inventory(repository,ref,path,{analysisOnly=false}={}){
+  async function inventory(repository,ref,path,{analysisOnly=false,formatOnly=false}={}){
     scope(repository,ref,path);
     const snapshot=await resolve(repository,ref,path);
     const directory=/\.(?:kicad_pro|pro|prjpcb)$/i.test(path)?path.split('/').slice(0,-1).join('/'):'';
     const data=root.KiCadBrowserData;
-    const listing=await tree(repository,snapshot.sha,analysisOnly?'':directory,true,analysisOnly?{acceptPath:data.analysisPath,pageLimit:20}:undefined);
+    const listing=await tree(repository,snapshot.sha,analysisOnly||formatOnly?'':directory,true,analysisOnly&&!formatOnly?{acceptPath:data.analysisPath,pageLimit:20}:undefined);
+    if(formatOnly)return {format:data.projectFormat([path,...listing.entries]),snapshotRef:snapshot.sha};
     if(analysisOnly){
       const candidates=data.sortAnalysisFiles(listing.entries.filter(item=>root.KiCadGitHub.filePath(item.path)),path);
       const capped=candidates.length>data.ANALYSIS_INVENTORY_LIMIT;
@@ -129,14 +131,16 @@
     const paths=[...new Set(listing.entries.filter(item=>/\.(wrl|vrml|glb|step|stp)$/i.test(item.path)&&!/[?#%]/.test(item.path)).map(item=>item.path))].sort();
     return {paths,snapshotRef:ref,warnings:listing.warnings};
   }
-  async function projectFile(repository,ref,path,{previewOnly=false}={}){
+  async function projectFile(repository,ref,path,{previewOnly=false,analysisBytes=false}={}){
     scope(repository,ref,path);
     if(!root.KiCadGitHub.filePath(path))throw new Error('Unsupported project file.');
     if(previewOnly&&/\.(?:schdoc|pcbdoc)$/i.test(path))throw Error('Converted Altium drawings do not support a bounded text preview.');
     const pinned=previewOnly&&!SHA.test(ref)?(await resolve(repository,ref,path)).sha:ref;
     const limit=previewOnly?root.KiCadBrowserData.PREVIEW_BYTE_LIMIT:Infinity;
-    const content=await file(repository,pinned,path,limit);
+    const binary=analysisBytes&&root.KiCadBrowserData.simulationBinaryPath(path);
+    const content=await file(repository,pinned,path,limit,binary);
     if(content===null)throw new Error('Project file unavailable at this revision.');
+    if(binary)return {path,...content,...(previewOnly?{snapshotRef:pinned}:{})};
     if(previewOnly&&new TextEncoder().encode(content).length>limit)throw Error('Project preview exceeds 512 KiB.');
     return {path,content,...(previewOnly?{snapshotRef:pinned}:{})};
   }

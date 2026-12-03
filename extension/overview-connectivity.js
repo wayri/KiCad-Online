@@ -64,6 +64,20 @@
       if(edgeKeys.has(pair))return;
       edgeKeys.add(pair);edges.push({name,a,b,anchors});adjacency[a.index].push(b.index);adjacency[b.index].push(a.index);
     };
+    // Attach each lane to its scalar taps and to same-name bus labels on
+    // this sheet instance. Other lanes may share pixels but never graph edges.
+    const localBuses=new Map();
+    for (const node of nodes) if (node.net.busLane) {
+      for (const id of node.net.localNetIds) {
+        const scalar=lookup.get(key(node.instanceId,id));
+        if (scalar) connect(node,scalar,node.net.name,{local:true});
+      }
+      for (const name of node.net.localBusNames) {
+        const id=key(node.instanceId,name), first=localBuses.get(id);
+        if (first) connect(first,node,node.net.name,{local:true});
+        else localBuses.set(id,node);
+      }
+    }
     // Stars retain complete reachability without quadratic global-label edges.
     for(const [name,list] of globals)for(let i=1;i<list.length;i++)connect(list[0],list[i],name,{aKind:'global_label',bKind:'global_label'});
     for(const p of placements) {
@@ -127,7 +141,7 @@
     const distance=node=>distances.get(node.index);
     const links=[];
     for(const {a,b,name,anchors} of edges){
-      if(!reached(a)||!reached(b)||anchors?.aKind==='global_label')continue;
+      if(!reached(a)||!reached(b)||anchors?.local||anchors?.aKind==='global_label')continue;
       // Both sides of a sheet port describe direction relative to the child.
       const parentPort=direction(port(a,name,anchors?.aKind,anchors?.aSheetId));
       const childPort=direction(port(b,name,anchors?.bKind));
@@ -138,7 +152,7 @@
       const reversed=signal?signal==='reverse':distance(b)<distance(a);
       const from=endpoint(a,name,anchors?.aKind,anchors?.aSheetId,!signal&&!reversed?origins.get(a.index):null);
       const to=endpoint(b,name,anchors?.bKind,null,!signal&&reversed?origins.get(b.index):null);
-      links.push({name,from:reversed?to:from,to:reversed?from:to});
+      links.push({name:a.net.busLane?a.net.name:name,from:reversed?to:from,to:reversed?from:to});
     }
     for(const [name,group] of globals){
       const candidates=group.filter(reached);
@@ -151,7 +165,7 @@
       const start=known||candidates.reduce((closest,node)=>distance(node)<distance(closest)?node:closest);
       const from=endpoint(start,name,'global_label',null,known?null:origins.get(start.index));
       for(const target of candidates)if(target!==start){
-        links.push({name,from,to:endpoint(target,name,'global_label')});
+        links.push({name:start.net.busLane?start.net.name:name,from,to:endpoint(target,name,'global_label')});
         if(links.length>=MAX_EDGES){limits.push('Connectivity links reached the display limit.');break;}
       }
       if(links.length>=MAX_EDGES)break;
