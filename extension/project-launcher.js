@@ -105,7 +105,7 @@
    if(context.revisionKind==='commit'&&!result.sha.toLowerCase().startsWith(context.ref.toLowerCase()))throw Error('The discovered commit does not match the requested commit.');
    if(repositoryProjects&&/^[a-f0-9]{40}$/i.test(context.ref||'')&&result.sha.toLowerCase()!==context.ref.toLowerCase())throw Error('The repository listing does not match the open project revision.');
    if(context.revisionKind==='pull'&&(result.pullNumber!==context.pullNumber||result.pullRepository!==context.repository))throw Error('The discovered pull request does not match the requested pull request.');
-   const info={...context,sha:result.sha,directory:result.directory||'',...(result.headRepository?{headRepository:result.headRepository}:{}),...(result.base?{base:result.base}:{}),...(result.pullNumber?{pullNumber:result.pullNumber,pullRepository:result.pullRepository}:{})};
+   const info={...context,ref:result.ref||context.ref,branch:context.revisionKind?null:KiCadProjectLaunch.branchName(query.get('historyBranch'))||KiCadProjectLaunch.branchName(result.ref||context.ref),sha:result.sha,directory:result.directory||'',...(result.headRepository?{headRepository:result.headRepository}:{}),...(result.base?{base:result.base}:{}),...(result.pullNumber?{pullNumber:result.pullNumber,pullRepository:result.pullRepository}:{})};
    const warnings=Array.isArray(result.warnings)?result.warnings.slice(0,8).map(value=>String(value).slice(0,400)).join(' '):'';
    details.textContent=context.repository;
    // Successful fallback details belong in DevTools, outside Chrome's extension Errors list.

@@ -633,12 +633,15 @@ const KiCadGitHubReviewApi = (() => {
       if(action!=='create'&&!target)throw fail('Message does not belong to the fetched thread or is outside its read limit.',true);
       if(action==='edit'&&(target.author?.toLowerCase()!==policy.login.toLowerCase()||target.updatedAt!==message.expectedUpdatedAt||kind==='discussion'&&(!target.viewerCanUpdate||!target.viewerDidAuthor)))throw fail('Message ownership or revision changed. Refresh before editing.',true);
       if(action==='edit'&&(target.bodyTruncated||target.body.includes('kicad-review:')))throw fail('Edit complete drawing annotations on the service to preserve their anchors.',true);
+      const replyTo=action==='reply'?target.replyTo||target.id:null;
+      const prefix=replyTo&&kind==='issue'?`> Reply to [${target.author||'message'}](${target.url})\n\n`:'';
+      const draftBody=note?KiCadReviewComments.toMarkdown(note,{pendingUpload:true}):message.body;
+      if(new TextEncoder().encode(prefix+draftBody).length>60000)throw fail('Message exceeds 60,000 UTF-8 bytes with its reply link. Nothing posted.',true);
       await KiCadReviewComments.reservePublication(chrome.storage.local,JSON.stringify(['github','https://github.com']),Date.now());
-      let body=message.body,replyTo=null;
-      if(note){const attachments=note.capture?[await uploadCapture(note,repository,token,current)]:note.attachments;body=KiCadReviewComments.toMarkdown(attachments?{...note,attachments}:note);}
-      if(action==='reply'){
-        replyTo=target.replyTo||target.id;
-        if(kind==='issue')body=`> Reply to [${target.author||'message'}](${target.url})\n\n${body}`;
+      let body=prefix+draftBody;
+      if(note?.capture){
+        const attachment=await uploadCapture(note,repository,token,current);
+        body=prefix+KiCadReviewComments.toMarkdown({...note,attachments:[attachment]});
       }
       await assertCurrentToken(token,current);
       await chrome.storage.local.set({[key]:{status:'pending',digest}});
@@ -1253,9 +1256,10 @@ const KiCadGitHubReviewApi = (() => {
       if(issue?.number!==number||issue.pull_request||issue.locked)throw fail('This thread cannot accept an issue reply. No comment was sent.',true);
     }
     if (publicationEpoch !== authEpoch) throw fail("GitHub account changed or signed out. Review and publish again.", true);
+    const draftBody=KiCadReviewComments.toMarkdown(note,{pendingUpload:true});
     await KiCadReviewComments.reservePublication(chrome.storage.local, JSON.stringify(['github','https://github.com']), Date.now());
     const attachments = note.capture ? [await uploadCapture(note, repository, token, publicationEpoch)] : note.attachments;
-    const body = KiCadReviewComments.toMarkdown(attachments ? { ...note, attachments } : note);
+    const body=note.capture?KiCadReviewComments.toMarkdown({...note,attachments}):draftBody;
     await assertCurrentToken(token, publicationEpoch);
     await chrome.storage.local.set({ [key]: { status: "pending", startedAt: new Date().toISOString(), author: policy.login || null, annotationHash: await annotationDigest(attachments ? { ...note, attachments } : note) } });
     let remoteRef;

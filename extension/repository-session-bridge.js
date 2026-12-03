@@ -19,6 +19,7 @@
   GITHUB_PAGE_TOO_LARGE:'GitHub repository page metadata exceeds the website reader limit. The repository page could not be verified.',
   GITHUB_SOURCE_TOO_LARGE:'The saved source file exceeds this read request\'s byte limit.',
   GITHUB_ASSET_TOO_LARGE:'The saved binary asset exceeds this read request\'s byte limit.',
+  GITHUB_HISTORY_UNAVAILABLE:'GitHub opened the repository history page, but the saved commit list could not be verified. Retry History or open the commit on GitHub.',
   GITHUB_HISTORY_TOO_LARGE:'The GitHub commit history feed exceeds the website reader limit.',
   GITHUB_JSON_PAYLOAD_LIMIT:'The GitHub metadata page contains too many JSON payloads for the bounded reader.',
   GITHUB_POLICY_TOO_LARGE:'The repository comment policy file exceeds its byte limit. Nothing was posted.',

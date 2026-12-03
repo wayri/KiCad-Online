@@ -87,25 +87,58 @@
     code { background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: .9em; }
     #deviceCode { font: bold 1.6rem/1.5 monospace; letter-spacing: .12em; } #signinAvailability { font-size: .9rem; color: var(--muted); }
     #tokenStatus { min-height: 1.5em; } p { max-width: 65ch; }
+    body { max-width: 58rem; margin: 1.5rem auto; }
+    .settings-header, .settings-header > div { display:flex; align-items:baseline; flex-wrap:wrap; gap:.5rem 1rem; }
+    .settings-header { justify-content:space-between; margin-bottom:.8rem; }
+    .settings-header h1 { margin:0; }
+    .settings-header a, .settings-nav a { font-size:.9rem; }
+    .settings-nav { position:sticky; top:0; z-index:2; display:flex; flex-wrap:wrap; gap:.15rem .35rem; padding:.35rem 0; border-bottom:1px solid var(--line); background:var(--surface); }
+    .settings-nav a { display:flex; align-items:center; min-height:34px; padding:0 .65rem; border-radius:6px; text-decoration:none; color:var(--muted); font-weight:600; }
+    .settings-nav a:hover { background:var(--hover); color:var(--text); }
+    .settings-nav a[aria-current="page"] { background:var(--selected); color:var(--selected-ink); }
+    .settings-pages [hidden] { display:none !important; }
+    .settings-pages section { margin:.85rem 0; padding:1rem 1.1rem; }
+    .settings-pages h2 { margin:0 0 .45rem; }
+    .settings-pages :is(h2,#check-for-updates) { scroll-margin-block-start:6rem; }
+    .settings-pages p { margin:.5rem 0; }
+    .settings-pages :is(p,pre):empty { display:none; }
+    .settings-pages #tokenStatus { min-height:0; }
+    .settings-hint { color:var(--muted); font-size:.88rem; }
+    .settings-action-field { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; }
+    .settings-action-field input { flex:1 1 15rem; min-width:0; }
+    .settings-action-field button { margin:0; }
+    @media(max-width:500px) { body { margin:.75rem auto; padding:0 .8rem; } .settings-nav a { min-height:40px; } .settings-pages section { padding:.75rem; } }
   </style>
 <link rel="stylesheet" href="section-pages.css"><link rel="stylesheet" href="phone-polish.css"><link rel="stylesheet" href="compact-surfaces.css"></head>
 <body>
-  <p><a href="local-viewer.html" target="_blank" rel="noopener">Open local KiCad workspace</a> — read saved schematics and PCBs, or drop a project folder.</p>
-  <h1>KiCad Online settings</h1>
-  <p><a href="dashboard.html">Project dashboard · recent projects</a></p>
+  <header class="settings-header">
+    <h1>KiCad Online settings</h1>
+    <div><a href="dashboard.html">Project dashboard</a><a href="local-viewer.html" target="_blank" rel="noopener">Open local files</a></div>
+  </header>
+  <nav class="settings-nav" aria-label="Settings sections">
+    <a href="#viewer" data-settings-tab="viewer">Viewer</a>
+    <a href="#github" data-settings-tab="github">GitHub</a>
+    <a href="#gitlab" data-settings-tab="gitlab">GitLab</a>
+    <a href="#review" data-settings-tab="review">Review storage</a>
+    <a href="#diagnostics" data-settings-tab="diagnostics">Diagnostics</a>
+    <a href="#help" data-settings-tab="help">Help &amp; terms</a>
+  </nav>
+  <main class="settings-pages">
+    <div data-settings-page="viewer" aria-label="Viewer">
   <section aria-label="Project viewer"><h2>Project viewer</h2>
     <label for="projectViewerMode">When clicking the extension icon</label>
     <select id="projectViewerMode" aria-describedby="projectViewerModeHelp"><option value="tab">Open a separate viewer tab (default)</option><option value="inline">Open a viewer inside the repository page</option></select>
-    <p id="projectViewerModeHelp">Both choices start only when you click the icon. In-page viewing preserves the repository page and provides Close and Open in tab controls. Keep the signed-in repository tab open for private files.</p>
+    <p id="projectViewerModeHelp" class="settings-hint">Choose where the drawing opens when you click the extension icon.</p>
     <p id="projectViewerModeStatus" role="status"></p>
     <label for="uiScale">Interface scale</label>
     <select id="uiScale"><option value="0.9">Compact (90%)</option><option value="1" selected>Default (100%)</option><option value="1.1">Comfortable (110%)</option><option value="1.25">Large (125%)</option></select>
     <p id="uiScaleStatus" role="status"></p>
   </section>
-  <section aria-label="Administrator controls"><h2>Administrator controls</h2><p id="managedPolicyStatus" role="status">Checking enforced policy…</p><p>Administrators can disable extension network access or provider writes. Local imported drawings and draft notes remain available. Browser-wide network restrictions must be configured separately.</p></section>
+    </div>
+    <div data-settings-page="github" aria-label="GitHub">
   <section>
     <h2>GitHub account</h2>
-    <p>Account connection is optional and used for review comments, Issues and Discussions. Public and private project files load through your open repository website session without a review token. Saving a note never posts it automatically.</p>
+    <p class="settings-hint">Connect to sync and publish reviews. Drawings use your repository website session. <a href="#github-guide">Access guide</a></p>
     <label for="githubAccess">Connected review access (optional)</label>
     <select id="githubAccess" aria-describedby="scopeHelp"><option value="public_repo">Public review OAuth</option><option value="repo">Private review OAuth (broad legacy scope)</option></select>
     <label class="check-option"><input id="githubProjectsAccess" type="checkbox"> Include GitHub Projects boards</label>
@@ -124,57 +157,71 @@
     <p id="deviceStatus" role="status" aria-live="polite"></p>
     <p id="tokenStatus" role="status" aria-live="polite"></p>
     <label for="accessRepository">Check connected review access</label>
-    <input id="accessRepository" placeholder="owner/repository or https://github.com/owner/repository" autocomplete="off" spellcheck="false">
-    <button id="testRepositoryAccess" type="button">Test review access</button>
-    <p id="repositoryAccessStatus" role="status" aria-live="polite">Checks review-account permissions through GitHub's API. Project viewing instead uses the repository tab's website session; this check is not required to view files.</p>
-    <p>Tokens are encrypted with a temporary key held only in background memory. Sign out clears credentials and pending sign-in. A background restart, extension reload or browser restart requires sign-in again. Removing the extension clears its browser storage; it does not revoke GitHub authorization.</p>
-    <p><a href="https://github.com/settings/applications" target="_blank" rel="noopener noreferrer">Manage or revoke GitHub app access</a> · <a href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">Manage manual tokens</a> · <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create Fine-Grained Token on GitHub ↗</a></p>
-    <p><strong>Private &amp; organization-controlled repositories:</strong> Many GitHub organizations block third-party OAuth Apps or enforce SAML SSO. To comment, sync Issues, and manage GitHub Projects seamlessly in private org repos, create a <strong>Fine-Grained Personal Access Token</strong> scoped to that organization/repository with <code>Contents: Read</code> and <code>Issues: Read and write</code> (plus <code>Projects: Read and write</code> for Projects boards), then save it in <strong>Advanced connection settings</strong> below — or use <strong>Browser Session</strong> mode in the viewer with your SSO-authenticated repository tab open.</p>
-    <details id="advancedAuth"><summary>Advanced connection settings (Fine-Grained PAT &amp; Custom OAuth)</summary>
-    <p>Developers can use their own registered OAuth App. Most users should use the sign-in button above once the publisher has configured this build.</p>
+    <div class="settings-action-field"><input id="accessRepository" placeholder="owner/repository or https://github.com/owner/repository" autocomplete="off" spellcheck="false">
+    <button id="testRepositoryAccess" type="button">Test review access</button></div>
+    <p id="repositoryAccessStatus" role="status" aria-live="polite"></p>
+
+    <details id="advancedAuth"><summary>Access token and custom OAuth</summary>
     <label for="clientId">Custom OAuth App client ID</label>
     <input id="clientId" type="text" autocomplete="off" spellcheck="false" aria-describedby="clientHelp">
-    <p id="clientHelp">Enable Device Flow in the OAuth App. This ID is public; never enter a client secret. Leave blank to use the publisher's configured App.</p>
+    <p id="clientHelp">Use a public client ID with Device Flow enabled. Leave blank to use the publisher’s app.</p>
     <h2>Manual access token</h2>
-    <p>A manual token also stays in this browser session. Use a fine-grained token for narrower repository permissions when appropriate.</p>
     <label for="token">GitHub access token</label>
     <input id="token" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="tokenHelp">
-    <p id="tokenHelp">Grant access only to repositories you review. Issues need Issues write permission; Discussions need access to Discussions through GitHub GraphQL.</p>
+    <p id="tokenHelp">Use a fine-grained token scoped to the repositories you review.</p>
     <button id="saveToken" type="button">Save for this browser session</button>
     </details>
   </section>
-  <section id="reviewFileSettings"></section>
+    </div>
+    <div data-settings-page="gitlab" aria-label="GitLab">
   <section>
     <h2>GitLab accounts and servers</h2>
+    <p class="settings-hint"><a href="#gitlab-guide">Access and server guide</a></p>
     <label for="gitlabHost">GitLab server</label><select id="gitlabHost"><option value="https://gitlab.com">https://gitlab.com</option></select>
-    <p>Private projects and issue posting use credentials for the selected server. GitHub credentials are never sent to GitLab. Review notes post only when you choose Publish.</p>
+
     <label for="gitlabNewHost">Add a self-hosted server (HTTPS origin)</label><input id="gitlabNewHost" type="url" placeholder="https://gitlab.example.com" autocomplete="off">
     <button id="gitlabAddHost" type="button">Add server</button><button id="gitlabRemoveHost" type="button">Remove server</button>
-    <button id="gitlabOAuth" type="button">Sign in with GitLab</button><p>Use your normal GitLab account. Users do not need to register an application.</p>
+    <button id="gitlabOAuth" type="button">Sign in with GitLab</button>
     <details><summary>Advanced server connection</summary>
     <label for="gitlabToken">GitLab access token</label><input id="gitlabToken" type="password" autocomplete="new-password" spellcheck="false">
-    <p>Use an expiring token with access to your project. Project viewing uses the open website session and needs no token. Connected issue/discussion review actions need <code>api</code>; provider scopes may cover more than comments. Tokens use encrypted session storage and a background-memory key.</p>
+
     <button id="gitlabSaveToken" type="button">Connect with token</button><button id="gitlabSignOut" type="button">Sign out of GitLab</button><button id="gitlabReset" type="button">Reset GitLab connection</button>
 
-      <p>For server administrators: configure a non-confidential OAuth application with <code>api</code> scope and the exact browser redirect below. Publisher configuration is supplied with the build; users do not need to register their own application. Never enter a client secret.</p>
+
       <p><a id="gitlabAppLink" href="https://gitlab.com/user_settings/applications" target="_blank" rel="noopener noreferrer">Register or manage a GitLab OAuth application</a></p>
       <label for="gitlabRedirectUri">Browser redirect URI (copy into the GitLab application)</label><input id="gitlabRedirectUri" readonly>
       <label for="gitlabClientId">Public Application ID</label><input id="gitlabClientId" autocomplete="off" spellcheck="false">
 
-      <p>If this browser does not support OAuth login windows, connect with an access token.</p>
+      <p class="settings-hint">If OAuth windows are unavailable, use an access token.</p>
     </details>
     <p id="gitlabStatus" role="status" aria-live="polite"></p>
-    <p>Reset deletes credentials and the public Application ID for this server. Removing a server also removes its preview registration and browser permission. Review notes are retained. Revoke credentials separately in GitLab account settings.</p>
+
   </section>
+    </div>
+    <div data-settings-page="review" aria-label="Review storage">
+  <section id="reviewFileSettings"></section>
+    </div>
+    <div data-settings-page="diagnostics" aria-label="Diagnostics">
+  <section aria-label="Administrator controls"><h2>Administrator controls</h2><p id="managedPolicyStatus" role="status">Checking enforced policy…</p></section>
   <section aria-label="Connection and browser checks"><h2>Connection and browser checks</h2>
-    <p>Project viewing needs access to github.com and raw.githubusercontent.com. Account and review actions can also need api.github.com; an API-only block does not mean that project viewing is blocked.</p>
-    <p>Run these read-only checks explicitly. They first inspect extension administrator controls, then contact public endpoints without project files, account credentials or cookies. They do not change site access or administrator policy.</p>
+    <p class="settings-hint">Check administrator policy and connectivity to public viewer endpoints. <a href="#connection-guide">Troubleshooting</a></p>
     <button id="runViewerDiagnostics" type="button">Check viewer connection</button><pre id="viewerDiagnostics" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
-    <p><a id="viewerDiagnosticsLocal" href="local-viewer.html" target="_blank" rel="noopener">Open local files</a> — inspect a saved project folder without repository requests, if your organization permits local review. If the extension or file picker itself is blocked, ask your administrator for an approved workflow.</p>
-    <p>For managed Chrome or Edge, ask your administrator to inspect <code>chrome://policy</code> or <code>edge://policy</code>, ExtensionSettings, runtime blocked hosts, proxy and firewall rules. Granted site access does not prove network access. A generic fetch error or HTTP 403 does not identify the blocking rule. The extension cannot override organizational policy.</p>
+    <p><a id="viewerDiagnosticsLocal" href="local-viewer.html" target="_blank" rel="noopener">Open local files</a></p>
+
   </section>
-  <section aria-label="About KiCad Online"><h2>About KiCad Online</h2><p data-product-version>Development checkout</p><button type="button" data-product-about>About &amp; release notes</button><div id="check-for-updates" data-product-updates></div></section>
+    </div>
+    <div data-settings-page="help" aria-label="Help &amp; terms">
   <section aria-label="Software license"><h2>Software license</h2><p>Copyright (c) 2026 Yawar B (wayri). <a href="LICENSE.txt" target="_blank" rel="noopener">Source-available license</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a>. Paid software distribution or monetized hosting requires written permission. Third-party licenses remain applicable.</p></section>
+    <section><h2>Viewing projects and administrator policy</h2><p>Both choices start only when you click the icon. In-page viewing preserves the repository page and provides Close and Open in tab controls. Keep the signed-in repository tab open for private files.</p><p>Administrators can disable extension network access or provider writes. Local imported drawings and draft notes remain available. Browser-wide network restrictions must be configured separately.</p></section>
+    <section><h2 id="github-guide">GitHub access and credential storage</h2><p>Account connection is optional and used for review comments, Issues and Discussions. Public and private project files load through your open repository website session without a review token. Saving a note never posts it automatically.</p><p>Checks review-account permissions through GitHub's API. Project viewing instead uses the repository tab's website session; this check is not required to view files.</p><p>Tokens are encrypted with a temporary key held only in background memory. Sign out clears credentials and pending sign-in. Sessions expire after up to eight hours. Reloading the extension or restarting the browser requires sign-in. Some browsers may also sign out when the extension background restarts. Removing the extension clears its browser storage; it does not revoke GitHub authorization.</p>
+    <p><a href="https://github.com/settings/applications" target="_blank" rel="noopener noreferrer">Manage or revoke GitHub app access</a> · <a href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">Manage manual tokens</a> · <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create Fine-Grained Token on GitHub ↗</a></p>
+    <p><strong>Private &amp; organization-controlled repositories:</strong> Many GitHub organizations block third-party OAuth Apps or enforce SAML SSO. To comment, sync Issues, and manage GitHub Projects seamlessly in private org repos, create a <strong>Fine-Grained Personal Access Token</strong> scoped to that organization/repository with <code>Contents: Read</code> and <code>Issues: Read and write</code> (plus <code>Projects: Read and write</code> for Projects boards), then save it in <strong>Access token and custom OAuth</strong> below — or use <strong>Browser Session</strong> mode in the viewer with your SSO-authenticated repository tab open.</p><p>Custom OAuth apps need Device Flow enabled and a public client ID. Never enter a client secret. Fine-grained tokens should be limited to the repositories you review. Issues require write permission for Issues. Discussions require access through GitHub GraphQL.</p></section>
+    <section><h2 id="gitlab-guide">GitLab access and self-hosted servers</h2><p>Private projects and issue posting use credentials for the selected server. GitHub credentials are never sent to GitLab. Review notes post only when you choose Publish.</p><p>Use an expiring token with access to your project. Project viewing uses the open website session and needs no token. Connected issue/discussion review actions need <code>api</code>; provider scopes may cover more than comments. Tokens use encrypted session storage and a background-memory key.</p><p>For server administrators: configure a non-confidential OAuth application with <code>api</code> scope and the exact browser redirect below. Publisher configuration is supplied with the build; users do not need to register their own application. Never enter a client secret.</p><p>Reset deletes credentials and the public Application ID for this server. Removing a server also removes its preview registration and browser permission. Review notes are retained. Revoke credentials separately in GitLab account settings.</p></section>
+    <section><h2 id="connection-guide">Connection troubleshooting</h2><p>Project viewing needs access to github.com and raw.githubusercontent.com. Account and review actions can also need api.github.com; an API-only block does not mean that project viewing is blocked.</p>
+    <p>Run these read-only checks explicitly. They first inspect extension administrator controls, then contact public endpoints without project files, account credentials or cookies. They do not change site access or administrator policy.</p><p>For managed Chrome or Edge, ask your administrator to inspect <code>chrome://policy</code> or <code>edge://policy</code>, ExtensionSettings, runtime blocked hosts, proxy and firewall rules. Granted site access does not prove network access. A generic fetch error or HTTP 403 does not identify the blocking rule. The extension cannot override organizational policy.</p><p><a href="local-viewer.html" target="_blank" rel="noopener">Open local files</a> — inspect a saved project folder without repository requests, if your organization permits local review. If the extension or file picker itself is blocked, ask your administrator for an approved workflow.</p></section>
+  <section aria-label="About KiCad Online"><h2>About KiCad Online</h2><p data-product-version>Development checkout</p><button type="button" data-product-about>About &amp; release notes</button><div id="check-for-updates" data-product-updates></div></section>
+    </div>
+  </main>
   <script src="startup-health.js"></script><script src="chunked-replies.js"></script><script src="product-version.js"></script><script src="product-info.js"></script><script src="ui-icons.js"></script><script src="responsive-controls.js"></script><script src="section-pages.js"></script><script src="review-comments.js"></script>
   <script src="review-file-store.js"></script>
   <script src="options.js"></script><script src="environment-diagnostics.js"></script><script src="environment-options.js"></script><script src="managed-policy-options.js"></script>

@@ -15,6 +15,27 @@
     if (!entry || !Number.isFinite(Number(value(entry[1]))) || !Number.isFinite(Number(value(entry[2])))) return null;
     return { x: num(entry[1]), y: num(entry[2]) };
   };
+  const savedTrackWidth = node => {
+    const width = num(field(node, "width"));
+    return width > 0 ? width : undefined;
+  };
+  function polygonArea(points, coordinates) {
+    let twiceArea = 0;
+    if (coordinates) {
+      const originX = coordinates[0], originY = coordinates[1];
+      for (let i = 2; i + 3 < coordinates.length; i += 2) {
+        twiceArea += (coordinates[i] - originX) * (coordinates[i + 3] - originY)
+          - (coordinates[i + 1] - originY) * (coordinates[i + 2] - originX);
+      }
+    } else {
+      const origin = points[0];
+      for (let i = 1; i + 1 < points.length; i++) {
+        const a = points[i], b = points[i + 1];
+        twiceArea += (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+      }
+    }
+    return Number.isFinite(twiceArea) ? Math.abs(twiceArea) / 2 : null;
+  }
   function packedZone(coordinates) {
     let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
     for(let i=0;i<coordinates.length;i+=2){
@@ -136,7 +157,9 @@
       primitives.push(primitive);
     };
     const warned = new Set();
+    let unsupportedCoverageEdges = false;
     const warn = (label, node) => {
+      if (field(node,"layer") === "Edge.Cuts") unsupportedCoverageEdges = true;
       if (warned.has(label) || warnings.length >= 1000) return;
       warned.add(label);
       warnings.push(`${label}${uuid(node) ? ` (example ${uuid(node)})` : ""} is not drawn exactly.`);
@@ -177,7 +200,7 @@
           const at=theta=>({x:center.x+dx*Math.cos(theta)-dy*Math.sin(theta),y:center.y+dx*Math.sin(theta)+dy*Math.cos(theta)});
           start=end;mid=at(sweep/2);end=at(sweep);
         }
-        if (start && mid && end) push({ type:"arc", start:transform(start), mid:transform(mid), end:transform(end), width, ...meta });
+        if (start && mid && end) push({ type:"arc", start:transform(start), mid:transform(mid), end:transform(end), width, ...meta, ...(type==="arc"?{savedTrackWidthMm:savedTrackWidth(node)}:{}) });
         else warn(type, node);
       } else if (["gr_rect", "fp_rect"].includes(type)) {
         const a = point(node,"start"), b = point(node,"end");
@@ -285,7 +308,7 @@
       if (type === "segment") {
         const a = point(node,"start"), b = point(node,"end");
         if (a && b) push({ type:"line", points:[a,b], layer, color:colorFor(layer),
-          width:num(field(node,"width"),.2), fill:false, uuid:uuid(node) || undefined, kind:"track",...netMeta(node) });
+          width:num(field(node,"width"),.2), savedTrackWidthMm:savedTrackWidth(node), fill:false, uuid:uuid(node) || undefined, kind:"track",...netMeta(node) });
       } else if (type === "arc") {
         drawShape(node,layer);
       } else if (type === "via") {
@@ -340,22 +363,37 @@
         }
       } else if (type === "zone") {
         const filled = children(node,"filled_polygon");
+        const zoneName = String(field(node,"name") || "Zone");
+        const fillByLayer = new Map(), fillPrimitives = [];
         if (filled.length) {
           for (const region of filled) {
             const regionLayer = String(field(region,"layer") || layer), coordinates=child(region,"pts")?.[1];
             const geometry=coordinates instanceof Float64Array
               ? options.packedZones?packedZone(coordinates):{points:unpackZone(coordinates)} : {points:points(region)};
-            if (geometry.zoneCoordinates||geometry.points.length >= 3) push({ type:"polygon", ...geometry, layer:regionLayer, color:colorFor(regionLayer),
-              // Filled contours may bridge cut-outs with doubled-back segments.
-              // Those segments close the fill; they are not copper outlines.
-              fill:true, stroke:false, opacity:.22, uuid:uuid(node) || undefined, kind:"zone",...netMeta(node) });
+            if (!geometry.zoneCoordinates && geometry.points.length < 3) continue;
+            const area = polygonArea(geometry.points, geometry.zoneCoordinates);
+            fillByLayer.set(regionLayer, area === null ? NaN : (fillByLayer.get(regionLayer) ?? 0) + area);
+            // Doubled-back bridges across cut-outs cancel in the signed area.
+            const primitive = {type:"polygon", ...geometry, layer:regionLayer, color:colorFor(regionLayer),
+              fill:true, stroke:false, opacity:.22, uuid:uuid(node) || undefined, kind:"zone", zoneName, ...netMeta(node)};
+            fillPrimitives.push(primitive);push(primitive);
           }
         } else {
           warn("Unfilled zone",node);
         }
         const outlineLayers=(child(node,'layers')||[]).slice(1).map(item=>String(value(item)));
-        for(const polygon of children(node,'polygon')){const pts=points(polygon);if(pts.length<3)continue;
-          for(const outlineLayer of outlineLayers.length?outlineLayers:[layer])push({type:'polygon',points:pts,layer:outlineLayer,color:colorFor(outlineLayer),fill:false,width:.15,uuid:uuid(node)||undefined,kind:'zone-outline',...netMeta(node)});
+        for (const primitive of fillPrimitives) {
+          const area = fillByLayer.get(primitive.layer);
+          if (Number.isFinite(area)) primitive.zoneFillAreaMm2 = area;
+        }
+        const outlines = children(node,'polygon').map(points).filter(pts => pts.length >= 3);
+        const outlineAreas = outlines.map(pts => polygonArea(pts));
+        const outlineArea = outlineAreas.every(Number.isFinite) ? outlineAreas.reduce((sum, area) => sum + area, 0) : undefined;
+        for (const pts of outlines) {
+          for (const outlineLayer of outlineLayers.length ? outlineLayers : [layer]) {
+            push({type:'polygon',points:pts,layer:outlineLayer,color:colorFor(outlineLayer),fill:false,width:.15,
+              uuid:uuid(node)||undefined,kind:'zone-outline',zoneName,zoneOutlineAreaMm2:outlineArea,...netMeta(node)});
+          }
         }
       } else if (["gr_line","gr_arc","gr_rect","gr_circle","gr_poly","gr_text"].includes(type)) drawShape(node,layer);
       else if (["gr_curve","gr_text_box","gr_bitmap","dimension","target"].includes(type)) warn(type,node);
@@ -365,7 +403,7 @@
       item.kind === "track" ? 0 : item.kind === "via" ? 1 : item.kind === "pad" ? 2 :
       item.kind === "drill" ? 3 : 0;
     primitives.sort((a,b) => priority(a)-priority(b));
-    return { primitives, page, warnings, compatibility, embeddedFonts:Compatibility?.embeddedFonts?.(ast), layers:layerNames.length ? layerNames : [...new Set(primitives.map((item) => item.layer))], path,
+    return { primitives, page, warnings, compatibility, unsupportedCoverageEdges, embeddedFonts:Compatibility?.embeddedFonts?.(ast), layers:layerNames.length ? layerNames : [...new Set(primitives.map((item) => item.layer))], path,
       ...(options.packedZones&&primitives.some(primitive=>primitive.zoneCoordinates)?{packedZones:true}:{}) };
   }
   root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, pinOneColor, hydrateZonePoints };

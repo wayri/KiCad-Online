@@ -23,7 +23,8 @@ test('area capture uses logical viewport dimensions through CSS scaling and all 
 test('captured PNG persists in sidecar without inflating a GitHub marker or injecting URLs',()=>{
  const note={id:'capture',text:'Check this region',createdAt:'2026-10-04T00:00:00Z',anchor:{repository:'wayri/board',ref:'main',file:'board.kicad_pcb',area:{x:0,y:0,width:10,height:5}},capture:{mime:'image/png',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==',width:10,height:5}};
  assert.deepEqual(comments.parseSidecar(comments.serializeSidecar([note]))[0].capture,note.capture);
- const markdown=comments.toMarkdown(note);assert.match(markdown,/Area \(mm\)/);assert.ok(!markdown.includes(note.capture.dataUrl));assert.equal(comments.fromMarkdown(markdown)[0].capture,undefined);
+ const markdown=comments.toMarkdown(note);assert.match(markdown,/<!-- kicad-review:v2 [\w-]+ -->/);assert.ok(!markdown.includes(note.capture.dataUrl));
+ const restored=comments.fromMarkdown(markdown)[0];assert.equal(restored.capture,undefined);assert.deepEqual(restored.anchor.area,note.anchor.area);
  assert.throws(()=>comments.validateComment({...note,capture:{...note.capture,dataUrl:'javascript:alert(1)'}}));assert.throws(()=>comments.validateComment({...note,anchor:{...note.anchor,area:{x:0,y:0,width:-1,height:2}}}));
 });
 

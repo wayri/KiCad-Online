@@ -39,3 +39,25 @@ test('legacy production transport discovers sheets and binds saved cache library
  const inventory=await local.transport(local.validate(project([text('note.txt','é漢')])),store,{local:true}).send({type:'project-inventory'});assert.equal(inventory.result.files[0].size,5);
  assert.equal(local.drawing('hw/vna2-cache.lib'),false);assert.equal(local.drawing('hw/vna2.sch'),true);assert.equal(local.validate(project([text('only.pro','[general]')])).files.length,1);
 });
+
+test('local disk preview rejects mismatched metadata and cancels an oversized stream',async t=>{
+ require('../browser-data.js');
+ const file='sim/test.txt',entry={path:file,size:1,diskPath:'/assets/viewer/downloaded/'+'a'.repeat(32)+'/0'};
+ const valid=local.validate({diskBacked:true,files:[entry]});
+ const previous=global.fetch;
+ t.after(()=>{global.fetch=previous;});
+ let cancelled=false;
+ global.fetch=async()=>new Response(new ReadableStream({
+  start(stream){stream.enqueue(new Uint8Array(512*1024));stream.enqueue(new Uint8Array(1));},
+  cancel(){cancelled=true;}
+ }));
+ const transport=local.transport(valid,store,{local:true});
+ const failure=await transport.send({type:'project-file',file,previewOnly:true});
+ assert.equal(failure.ok,false);
+ assert.match(failure.error,/512 KiB/);
+ assert.equal(cancelled,true);
+ global.fetch=async()=>new Response('time voltage');
+ const {result}=await transport.send({type:'project-file',file,previewOnly:true});
+ assert.equal(result.content,'time voltage');
+ assert.match(result.snapshotRef,/^[a-f0-9]{40}$/);
+});

@@ -72,7 +72,7 @@
   const layouts=new Map(),plotRows=[];
   const maxRows=6,dragType='application/x-kicad-simulation-trace';
   let activeRow=0,draggedTrace=null;
-  let session=core.createSession(options.files||[],{bindings:options.bindings}),disposed=false,generation=0,theme=options.theme==='dark'?'dark':'light',mode='pan',drag=null,frame=0,map=null,hover=null;
+  let session=core.createSession(options.files||[],{bindings:options.bindings,preloadedResult:options.preloadedResult}),disposed=false,generation=0,theme=options.theme==='dark'?'dark':'light',mode='pan',drag=null,frame=0,map=null,hover=null;
   const doc=container.ownerDocument,win=doc.defaultView||root,make=(tag,text)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;},element=make('section'),style=make('style',CSS);element.className='kivi-sim';element.dataset.theme=theme;element.setAttribute('aria-label','KiCad simulation workspace');element.append(style);
   let storage=null,storageKey='',restorePending=new Set(),explicitBindings={};
   try{if(options.persistenceKey!==false)storage=win.localStorage;}catch{}
@@ -167,7 +167,7 @@
   controls=toolbar;
   const save=button('Save','Save workbook',()=>{try{const exported=session.exportWorkbook();status.textContent=exported.warnings.join(' ');if(options.onSave)options.onSave(exported);else{const url=URL.createObjectURL(new Blob([exported.content],{type:'application/json'})),a=make('a');a.href=url;a.download=exported.path.split(/[\\/]/).at(-1);a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}catch(error){status.textContent=error.message;}});
   save.className='sim-save';
-  const fileLabel=make('label','Open files'),fileInput=make('input');fileLabel.className='sim-file-label';fileInput.type='file';fileInput.accept='.wbk,.raw,.csv,.tsv';fileInput.multiple=true;fileInput.setAttribute('aria-label','Open workbook and simulation results');fileLabel.append(fileInput);toolbar.append(fileLabel);fileLabel.hidden=options.allowLocalFiles===false;
+  const fileLabel=make('label','Open files'),fileInput=make('input');fileLabel.className='sim-file-label';fileInput.type='file';fileInput.accept='.wbk,.raw,.fft,.prn,.csv,.tsv';fileInput.multiple=true;fileInput.setAttribute('aria-label','Open workbook and simulation results');fileLabel.append(fileInput);toolbar.append(fileLabel);fileLabel.hidden=options.allowLocalFiles===false;
   let fieldHost=side;
   const control=(name,values)=>{const label=make('label',name),select=make('select');select.setAttribute('aria-label',name);for(const [value,text]of values){const o=make('option',text);o.value=value;select.append(o);}label.append(select);fieldHost.append(label);return select;};
   const result=control('Saved result',[['','Choose result…']]);
@@ -185,7 +185,7 @@
  function setMode(value){mode=value;for(const [key,b]of Object.entries(modeButtons))b.setAttribute('aria-pressed',String(key===value));for(const row of plotRows)row.canvas.style.cursor=value==='pan'?'grab':'crosshair';}
   function assertLive(){if(disposed)throw Error('Simulation workspace is disposed.');}
   function load(files,settings={}){assertLive();const next=core.createSession(files,settings),previous=session;session=next;layouts.clear();plotCache=new WeakMap();generation++;previous.dispose();activeRow=0;hover=null;configurePersistence(settings);refresh();void restoreActive();return session.getState();}
-  fileInput.onchange=async()=>{const token=++generation;try{const files=Array.from(fileInput.files||[]);if(files.length>core.limits.maxFiles||files.reduce((n,f)=>n+f.size,0)>core.limits.maxTotalBytes||files.some(f=>f.size>core.limits.maxFileBytes))throw Error('Simulation files exceed the workspace input budget.');const loaded=await Promise.all(files.map(async f=>({path:f.webkitRelativePath||f.name,content:await f.text()})));if(disposed||token!==generation)return;load(loaded);}catch(error){if(!disposed&&token===generation)status.textContent=error.message;}finally{fileInput.value='';}};
+  fileInput.onchange=async()=>{const token=++generation;try{const files=Array.from(fileInput.files||[]);if(files.length>core.limits.maxFiles||files.reduce((n,f)=>n+f.size,0)>core.limits.maxTotalBytes||files.some(f=>f.size>core.limits.maxFileBytes))throw Error('Simulation files exceed the workspace input budget.');const loaded=await Promise.all(files.map(async f=>({path:f.webkitRelativePath||f.name,content:await f.arrayBuffer()})));if(disposed||token!==generation)return;load(loaded);}catch(error){if(!disposed&&token===generation)status.textContent=error.message;}finally{fileInput.value='';}};
   function changeTab(id){assertLive();generation++;session.selectTab(id);activeRow=0;hover=null;drag=null;writeSaved('active',id);refresh();void restoreActive();return session.getState();}
   function bindResult(id,path,plotIndex=0){assertLive();generation++;session.bindResult(id,path,plotIndex);const tab=session.tabs.find(item=>item.id===id);restorePending.delete(id);for(const row of layoutFor(tab).rows)row.range=null;remember(tab);hover=null;refresh();return session.getState();}
   result.onchange=async()=>{

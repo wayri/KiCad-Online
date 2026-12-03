@@ -20,9 +20,16 @@
     cloud:'M6.5 19a4.5 4.5 0 0 1-.8-8.93A6 6 0 0 1 17.4 8.5a4.25 4.25 0 0 1 .85 8.42 M12 12v8 M9 17l3 3 3-3',
     account:'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M5 20a7 7 0 0 1 14 0',
     menu:'M4 6.5h16 M4 12h16 M4 17.5h16',
+    'revision-datum':'M3 19h18 M12 5l-6 14h12z M12 3v2 M10 15h4',
+    'revision-review':'M4 5h12v5 M4 5v14h5 M14 15l2 2 4-5 M17 9a6 6 0 1 0 0 12 6 6 0 0 0 0-12z',
+    'design-delta':'M10 4H4v14h5 M14 6h6v14h-6 M12 8l-5 8h10z',
+    'design-sheet':'M5 3h14v18H5z M7 10h2l2-3v6l-2 3H7 M11 10h5m0-2v4 M14 17h3',
+    'split-view':'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z M12 5v14',
+    more:'M5 12h.1 M12 12h.1 M19 12h.1',
     compare:'M6 4v16 M18 4v16 M3.5 7.5 6 5l2.5 2.5 M15.5 16.5 18 19l2.5-2.5 M9 12h6',
     refresh:'M20 5v5h-5 M4 19v-5h5 M5.6 9A7.5 7.5 0 0 1 18.5 7.2L20 10 M18.4 15A7.5 7.5 0 0 1 5.5 16.8L4 14',
     send:'m21 3-6.5 18-3.5-7.5L3.5 10z M21 3 11 13.5',
+    'chevron-down':'M5 9l7 7 7-7',
     back:'M19 12H5 M11 6l-6 6 6 6',
     forward:'M5 12h14 M13 6l6 6-6 6',
     up:'M12 19V5 M6 11l6-6 6 6',
@@ -45,6 +52,7 @@
     maximize:'M8 3H5a2 2 0 0 0-2 2v3 M16 3h3a2 2 0 0 1 2 2v3 M3 16v3a2 2 0 0 0 2 2h3 M21 16v3a2 2 0 0 1-2 2h-3',
     restore:'M4 9h5V4 M15 4v5h5 M9 20v-5H4 M20 15h-5v5',
     sheets:'M8 3h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M4 7v11a2 2 0 0 0 2 2h11 M10 8h7 M10 12h5',
+    'sheet-map':'M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4',
     'all-sheets':'M4 4h6a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M14 4h6a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M4 13h6a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z M14 13h6a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z',
     fit:'M4 8V5a1 1 0 0 1 1-1h3 M16 4h3a1 1 0 0 1 1 1v3 M4 16v3a1 1 0 0 0 1 1h3 M20 16v3a1 1 0 0 1-1 1h-3 M9 9h6v6H9z',
     page:'M14 2.5H6A1.5 1.5 0 0 0 4.5 4v16A1.5 1.5 0 0 0 6 21.5h12a1.5 1.5 0 0 0 1.5-1.5V8z M14 2.5V8h5.5 M8 12.5h8 M8 16.5h5',
@@ -95,9 +103,26 @@
   // Stable toolbar roles override old generic glyphs without coupling viewers
   // to each other's control construction or changing their event handlers.
   const semanticIds={partsButton:'explorer',dockNavigator:'explorer',schematicVariablesButton:'variables',mainLayerBrowser:'layers',netQuickViews:'probe',openTestpoints:'testpoints',openEngineeringTools:'tools',commentBack:'back',commentForward:'forward',commentHome:'home',toggleCommentMarkers:'comment-pin',terminalNumbersButton:'numbers',topNetNamesButton:'net-names',highlightDifferentialPair:'diff-pair',allSheetPagesButton:'all-sheets',ratsnestToggle:'ratsnest'};
-  function decorate(scope=document){const nodes=[...(scope.matches?.('[data-icon]')?[scope]:[]),...scope.querySelectorAll('[data-icon]')];for(const node of nodes){const name=semanticIds[node.id]||node.dataset.icon;node.dataset.icon=name;const existing=node.querySelector('svg');if(existing){if(node.dataset.uiIcon&&node.dataset.uiIcon!==name){existing.replaceWith(icon(name));node.dataset.uiIcon=name;}continue;}if(node.tagName==='BUTTON'){const label=document.createElement('span');label.className='button-label';label.textContent=node.textContent;if(!node.hasAttribute('aria-label'))node.setAttribute('aria-label',label.textContent.trim());node.replaceChildren(icon(name),label);}else node.prepend(icon(name));node.dataset.uiIcon=name;}}
+  function decorateClose(button){
+    if(button.tagName!=='BUTTON')return false;
+    const label=button.getAttribute('aria-label')||button.getAttribute('title')||'';
+    const text=button.textContent.trim();
+    const closesSurface=/^close(?:$|\s)/i.test(label)&&!/^close\s+(?:(?:this|the)\s+)?(?:issue|discussion|thread)\b/i.test(label);
+    if(!(closesSurface||button.classList.contains('surface-dismiss')||(!label&&/^(?:Close|[×✕✖])$/.test(text))))return false;
+    if(button.dataset.uiCloseControl==='true')return true;
+    const cross=icon('close');
+    cross.setAttribute('width','17');cross.setAttribute('height','17');
+    cross.firstElementChild.setAttribute('stroke','#d36e84');
+    if(!button.hasAttribute('aria-label'))button.setAttribute('aria-label',label||'Close');
+    if(!button.hasAttribute('title'))button.setAttribute('title',label||'Close');
+    button.classList.add('ui-close-control');
+    button.dataset.uiCloseControl='true';
+    button.replaceChildren(cross);
+    return true;
+  }
+  function decorate(scope=document){const nodes=[...(scope.matches?.('[data-icon]')?[scope]:[]),...scope.querySelectorAll('[data-icon]')];for(const node of nodes){if(decorateClose(node))continue;const name=semanticIds[node.id]||node.dataset.icon;node.dataset.icon=name;const existing=node.querySelector('svg');if(existing){if(node.dataset.uiIcon&&node.dataset.uiIcon!==name){existing.replaceWith(icon(name));node.dataset.uiIcon=name;}continue;}if(node.tagName==='BUTTON'){const label=document.createElement('span');label.className='button-label';label.textContent=node.textContent;if(!node.hasAttribute('aria-label'))node.setAttribute('aria-label',label.textContent.trim());node.replaceChildren(icon(name),label);}else node.prepend(icon(name));node.dataset.uiIcon=name;}}
   function label(node,text){const span=node.querySelector('.button-label');if(span)span.textContent=text;else node.textContent=text;}
-  root.KiCadUIIcons={icon,decorate,label};
+  root.KiCadUIIcons={icon,decorate,decorateClose,label};
   // Only decorate simple action labels. Never replace inputs, connection badges,
   // rich file rows, or existing icons; original button nodes and handlers survive.
   const actions={
@@ -136,7 +161,6 @@
     'Gerber viewer & analyzer':['layers','Gerber analyzer'],'Open Gerber analyzer':['layers','Gerber analyzer'],
     'Import fabrication files':['import','Import files'],'Run analysis':['analytics','Run analysis'],
     'Import BoM / iBOM':['assembly','Import BoM / iBOM'],'BoM manager':['assembly','BoM manager'],
-    'Manage variants':['assembly','Manage variants'],'Import variants':['import','Import variants'],
     'Manage':['settings','Manage'],'Manage group':['settings','Manage group'],'Advance assembly':['assembly','Advance assembly'],
     'Next unfinished part':['forward','Next unfinished part'],'Export visible CSV':['import','Export visible CSV'],
     'Export metadata JSON':['import','Export metadata JSON'],'Reset filters':['refresh','Reset filters'],
@@ -159,7 +183,7 @@
     for(const link of links){if(!['sourceLink','githubLink','installLink'].includes(link.id)||link.querySelector('svg'))continue;const name=/gitlab/i.test(link.textContent)?'gitlab':'github';link.prepend(icon(name));link.classList.add('provider-link');}
 
     const nodes=scope.matches?.('button')?[scope,...scope.querySelectorAll('button')]:[...scope.querySelectorAll('button')];
-    for(const node of nodes){if(semanticIds[node.id]){node.dataset.icon=semanticIds[node.id];decorate(node);continue;}if(node.childElementCount)continue;const full=node.textContent.trim(),entry=actions[full];if(!entry)continue;
+    for(const node of nodes){if(decorateClose(node))continue;if(semanticIds[node.id]){node.dataset.icon=semanticIds[node.id];decorate(node);continue;}if(node.childElementCount)continue;const full=node.textContent.trim(),entry=actions[full];if(!entry)continue;
       const provider=(node.id.startsWith('github')||node.id==='connectGitHub')?'github':(node.id.startsWith('gitlab')||node.id==='connectGitLab')?'gitlab':entry[0];node.dataset.icon=provider;node.classList.add('icon-caption');node.title=node.title||full;
       node.setAttribute('aria-label',node.getAttribute('aria-label')||full);node.replaceChildren(icon(provider),Object.assign(document.createElement('span'),{className:'button-label',textContent:entry[1]}));node.dataset.uiIcon=provider;
     }

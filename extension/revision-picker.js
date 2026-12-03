@@ -43,22 +43,27 @@
   function mount(options){
     const doc=options.holder.ownerDocument,request={...options.request};let epoch=0,disposed=false;let timeline=null,historyDialog=null,graphCommits=[],graphBranches=[],historyRef=null,graphBranchSelect=null,graphDismiss=null;const resolvedGraphHeads=new Map();
     const make=(tag,text)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
-    const detail=make('details');detail.className='revision-picker';const summary=make('summary','History graph / compare');detail.append(summary);
+    const detail=make('details');detail.className='revision-picker';const summary=make('summary','Design revision history');detail.append(summary);
     const panel=make('div');panel.className='revision-picker-panel';detail.append(panel);
     const close=make('button','×');close.type='button';close.className='popup-close';close.setAttribute('aria-label','Close history');close.title='Close history';panel.append(close);
     const host=doc.defaultView||root;
+    const entryParams=new URLSearchParams(host.location?.search||'');
+    const branchHint=options.branch||entryParams.get('historyBranch');
+    const openedBranch=data.validRef(branchHint)&&!SHA.test(branchHint)&&branchHint!=='HEAD'?branchHint:null;
+    let revisionBadge=null,tipButton=null,verifiedTip=null,tipWork=null,tipTicket=0;
     const dismiss=()=>{detail.open=false;summary.focus?.();};
     const position=()=>{if(!detail.open||!summary.getBoundingClientRect||!panel.style)return;const viewport=host.visualViewport,b=panelBounds(summary.getBoundingClientRect(),viewport?.width||host.innerWidth,viewport?.height||host.innerHeight,Math.min(panel.scrollHeight||560,560));for(const [key,value]of Object.entries(b))panel.style[key]=value+'px';};
     const outside=event=>{if(detail.open&&!detail.contains?.(event.target)&&!event.composedPath?.().includes(detail))detail.open=false;};
     const escape=event=>{if(event.key==='Escape'&&detail.open){event.preventDefault?.();dismiss();}};
     close.addEventListener('click',dismiss);detail.addEventListener('toggle',position);doc.addEventListener?.('pointerdown',outside);doc.addEventListener?.('keydown',escape);host.addEventListener?.('resize',position);host.visualViewport?.addEventListener('resize',position);
-    const advanced=make('details');advanced.append(make('summary','Manual revision comparison'));panel.append(advanced);
+    const advanced=make('details');advanced.append(make('summary','Compare design revisions by reference'));panel.append(advanced);
     const rows={};
     for(const side of ['base','head']){
       const repository=side==='base'?request.repository:request.headRepository,file=side==='base'?(request.oldFile||request.file):request.file;
-      const row=make('label',`${side==='base'?'Base':'Head'} · ${repository}`),select=make('select'),input=make('input');select.setAttribute('aria-label',`${side} branches and file commits`);input.setAttribute('aria-label',`${side} branch, tag or commit`);input.placeholder='Branch, tag or commit SHA';input.value=side==='base'?request.base||'':request.head;input.maxLength=200;select.append(make('option','Choose listed revision'));select.firstChild.value='';select.addEventListener('change',()=>{if(select.value)input.value=select.value;});row.append(select,input);advanced.append(row);rows[side]={select,input,repository,file};
+      const role=side==='base'?'Comparison baseline':'Revision under review';
+      const row=make('label',`${role} · ${repository}`),select=make('select'),input=make('input');select.setAttribute('aria-label',`${role} branches and file revisions`);input.setAttribute('aria-label',`${role} branch, tag or commit`);input.placeholder='Branch, tag or commit SHA';input.value=side==='base'?request.base||'':request.head;input.maxLength=200;select.append(make('option','Choose listed revision'));select.firstChild.value='';select.addEventListener('change',()=>{if(select.value)input.value=select.value;});row.append(select,input);advanced.append(row);rows[side]={select,input,repository,file};
     }
-    const actions=make('div'),load=make('button','Load branches + history'),compare=make('button','Compare revisions'),view=make('button','View head');for(const button of [load,compare,view])button.type='button';actions.append(load,compare,view);advanced.append(actions);
+    const actions=make('div'),load=make('button','Load branches + history'),compare=make('button','Compare revisions'),view=make('button','Open revision under review');for(const button of [load,compare,view])button.type='button';actions.append(load,compare,view);advanced.append(actions);
     const status=make('p');status.setAttribute('role','status');panel.append(status);options.holder.append(detail);
     const tell=text=>{status.textContent=text;};
     const busy=value=>{load.disabled=compare.disabled=view.disabled=value;};
@@ -66,16 +71,66 @@
     const historyLoad=make('button','Browse commit history'),historyList=make('ol');historyLoad.type='button';historyList.className='commit-history-list';historyList.setAttribute('aria-label','Commit history');panel.insertBefore?.(historyLoad,advanced);if(panel.insertBefore)panel.insertBefore(historyList,advanced);else panel.append(historyList);
     // Test/lightweight hosts without insertBefore still receive the real action.
     if(!panel.insertBefore)panel.append(historyLoad);
+    function selectedBranch(){return historyRef&&!SHA.test(historyRef)&&historyRef!=='HEAD'?historyRef:openedBranch;}
+    function historyQuery(query){
+      const branch=selectedBranch();
+      if(branch)query.set('historyBranch',branch);
+      if(entryParams.get('projectShell')==='1')query.set('projectShell','1');
+      const project=entryParams.get('variantProject');
+      if(data.validKiCadProjectPath?.(project))query.set('variantProject',project);
+      return query;
+    }
     async function openCommit(sha,compareCurrent=false){
       if(!SHA.test(sha))return;const ticket=++epoch;busy(true);
       try{let current=options.getCurrentRef?.()||request.head;if(compareCurrent&&!SHA.test(current))throw Error('Wait for the displayed revision to finish loading before comparing.');
         if(disposed||ticket!==epoch)return;
-        if(compareCurrent){if(!SHA.test(current))throw Error('Current revision could not be resolved.');options.navigate(comparisonQuery({...request,repository:request.headRepository,oldFile:request.file},sha,current));}
-        else options.navigate(comparisonQuery(request,null,sha));
+        if(compareCurrent){
+          if(sha.toLowerCase()===current.toLowerCase())throw Error('Choose a different revision to compare with the open design.');
+          tell('Opening revision comparison…');
+          await options.navigate(historyQuery(comparisonQuery({...request,repository:request.headRepository,oldFile:request.file},sha,current)));
+        }else{
+          if(SHA.test(current)&&sha.toLowerCase()===current.toLowerCase()){tell('This revision is already open.');return;}
+          tell('Opening revision '+sha.slice(0,8)+'…');
+          await options.navigate(historyQuery(comparisonQuery(request,null,sha)));
+        }
       }catch(error){if(!disposed&&ticket===epoch)tell(error.message);}finally{if(ticket===epoch)busy(false);}
     }
     let historyTicket=0,historyWork=null,loadedHistory=null,branchWork=null,branchesReady=false;
     function displayedRef(){return options.getCurrentRef?.()||request.head;}
+    function showRevisionStatus(){
+      if(!revisionBadge||!tipButton)return;
+      const displayed=displayedRef(),tip=verifiedTip;
+      const ready=Boolean(tip&&SHA.test(displayed));
+      const historical=ready&&tip.sha!==displayed.toLowerCase();
+      const trigger=options.graphTrigger?.();
+      revisionBadge.hidden=!ready;
+      tipButton.hidden=!historical;
+      if(trigger){
+        trigger.dataset.revisionState=historical?'historical':ready?'latest':'';
+        trigger.title=historical?'History · viewing a revision other than the '+tip.label+' tip':'History';
+        trigger.setAttribute('aria-label',historical?trigger.title:'History view');
+      }
+      if(!ready)return;
+      revisionBadge.dataset.revisionState=historical?'historical':'latest';
+      revisionBadge.textContent=historical?'Viewing '+displayed.slice(0,8)+' · '+tip.label+' tip '+tip.sha.slice(0,8):'Viewing '+tip.label+' tip';
+    }
+    function verifyBranchTip(refresh=false){
+      if(!options.trackBranchTip||!revisionBadge||disposed)return Promise.resolve();
+      const ref=selectedBranch()||'HEAD';
+      if(tipWork?.ref===ref)return tipWork.promise;
+      if(verifiedTip?.ref===ref&&!refresh){showRevisionStatus();return Promise.resolve();}
+      const ticket=++tipTicket;
+      if(verifiedTip?.ref!==ref)verifiedTip=null;
+      showRevisionStatus();
+      const promise=send('revision-resolve',rows.head,ref).then(result=>{
+        if(disposed||ticket!==tipTicket)return;
+        if(!SHA.test(result.sha))throw Error('Branch tip is unavailable.');
+        const defaultBranch=graphBranches.find(branch=>branch.isDefault===true);
+        verifiedTip={ref,sha:result.sha.toLowerCase(),label:ref==='HEAD'?(defaultBranch?.name||'default branch'):ref};
+        showRevisionStatus();
+      }).catch(()=>{if(!disposed&&ticket===tipTicket){verifiedTip=null;showRevisionStatus();}}).finally(()=>{if(ticket===tipTicket)tipWork=null;});
+      tipWork={ref,promise};return promise;
+    }
     function loadHistory({refresh=false}={}){
       const branch=historyRef,key=branch||displayedRef();
       if(historyWork?.key===key)return historyWork.promise;
@@ -106,7 +161,7 @@
           timeline?.update({loading:false,commits:graphCommits,branches:graphBranches,currentRef:displayedRef()});
           historyList.replaceChildren();
           if(!timeline)for(const commit of graphCommits){
-            const row=make('li'),title=make('strong',String(commit.message||'Commit').split('\n')[0].slice(0,240)),meta=make('small',[commit.sha.slice(0,10),commit.author,commit.date].filter(Boolean).join(' · ')),actions=make('div'),open=make('button','Load commit'),compare=make('button','Compare with current');
+            const row=make('li'),title=make('strong',String(commit.message||'Commit').split('\n')[0].slice(0,240)),meta=make('small',[commit.sha.slice(0,10),commit.author,commit.date].filter(Boolean).join(' · ')),actions=make('div'),open=make('button','Open design'),compare=make('button','Review changes to open design');
             for(const button of [open,compare])button.type='button';
             open.addEventListener('click',()=>openCommit(commit.sha));compare.addEventListener('click',()=>openCommit(commit.sha,true));
             actions.append(open,compare);row.append(title,meta,actions);historyList.append(row);
@@ -122,7 +177,7 @@
       if(disposed||!timeline)return Promise.resolve();
       const commits=loadHistory({refresh});
       if(!branchWork&&(refresh||!branchesReady))branchWork=loadGraphBranches().finally(()=>{branchWork=null;});
-      return Promise.all([commits,branchWork]);
+      return Promise.all([commits,branchWork,verifyBranchTip(refresh)]);
     }
     historyLoad.addEventListener('click',()=>loadHistory({refresh:true}));
     async function populate(){
@@ -174,7 +229,32 @@
       const embedded=Boolean(options.workspaceHolder),dialog=make(embedded?'section':'dialog');dialog.className='history-workspace-dialog'+(embedded?' history-workspace-inline':'');dialog.hidden=embedded;if(embedded)dialog.setAttribute('role','dialog');dialog.setAttribute('aria-label','Repository history and visual comparison');
       const header=make('header'),title=make('h2','History'),searchHolder=make('div'),controlsHolder=make('div'),exit=make('button','×');
       title.title=request.headRepository+' · '+request.file;
-      searchHolder.className='history-workspace-search';
+      const searchGroup=make('div'),help=make('div'),info=make('button','ⓘ'),guide=make('dl');
+      searchGroup.className='history-search-group';help.className='history-help';
+      info.type='button';info.className='history-icon-button';
+      info.setAttribute('aria-label','How to use History');
+      info.setAttribute('aria-describedby','history-controls-guide');
+      if(root.KiCadUIIcons)info.replaceChildren(root.KiCadUIIcons.icon('info'));
+      guide.id='history-controls-guide';guide.setAttribute('role','tooltip');
+      for(const [label,description] of [
+        ['Open','View this commit.'],
+        ['Changes','Compare this commit with the open design.'],
+        ['Baseline + Review rev.','Pick two commits, then click Review changes.'],
+        ['Search + branch','Filter commits or switch the branch shown.'],
+        ['Refresh + ⋯','Reload history or see more actions.']
+      ])guide.append(make('dt',label),make('dd',description));
+      help.append(info,guide);
+      searchHolder.className='history-workspace-search';searchGroup.append(help,searchHolder);
+      const hideGuide=()=>{delete help.dataset.open;help.dataset.dismissed='true';};
+      const resetGuide=()=>{delete help.dataset.dismissed;};
+      info.addEventListener('click',()=>{if(help.dataset.open)hideGuide();else{resetGuide();help.dataset.open='true';}});
+      info.addEventListener('focus',resetGuide);
+      help.addEventListener('pointerenter',resetGuide);
+      help.addEventListener('pointerleave',resetGuide);
+      dialog.addEventListener('pointerdown',event=>{if(help.dataset.open&&!help.contains(event.target))hideGuide();});
+      info.addEventListener('keydown',event=>{
+        if(event.key==='Escape'&&!help.dataset.dismissed){event.preventDefault();event.stopPropagation();hideGuide();}
+      });
       controlsHolder.className='history-workspace-controls';
       const refresh=make('button','↻');refresh.type='button';refresh.className='history-icon-button';
       refresh.title='Refresh history';refresh.setAttribute('aria-label',refresh.title);
@@ -187,7 +267,12 @@
         try{await prepareHistory(true);}
         finally{refresh.disabled=false;refresh.setAttribute('aria-busy','false');}
       });controlsHolder.append(refresh);
-      exit.type='button';exit.className='history-icon-button';exit.setAttribute('aria-label','Close history');exit.title='Close history';header.append(title,searchHolder,controlsHolder,exit);
+      exit.type='button';exit.className='history-icon-button';exit.setAttribute('aria-label','Close history');exit.title='Close history';header.append(title,searchGroup,controlsHolder,exit);
+      const revisionStatus=make('div');revisionStatus.className='history-current-revision';
+      revisionBadge=make('span');revisionBadge.hidden=true;revisionBadge.setAttribute('aria-live','polite');
+      tipButton=make('button','Open latest');tipButton.type='button';tipButton.hidden=true;
+      tipButton.addEventListener('click',()=>{if(verifiedTip)void openCommit(verifiedTip.sha);});
+      revisionStatus.append(revisionBadge,tipButton);
       const more=make('div'),done=make('button','Back to history');
       more.className='history-workspace-secondary';more.hidden=true;done.type='button';
       const showTools=(section,focus)=>{for(const panel of [tools,discovery,advanced])panel.hidden=panel!==section;more.hidden=false;focus?.focus?.();};
@@ -198,7 +283,7 @@
       const displayed=make('option','Displayed revision');displayed.value='';graphBranchSelect.append(displayed);
       const branchInput=make('input');branchInput.placeholder='Branch name or commit SHA';branchInput.setAttribute('aria-label','History branch name or commit');
       const browse=make('button','Browse branch');branchInput.hidden=browse.hidden=true;browse.type='button';
-      const choose=async value=>{if(value&&!data.validRef(value)){tell('Enter a valid branch or commit.');return;}historyRef=value||null;const loaded=await loadHistory();if(loaded&&!disposed&&historyRef===(value||null)){if(value&&![...graphBranchSelect.children].some(o=>o.value===value)){const option=make('option',SHA.test(value)?'Commit · '+value.slice(0,10):value);option.value=value;graphBranchSelect.append(option);}graphBranchSelect.value=value||'';branchInput.hidden=browse.hidden=true;if(!more.hidden&&!tools.hidden)hideTools();}};
+      const choose=async value=>{if(value&&!data.validRef(value)){tell('Enter a valid branch or commit.');return;}historyRef=value||null;void verifyBranchTip();const loaded=await loadHistory();if(loaded&&!disposed&&historyRef===(value||null)){if(value&&![...graphBranchSelect.children].some(o=>o.value===value)){const option=make('option',SHA.test(value)?'Commit · '+value.slice(0,10):value);option.value=value;graphBranchSelect.append(option);}graphBranchSelect.value=value||'';branchInput.hidden=browse.hidden=true;if(!more.hidden&&!tools.hidden)hideTools();}};
       graphBranchSelect.addEventListener('change',()=>{const manual=graphBranchSelect.value===':manual';branchInput.hidden=browse.hidden=!manual;if(manual){showTools(tools,branchInput);return;}return choose(graphBranchSelect.value);});browse.addEventListener('click',()=>choose(branchInput.value.trim()));
       branchInput.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();choose(branchInput.value.trim());}});
       tools.append(branchInput,browse);
@@ -228,26 +313,41 @@
       }catch(error){if(!disposed&&ticket===discoveryTicket)lookupStatus.textContent=error.message;}finally{if(!disposed&&ticket===discoveryTicket)pullsButton.disabled=false;}});
       discovery.append(pullsButton,lookupStatus,pullList);
       const holder=make('div');holder.className='history-workspace-body';
-      timeline=root.KiCadHistoryTimeline.mount({holder,searchHolder,controlsHolder,repository:request.headRepository,onSearchSubmit:submitSearch,loading:true,commits:[],branches:[],actions:[
-        ...(request.provider!=='gitlab'?[['Browse pull requests…',()=>{showTools(discovery,pullsButton);pullsButton.click();}]]:[]),
-        ['Compare by revision…',()=>{advanced.open=true;showTools(advanced,rows.base.input);}]
+      const providerName=request.provider==='gitlab'?'GitLab':'GitHub';
+      const commitHost=request.provider==='gitlab'?request.host||'https://gitlab.com':'https://github.com';
+      const commitLink=sha=>{
+        if(!SHA.test(sha)||!data.validRepository(request.headRepository,request.provider))return null;
+        try{
+          const origin=new URL(commitHost);
+          if(origin.protocol!=='https:'||origin.username||origin.password)return null;
+          const route=request.provider==='gitlab'?'-/commit':'commit';
+          return origin.origin+'/'+request.headRepository+'/'+route+'/'+sha;
+        }catch{return null;}
+      };
+      timeline=root.KiCadHistoryTimeline.mount({holder,searchHolder,controlsHolder,repository:request.headRepository,drawingKind:/\.(kicad_pcb|pcbdoc|brd)$/i.test(request.file)?'pcb':/\.(kicad_sch|schdoc|sch)$/i.test(request.file)?'schematic':'design',onSearchSubmit:submitSearch,loading:true,commits:[],branches:[],providerName,commitLink,actions:[
+        ...(request.provider!=='gitlab'?[['Pull requests',()=>{showTools(discovery,pullsButton);pullsButton.click();},'repository']]:[]),
+        ['Compare by branch or SHA',()=>{advanced.open=true;showTools(advanced,rows.base.input);},'design-delta']
       ],currentRef:options.getCurrentRef?.()||request.head,onOpen:sha=>openCommit(sha),onCompareCurrent:sha=>openCommit(sha,true),onCompare:(base,head)=>{
         if(disposed||!SHA.test(base)||!SHA.test(head)||base===head)return;
-        const query=comparisonQuery({...request,repository:request.headRepository,oldFile:request.file},base,head);
-        (options.navigateComparison||options.navigate)(query);
+        const query=historyQuery(comparisonQuery({...request,repository:request.headRepository,oldFile:request.file},base,head));
+        return (options.navigateComparison||options.navigate)(query);
       },onError:error=>tell(error?.message||String(error))});
       more.append(done,tools,discovery,advanced);
-      dialog.append(header,more,status,holder);(options.workspaceHolder||doc.body).append(dialog);historyDialog=dialog;if(embedded)detail.hidden=true;
+      dialog.append(header,revisionStatus,more,status,holder);(options.workspaceHolder||doc.body).append(dialog);historyDialog=dialog;if(embedded)detail.hidden=true;
       const closeGraph=({restoreFocus=true}={})=>{
         if(disposed||(embedded?dialog.hidden:!dialog.open))return;
         if(embedded)dialog.hidden=true;else dialog.close();
-        epoch++;busy(false);timeline?.closeMenu?.();more.hidden=true;options.onCloseGraph?.();
+        epoch++;busy(false);timeline?.closeMenu?.();hideGuide();more.hidden=true;options.onCloseGraph?.();
         if(restoreFocus)(options.graphTrigger?.()||summary).focus?.();
       };
       graphDismiss=closeGraph;exit.addEventListener('click',()=>closeGraph());
       dialog.addEventListener('cancel',event=>{event.preventDefault?.();closeGraph();});
       dialog.addEventListener('keydown',event=>{
-        if(event.key!=='Escape'||event.defaultPrevented||!embedded&&more.hidden)return;
+        if(event.key!=='Escape'||event.defaultPrevented)return;
+        if(!help.dataset.dismissed&&(help.dataset.open||help.matches?.(':hover'))){
+          event.preventDefault();event.stopPropagation();hideGuide();return;
+        }
+        if(!embedded&&more.hidden)return;
         event.preventDefault();event.stopPropagation();if(more.hidden)closeGraph();else hideTools();
       });
       const openGraph=()=>{
@@ -266,7 +366,7 @@
     const closeGraph=options=>graphDismiss?.(options);
     if(options.preloadHistory)void prepareHistory();
 
-    return {populate,openComparison,loadHistory,openCommit,openGraph,closeGraph,dispose(){disposed=true;epoch++;historyTicket++;graphBranchTicket++;discoveryTicket++;timeline?.dispose();historyDialog?.remove();doc.removeEventListener?.('pointerdown',outside);doc.removeEventListener?.('keydown',escape);host.removeEventListener?.('resize',position);host.visualViewport?.removeEventListener('resize',position);detail.remove();}};
+    return {populate,openComparison,loadHistory,openCommit,openGraph,closeGraph,dispose(){disposed=true;epoch++;historyTicket++;graphBranchTicket++;discoveryTicket++;tipTicket++;timeline?.dispose();historyDialog?.remove();doc.removeEventListener?.('pointerdown',outside);doc.removeEventListener?.('keydown',escape);host.removeEventListener?.('resize',position);host.visualViewport?.removeEventListener('resize',position);detail.remove();}};
   }
   const api={comparisonQuery,revisionTarget,historyURL,mount,panelBounds};root.KiCadRevisionPicker=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(typeof globalThis==='object'?globalThis:this);

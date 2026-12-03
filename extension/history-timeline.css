@@ -34,7 +34,18 @@
 .history-inset[hidden] {display:none!important}
 .history-workspace-dialog[open],
 .history-workspace-inline:not([hidden]) {display:flex;flex-direction:column}
-.history-workspace-dialog::backdrop {background:#050c1777}
+#reviewHeader:has(> .history-inset:not([hidden]))::after,
+.history-workspace-dialog::backdrop {
+  background:#050c1738;
+  backdrop-filter:blur(5px);
+}
+#reviewHeader:has(> .history-inset:not([hidden]))::after {
+  content:"";
+  position:fixed;
+  inset:0;
+  z-index:29;
+  pointer-events:none;
+}
 .history-workspace-dialog>header {
   display:flex;
   flex:none;
@@ -45,7 +56,20 @@
   background:var(--ht-card);
 }
 .history-workspace-dialog h2 {font-size:15px;line-height:1.2;margin:0 auto 0 0}
-.history-workspace-search {width:min(24rem,50%);min-width:0}
+.history-search-group {display:flex;align-items:center;gap:4px;width:min(26rem,50%);min-width:0}
+.history-workspace-search {flex:1;min-width:0}
+.history-help {position:relative;flex:none}
+.history-help .ui-icon {width:15px;height:15px}
+.history-help [role=tooltip] {
+  display:none;position:absolute;z-index:4;inset-inline-start:0;inset-block-start:100%;
+  width:min(17rem,calc(100vw - 48px));box-sizing:border-box;margin:0;padding:8px 10px;
+  border:1px solid var(--ht-border);border-radius:7px;background:var(--ht-card);color:var(--ht-text);
+  box-shadow:0 6px 18px #0004;font-size:11px;line-height:1.35;
+}
+.history-help:not([data-dismissed]):is(:hover,:has(>button:focus-visible),[data-open]) [role=tooltip] {display:block}
+.history-help dt {font-weight:650}
+.history-help dd {margin:1px 0 6px;color:var(--ht-muted)}
+.history-help dd:last-child {margin-bottom:0}
 .history-workspace-controls,.history-timeline-actions {display:flex;align-items:center;gap:2px}
 .history-workspace-dialog button,
 .history-workspace-dialog select,
@@ -156,7 +180,7 @@
   position:absolute;
   z-index:2;
   display:grid;
-  width:min(15rem,100%);
+  width:min(13rem,100%);gap:2px;
   max-height:100%;
   overflow:auto;
   padding:4px;
@@ -166,7 +190,17 @@
   box-shadow:0 5px 20px #0004;
   box-sizing:border-box;
 }
-.history-timeline-menu button {border-color:transparent;text-align:left;padding:5px 7px}
+.history-timeline-menu .history-menu-action{
+  display:grid;grid-template-columns:15px minmax(0,1fr);align-items:center;gap:7px;
+  min-height:29px;box-sizing:border-box;padding:4px 7px;border:1px solid transparent;border-radius:5px;
+  color:var(--ht-text);background:transparent;text-align:start;text-decoration:none;font-size:12px;line-height:1.25;
+}
+.history-timeline-menu .history-menu-action .ui-icon{width:15px;height:15px;color:var(--ht-muted)}
+.history-timeline-menu .history-menu-action:is(:hover,:focus-visible){
+  border-color:var(--ht-border);background:var(--ht-bg);color:var(--ht-accent);outline:none;
+}
+.history-timeline-menu .history-menu-action:focus-visible{border-color:var(--ht-accent)}
+@media(pointer:coarse){.history-timeline-menu .history-menu-action{min-height:44px}}
 .history-timeline-menu hr {width:100%;border:0;border-top:1px solid var(--ht-border);margin:3px 0}
 .history-workspace-secondary {
   flex:none;
@@ -226,6 +260,71 @@ body .revision-picker[hidden] {display:none!important}
 }
 @media(max-width:500px) {
   .history-workspace-dialog>header {display:grid;grid-template-columns:minmax(0,1fr) auto auto auto}
-  .history-workspace-search {grid-column:1/-1;grid-row:2;width:100%}
+  .history-search-group {grid-column:1/-1;grid-row:2;width:100%}
   .history-workspace-dialog>header>select {max-width:9rem}
 }
+
+.history-comparison-roles {
+  display:flex;
+  align-items:center;
+  gap:1px;
+  padding:1px;
+  border:1px solid var(--ht-border);
+  border-radius:6px;
+  background:var(--ht-bg);
+}
+.history-workspace-dialog .history-design-action {
+  display:inline-flex;
+  flex:none;
+  align-items:center;
+  justify-content:center;
+  gap:4px;
+  height:26px;
+  min-height:26px;
+  border-color:transparent;
+  background:transparent;
+  padding:0 5px;
+  font-size:11px;
+  line-height:1;
+}
+.history-design-action .ui-icon {width:15px;height:15px;flex:none}
+.history-comparison-roles .history-design-action {height:23px;min-height:23px}
+.history-workspace-dialog .history-design-action[data-action=compare-selected] {
+  background:color-mix(in srgb,var(--ht-accent) 13%,var(--ht-card));
+  border-color:color-mix(in srgb,var(--ht-accent) 45%,var(--ht-border));
+}
+.history-workspace-dialog .history-design-action[data-action=baseline][aria-pressed=true],
+.history-baseline-badge {
+  color:var(--ht-text);
+  background:color-mix(in srgb,var(--ht-muted) 16%,var(--ht-card));
+  border-color:var(--ht-muted);
+}
+.history-workspace-dialog .history-design-action[data-action=review-revision][aria-pressed=true] {
+  background:color-mix(in srgb,var(--ht-accent) 15%,var(--ht-card));
+  border-color:var(--ht-accent);
+}
+.history-design-action:disabled {opacity:.4;cursor:default}
+@media(max-width:740px) {
+  .history-timeline-actions .history-design-action.has-icon {width:25px;padding:0}
+  .history-timeline-actions .history-design-action.has-icon .history-action-caption {display:none}
+}
+@media(max-width:500px) {
+  .history-workspace-controls .history-design-action.has-icon {width:26px;padding:0}
+  .history-workspace-controls .history-design-action.has-icon .history-action-caption {display:none}
+}
+
+#workspaceTabs button[data-revision-state=historical]{
+  color:#86520e;border-color:currentColor;
+}
+body[data-ui-theme=dark] #workspaceTabs button[data-revision-state=historical]{color:#ffd18b}
+#workspaceTabs button[data-revision-state=historical]::after{
+  content:'';inline-size:6px;block-size:6px;border-radius:50%;background:currentColor;flex:none;
+}
+.history-current-revision:has(>[hidden]:first-child){display:none}
+.history-current-revision,.history-selection-status{
+  flex:none;margin:0;padding:4px 10px;font-size:11px;color:var(--ht-muted);
+}
+.history-current-revision{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--ht-border)}
+.history-current-revision [data-revision-state=historical]{color:#86520e}
+.history-workspace-dialog[data-theme=dark] .history-current-revision [data-revision-state=historical]{color:#ffd18b}
+.history-selection-status{background:color-mix(in srgb,var(--ht-accent) 8%,var(--ht-bg))}

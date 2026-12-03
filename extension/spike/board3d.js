@@ -96,6 +96,7 @@ const STYLE = `
   .snap-target[data-kind="mesh vertex"]{border-radius:2px}
   .snap-target[hidden]{display:none}
   @media(max-width:700px){.detail{display:none}.bar{gap:4px;padding-inline:6px}.hint{display:none}.inspector{width:min(260px,65%)}}@media(max-width:380px){.title{display:none}.bar{gap:2px}.bar button{padding-inline:5px}.view-select{max-width:90px}}
+  @media(pointer:fine){.bar{min-height:34px;padding-block:2px;gap:4px}.bar > :is(button,select){min-height:26px;padding-block:2px}}
   @media(pointer:coarse){button,select{min-height:40px}.bar{min-height:50px}.visibility-options label{min-height:32px}}
 `;
 
@@ -173,7 +174,7 @@ export function mountBoard3D(container, source, options = {}) {
   const shadow = host.attachShadow({ mode: "open" });
   const style = document.createElement("style"); style.textContent = STYLE;
   const shell = document.createElement("div"); shell.className = "shell";
-  const bar = document.createElement("div"); bar.className = "bar";
+  const bar = document.createElement("div"); bar.className = "bar"; bar.setAttribute("part", "drawing-toolbar");
   const stage = document.createElement("div"); stage.className = "stage";
   const canvasHost = document.createElement("div"); canvasHost.className = "canvas";
   const hint = document.createElement("div"); hint.className = "hint";
@@ -314,7 +315,7 @@ export function mountBoard3D(container, source, options = {}) {
   controls.addEventListener("start", cameraInteraction);
   controls.addEventListener("end", cameraInteractionEnd);
   controls.addEventListener('change',onControlsChange);
-  controls.enableDamping = true; controls.dampingFactor = 0.1; controls.screenSpacePanning = true;
+  controls.enableDamping = false; controls.screenSpacePanning = true;
   controls.minDistance = .1; controls.maxDistance = extent * 8;
   const lightingRig=createBoardLighting(THREE,{scene,renderer,extent});
   function applyLighting(value,persist=true){graphicsHealth.invalidate();lighting=lightingName(value);lightingSelect.value=lighting;host.dataset.lighting=lighting;const state=lightingRig.set(lighting,quality);
@@ -903,18 +904,42 @@ export function mountBoard3D(container, source, options = {}) {
   function setExplode(value){userAdjustedCamera=true;if(explodeFrame){cancelAnimationFrame(explodeFrame);explodeFrame=0;}return applyExpand(value);}
   explodeSlider.addEventListener('input',()=>{userAdjustedCamera=true;const target=Number(explodeSlider.value),start=explode.get();if(explodeFrame)cancelAnimationFrame(explodeFrame);let began;
     const step=time=>{if(!active)return;if(began===undefined)began=time;const t=Math.min(1,(time-began)/180),ease=1-(1-t)**3;applyExpand(start+(target-start)*ease,false);explodeFrame=t<1?requestAnimationFrame(step):0;};explodeFrame=requestAnimationFrame(step);});
+  function syncViaLayerVisibility(){
+    const visibleCopper=copperPlan.layers.filter(layer=>layerInspection.visible(layer.name));
+    for(const {mesh,span} of viaExplode){
+      const layer=span.through?'through':span.from+'-'+span.to;
+      mesh.visible=!mechanical&&objectVisibility.visible('vias',layer)&&visibleCopper.some(copper=>copper.z>=span.zMin&&copper.z<=span.zMax);
+    }
+  }
   function applyLayerInspection(){
-    flushPendingZones();
+    const focused=layerInspection.get();
+    if(focused)flushPendingZones(entry=>entry.layer===focused);
     userAdjustedCamera=true;
     for(const [name,group]of copperGroups)group.visible=!mechanical&&layerInspection.visible(name);
+    syncViaLayerVisibility();
     parts.visible=layerInspection.partsVisible();
     const faded=explode.get()>0||Boolean(layerInspection.get());updateSubstrateMaterials(substrateMaterials,substrate.material,faded,Math.min(explode.substrateOpacity(),layerInspection.substrateOpacity()));
     edges.material.opacity=.42*Math.min(explode.substrateOpacity(),layerInspection.substrateOpacity());if(selectionAppearanceReady)applyAppearance();renderer.shadowMap.needsUpdate=true;invalidate();
   }
   const inspectLabel=document.createElement('label'),inspectLayer=document.createElement('select');inspectLabel.append(document.createTextNode('Inspect layer'));inspectLayer.setAttribute('aria-label','Inspect saved copper layer');inspectLayer.title='Choose a copper layer to reveal it through the board and hide component bodies. Return to Assembled board to restore display choices.';
   for(const [value,label]of [['','Assembled board'],...copperPlan.layers.map(layer=>[layer.name,layer.name])]){const option=document.createElement('option');option.value=value;option.textContent=label;inspectLayer.append(option);}inspectLabel.append(inspectLayer);inspectLabel.hidden=mechanical;layerOptions.append(inspectLabel);inspectLayer.onchange=()=>{layerInspection.focus(inspectLayer.value);applyLayerInspection();};
-  for(const name of explode.layers.filter(name=>!['F.Cu','B.Cu'].includes(name)))toggle(name,true,visible=>{layerInspection.setLayer(name,visible);applyLayerInspection();});
-  for(const [layer,label]of [['F.Cu','Front copper'],['B.Cu','Back copper'],['F.SilkS','Front silkscreen'],['B.SilkS','Back silkscreen']])if(copperPlan.byLayer.has(layer)||copperGroups.has(layer))toggle(label,true,visible=>{layerInspection.setLayer(layer,visible);applyLayerInspection();});
+  const sidebarLayers=new Set([...copperPlan.byLayer.keys(),...copperGroups.keys()]);
+  const internalLayerControls=[inspectLabel];
+  function layerToggle(layer,label){
+    const input=toggle(label,true,visible=>{layerInspection.setLayer(layer,visible);applyLayerInspection();});
+    internalLayerControls.push(input.parentElement);
+  }
+  for(const name of explode.layers.filter(name=>!['F.Cu','B.Cu'].includes(name)))layerToggle(name,name);
+  for(const [layer,label]of [['F.Cu','Front copper'],['B.Cu','Back copper'],['F.SilkS','Front silkscreen'],['B.SilkS','Back silkscreen']])if(sidebarLayers.has(layer))layerToggle(layer,label);
+  function setLayerView({visibleLayers,focusedLayer}){
+    if(mechanical)return;
+    for(const control of internalLayerControls)control.style.display='none';
+    const focus=copperPlan.byLayer.has(focusedLayer)?focusedLayer:null;
+    const focusChanged=focus!==layerInspection.get();
+    const visibilityChanged=layerInspection.setVisibleLayers(visibleLayers);
+    if(focusChanged)layerInspection.focus(focus);
+    if(focusChanged||visibilityChanged)applyLayerInspection();
+  }
   toggle('Parts',true,visible=>{layerInspection.setParts(visible);applyLayerInspection();});
   toggle("Full net 3D", true, (enabled) => { fullNet3D=enabled;setSelection(externalSelection); });
   // Saved terminal annotations are deliberately visible through component
@@ -1304,7 +1329,11 @@ export function mountBoard3D(container, source, options = {}) {
     },220);
     return originals;
   }
-  function drawFrame(){frame=0;if(!active||contextLost)return;controls.update();updateMeasurementGraphics();updateTerminalLabels();
+  function drawFrame(){frame=0;renderViewport();}
+  function renderViewport(capture){
+    if(!active||contextLost){if(capture)throw Error('The active 3D graphics are unavailable.');return;}
+    if(!capture)controls.update();
+    updateMeasurementGraphics();updateTerminalLabels();
     const moving=cameraMoving||cameraSettling||Boolean(explodeFrame);
     const silkMaps=applySilkscreenDetail();
     const deferShadow=moving&&renderer.shadowMap.needsUpdate;
@@ -1321,7 +1350,12 @@ export function mountBoard3D(container, source, options = {}) {
       if(deferShadow)renderer.shadowMap.needsUpdate=true;
       for(const [material,map] of silkMaps)material.map=map;
     }
-    if(rendered){drawMeasurementLens();if(!moving||activeAnchor||options.onViewChange)notifyView();}
+    if(rendered){
+      drawMeasurementLens();
+      if(capture)return capture(renderer.domElement,[snapTarget,measurementLabel,measurementLens]);
+      if(!moving||activeAnchor||options.onViewChange)notifyView();
+    }
+    if(capture)throw Error('The active 3D graphics could not be captured.');
   }
   const onContextLost=event=>{event.preventDefault();contextLost=true;cancelAnimationFrame(frame);frame=0;qualitySelect.disabled=true;graphicsNotice('The graphics context was interrupted. The board and selection are retained while the browser recovers.',true);};
   const onContextRestored=()=>{if(!active)return;contextLost=false;cameraMoving=false;qualitySelect.disabled=false;disposePipeline();registerCopperDepthPrecision(renderer,scene);environment?.dispose();environment=createEnvironment();scene.environment=environment?.texture||null;renderer.shadowMap.needsUpdate=true;quality='balanced';qualitySelect.value=quality;host.dataset.quality=quality;applyLighting(lighting,false);graphicsNotice('Graphics restored. Balanced rendering is active; High quality can be selected again.');sizeViewport();invalidate();};
@@ -1370,7 +1404,7 @@ export function mountBoard3D(container, source, options = {}) {
     if(!board.stackup?.some(layer=>Number.isFinite(layer.thickness)))warnings.push('Saved stackup thickness is unavailable; the 3D substrate uses a 1.6 mm display fallback.');
     return {image,warnings,projection:'orthographic',view,width:pixelWidth,height:pixelHeight,mmPerPixel:worldHeight/pixelHeight,planar:view==='top',bounds:captureFrame.bounds,viewBounds:{left:-worldWidth/2,right:worldWidth/2,top:worldHeight/2,bottom:-worldHeight/2},mechanical:true};
   }
-  return { host, board,ready:modelReady,captureMechanicalView,getDCViewport:()=>dcViewport,
+  return { host, board,ready:modelReady,captureMechanicalView,captureViewport:renderViewport,getDCViewport:()=>dcViewport,
     getProbeCount(){return probeRegistry.size();},
     createProbeViewport(probeHost,probeOptions={}){
       if(!active)throw Error('The parent 3D scene is closed.');
@@ -1380,12 +1414,15 @@ export function mountBoard3D(container, source, options = {}) {
         netInspectionSource,
         orthographic:Boolean(camera.isOrthographicCamera),explodeAmount:explode.get(),netHighlightColor,dark:host.dataset.theme!=='light',terminalSource,showNetNames:terminalAnnotations.getState().nets,showTerminalNumbers:terminalAnnotations.getState().numbers,...probeOptions}));
     },
+    setLayerView,
+    layerViewCapabilities(){return {visibility:[...sidebarLayers],focus:[...copperPlan.byLayer.keys()]};},
     objectVisibilityCapabilities(){return {supportedTypes:[...objectVisibility.supportedTypes],unsupportedTypes:['graphics','texts','regions','dimensions','rooms','footprints']};},
     setObjectVisibility(input={}) {
       const next=objectVisibilityPolicy(input||{});
       if(next.side!==objectVisibility.side||JSON.stringify(next.hiddenTypes)!==JSON.stringify(objectVisibility.hiddenTypes))userAdjustedCamera=true;
       objectVisibility=next;
       for(const {mesh,type,layer}of visibilityRecords)mesh.visible=!mechanical&&objectVisibility.visible(type,layer);
+      syncViaLayerVisibility();
       updateComponentVisibility();
       setSelection(externalSelection);
       return {hiddenTypes:[...objectVisibility.hiddenTypes],side:objectVisibility.side,supportedTypes:[...objectVisibility.supportedTypes],unsupportedTypes:[...objectVisibility.unsupportedTypes]};

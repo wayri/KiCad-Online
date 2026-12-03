@@ -127,10 +127,10 @@
       return {id:id+'#'+count,label:human(id)+(count?' '+(count+1):''),entries:flattened(form,[i+1])};
     });
   }
-  function boardModel(tree){
+  function physicalStackup(tree){
     const setup=child(tree,'setup'),stack=child(setup,'stackup');
     const stackIndex=setup?.indexOf(stack),setupIndex=tree.indexOf(setup);
-    const stackup=stack?{
+    return stack?{
       sourcePath:pointer([setupIndex,stackIndex]),
       layers:children(stack,'layer').map((row,index)=>({
         index,name:String(scalar(row[1])??''),type:field(row,'type'),
@@ -143,6 +143,15 @@
       copperFinish:field(stack,'copper_finish'),dielectricConstraints:field(stack,'dielectric_constraints'),
       edgeConnector:field(stack,'edge_connector'),castellatedPads:field(stack,'castellated_pads'),edgePlating:field(stack,'edge_plating'),tree:stack
     }:null;
+  }
+  function readStackup(text){
+    validateSize(text,64*1024*1024);
+    const tree=sexpr(text,false,true);
+    if(tag(tree)!=='kicad_pcb')throw new Error('Expected a kicad_pcb board.');
+    return physicalStackup(tree);
+  }
+  function boardModel(tree){
+    const stackup=physicalStackup(tree);
     const layerRows=(child(tree,'layers')||[]).filter(Array.isArray).map(row=>({ordinal:scalar(row[0]),name:scalar(row[1]),type:scalar(row[2]),userName:scalar(row[3])??null}));
     const thickness=field(child(tree,'general'),'thickness');
     const sections=[];
@@ -184,6 +193,6 @@
     if(sections.reduce((sum,section)=>sum+section.entries.length,0)>LIMITS.entries)throw new Error('Settings have more than 50000 leaf values.');
     return {file,kind,title:({project:'Project settings','local-settings':'Local editor settings','board-settings':'Board setup','custom-rules':'Custom design rules',worksheet:'Drawing sheet','footprint-libraries':'Footprint library table','symbol-libraries':'Symbol library table'})[kind],tree,sections,warnings,...extra};
   }
-  root.KiCadProjectSettings={LIMITS,parse,flatten:flattened};
+  root.KiCadProjectSettings={LIMITS,parse,readStackup,flatten:flattened};
   if(typeof module==='object'&&module.exports)module.exports=root.KiCadProjectSettings;
 })(typeof globalThis==='object'?globalThis:this);

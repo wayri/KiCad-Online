@@ -275,9 +275,26 @@
           return action==='branches'?parser.parseBranches(objects,{repository}):parser.parseCommit(objects,{repository,ref});
         }
         if(action==='history'){
-          const url=`https://github.com/${repository}/commits/${encodeURIComponent(ref)}.atom`,response=await fetcher(url,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal});
-          if(!response.ok||!sameGitHubPageUrl(response.url,url,repository)||!/atom|xml/i.test(response.headers.get('content-type')||''))throw Error('GitHub website commit history is unavailable for this repository.');
-          return {ref,content:await bounded(response,4*1024*1024,controller.signal,false,'GITHUB_HISTORY_TOO_LARGE')};
+          const parser=root.KiCadGitHubWebsiteHistory||(typeof require==='function'?require('./github-website-history.js'):null);
+          if(!parser)throw Error('Reload the repository session to enable website history.');
+          const prefix='https://github.com/'+repository+'/commits/'+encodeURIComponent(ref);
+          const options={credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal};
+          try{
+            const url=prefix+'.atom',response=await fetcher(url,options);
+            if(!response.ok)throw await responseError(response,controller.signal);
+            if(!sameGitHubPageUrl(response.url,url,repository)||!/atom|xml/i.test(response.headers.get('content-type')||''))throw Error('GitHub did not return the commit feed.');
+            const content=await bounded(response,parser.MAX_BYTES,controller.signal,false,'GITHUB_HISTORY_TOO_LARGE');
+            parser.parseAtom(content,{repository,ref});
+            return {ref,content};
+          }catch(error){
+            if(controller.signal.aborted||!SHA.test(ref)||['GITHUB_HISTORY_TOO_LARGE','GITHUB_HISTORY_REVISION_MISMATCH'].includes(error?.code))throw error;
+          }
+          const url=prefix+'/',response=await fetcher(url,options);
+          if(!response.ok)throw await responseError(response,controller.signal);
+          if(!sameGitHubPageUrl(response.url,url,repository)||!/text\/html/i.test(response.headers.get('content-type')||''))throw Object.assign(Error('GitHub did not return the pinned history page.'),{code:'GITHUB_HISTORY_UNAVAILABLE'});
+          const objects=htmlObjects(await bounded(response,parser.MAX_BYTES,controller.signal,false,'GITHUB_HISTORY_TOO_LARGE'));
+          try{return {ref,commits:parser.parseHistoryPage(objects,{repository,ref}).commits};}
+          catch(error){if(error?.code==='GITHUB_HISTORY_REVISION_MISMATCH')throw error;throw Object.assign(Error('GitHub did not provide readable history for this revision.'),{code:'GITHUB_HISTORY_UNAVAILABLE'});}
         }
         if(action==='file'||action==='asset') {
           if(!safePath(path)||!Number.isInteger(limit)||limit<1||limit>(action==='asset'?32:256)*1024*1024)throw Error('Invalid GitHub session file.');

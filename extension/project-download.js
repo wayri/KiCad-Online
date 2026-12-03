@@ -27,7 +27,7 @@
     return out;
   }
   function open(options){
-    const {request,scope,getCanvas,onBom,focus}=options,doc=root.document;
+    const {request,scope,getCanvas,captureViewport,onBom,focus}=options,doc=root.document;
     const existing=doc.querySelector('dialog.project-download');if(existing?.open)return existing;
     const el=(tag,text)=>{const n=doc.createElement(tag);if(text)n.textContent=text;return n;};
     const dialog=el('dialog'),header=el('header'),body=el('section'),footer=el('footer'),status=el('p'),format=el('select'),extent=el('select'),pngExtent=el('select'),list=el('div'),details=el('details'),notes=el('p');
@@ -36,7 +36,7 @@
     const close=button('×',()=>dialog.close());close.setAttribute('aria-label','Close download');header.append(el('h2','Download'),close);
     for(const [value,label]of [['project','Whole project · ZIP'],['files','Selected KiCad files · ZIP'],['pdf','Interactive PDF'],['png','Current drawing · PNG']]){const o=el('option',label);o.value=value;format.append(o);}
     for(const [value,label]of [['project','All schematic sheets and PCB layouts'],['schematic','All schematic sheets'],['selected','Selected drawings'],['current','Current drawing']]){const o=el('option',label);o.value=value;extent.append(o);}
-    for(const [value,label]of [['full','Full current drawing'],['viewport','Current 2D viewport']]){const option=el('option',label);option.value=value;pngExtent.append(option);}
+    for(const [value,label]of [['viewport','Current viewport'],['full','Full drawing (2D)']]){const option=el('option',label);option.value=value;pngExtent.append(option);}
     pngExtent.setAttribute('aria-label','PNG drawing extent');
     format.setAttribute('aria-label','Download format');extent.setAttribute('aria-label','PDF drawings');list.className='project-download-files';status.setAttribute('role','status');
     const formatLabel=el('label'),formatCaption=el('span','Format'),formatIcon=el('span'),extentLabel=el('label','Include');formatCaption.append(formatIcon);formatLabel.append(formatCaption,format);extentLabel.append(extent);
@@ -62,10 +62,10 @@
     }
     format.onchange=update;extent.onchange=update;
     const generate=button('Download',async()=>{
-      if(busy)return;busy=true;generate.disabled=true;format.disabled=true;extent.disabled=true;status.textContent='Preparing download…';
+      if(busy)return;busy=true;generate.disabled=true;format.disabled=true;extent.disabled=true;pngExtent.disabled=true;status.textContent='Preparing download…';
       try{
         if(format.value==='png'){
-          const image=root.KiCadReviewTools.drawingImage(getCanvas(),{scope:pngExtent.value}),blob=await new Promise((resolve,reject)=>image.canvas.toBlob(b=>b?resolve(b):reject(Error('PNG encoding failed.')),'image/png'));save(blob,'drawing.png');
+          const image=pngExtent.value==='viewport'?await captureViewport():root.KiCadReviewTools.drawingImage(getCanvas()),blob=await new Promise((resolve,reject)=>image.canvas.toBlob(b=>b?resolve(b):reject(Error('PNG encoding failed.')),'image/png'));save(blob,'drawing.png');
         }else{
           const value=await load();if(!alive())return;
           if(format.value==='project'&&options.remote){
@@ -102,7 +102,7 @@
           }
         }
         if(alive())status.textContent='Download prepared. Your browser handles saving.';
-      }catch(e){if(alive())status.textContent=e.message;}finally{busy=false;generate.disabled=false;format.disabled=false;extent.disabled=false;}
+      }catch(e){if(alive())status.textContent=e.message;}finally{busy=false;generate.disabled=false;format.disabled=false;extent.disabled=false;pngExtent.disabled=false;}
     });
     generate.setAttribute('data-icon','download');
     footer.append(button('BoM CSV…',()=>{dialog.close();onBom();}),generate);dialog.append(header,body,footer);

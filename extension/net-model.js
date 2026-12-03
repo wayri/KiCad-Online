@@ -106,6 +106,10 @@
         kind:record.kind, position:record.metadata.position});
       const stat=({pad:"pads",segment:"tracks",arc:"tracks",via:"vias",zone:"zones"})[record.kind];
       net.stats[stat]++;
+      if (stat === "tracks") {
+        const width = field(record.form,"width");
+        if (Number.isFinite(width) && width > 0) net.stats.minTrackWidthMm = Math.min(net.stats.minTrackWidthMm ?? Infinity,width);
+      }
       if (record.kind === "segment") {
         const a=point(record.form,"start"), b=point(record.form,"end");
         if (a && b) net.stats.lengthMm+=distance(a,b);

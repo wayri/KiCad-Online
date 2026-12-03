@@ -8,8 +8,11 @@
  const key=name=>String(name).replace(/^([VI])\(/,(_,f)=>f.toLowerCase()+'(');
  const kind=value=>/\bAC\b|frequency/i.test(value)?'AC':/\bTRAN\b|transient|\btime\b/i.test(value)?'TRAN':/\bDC\b|dc transfer|sweep/i.test(value)?'DC':'UNKNOWN';
  const safeColor=(value,fallback)=>typeof value==='string'&&/^(?:#[0-9a-f]{3,8}|rgba?\([\d., %]+\))$/i.test(value)?value:fallback;
+ const fileSize=content=>typeof content==='string'?new TextEncoder().encode(content).length:data().fileBytes(content)?.byteLength;
  function readWorkbook(path,content){
-  if(new TextEncoder().encode(content).length>limits.maxWorkbookBytes)throw Error('Workbook exceeds 8 MiB.');
+  const size=fileSize(content);
+  if(size===undefined||size>limits.maxWorkbookBytes)throw Error('Workbook exceeds 8 MiB or has invalid content.');
+  if(typeof content!=='string')content=data().decodeText(data().fileBytes(content));
   const document=data().parse(path,content).savedSource;
   if(!document||!Array.isArray(document.tabs)||document.tabs.length>limits.maxTabs)throw Error('Expected a KiCad workbook with at most 64 tabs.');
   const tabs=document.tabs.map((saved,index)=>{
@@ -25,9 +28,9 @@
  function normalizeFiles(files){
   if(!Array.isArray(files)||files.length>limits.maxFiles)throw Error('Supply at most 64 simulation files.');
   let total=0;const seen=new Set();return files.map(file=>{
-   if(!file||typeof file.path!=='string'||!file.path||file.path.length>2048||/[\x00-\x1f\x7f]/.test(file.path)||! /\.(wbk|raw|csv|tsv)$/i.test(file.path)||typeof file.content!=='string')throw Error('Supply named .wbk, ASCII .raw or CSV/TSV text files.');
+   if(!file||typeof file.path!=='string'||!file.path||file.path.length>2048||/[\x00-\x1f\x7f]/.test(file.path)||!(/\.(wbk|txt)$/i.test(file.path)||data().waveformPath(file.path)))throw Error('Supply named workbooks or saved SPICE waveforms.');
    if(seen.has(file.path))throw Error('Duplicate simulation file path: '+file.path);seen.add(file.path);
-   const size=new TextEncoder().encode(file.content).length;if(size>limits.maxFileBytes||(total+=size)>limits.maxTotalBytes)throw Error('Simulation input exceeds the 64 MiB file / 128 MiB total budget.');
+   const size=fileSize(file.content);if(size===undefined||size>limits.maxFileBytes||(total+=size)>limits.maxTotalBytes)throw Error('Simulation input exceeds the 64 MiB file / 128 MiB total budget.');
    return {path:file.path,content:file.content};
   });
  }
@@ -63,13 +66,14 @@
  function createSession(input,options={}){
   const files=normalizeFiles(input),workbooks=files.filter(f=>/\.wbk$/i.test(f.path));if(workbooks.length>1)throw Error('Open one workbook at a time.');
   const workbook=workbooks.length?readWorkbook(workbooks[0].path,workbooks[0].content):null,results=files.filter(f=>! /\.wbk$/i.test(f.path)),byPath=new Map(results.map(f=>[f.path,f])),cache=new Map();
+  if(options.preloadedResult&&byPath.has(options.preloadedResult.path))cache.set(options.preloadedResult.path,options.preloadedResult);
   const warnings=[...(workbook?.warnings||[])],availableResults=[];let tabs=workbook?.tabs||[],activeTabId=tabs[0]?.id||null;
   let inputBytes;
   function addResult(file){
    if(!workbook||files.length>=limits.maxFiles)throw Error('Simulation file limit reached.');
    const [entry]=normalizeFiles([file]);if(/\.wbk$/i.test(entry.path)||byPath.has(entry.path))throw Error('Choose a new waveform result.');
-   const encoder=new TextEncoder();inputBytes??=files.reduce((total,item)=>total+encoder.encode(item.content).length,0);
-   const size=encoder.encode(entry.content).length;if(inputBytes+size>limits.maxTotalBytes)throw Error('Simulation input exceeds the total byte budget.');
+   inputBytes??=files.reduce((total,item)=>total+fileSize(item.content),0);
+   const size=fileSize(entry.content);if(inputBytes+size>limits.maxTotalBytes)throw Error('Simulation input exceeds the total byte budget.');
    const parsed=data().parse(entry.path,entry.content);
    if(!parsed.plots.length||parsed.plots.some(plot=>plot.type))throw Error('This file has no supported circuit waveforms.');
    for(const [plotIndex,plot]of parsed.plots.entries())availableResults.push({path:entry.path,plotIndex,title:plot.title,analysis:kind(plot.xLabel+' '+plot.title)});

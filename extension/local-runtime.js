@@ -14,7 +14,7 @@
  document.addEventListener('dragover',e=>{if([...e.dataTransfer?.types||[]].includes('Files'))e.preventDefault();});
  document.addEventListener('drop',e=>{if([...e.dataTransfer?.types||[]].includes('Files')){e.preventDefault();host.importDrop(e.dataTransfer);}});
  document.addEventListener('DOMContentLoaded',()=>{
-  for(const id of ['sourceLink','githubPane','commentPublishSettings','postComment','popOut']){const node=document.getElementById(id);if(node)node.hidden=true;}
+  for(const id of ['sourceLink','githubPane','popOut']){const node=document.getElementById(id);if(node)node.hidden=true;}
   const save=document.getElementById('saveComment');if(save){save.hidden=false;save.textContent='Save local note';}
  });
 })();

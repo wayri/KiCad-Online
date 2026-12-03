@@ -1,6 +1,6 @@
 /* Local-only startup diagnostics. Never capture design URLs, credentials or source. */
 ((root)=>{'use strict';
- const records=[],seen=new Set();let panel=null,queued=false,accessBadge=null,accessPanel=null;
+ const records=[],seen=new Set();let panel=null,queued=false,accessBadge=null,accessPanel=null,errorBadge=null,dismissed=false,hasStartupFailure=false;
  const accessCopy={
   'script-access':['Viewer script could not load','A required viewer script is missing or blocked. Reload or update the extension and check its site access. If the browser is managed, ask your administrator to check its policy. The browser has not confirmed an organization block.'],
   'organization-block':['Blocked by browser policy','The browser explicitly reported an administrator or organization policy block. Ask your browser administrator to allow the extension and required repository hosts.'],
@@ -11,6 +11,13 @@
   authentication:['Repository sign-in required','The repository service rejected the current credentials (HTTP 401). Reconnect your account in extension settings.'],
   'rate-limit':['Repository request limit reached','Wait for the repository service limit to reset or connect your account in extension settings.']
  };
+ function alertHeading(doc,title,close,label){
+  const heading=doc.createElement('header');
+  Object.assign(heading.style,{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:'8px'});
+  close.textContent='×';close.title=label;close.setAttribute('aria-label',label);
+  Object.assign(close.style,{flex:'none',marginRight:'0',minWidth:'30px',minHeight:'30px',padding:'0'});
+  heading.append(title,close);return heading;
+ }
  function showAccessIssue(issue){
   const copy=accessCopy[issue?.kind];if(!copy)return;
   const d=root.document;if(!d)return;
@@ -25,7 +32,7 @@
    const settings=d.createElement('button');settings.type='button';settings.textContent='Extension settings';settings.hidden=!root.chrome?.runtime?.openOptionsPage;settings.onclick=()=>root.chrome.runtime.openOptionsPage();
    const dismiss=d.createElement('button');dismiss.type='button';dismiss.textContent='Dismiss';dismiss.onclick=()=>{accessPanel.hidden=true;accessBadge.setAttribute('aria-expanded','false');accessBadge.focus?.();};
    for(const button of [settings,dismiss])Object.assign(button.style,{minHeight:'32px',padding:'5px 9px',marginRight:'6px',border:'1px solid #d6a3ab',borderRadius:'5px',background:'#fff',color:'#661521',font:'inherit',cursor:'pointer'});
-   accessPanel.append(title,help,settings,dismiss);d.body.append(accessBadge,accessPanel);
+   accessPanel.append(alertHeading(d,title,dismiss,'Dismiss repository access warning'),help,settings);d.body.append(accessBadge,accessPanel);
    accessBadge.onclick=()=>{accessPanel.hidden=!accessPanel.hidden;accessBadge.setAttribute('aria-expanded',String(!accessPanel.hidden));};
    root.addEventListener('keydown',event=>{if(event.key==='Escape'&&!accessPanel.hidden){event.preventDefault();accessPanel.hidden=true;accessBadge.setAttribute('aria-expanded','false');accessBadge.focus?.();}});
    root.addEventListener('pointerdown',event=>{if(!accessPanel.hidden&&!accessPanel.contains(event.target)&&!accessBadge.contains(event.target)){accessPanel.hidden=true;accessBadge.setAttribute('aria-expanded','false');}});
@@ -34,38 +41,69 @@
   accessPanel.hidden=false;accessPanel.querySelector('#viewerAccessTitle').textContent=copy[0];accessPanel.querySelector('#viewerAccessHelp').textContent=copy[1];
  }
  function clearAccessIssue(){if(accessBadge)accessBadge.hidden=true;if(accessPanel)accessPanel.hidden=true;}
- const filename=value=>{try{const name=new URL(value,root.location?.href).pathname.split('/').pop();return /^[a-z0-9_.-]{1,90}$/i.test(name)?name:'viewer script';}catch{return 'viewer script';}};
- function report(kind,file,line=0,name='Error'){
-  const record={kind,file:filename(file),line:Number.isSafeInteger(line)?line:0,name:/^[A-Za-z]+Error$/.test(name)?name:'Error'};
-  const key=JSON.stringify(record);if(seen.has(key)||records.length>=6)return;seen.add(key);records.push(record);render();
+ function filename(value){
+  if(!value)return 'viewer script';
+  try{
+   const page=new URL(root.location?.href),src=new URL(value,page),name=src.pathname.split('/').pop();
+   if(src.protocol!==page.protocol||src.host!==page.host||src.username||src.password)return 'viewer script';
+   return /^[a-z0-9_.-]{1,90}\.js$/i.test(name)?name:'viewer script';
+  }catch{return 'viewer script';}
+ }
+ function sourceFrame(error){
+  if(typeof error?.stack!=='string')return {};
+  for(const frame of error.stack.slice(0,16000).split('\n').slice(0,30)){
+   const match=/^\s*(?:at\s+.*?|[^@]*@)((?:https?|chrome-extension|moz-extension|file|vscode-webview):\/\/[^\s)]+):(\d+):(\d+)\)?\s*$/.exec(frame);
+   if(match&&filename(match[1])!=='viewer script')return {file:match[1],line:Number(match[2]),column:Number(match[3])};
+  }
+  return {};
+ }
+ function report(kind,file,line=0,name='Error',column=0){
+  const record={kind,file:filename(file),line:Number.isSafeInteger(line)&&line>0?line:0,column:Number.isSafeInteger(column)&&column>0?column:0,name:/^[A-Za-z]+Error$/.test(name)?name:'Error'};
+  const fatal=kind==='Missing or blocked script',key=JSON.stringify(record);
+  if(seen.has(key))return;
+  if(records.length<6){seen.add(key);records.push(record);}
+  else if(!fatal||hasStartupFailure)return;
+  else{records[records.length-1]=record;seen.add(key);}
+  if(fatal){hasStartupFailure=true;dismissed=false;}
+  render();
  }
  function diagnostics(){let version='development';try{version=root.chrome?.runtime?.getManifest?.().version||root.KiCadVSCodeContext?.version||version;}catch{}
-  return ['KiCad Online diagnostics','Version: '+version,...records.map(r=>r.kind+': '+r.file+(r.line?':'+r.line:'')+' ('+r.name+')')].join('\n');
+  return ['KiCad Online diagnostics','Version: '+version,...records.map(r=>r.kind+': '+r.file+(r.line?':'+r.line+(r.column?':'+r.column:''):'')+' ('+r.name+')')].join('\n');
  }
  function render(){
   const d=root.document;if(!d)return;
   if(!d.body){if(!queued){queued=true;d.addEventListener('DOMContentLoaded',()=>{queued=false;render();},{once:true});}return;}
   if(!panel){
-   panel=d.createElement('section');panel.id='viewerStartupError';panel.setAttribute('role','alert');
-   Object.assign(panel.style,{position:'fixed',inset:'auto 8px 8px',zIndex:'2147483647',padding:'12px',border:'1px solid #b55035',borderRadius:'8px',background:'#fff5ed',color:'#392113',font:'14px/1.4 system-ui',maxHeight:'45vh',overflow:'auto',boxShadow:'0 2px 12px #0004'});
-   const title=d.createElement('strong');title.textContent='The viewer encountered a script error';
-   const help=d.createElement('p');help.textContent='Reload the viewer. If this continues, update or reinstall the extension and share the diagnostics below with support.';
+   panel=d.createElement('section');panel.id='viewerStartupError';panel.setAttribute('role','status');
+   Object.assign(panel.style,{position:'fixed',right:'8px',bottom:'8px',width:'min(390px,calc(100vw - 16px))',boxSizing:'border-box',zIndex:'2147483647',padding:'12px',border:'1px solid var(--line,#b55035)',borderRadius:'10px',background:'var(--panel,#202428)',color:'var(--text,#eef0f3)',font:'13px/1.45 system-ui',maxHeight:'45vh',overflow:'auto',boxShadow:'0 3px 18px #0006'});
+   const title=d.createElement('strong');title.id='viewerErrorTitle';
+   const help=d.createElement('p');help.id='viewerErrorHelp';help.style.margin='4px 0 8px';
+   const detailGroup=d.createElement('details'),summary=d.createElement('summary');summary.textContent='Diagnostics';
    const details=d.createElement('pre');details.id='viewerStartupDetails';details.style.whiteSpace='pre-wrap';
-   const reload=d.createElement('button');reload.type='button';reload.textContent='Reload viewer';reload.onclick=()=>root.location.reload();
-   const close=d.createElement('button');close.type='button';close.textContent='Dismiss';close.onclick=()=>{panel.hidden=true;};
-   for(const button of [reload,close])Object.assign(button.style,{minHeight:'44px',marginRight:'8px',padding:'8px 12px',border:'1px solid #99694c',borderRadius:'6px',color:'#392113',background:'#fff'});
-   panel.append(title,help,details,reload,close);d.body.append(panel);
+   detailGroup.append(summary,details);
+   const reload=d.createElement('button');reload.id='viewerErrorReload';reload.type='button';reload.textContent='Reload viewer';reload.onclick=()=>root.location.reload();
+   const copy=d.createElement('button');copy.type='button';copy.textContent='Copy diagnostics';copy.onclick=async()=>{try{await root.navigator.clipboard.writeText(diagnostics());copy.textContent='Copied';}catch{detailGroup.open=true;}};
+   const close=d.createElement('button');close.type='button';close.onclick=()=>{dismissed=true;render();errorBadge.focus?.();};
+   errorBadge=d.createElement('button');errorBadge.id='viewerErrorBadge';errorBadge.type='button';errorBadge.textContent='Viewer errors';errorBadge.setAttribute('aria-controls',panel.id);
+   Object.assign(errorBadge.style,{position:'fixed',right:'8px',bottom:'8px',zIndex:'2147483647'});
+   errorBadge.onclick=()=>{dismissed=false;render();close.focus?.();};
+   for(const button of [reload,copy,close,errorBadge])Object.assign(button.style,{minHeight:'30px',border:'1px solid var(--line,#6d747a)',borderRadius:'6px',color:'inherit',background:'var(--raised,#282e34)'});
+   close.style.color='#f08ba1';copy.style.marginRight='8px';
+   panel.append(alertHeading(d,title,close,'Dismiss viewer error'),help,copy,reload,detailGroup);d.body.append(panel,errorBadge);
   }
-  panel.hidden=false;panel.querySelector('#viewerStartupDetails').textContent=diagnostics();
-  // A top-layer loading popover must not mask a fatal startup diagnostic.
-  for(const loader of d.querySelectorAll('.loading-surface')){try{loader.hidePopover?.();}catch{}loader.hidden=true;}
+  panel.hidden=dismissed;errorBadge.hidden=!dismissed;errorBadge.setAttribute('aria-expanded',String(!dismissed));
+  panel.querySelector('#viewerErrorTitle').textContent=hasStartupFailure?'Viewer script could not load':'Viewer operation failed';
+  panel.querySelector('#viewerErrorHelp').textContent=hasStartupFailure?'Reload the viewer. If this persists, check extension site access or share the diagnostics.':'You can continue reviewing. Copy the diagnostics if the problem returns.';
+  panel.querySelector('#viewerErrorReload').hidden=!hasStartupFailure;
+  panel.querySelector('#viewerStartupDetails').textContent=diagnostics();
+  if(hasStartupFailure)for(const loader of d.querySelectorAll('.loading-surface')){try{loader.hidePopover?.();}catch{}loader.hidden=true;}
  }
  const api={report,diagnostics,filename,showAccessIssue,clearAccessIssue};root.KiCadStartupHealth=api;
  if(typeof module==='object'&&module.exports)module.exports=api;
  if(!root.document)return;
  root.addEventListener('error',event=>{
   if(event.target?.tagName==='SCRIPT'){report('Missing or blocked script',event.target.src);showAccessIssue({kind:'script-access'});if(accessPanel){accessPanel.hidden=true;accessBadge.setAttribute('aria-expanded','false');}return;}
-  if(event.error||event.filename)report('Runtime error',event.filename,event.lineno,event.error?.name);
+  if(event.error||event.filename){const frame=sourceFrame(event.error);report('Runtime error',event.filename||frame.file,event.lineno||frame.line,event.error?.name,event.colno||frame.column);}
  },true);
- root.addEventListener('unhandledrejection',event=>{const reason=event.reason;if(reason?.name==='AbortError')return;report('Unhandled operation','viewer-script',0,reason?.name);});
+ root.addEventListener('unhandledrejection',event=>{const reason=event.reason;if(reason?.name==='AbortError')return;const frame=sourceFrame(reason);report('Unhandled operation',frame.file,frame.line,reason?.name,frame.column);});
 })(globalThis);

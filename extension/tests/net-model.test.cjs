@@ -98,7 +98,7 @@ test("inline pad declarations supply names and scope copper to the canonical num
   assert.equal(result.nets.length,1);
   const net=result.nets[0];
   assert.equal(net.name,"VCC"); assert.equal(net.code,"7");
-  assert.deepEqual(net.stats,{pads:1,tracks:1,vias:0,zones:0,lengthMm:1});
+  assert.deepEqual(net.stats,{pads:1,tracks:1,vias:0,zones:0,lengthMm:1,minTrackWidthMm:.2});
   assert.deepEqual(net.members[0],{uuid:"pad1",reference:"R1",pad:"1",kind:"pad",position:{x:103,y:98}});
   assert.ok(net.primitives.some((p)=>p.uuid==="pad1"));
   assert.ok(!net.primitives.some((p)=>p.uuid==="pad2" || p.kind==="footprint-hit"));

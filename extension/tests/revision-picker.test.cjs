@@ -12,7 +12,7 @@ function harness(send,extra={}){
 }
 test('picker resolves each immutable source in its own repository before navigation',async()=>{
  const calls=[],h=harness(async message=>{calls.push(message);return {ok:true,result:{repository:message.repository,sha:message.repository==='owner/design'?sha('a'):sha('b')}};});
- h.nodes.find(n=>n['aria-label']==='base branch, tag or commit').value='stable';await h.picker.openComparison(true);
+ h.nodes.find(n=>n['aria-label']==='Comparison baseline branch, tag or commit').value='stable';await h.picker.openComparison(true);
  assert.deepEqual(calls.map(c=>[c.repository,c.file,c.ref]),[['owner/design','old board.kicad_pcb','stable'],['fork/design','board.kicad_pcb','feature/board']]);assert.equal(h.navigated[0].get('base'),sha('a'));assert.equal(h.navigated[0].get('head'),sha('b'));
 });
 test('picker refuses response repository substitution and disposed late navigation',async()=>{
@@ -21,7 +21,7 @@ test('picker refuses response repository substitution and disposed late navigati
 });
 test('bounded listings expose commit and branch options without trusting markup',async()=>{
  const h=harness(async m=>({ok:true,result:m.type==='revision-branches'?{repository:m.repository,branches:[{name:'<main>',sha:sha('a')}],warnings:['More branches omitted']}:{repository:m.repository,file:m.file,snapshotRef:sha('b'),commits:[{sha:sha('b'),message:'<script>alert(1)</script>',date:'2026-10-04'},{sha:sha('a'),message:'Previous'}],warnings:[]}}));
- await h.picker.populate();assert.ok(h.nodes.some(n=>n.tag==='option'&&n.textContent.includes('<script>')));assert.ok(h.nodes.some(n=>n.textContent.includes('More branches omitted')));assert.equal(h.nodes.find(n=>n['aria-label']==='base branch, tag or commit').value,sha('a'));
+ await h.picker.populate();assert.ok(h.nodes.some(n=>n.tag==='option'&&n.textContent.includes('<script>')));assert.ok(h.nodes.some(n=>n.textContent.includes('More branches omitted')));assert.equal(h.nodes.find(n=>n['aria-label']==='Comparison baseline branch, tag or commit').value,sha('a'));
 });
 
 test('GitLab comparison preserves provider and nested namespaces',()=>{
@@ -33,7 +33,7 @@ test('GitLab comparison preserves provider and nested namespaces',()=>{
 
 test('history renders commit actions and loads exact immutable commit',async()=>{
  const calls=[],h=harness(async m=>{calls.push(m);return {ok:true,result:{repository:m.repository,file:m.file,snapshotRef:sha('d'),commits:[{sha:sha('c'),message:'Change regulator\nDetails',author:'Engineer',date:'2026-10-30'}],warnings:['Initial website window']}};});
- await h.picker.loadHistory();assert.equal(calls[0].type,'revision-commits');assert.ok(h.nodes.some(n=>n.tag==='strong'&&n.textContent==='Change regulator'));assert.ok(h.nodes.some(n=>n.textContent==='Load commit'));assert.ok(h.nodes.some(n=>n.textContent==='Compare with current'));
+ await h.picker.loadHistory();assert.equal(calls[0].type,'revision-commits');assert.ok(h.nodes.some(n=>n.tag==='strong'&&n.textContent==='Change regulator'));assert.ok(h.nodes.some(n=>n.textContent==='Open design'));assert.ok(h.nodes.some(n=>n.textContent==='Review changes to open design'));
  await h.picker.openCommit(sha('c'));assert.equal(h.navigated[0].get('head'),sha('c'));assert.equal(h.navigated[0].has('base'),false);
 });
 test('compare from history preserves the displayed pinned revision despite a moving branch',async()=>{
@@ -89,6 +89,27 @@ test('unresolved branch names remain usable in manual comparison lists without i
  h.picker.dispose();
 });
 
+test('History identifies a verified branch tip, marks another revision, and can open that tip',async()=>{
+ const prior=globalThis.KiCadHistoryTimeline;
+ globalThis.KiCadHistoryTimeline={mount(){return{update(){},dispose(){}};}};
+ const trigger={dataset:{},setAttribute(key,value){this[key]=value;}};
+ const h=harness(async message=>{
+  const base={repository:message.repository};
+  if(message.type==='revision-resolve')return {ok:true,result:{...base,sha:sha('a')}};
+  if(message.type==='revision-branches')return {ok:true,result:{...base,branches:[{name:'main',isDefault:true}]}};
+  return {ok:true,result:{...base,file:message.file,snapshotRef:message.ref,commits:[{sha:message.ref}]}};
+ },{getCurrentRef:()=>sha('b'),trackBranchTip:true,graphTrigger:()=>trigger});
+ try{
+  await h.picker.openGraph();
+  assert.equal(trigger.dataset.revisionState,'historical');
+  const latest=h.nodes.find(node=>node.textContent==='Open latest');
+  assert.equal(latest.hidden,false);latest.listeners.click();
+  assert.equal(h.navigated[0].get('head'),sha('a'));
+  assert.equal(h.navigated[0].has('base'),false);
+  await h.picker.openCommit(sha('b'));assert.equal(h.navigated.length,1);
+  assert.ok(h.nodes.some(node=>node.textContent==='This revision is already open.'));
+ }finally{h.picker.dispose();if(prior)globalThis.KiCadHistoryTimeline=prior;else delete globalThis.KiCadHistoryTimeline;}
+});
 test('History inset closes on Escape, restores focus and retains its timeline when reopened',async()=>{
  const previous=globalThis.KiCadHistoryTimeline;globalThis.KiCadHistoryTimeline={mount(){return{update(){},dispose(){}};}};
  try{
@@ -177,4 +198,47 @@ test('preloaded history is shared by the first open, retained on reopen and refr
   assert.equal(refresh['aria-busy'],'false');assert.equal(refresh.disabled,false);
   h.picker.dispose();
  }finally{if(previous)globalThis.KiCadHistoryTimeline=previous;else delete globalThis.KiCadHistoryTimeline;}
+});
+
+test('design history uses ECAD actions and keeps the baseline and review commit distinct',()=>{
+ const h=harness(async()=>({ok:false})),doc=h.holder.ownerDocument,create=doc.createElement;
+ doc.createElement=tag=>{
+  const node=create(tag);
+  node.style.setProperty=()=>{};
+  node.getBoundingClientRect=()=>({top:0,bottom:28,left:0,width:300,height:28});
+  node.classList={add(){}};
+  return node;
+ };
+ doc.createElementNS=(_,tag)=>doc.createElement(tag);
+ const oldIcons=globalThis.KiCadUIIcons;
+ globalThis.KiCadUIIcons={icon:name=>({name})};
+ try{
+  const calls=[];
+  const timeline=require('../history-timeline.js').mount({holder:h.holder,drawingKind:'pcb',
+   currentRef:sha('b'),commits:[{sha:sha('a'),parents:[]},{sha:sha('b'),parents:[sha('a')]}],
+   onOpen:revision=>calls.push(['open',revision]),onCompareCurrent:revision=>calls.push(['current',revision]),
+   onCompare:(baseline,review)=>calls.push(['compare',baseline,review])});
+  const controls=action=>h.nodes.filter(node=>node.dataset.action===action);
+  const [first,second]=controls('open-design');
+  assert.equal(first['aria-label'],'Open PCB layout at this revision');
+  assert.equal(first.children[0].name,'board');
+  first.onclick();
+  const [older,current]=controls('review-current');
+  assert.equal(older.children[0].name,'design-delta');
+  assert.equal(current.disabled,true);
+  older.onclick();
+  const [baseline]=controls('baseline'),[sameRevision,review]=controls('review-revision');
+  const [apply]=controls('compare-selected');
+  baseline.onclick();sameRevision.onclick();
+  assert.equal(apply.hidden,true);
+  assert.equal(baseline['aria-pressed'],'false');
+  baseline.onclick();review.onclick();
+  assert.equal(apply.hidden,false);
+  apply.onclick();
+  assert.deepEqual(calls,[['open',sha('a')],['current',sha('a')],['compare',sha('a'),sha('b')]]);
+  timeline.dispose();
+ }finally{
+  if(oldIcons)globalThis.KiCadUIIcons=oldIcons;else delete globalThis.KiCadUIIcons;
+  h.picker.dispose();
+ }
 });

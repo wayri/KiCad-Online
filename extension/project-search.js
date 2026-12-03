@@ -34,12 +34,28 @@
     const warnings=new Set(["Net classes use saved assignments and case-sensitive whole-name wildcards only; native regex matching, bus expansion, rule areas and derived assignments are not evaluated."]),classes=[],assignments=new Map(),patterns=[];
     let incomplete=false;
     const safe=(value)=>typeof value==="string"&&value.length>0&&value.length<=500&&!/[\x00-\x1f\x7f]/.test(value);
+    const tuningProfiles=new Map(),ambiguousProfiles=new Set();
+    const savedProfiles=project.tuning_profiles?.tuning_profiles_impedance_geometric;
+    for(const item of (Array.isArray(savedProfiles)?savedProfiles:[]).slice(0,256)){
+      const name=item?.profile_name;
+      if(!safe(name)||ambiguousProfiles.has(name))continue;
+      if(tuningProfiles.has(name)){tuningProfiles.delete(name);ambiguousProfiles.add(name);continue;}
+      const layers=new Map();
+      for(const layer of (Array.isArray(item.layer_entries)?item.layer_entries:[]).slice(0,64)){
+        const name=layer?.signal_layer;
+        if(typeof name!=='string'||!name.endsWith('.Cu')||!safe(name)||!Number.isFinite(layer.width)||layer.width<=0)continue;
+        const references=[layer.top_reference_layer,layer.bottom_reference_layer].filter(value=>safe(value)&&value.endsWith('.Cu')&&value!==name);
+        layers.set(name,{widthMm:layer.width/1e6,gapMm:Number.isFinite(layer.diff_pair_gap)&&layer.diff_pair_gap>0?layer.diff_pair_gap/1e6:null,references});
+      }
+      tuningProfiles.set(name,{name,kind:item.type===1?'differential':item.type===0?'single-ended':null,
+        targetOhms:Number.isFinite(item.target_impedance)&&item.target_impedance>0?item.target_impedance:null,layers});
+    }
     if(!Array.isArray(settings.classes))throw new Error("Saved net_settings.classes must be an array.");
     if(settings.classes.length>256)throw new Error("Project exceeds 256 net classes.");
     for(const [index,item] of settings.classes.entries()) {
       if(!safe(item?.name)){warnings.add("An invalid net class definition was omitted.");incomplete=true;continue;}
       if(classes.some(c=>c.name===item.name))throw new Error("Project has duplicate net class names.");
-      classes.push({name:item.name,pcbColor:savedColor(item.pcb_color),schematicColor:savedColor(item.schematic_color),priority:item.name==="Default"?Number.MAX_SAFE_INTEGER:Number.isFinite(item.priority)?item.priority:index});
+      classes.push({name:item.name,pcbColor:savedColor(item.pcb_color),schematicColor:savedColor(item.schematic_color),tuningProfile:safe(item.tuning_profile)?item.tuning_profile:null,priority:item.name==="Default"?Number.MAX_SAFE_INTEGER:Number.isFinite(item.priority)?item.priority:index});
       if(item.nets!==undefined){warnings.add("Legacy per-class nets are not interpreted; resave the project in current KiCad.");incomplete=true;}
     }
     if(!classes.some(c=>c.name==="Default"))classes.push({name:"Default",priority:Number.MAX_SAFE_INTEGER});
@@ -61,7 +77,17 @@
       patterns.push({pattern:item.pattern,netclass:item.netclass});addImplicit(item.netclass);
     }
     if(settings.netclass_chain_assignments!==undefined){warnings.add("Chain-derived net class assignments are not evaluated.");incomplete=true;}
-    return {classes,assignments,patterns,warnings:[...warnings],incomplete};
+    return {classes,assignments,patterns,warnings:[...warnings],incomplete,tuningProfiles};
+  }
+  function netTuningProfile(name,config){
+    if(!name||!config?.tuningProfiles?.size)return null;
+    const names=netClasses(name,config);
+    if(!names.length)return null;
+    for(const className of new Set([...names,'Default'])){
+      const profile=config.classes.find(item=>item.name===className)?.tuningProfile;
+      if(profile)return config.tuningProfiles.get(profile)||null;
+    }
+    return null;
   }
   function wildcard(pattern,name) {
     // Greedy glob matching with bounded lengths, no constructed regular expression.
@@ -439,6 +465,6 @@
     return {results,total,truncated:total>limit,error:null,warnings};
   }
 
-  const api={LIMITS,compile,createIndex,search,parseNetClasses,netClasses,savedColor,netClassColor,expandBusExpression,extractBuses,extractTextVariables};root.KiCadProjectSearch=api;
+  const api={LIMITS,compile,createIndex,search,parseNetClasses,netClasses,savedColor,netClassColor,netTuningProfile,expandBusExpression,extractBuses,extractTextVariables};root.KiCadProjectSearch=api;
   if(typeof module==="object" && module.exports)module.exports=api;
 })(typeof globalThis==="object"?globalThis:this);

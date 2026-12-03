@@ -5,7 +5,26 @@
   const filePattern = /(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc))$/i;
   const PROJECT_MAX_BYTES = 512 * 1024 * 1024;
   const PROJECT_MAX_FILES = 128, PARENT_MAX_CANDIDATES = 128, READ_CONCURRENCY = 4;
-  const fileByteLimit = (path) => /\.(wbk|raw|csv|tsv|json|html?|txt|egres|s[1-9][0-9]?p)$/i.test(path) ? 64 * 1024 * 1024 : (/\.(?:kicad_(?:pcb|sch)|schdoc|pcbdoc)$/i.test(path) ? 256 : 8) * 1024 * 1024;
+  const PREVIEW_BYTE_LIMIT = 512 * 1024;
+  const ANALYSIS_INVENTORY_LIMIT = 1000;
+  const analysisName = /(?:^|[/_. -])(?:sim(?:ulation)?s?|spice|ngspice|ltspice|waveforms?|transient|spectr(?:um|al)|analysis|emerge|egres|results?)(?=$|[/_. -])/i;
+  function analysisPathRank(path) {
+    if (/\.(?:kicad_(?:sch|pcb|pro)|sch|brd|pro|schdoc|pcbdoc|prjpcb)$/i.test(path)) return 0;
+    if (/\.(?:wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|egres|s[1-9][0-9]?p)$/i.test(path)) return 1;
+    if (/\.(?:csv|tsv)$/i.test(path)) return 2;
+    if (/\.(?:json|txt|html?)$/i.test(path) && analysisName.test(path)) return 2;
+    return Infinity;
+  }
+  const analysisPath = path => typeof path === 'string' && analysisPathRank(path) !== Infinity;
+  const analysisDirectory = path => analysisName.test(path);
+  function sortAnalysisFiles(files, source) {
+    const directory = path => path.slice(0, path.lastIndexOf('/') + 1);
+    const sourceDirectory = directory(source || '');
+    return files.sort((a, b) => Number(b.path === source) - Number(a.path === source) ||
+      Number(directory(b.path) === sourceDirectory) - Number(directory(a.path) === sourceDirectory) ||
+      analysisPathRank(a.path) - analysisPathRank(b.path) || a.path.localeCompare(b.path));
+  }
+  const fileByteLimit = (path) => /\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|json|html?|txt|egres|s[1-9][0-9]?p)$/i.test(path) ? 64 * 1024 * 1024 : (/\.(?:kicad_(?:pcb|sch)|schdoc|pcbdoc)$/i.test(path) ? 256 : 8) * 1024 * 1024;
 
   function validRepository(value, provider = "github") {
     return typeof value === 'string' && value.length <= 500 && repositoryPattern.test(value) &&
@@ -16,10 +35,22 @@
     return typeof value === 'string' && !!value && value.length <= 200 && !/[\x00-\x1f\x7f]/.test(value);
   }
 
-  function validPath(path) {
-    return typeof path === "string" && filePattern.test(path) && !path.startsWith("/") &&
+  function safePath(path) {
+    return typeof path === "string" && !path.startsWith("/") &&
       path.split("/").every((part) => part && part !== "." && part !== ".." && !/[\\\x00-\x1f\x7f]/.test(part));
   }
+
+  const validPath = path => safePath(path) && filePattern.test(path);
+  function matchingDrawingPath(paths, source) {
+    const stem = path => path.replace(/\.(?:kicad_(?:sch|pcb|pro)|sch|brd|pro|schdoc|pcbdoc|prjpcb)$/i, '');
+    const target = stem(source);
+    const matches = paths.filter(path => validPath(path) && stem(path).toLowerCase() === target.toLowerCase());
+    const exact = matches.filter(path => stem(path) === target);
+    return exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
+  }
+
+  const validKiCadProjectPath = path => safePath(path) && /\.kicad_pro$/i.test(path);
+  const validSimulationProbePath = path => safePath(path) && /\.(?:csv|tsv|raw|fft|prn|txt|json)$/i.test(path);
 
   function childPath(parent, name) {
     if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) ||
@@ -73,11 +104,11 @@
 
   // Resolve saved sheet links, never names or directory proximity. Every ancestor
   // must be acyclic and all parent branches must converge on one root.
-  function rootSheetPath(files, start) {
+  function rootSheetPath(files, start = null) {
     if (files.length > PROJECT_MAX_FILES) return null;
     const sources = new Map(files.filter(file => /(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(file.path)).map(file => [file.path, file.content]));
     const byLower = new Map([...sources.keys()].map(p => [p.toLowerCase(), p]));
-    if (!sources.has(start)) return null;
+    if (start !== null && !sources.has(start)) return null;
     const parents = new Map([...sources.keys()].map(path => [path, new Set()]));
     for (const [path, content] of sources) for (const name of sheetFiles(content)) {
       const rawTarget = childPath(path, name);
@@ -95,7 +126,9 @@
       state.set(path, 2);
       return true;
     }
-    return visit(start) && roots.size === 1 ? [...roots][0] : null;
+    const paths = start === null ? sources.keys() : [start];
+    for (const path of paths) if (!visit(path)) return null;
+    return roots.size === 1 ? [...roots][0] : null;
   }
 
   async function loadProject(repository, ref, file, readFile, listDirectory = null, provider = "github", listSchematics = null) {
@@ -283,6 +316,18 @@
     return { load, clear };
   }
 
-  root.KiCadBrowserData = { validRepository, validRef, validPath, childPath, sheetFiles, rootSheetPath, loadProject, createModelAssetCache, fileByteLimit, PROJECT_MAX_BYTES, PROJECT_MAX_FILES, READ_CONCURRENCY };
+  // A frame can still point at about:blank or an opaque document while it navigates.
+  function postViewerMessage(target, message, origin) {
+    if (!target || !origin || origin === 'null') return false;
+    try {
+      if (target.closed || target.origin !== origin || target.location?.protocol === 'about:') return false;
+      target.postMessage(message, origin);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  root.KiCadBrowserData = { postViewerMessage, PREVIEW_BYTE_LIMIT, ANALYSIS_INVENTORY_LIMIT, analysisPath, analysisDirectory, sortAnalysisFiles, validRepository, validRef, validPath, validKiCadProjectPath, matchingDrawingPath, validSimulationProbePath, childPath, sheetFiles, rootSheetPath, loadProject, createModelAssetCache, fileByteLimit, PROJECT_MAX_BYTES, PROJECT_MAX_FILES, READ_CONCURRENCY };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadBrowserData;
 })(typeof globalThis === "object" ? globalThis : this);

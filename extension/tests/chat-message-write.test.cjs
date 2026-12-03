@@ -75,7 +75,7 @@ for(const provider of ['github','gitlab']){
   const beforeWrite=profiles();await h.write();assert.ok(profiles()>beforeWrite,'write always verifies fresh policy');const afterWrite=profiles();await h.api.readThread(args);assert.ok(profiles()>afterWrite,'post acceptance read verifies capabilities again');
  });
  test(provider+' rejects foreign IDs, wrong owner, stale edits, invalid scope and invalid provider without a mutation',async()=>{
-  for(const extra of [{action:'reply',replyTo:'999'},{action:'edit',messageId:'999',expectedUpdatedAt:stamp},{action:'edit',messageId:'11',expectedUpdatedAt:'2020-01-01T00:00:00Z'},{file:'../bad.kicad_pcb'},{provider:provider==='github'?'gitlab':'github'},{clientMutationId:'short'},{body:'<!-- kicad-review:v1 fake -->'}]){
+  for(const extra of [{action:'reply',replyTo:'999'},{action:'edit',messageId:'999',expectedUpdatedAt:stamp},{action:'edit',messageId:'11',expectedUpdatedAt:'2020-01-01T00:00:00Z'},{file:'../bad.kicad_pcb'},{provider:provider==='github'?'gitlab':'github'},{clientMutationId:'short'},{body:'<!-- kicad-review:v1 fake -->'},{body:'<!-- kicad-review:v2 fake -->'}]){
    const h=await harness(provider);await assert.rejects(h.write(extra));assert.equal(mutations(h.calls).length,0);
   }
   const h=await harness(provider,url=>url.includes('/comments?')?[ghComment(11,{user:{login:'other'}})]:url.includes('/discussions?')?[{id:'verified_group',individual_note:false,notes:[glComment(11,{author:{username:'other'}})]}]:undefined);
@@ -97,7 +97,7 @@ for(const provider of ['github','gitlab']){
  test(provider+' annotation is bound to exact message and retains drawing metadata',async()=>{
   const h=await harness(provider),annotation={id:h.request.clientMutationId,text:h.request.body,createdAt:stamp,threadType:'issue',anchor:{...scope,position:{x:1.25,y:-2},area:{x:1,y:2,width:3,height:4},sheetUuid:'root-sheet-uuid',sheetName:'Power',instancePath:'/Root/Power',...(provider==='gitlab'?{provider,host:'https://gitlab.com'}:{})}};
   await assert.rejects(h.write({annotation:{...annotation,anchor:{...annotation.anchor,file:'other.kicad_pcb'}}}),/does not match/);assert.equal(h.calls.length,0);
-  await h.write({annotation});const body=JSON.parse(mutations(h.calls)[0].init.body).body;assert.deepEqual(comments.fromMarkdown(body)[0].anchor,annotation.anchor);assert.match(body,/\| Start \(mm\) \| 1, 2 \|/);assert.match(body,/\| End \(mm\) \| 4, 6 \|/);
+  await h.write({annotation});const body=JSON.parse(mutations(h.calls)[0].init.body).body;assert.deepEqual(comments.fromMarkdown(body)[0].anchor,annotation.anchor);assert.match(body,/<!-- kicad-review:v2 [A-Za-z0-9_-]+ -->$/);
  });
  test(provider+' repository deny policy and mid-flight sign-out prevent writes',async()=>{
   const policy={schemaVersion:1,commenting:{mode:'allowlist',allowlist:['someone-else']}};
@@ -105,6 +105,23 @@ for(const provider of ['github','gitlab']){
   await assert.rejects(denied.write(),/policy or account verification/);assert.equal(mutations(denied.calls).length,0);
   let reached,release;const gate=new Promise(resolve=>reached=resolve);const h=await harness(provider,async url=>{if(url.endsWith('/issues/42')){reached();await new Promise(resolve=>release=resolve);}return undefined;});
   const write=h.write(),rejected=assert.rejects(write,/changed|signed out|locked/);await gate;await(provider==='github'?h.api.clearToken():h.api.clearToken('https://gitlab.com'));release();await rejected;assert.equal(mutations(h.calls).length,0);
+ });
+ test(provider+' rejects an oversized encoded annotation before media, publication or quota writes',async()=>{
+  const h=await harness(provider),body='界'.repeat(4000);
+  const capture={mime:'image/png',width:1,height:1,dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOfoAAAAASUVORK5CYII='};
+  const anchor={...scope,...(provider==='gitlab'?{provider,host:'https://gitlab.com'}:{})};
+  const annotation={id:h.request.clientMutationId,text:body,createdAt:stamp,threadType:'issue',capture,
+    anchor:{...anchor,reviewTarget:{surface:'bom',field:'Value',value:'界'.repeat(4000),
+      references:Array.from({length:100},(_,index)=>'界'.repeat(97)+String(index).padStart(3,'0'))}}};
+  await assert.rejects(h.write({body,annotation}),/publishing limit.*Nothing posted/);
+  assert.equal(mutations(h.calls).length,0);
+  assert.ok([...h.maps.local.keys()].every(key=>!key.startsWith('kivi:publication-budget:')&&!key.includes(h.request.clientMutationId)));
+  const corrected={...annotation,anchor,capture:undefined};
+  const receipts=await Promise.all(Array.from({length:24},()=>h.write({body,annotation:corrected})));
+  const writes=mutations(h.calls);
+  assert.equal(writes.length,1);
+  assert.equal(receipts.filter(receipt=>receipt.duplicate).length,23);
+  assert.equal(comments.fromMarkdown(JSON.parse(writes[0].init.body).body)[0].text,body);
  });
  test(provider+' concurrent identical IDs serialize and reject conflicting payloads',async()=>{
   let release,reached;const gate=new Promise(resolve=>reached=resolve);const h=await harness(provider,async(url,init)=>{if(init.method==='POST'&&!url.endsWith('/graphql')){reached();await new Promise(resolve=>release=resolve);}return undefined;});
@@ -119,6 +136,13 @@ for(const provider of ['github','gitlab']){
   const writes=mutations(h.calls);assert.equal(writes.length,2);const body=JSON.parse(writes[1].init.body).body,parsed=comments.fromMarkdown(body)[0];assert.equal(parsed.capture,undefined);assert.equal(parsed.attachments.length,1);assert.equal(body.includes(capture.dataUrl),false);
  });
 }
+test('GitHub sends a 60,000-byte plain comment but rejects that same text with a reply link before any write',async()=>{
+ const h=await harness('github'),body='界'.repeat(20000);
+ await assert.rejects(h.write({action:'reply',replyTo:'11',body}),/60,000 UTF-8 bytes with its reply link/);
+ assert.equal(mutations(h.calls).length,0);
+ assert.equal((await h.write({body})).messageId,'12');
+ assert.equal(Buffer.byteLength(JSON.parse(mutations(h.calls)[0].init.body).body),60000);
+});
 test('GitHub Issues use visible quoted reply association and Discussions resolve verified root node IDs',async()=>{
  const h=await harness('github');await h.write({action:'reply',replyTo:'11'});assert.match(JSON.parse(mutations(h.calls)[0].init.body).body,/^> Reply to \[reviewer\]\(https:\/\/github.com\/owner\/repo\/issues\/42#issuecomment-11\)/);
  const d=await harness('github');await d.write({thread:{kind:'discussion',number:42},action:'reply',replyTo:'13'});const input=JSON.parse(mutations(d.calls)[0].init.body).variables.input;assert.equal(input.replyToId,'DC_11');assert.equal(input.discussionId,'D_1');

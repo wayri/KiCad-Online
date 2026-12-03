@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project analytics · KiCad Online</title>
+<link rel="stylesheet" href="project-analytics.css">
+<link rel="stylesheet" href="project-analytics-stackup.css">
+<script defer src="project-analytics-session.js"></script>
+<script defer src="project-analytics-stackup.js"></script>
+<script defer src="project-analytics.js"></script>
+</head>
+<body>
+<header class="report-header">
+  <div class="report-brand">KiCad Online</div>
+  <nav aria-label="Analytics sections" id="sections" hidden>
+    <a href="#overview">Overview</a><a href="#insights">Review priorities</a><a href="#stackup">Stackup</a><a href="#copper">Copper</a><a href="#bom">BoM</a>
+  </nav>
+  <button id="closeReport" type="button" title="Close analytics" aria-label="Close analytics">×</button>
+</header>
+<main>
+  <div class="report-title">
+    <h1 id="title">Project analytics</h1>
+    <p id="source"></p>
+  </div>
+  <p id="status" role="status">Preparing the report…</p>
+  <div id="report"></div>
+</main>
+</body>
+</html>

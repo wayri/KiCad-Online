@@ -43,11 +43,11 @@ test('canonical validated annotation becomes message text and small source-bound
 });
 
 test('legacy and compact provider posts both reverse-sync to content and unchanged location metadata',()=>{
- for(const layout of ['legacy','compact'])for(const options of [{},{stateBadge:false},{severityBadge:false}]){
+ for(const layout of ['legacy','compact','footer'])for(const options of [{},{stateBadge:false},{severityBadge:false}]){
   const note=sample(),body=comments.toMarkdown(note,{layout,...options}),result=chat.content(body);
   assert.equal(result.text,note.text);assert.deepEqual(result.anchors,[comments.normalizeAnchor(note.anchor)]);
   const edited=chat.content(body.replace('Check U3','Review edited on provider'));
-  assert.match(edited.text,/Review edited on provider/);assert.doesNotMatch(edited.text,/kicad-review:v1/);
+  assert.match(edited.text,/Review edited on provider/);assert.doesNotMatch(edited.text,/kicad-review:v[12]/);
  }
 });
 test('malicious or invalid annotation metadata is rejected and never becomes executable DOM or a context card',()=>{
@@ -65,7 +65,7 @@ test('markers inside fenced or inline code stay literal and do not create annota
 });
 test('edited exported prose is retained rather than silently replaced with hidden metadata text',()=>{
  const exported=comments.toMarkdown(sample()).replace('Check U3','Important edited message');
- const result=chat.content(exported);assert.equal(result.anchors.length,1);assert.match(result.text,/Important edited message/);assert.doesNotMatch(result.text,/kicad-review:v1/);
+ const result=chat.content(exported);assert.equal(result.anchors.length,1);assert.match(result.text,/Important edited message/);assert.doesNotMatch(result.text,/kicad-review:v[12]/);
 });
 test('validated attachment URLs are returned without creating images or issuing requests',()=>{
  const note=sample();note.attachments=[{provider:'github',repository:'owner/board',mime:'image/png',url:'https://github.com/user-attachments/assets/12345678-1234-1234-1234-123456789abc',width:640,height:480}];

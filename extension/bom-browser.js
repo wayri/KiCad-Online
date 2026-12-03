@@ -2,6 +2,8 @@
 ((root)=>{'use strict';
  const safe=p=>typeof p==='string'&&p.length<=1024&&!/[\\:?#\u0000-\u001f]/.test(p)&&!p.startsWith('/')&&p.split('/').every(s=>s&&s!=='.'&&s!=='..');
  const normalize=s=>s.toLowerCase().replace(/[^a-z0-9]/g,'');
+ const fields=root.KiCadBomFieldTable||(typeof module==='object'&&module.exports?require('./bom-field-table.js'):null);
+ const analytics=root.KiCadBomAnalytics||(typeof module==='object'&&module.exports?require('./bom-analytics.js'):null);
  function distance(a,b){if(Math.abs(a.length-b.length)>2)return 3;let row=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(next[j-1]+1,row[j]+1,row[j-1]+(a[i-1]===b[j-1]?0:1));row=next;}return row[b.length];}
  function rank(files,current=''){
   const folder=current.slice(0,current.lastIndexOf('/')+1),stem=normalize(current.split('/').pop().replace(/\.[^.]+$/,'')),seen=new Set(),out=[];
@@ -18,25 +20,36 @@
   }
   return out.sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path));
  }
- function resolveDrawing(objects,files,{rootFile,sheets=[],snapshot}={}){
+ function resolveDrawing(objects,files,{rootFile,sheets=[],snapshot,views=[]}={}){
   const compatibility=root.KiCadFileCompatibility||(typeof module==='object'&&module.exports?require('./file-compatibility.js'):null),diff=root.KiCadDesignDiff||(typeof module==='object'&&module.exports?require('./design-diff.js'):null),resolvers=new Map(),warnings=[];
   const warn=text=>{if(warnings.length<1000&&!warnings.includes(text))warnings.push(text);};
   const resolver=path=>{if(resolvers.has(path))return resolvers.get(path);const source=files.find(file=>file.path===path);let ast=[];try{if(source)ast=snapshot?diff.preparedFile(snapshot,path):diff.parse(source.content,{libraries:source.legacyLibraries});else warn(path+': saved variable context is unavailable.');}catch(error){warn(path+': variable context could not be read: '+error.message);}const result=compatibility?.textResolver(ast,{textVariables:source?.textVariables,path,sheetNumber:sheets.findIndex(sheet=>sheet.path===path)+1,sheetCount:sheets.length,sheetName:path===rootFile?'/':'/'+path.split('/').at(-1).replace(/\.(?:kicad_sch|sch)$/i,'')+'/',...(compatibility?.textContext?.(files,path,{rootFile,parse:(content,file)=>snapshot?diff.preparedFile(snapshot,file.path):diff.parse(content,{libraries:file.legacyLibraries})})||{})},text=>warn(path+': '+text));resolvers.set(path,result);return result;};
-  return {objects:objects.map(object=>{if(!['symbol','footprint'].includes(object.kind))return object;const resolved=resolver(object.path)?.properties(object.properties);if(!resolved){if(Object.values(object.properties||{}).some(value=>String(value).includes('${')))warn(object.path+': text variable resolver is unavailable.');return object;}return{...object,properties:resolved.values,variableProvenance:resolved.provenance};}),warnings};
+  const expressions=[...new Set(views.flatMap(view=>view.columns.map(field=>field.key)))].filter(name=>name.startsWith('${'));
+  const partCount=objects.filter(object=>object.kind==='symbol'||object.kind==='footprint').length;
+  const maxExpressions=Math.floor(1000000/Math.max(1,partCount));
+  if(expressions.length>maxExpressions){expressions.length=maxExpressions;warn('Some KiCad BoM expression columns exceed the project evaluation budget.');}
+  return {objects:objects.map(object=>{if(!['symbol','footprint'].includes(object.kind))return object;
+   const saved=expressions.length?{...object.properties}:object.properties;
+   for(const name of expressions)if(!Object.hasOwn(saved,name)&&!['${QUANTITY}','${ITEM_NUMBER}','${DNP}','${EXCLUDE_FROM_BOM}','${EXCLUDE_FROM_BOARD}','${EXCLUDE_FROM_SIM}','${EXCLUDE_FROM_POS_FILES}'].includes(name))saved[name]=name;
+   const resolved=resolver(object.path)?.properties(saved);if(!resolved){if(Object.values(object.properties||{}).some(value=>String(value).includes('${')))warn(object.path+': text variable resolver is unavailable.');return object;}return{...object,properties:resolved.values,variableProvenance:resolved.provenance};}),warnings};
  }
  function mount({document,holder,scope,inventory,url,onDrawing,loadDrawing,companion,onSelect,onHover,onFrame}){
   const make=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
   const bar=make('div'),label=make('label','Saved BoM '),select=make('select'),all=make('input'),allLabel=make('label','Show all CSV / TSV files '),open=make('button','Open saved BoM'),native=make('button','Drawing parts'),notice=make('p'),stage=make('div');
   bar.className='bom-browser-tools';stage.className='bom-browser-stage';notice.setAttribute('role','status');select.setAttribute('aria-label','Saved BoM file');all.type='checkbox';allLabel.append(all);label.append(select);open.type=native.type='button';native.addEventListener('click',loadDrawing?()=>showNative():onDrawing);bar.append(label,open,allLabel,native);holder.replaceChildren(bar,notice,stage);holder.classList.add('bom-browser');
-  let entries=[],loaded=false,promise=null,dead=false,nativeLoaded=false,parts=[],selected=null,viewTicket=0,frame=null,showingNative=!!loadDrawing,partRows=new Map(),partSignature='',variantLabel='Saved design',nativeNotice='';
-  const tableHost=make('div'),drawingHost=make('div'),viewTools=make('div'),drawingChoice=make('select'),viewButtons=new Map();tableHost.className='bom-browser-parts';drawingHost.className='bom-browser-companion';viewTools.className='bom-browser-views';drawingChoice.setAttribute('aria-label','Companion drawing');drawingChoice.hidden=true;
-  if(loadDrawing){const importButton=make('button','Import CSV / iBOM');importButton.type='button';importButton.addEventListener('click',()=>{const frame=make('iframe');frame.title='Import CSV or iBOM';frame.src=url('bom-viewer.html')+'?embeddedBom=1';showingNative=false;stage.replaceChildren(frame);viewTools.hidden=true;onFrame?.(null);notice.textContent='Imported files are separate from the saved drawing parts.';});bar.append(importButton);for(const [mode,title]of [['none','Parts only'],['schematic','Schematic'],['layout','Layout'],['3d','3D']]){const button=make('button',title);button.type='button';button.setAttribute('aria-pressed',String(mode==='none'));button.addEventListener('click',()=>openCompanion(mode));viewButtons.set(mode,button);viewTools.append(button);}viewTools.append(drawingChoice);bar.append(viewTools);stage.append(tableHost,drawingHost);}
+  let entries=[],loaded=false,promise=null,dead=false,nativeLoaded=false,parts=[],selected=null,viewTicket=0,frame=null,showingNative=!!loadDrawing,partRows=new Map(),partSignature='',variantLabel='Saved design';
+  const tableHost=make('div'),companionPane=make('div'),drawingHost=make('div'),viewTools=make('div'),drawingChoice=make('select'),viewButtons=new Map();
+  tableHost.className='bom-browser-parts';companionPane.className='bom-browser-companion';
+  drawingHost.className='bom-browser-viewport';drawingHost.hidden=true;
+  viewTools.className='bom-browser-views';viewTools.setAttribute('role','group');viewTools.setAttribute('aria-label','BoM companion view');
+  drawingChoice.setAttribute('aria-label','Companion drawing');drawingChoice.hidden=true;
+  if(loadDrawing){const importButton=make('button','Import CSV / iBOM');importButton.type='button';importButton.addEventListener('click',()=>{const frame=make('iframe');frame.title='Import CSV or iBOM';frame.src=url('bom-viewer.html')+'?embeddedBom=1';showingNative=false;viewTicket++;stage.replaceChildren(frame);onFrame?.(null);notice.textContent='Imported files are separate from the saved drawing parts.';});bar.append(importButton);for(const [mode,title]of [['none','Parts only'],['schematic','Schematic'],['layout','Layout'],['3d','3D']]){const button=make('button',title);button.type='button';button.setAttribute('aria-pressed',String(mode==='none'));button.addEventListener('click',()=>openCompanion(mode));viewButtons.set(mode,button);viewTools.append(button);}viewTools.append(drawingChoice);companionPane.append(viewTools,drawingHost);stage.append(tableHost,companionPane);}
   const partKey=part=>JSON.stringify([part.path,part.kind,part.reference]);
   let hovered=[],hoverFromTable=false;
   function markHover(entries){
-   for(const {row,pick}of hovered){row.removeAttribute('data-hovered');pick.removeAttribute('data-hovered');}
+   for(const {row,pick}of hovered){row.removeAttribute('data-hovered');pick?.removeAttribute('data-hovered');}
    hovered=entries;
-   for(const {row,pick}of hovered){row.setAttribute('data-hovered','true');pick.setAttribute('data-hovered','true');}
+   for(const {row,pick}of hovered){row.setAttribute('data-hovered','true');pick?.setAttribute('data-hovered','true');}
   }
   function tableHover(entries){
    if(hoverFromTable&&entries.length===hovered.length&&entries.every((entry,index)=>entry===hovered[index]))return;
@@ -55,43 +68,152 @@
    entry?.row.scrollIntoView?.({block:'nearest',inline:'nearest'});
   }
   const reportedWarnings=new Set();function reportWarnings(warnings){for(const warning of warnings||[])if(!reportedWarnings.has(warning)){reportedWarnings.add(warning);root.console?.warn?.('KiCad Online BoM:',warning);}}
-  const grouped=make('input'),groupLabel=make('label','Grouped view ');grouped.type='checkbox';grouped.setAttribute('aria-label','Group parts by value, footprint and population');groupLabel.append(grouped);if(loadDrawing)bar.append(groupLabel);grouped.addEventListener('change',()=>{partSignature='';renderParts();});
-  let selectedReferences=[];
-  function markSelected(locate=false){let selectedRow=null;for(const entry of partRows.values())entry.row.setAttribute('data-selected','false');for(const entry of partRows.values()){const on=selectedReferences.length?selectedReferences.some(p=>partKey(p)===partKey(entry.part)):!!selected&&partKey(entry.part)===partKey(selected);if(on){entry.row.setAttribute('data-selected','true');selectedRow=entry.row;}entry.pick.setAttribute('aria-pressed',String(on));}if(locate)selectedRow?.scrollIntoView?.({block:'nearest',inline:'nearest'});}
+  const grouped=make('input'),groupLabel=make('label','Grouped view ');grouped.type='checkbox';grouped.setAttribute('aria-label','Group parts by value, footprint and population');groupLabel.className='bom-group-toggle';groupLabel.append(grouped);grouped.addEventListener('change',()=>{partSignature='';renderParts();});
+  const nativeToolbar=make('div'),viewLabel=make('label','KiCad view '),viewSelect=make('select'),fieldPanel=make('details'),fieldList=make('div'),analysisPanel=make('details'),analysisContent=make('div');
+  nativeToolbar.className='bom-native-toolbar';fieldPanel.className='bom-native-fields';analysisPanel.className='bom-native-analytics';
+  viewSelect.setAttribute('aria-label','Saved KiCad BoM view');viewLabel.append(viewSelect);nativeToolbar.append(viewLabel,groupLabel);
+  fieldPanel.append(make('summary','Fields & visibility'),fieldList);analysisPanel.append(make('summary','BoM analytics'),analysisContent);nativeToolbar.append(fieldPanel,analysisPanel);
+  const totalField=make('select'),metricMode=make('select'),analyticsResults=make('div'),metricTools=make('div');
+  totalField.setAttribute('aria-label','Field to total');metricMode.setAttribute('aria-label','Total format');metricTools.className='bom-metric-tools';
+  function option(value,label){const item=make('option',label);item.value=value;return item;}
+  for(const [value,label] of [['number','Number'],['currency','Cost by currency'],['power','Power in watts']])metricMode.append(option(value,label));
+  const totalLabel=make('label','Sum field '),modeLabel=make('label','Interpret as ');totalLabel.append(totalField);modeLabel.append(metricMode);
+  metricTools.append(totalLabel,modeLabel);analysisContent.append(metricTools,analyticsResults);
+  let selectedReferences=[],views=[],view=null,descriptors=[],displayedParts=[];
+  const formatTotal=new Intl.NumberFormat(undefined,{maximumFractionDigits:9});
+  function refreshFields(){
+   descriptors=fields.nativeFields(parts,view);
+   const list=make('table'),header=make('tr');
+   for(const name of ['KiCad field','BoM column','Drawing visibility'])header.append(make('th',name));
+   list.append(header);
+   for(const field of descriptors){
+    const row=make('tr'),states=field.canvas;
+    const visibility=states&&(states.visible||states.hidden)?[states.visible?states.visible+' visible':'',states.hidden?states.hidden+' hidden':''].filter(Boolean).join(' · '):'—';
+    row.append(make('td',field.label===field.key?field.key:field.key+' · '+field.label),make('td',(field.show?'Shown':'Hidden')+(field.groupBy?' · Group by':'')),make('td',visibility));list.append(row);
+   }
+   fieldList.replaceChildren(list);
+   const selection=totalField.value,options=descriptors.filter(field=>!field.key.startsWith('${')&&field.key!=='Reference');
+   totalField.replaceChildren(option('','Select a saved field'),...options.map(field=>option(field.key,field.label)));
+   totalField.value=options.some(field=>field.key===selection)?selection:'';
+  }
+  function updateAnalytics(){
+   if(!analysisPanel.open)return;
+   const summary=analytics.bom(displayedParts),stats=make('dl');stats.className='bom-native-stats';
+   for(const [label,count] of [['Parts',summary.total],['Fitted',summary.eligible-summary.groups.reduce((total,group)=>total+(group.populated?0:group.parts.length),0)],['DNP',summary.dnp],['Excluded',summary.excluded],['BoM groups',summary.groups.length]]){
+    const card=make('div');card.append(make('dt',label),make('dd',String(count)));stats.append(card);
+   }
+   analyticsResults.replaceChildren(stats);
+   if(displayedParts.some(part=>part.association?.rootUuid&&part.association.instances.filter(instance=>instance.prefix.startsWith('/'+part.association.rootUuid+'/')).length>1)){
+    analyticsResults.append(make('p','Counts and totals use saved sheet-file references. Reused sheet instances are not counted separately.'));
+   }
+   if(totalField.value){
+    const currency=descriptors.find(field=>/^currency(?: code)?$/i.test(field.key))?.key;
+    const result=analytics.fieldMetric(displayedParts,totalField.value,metricMode.value,currency);
+    const totals=make('dl');totals.className='bom-native-stats';
+    for(const {amount,unit} of result.totals){const metric=make('div');metric.append(make('dt',unit||'Total'),make('dd',formatTotal.format(amount)));totals.append(metric);}
+    if(result.used)analyticsResults.append(totals);
+    analyticsResults.append(make('p',result.used+' of '+result.eligible+' fitted BoM parts totaled · '+result.missing+' blank · '+result.invalid+' invalid or incompatible'));
+   }
+   const mostUsed=[...summary.groups].filter(group=>group.populated).sort((a,b)=>b.parts.length-a.parts.length).slice(0,5);
+   if(mostUsed.length){
+    const list=make('ul');list.className='bom-metric-ranking';
+    for(const group of mostUsed){const row=make('li');row.append(make('span',[group.value,group.footprint].filter(Boolean).join(' · ')||'Unnamed group'),make('strong',String(group.parts.length)));list.append(row);}
+    analyticsResults.append(make('h3','Most used fitted parts'),list);
+   }
+  }
+  totalField.addEventListener('change',()=>{
+   const name=totalField.value;
+   metricMode.value=/price|cost|rate|currency/i.test(name)?'currency':/power|dissipat|\b(?:m|u|µ|k)?watts?\b/i.test(name)?'power':'number';
+   updateAnalytics();
+  });
+  metricMode.addEventListener('change',updateAnalytics);analysisPanel.addEventListener('toggle',updateAnalytics);
+  function selectView(){view=views.find(item=>item.id===viewSelect.value)||null;grouped.checked=view?.grouped??false;refreshFields();renderParts();}
+  viewSelect.addEventListener('change',selectView);
+  function markSelected(locate=false){let selectedRow=null;for(const entry of partRows.values())entry.row.setAttribute('data-selected','false');for(const entry of partRows.values()){const on=selectedReferences.length?selectedReferences.some(p=>partKey(p)===partKey(entry.part)):!!selected&&partKey(entry.part)===partKey(selected);if(on){entry.row.setAttribute('data-selected','true');selectedRow=entry.row;}entry.pick?.setAttribute('aria-pressed',String(on));}if(locate)selectedRow?.scrollIntoView?.({block:'nearest',inline:'nearest'});}
   function renderParts(){
-   const scroll=tableHost.scrollTop||0,focus=[...partRows].find(([,entry])=>entry.pick===document.activeElement)?.[0],groups=new Map();
-   for(const part of parts){const key=grouped.checked?JSON.stringify([part.properties?.Value||'',part.properties?.Footprint||part.properties?.['Library ID']||'',part.populated!==false,!!part.excludeFromBom]):partKey(part);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(part);}
-   const signature=JSON.stringify([grouped.checked,[...groups.values()].map(group=>group.map(partKey))]);
+   const scroll=tableHost.scrollTop||0,active=document.activeElement,toolbarFocus=nativeToolbar.contains?.(active)?active:null;
+   const focus=[...partRows].find(([,entry])=>entry.pick===active)?.[0],groups=new Map();
+   const columns=descriptors.filter(field=>field.show),grouping=descriptors.filter(field=>field.groupBy&&!['${QUANTITY}','${ITEM_NUMBER}'].includes(field.key)).map(field=>field.key);
+   displayedParts=parts.filter(part=>(!view?.excludeDnp||part.populated!==false)&&(view?.includeExcluded!==false||!part.excludeFromBom));
+   if(view?.sortField){
+    const direction=view.sortAscending?1:-1;
+    displayedParts.sort((a,b)=>direction*fields.nativeValue(a,view.sortField).localeCompare(fields.nativeValue(b,view.sortField),undefined,{numeric:true}));
+   }
+   for(const part of displayedParts){
+    const key=grouped.checked?JSON.stringify([part.populated!==false,!!part.excludeFromBom,...grouping.map(field=>fields.nativeValue(part,field))]):partKey(part);
+    if(!groups.has(key))groups.set(key,[]);groups.get(key).push(part);
+   }
+   const signature=JSON.stringify([columns.map(({key,label})=>[key,label]),[...groups.values()].map(group=>group.map(partKey))]);
    if(signature!==partSignature||!tableHost.children.length){
     if(hoverFromTable)tableHover([]);else markHover([]);
-    partSignature=signature;partRows.clear();tableHost.replaceChildren();const title=make('h2','Parts from saved drawing'),table=make('table'),head=make('tr');for(const text of ['Reference','Qty','Value','Footprint','Population','BoM','Source'])head.append(make('th',text));table.append(head);
+    partSignature=signature;partRows.clear();tableHost.replaceChildren();
+    const title=make('h2','Parts from saved drawing'),table=make('table'),head=make('tr');
+    for(const {key,label} of columns){const th=make('th',label);th.scope='col';th.setAttribute('data-field',key);head.append(th);}table.append(head);
+    const refIndex=columns.findIndex(column=>column.key==='Reference');
     for(const group of groups.values()){
-     const row=make('tr'),reference=make('td'),quantity=make('td',String(group.length)),cells=Array.from({length:5},()=>make('td'));row.setAttribute('data-group',String(group.length>1));
-     for(const part of group){const pick=make('button',part.reference||'Unnamed part'),entry={row,pick,cells,part};partRows.set(partKey(part),entry);pick.type='button';pick.addEventListener('click',()=>{selectedReferences=[];selected=entry.part;markSelected();onSelect?.(entry.part);});reference.append(pick);}
+     const row=make('tr'),cells=columns.map(({key})=>{const cell=make('td');cell.setAttribute('data-field',key);return cell;});
+     row.setAttribute('data-group',String(group.length>1));
+     for(const part of group){
+      const pick=refIndex>=0?make('button',part.reference||'Unnamed part'):null,entry={row,pick,cells,part};partRows.set(partKey(part),entry);
+      if(!pick)continue;
+      pick.type='button';pick.addEventListener('click',()=>{selectedReferences=[];selected=entry.part;markSelected();onSelect?.(entry.part);});cells[refIndex].append(pick);
+     }
      row.addEventListener('pointerover',event=>{
       if(event.pointerType==='touch')return;
-      const entries=group.map(part=>partRows.get(partKey(part))),target=event.target.closest?.('button');
-      const clicked=entries.find(entry=>entry.pick===target);
+      const entries=group.map(part=>partRows.get(partKey(part))),target=event.target.closest?.('button'),clicked=target&&entries.find(entry=>entry.pick===target);
       tableHover(clicked?[clicked]:entries);
      });
      row.addEventListener('pointerleave',()=>{if(hoverFromTable)tableHover([]);});
-     row.append(reference,quantity,...cells);table.append(row);
+     row.append(...cells);table.append(row);
     }
-    table.setAttribute('aria-label','Saved schematic or layout parts');tableHost.append(title,table);if(!parts.length)tableHost.append(make('p','No saved symbols or footprints were found in this drawing.'));
+    table.setAttribute('aria-label','Saved schematic or layout parts');
+    tableHost.append(title,nativeToolbar);
+    if(columns.length&&displayedParts.length)tableHost.append(table);
+    else tableHost.append(make('p',columns.length?'No saved parts match this KiCad view.':'This KiCad view has no visible columns.'));
    }
+   let rowIndex=0;
    for(const group of groups.values()){
-    const part=group[0],entry=partRows.get(partKey(part));for(const item of group)partRows.get(partKey(item)).part=item;
-    [part.properties?.Value||'',part.properties?.Footprint||part.properties?.['Library ID']||'',part.populated===false?'DNP':'Fitted',part.excludeFromBom?'Excluded':'Included',[...new Set(group.map(p=>p.path||''))].join(', ')].forEach((text,index)=>{const cell=entry.cells[index],field=index===0?'Value':index===1?(part.properties?.Footprint?'Footprint':'Library ID'):null,details=group.map(p=>p.variableProvenance?.[field]).filter(Boolean),detail=details[0],signature=JSON.stringify([text,details]);if(cell.bomValueSignature!==signature){cell.bomValueSignature=signature;const value=make('span',text);value.className='bom-field-pick';value.setAttribute('role','button');value.setAttribute('tabindex','0');value.setAttribute('aria-label','Select '+part.reference+' '+(field||'field'));const pickPart=()=>{const current=group.map(item=>partRows.get(partKey(item))?.part||item);selected=current[0];selectedReferences=current.length>1?current:[];markSelected();onSelect?.(current.length>1?{kind:"group",items:current}:current[0]);};value.addEventListener('click',pickPart);value.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault?.();pickPart();}});cell.replaceChildren(value);if(detail){const badge=make('small',details.some(d=>d.status==='unresolved')?(detail.fromExpression?'Unresolved expression':'Unresolved variable'):detail.fromExpression?'Text expression':'Variable');badge.className='bom-variable-source';badge.title=[...new Set(details.map(d=>'Saved expression: '+d.raw+'\n'+d.variables.map(item=>item.name+' - '+item.source).join('\n')))].join('\n');cell.append(badge);}}});
+    const part=group[0],entry=partRows.get(partKey(part));
+    for(const item of group)partRows.get(partKey(item)).part=item;
+    rowIndex++;
+    columns.forEach(({key,label},index)=>{
+     if(key==='Reference')return;
+     const cell=entry.cells[index],saved=fields.nativeValue(part,key,{quantity:group.length,index:rowIndex});
+     const computed=['${QUANTITY}','${ITEM_NUMBER}'].includes(key);
+     const text=computed||group.every(item=>fields.nativeValue(item,key)===saved)?saved:'<mixed>';
+     const details=group.map(item=>item.variableProvenance?.[key]||(key==='Footprint'?item.variableProvenance?.['Library ID']:null)).filter(Boolean),detail=details[0];
+     const signature=JSON.stringify([text,details]);if(cell.bomValueSignature===signature)return;
+     cell.bomValueSignature=signature;
+     const value=make('span',text);value.className='bom-field-pick';value.setAttribute('role','button');value.setAttribute('tabindex','0');value.setAttribute('aria-label','Select '+part.reference+' '+label);
+     const pickPart=()=>{const current=group.map(item=>partRows.get(partKey(item))?.part||item);selected=current[0];selectedReferences=current.length>1?current:[];markSelected();onSelect?.(current.length>1?{kind:'group',items:current}:current[0]);};
+     value.addEventListener('click',pickPart);value.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault?.();pickPart();}});cell.replaceChildren(value);
+     if(detail){const badge=make('small',details.some(d=>d.status==='unresolved')?(detail.fromExpression?'Unresolved expression':'Unresolved variable'):detail.fromExpression?'Text expression':'Variable');badge.className='bom-variable-source';badge.title=[...new Set(details.map(d=>'Saved expression: '+d.raw+'\n'+d.variables.map(item=>item.name+' - '+item.source).join('\n')))].join('\n');cell.append(badge);}
+    });
    }
-   tableHost.children[0].textContent='Parts from saved drawing · '+variantLabel;markSelected();if(focus&&partRows.get(focus)?.pick!==document.activeElement)partRows.get(focus)?.pick.focus?.({preventScroll:true});tableHost.scrollTop=scroll;
+   tableHost.children[0].textContent=parts.length+' parts · '+variantLabel;
+   markSelected();
+   const restoreFocus=toolbarFocus||(focus?partRows.get(focus)?.pick:null);
+   if(restoreFocus&&restoreFocus!==document.activeElement)restoreFocus.focus?.({preventScroll:true});
+   tableHost.scrollTop=scroll;
+   updateAnalytics();
   }
-  function installDrawing(result){const objects=result.objects||[],kind=objects.some(o=>o.kind==='symbol')?'symbol':'footprint',seen=new Set(),selectedKey=selected&&partKey(selected);parts=objects.filter(o=>{if(o.kind!==kind||!o.reference||o.reference.startsWith('#'))return false;const key=JSON.stringify([o.path,o.reference]);if(seen.has(key))return false;seen.add(key);return true;}).sort((a,b)=>a.reference.localeCompare(b.reference,undefined,{numeric:true}));selected=parts.find(p=>partKey(p)===selectedKey)||null;variantLabel=result.variantName||'Saved design';nativeLoaded=true;reportWarnings(result.warnings);nativeNotice=parts.length+' parts · '+variantLabel;if(showingNative){notice.textContent=nativeNotice;renderParts();}}
-  async function showNative(){if(!loadDrawing)return onDrawing?.();showingNative=true;try{if(!nativeLoaded){notice.textContent='Reading saved drawing parts…';const result=await loadDrawing();if(dead)return;installDrawing(result);}stage.replaceChildren(tableHost,drawingHost);viewTools.hidden=false;notice.textContent=nativeNotice;renderParts();}catch(error){notice.textContent='Drawing parts could not be loaded: '+error.message;}}
+  function installDrawing(result){
+   const objects=result.objects||[],kind=objects.some(o=>o.kind==='symbol')?'symbol':'footprint',seen=new Set(),selectedKey=selected&&partKey(selected);
+   parts=objects.filter(o=>{if(o.kind!==kind||!o.reference||o.reference.startsWith('#'))return false;const key=partKey(o);if(seen.has(key))return false;seen.add(key);return true;}).sort((a,b)=>a.reference.localeCompare(b.reference,undefined,{numeric:true}));
+   selected=parts.find(p=>partKey(p)===selectedKey)||null;variantLabel=result.variantName||'Saved design';
+   const previous=view?.id,initial=!nativeLoaded;views=result.views||[];
+   view=views.find(item=>item.id===(previous||'active'))||null;
+   viewSelect.replaceChildren(...(views.some(item=>item.id==='active')?[]:[option('','All saved KiCad fields')]),...views.map(item=>option(item.id,item.name)));
+   viewSelect.value=view?.id||'';if(initial)grouped.checked=view?.grouped??false;
+   refreshFields();nativeLoaded=true;reportWarnings(result.warnings);
+   if(showingNative){notice.textContent='';renderParts();}
+  }
+  async function showNative(){if(!loadDrawing)return onDrawing?.();showingNative=true;try{if(!nativeLoaded){notice.textContent='Reading saved drawing parts…';const result=await loadDrawing();if(dead)return;installDrawing(result);}if(stage.children[0]!==tableHost){stage.replaceChildren(tableHost,companionPane);onFrame?.(drawingHost.children[0]||null);}notice.textContent='';renderParts();}catch(error){notice.textContent='Drawing parts could not be loaded: '+error.message;}}
   async function openCompanion(mode){const ticket=++viewTicket;drawingChoice.hidden=true;for(const [name,button]of viewButtons)button.setAttribute('aria-pressed',String(name===mode));if(mode==='none'){drawingHost.hidden=true;stage.classList.remove?.('with-companion');onFrame?.(null);frame=null;drawingHost.replaceChildren();return;}try{await showNative();const result=await companion?.(mode);if(dead||ticket!==viewTicket)return;if(!result?.url){notice.textContent=result?.message||'Choose a saved companion drawing.';if(result?.choices?.length){drawingChoice.replaceChildren(make('option','Choose drawing'));drawingChoice.children[0].value='';for(const file of result.choices){const option=make('option',file);option.value=file;drawingChoice.append(option);}drawingChoice.hidden=false;drawingChoice.onchange=()=>{if(drawingChoice.value)openCompanionFile(mode,drawingChoice.value,ticket);};}return;}mountCompanion(result,mode);}catch(error){if(ticket===viewTicket)notice.textContent='Companion unavailable: '+error.message;}}
   async function openCompanionFile(mode,file,ticket){try{const result=await companion(mode,file);if(!dead&&ticket===viewTicket&&result?.url){drawingChoice.hidden=true;mountCompanion(result,mode);}}catch(error){if(ticket===viewTicket)notice.textContent=error.message;}}
   function mountCompanion(result,mode){frame=make('iframe');frame.title=mode+' · '+result.file;frame.src=result.url;drawingHost.replaceChildren(frame);drawingHost.hidden=false;stage.classList.add('with-companion');onFrame?.(frame);}
   function render(){const previous=select.value;select.replaceChildren();const placeholder=make('option','Choose a BoM file');placeholder.value='';select.append(placeholder);for(const item of entries.filter(e=>all.checked||e.score)){const option=make('option',item.path+' · '+item.reason);option.value=item.path;select.append(option);}select.value=previous;open.disabled=!select.value;}
-  function openFile(){const item=entries.find(e=>e.path===select.value);if(!item)return;const frame=make('iframe');frame.title='BoM: '+item.path;frame.src=url('bom-viewer.html')+'?'+new URLSearchParams({...scope,file:item.path,embeddedBom:'1'});showingNative=false;stage.replaceChildren(frame);viewTools.hidden=true;onFrame?.(null);notice.textContent='Saved file: '+item.path;}
+  function openFile(){const item=entries.find(e=>e.path===select.value);if(!item)return;const frame=make('iframe');frame.title='BoM: '+item.path;frame.src=url('bom-viewer.html')+'?'+new URLSearchParams({...scope,file:item.path,embeddedBom:'1'});showingNative=false;viewTicket++;stage.replaceChildren(frame);onFrame?.(null);notice.textContent='Saved file: '+item.path;}
   select.addEventListener('change',()=>{open.disabled=!select.value;});all.addEventListener('change',render);open.addEventListener('click',openFile);
   async function show(){if(loaded||promise)return promise;promise=(async()=>{try{if(loadDrawing){await showNative();if(companion)await openCompanion('schematic');}if(dead)return;const result=await inventory();if(dead)return;entries=rank(result.files,scope.file);loaded=true;render();if(loadDrawing)return;const matches=entries.filter(e=>e.score);notice.textContent=(matches.length?'Choose a saved BoM file.':'No likely BoM filename found. Show all CSV files, import a file below, or use BoM from drawing.');reportWarnings(result.warnings);if(matches.length===1){select.value=matches[0].path;open.disabled=false;openFile();}else if(!matches.length){const frame=make('iframe');frame.title='Import BoM';frame.src=url('bom-viewer.html')+'?embeddedBom=1';stage.replaceChildren(frame);}}catch(error){if(!dead){notice.textContent='BoM discovery failed: '+error.message;const retry=make('button','Retry discovery');retry.addEventListener('click',()=>show());notice.append(retry);}}finally{promise=null;}})();return promise;}
   return {show,hover:drawingHover,refreshDrawing(result){if(dead)return;installDrawing(result);},select(selection){if(selection?.kind==='group'){selectedReferences=parts.filter(part=>(selection.items||[]).some(item=>item.reference===part.reference&&(item.path===part.path||parts.filter(p=>p.reference===item.reference).length===1)));if(!selectedReferences.length)return false;selected=selectedReferences[0];markSelected(true);return true;}selectedReferences=[];const matching=parts.filter(part=>part.reference===selection?.reference&&(part.path===selection.path||parts.filter(p=>p.reference===selection.reference).length===1));if(matching.length!==1)return false;selected=matching[0];markSelected(true);return true;},destroy(){dead=true;viewTicket++;onFrame?.(null);holder.replaceChildren();}};

@@ -18,3 +18,20 @@ test('matching drawing opens synchronously from the explicit gesture without fet
  sandbox.KiCadDetachedView.chooser({mode:'3d',current:'board.kicad_pcb',getEntries:()=>{inventory++;return[];},buildURL:()=> 'https://owned/view',onError:x=>problem=x});assert.equal(called,1);assert.equal(inventory,0);assert.equal(problem,null);
  sandbox.open=()=>null;sandbox.KiCadDetachedView.chooser({mode:'layout',current:'board.kicad_pcb',buildURL:()=> 'https://owned/view',onError:x=>problem=x});assert.match(problem,/blocked/);
 });
+
+test('Simulation detaches synchronously with the saved result and drawing from the pinned revision',()=>{
+ const options={base:'chrome-extension://owned/analysis-viewer.html',repository:'wayri/KERO',ref:sha,file:'encoder/simulation/Encoder.wbk',drawingFile:'encoder/Encoder.kicad_sch',resultView:'3d',uiTheme:'dark'};
+ const opened=[];const sandbox={URL,URLSearchParams,open:(target,name,features)=>{opened.push(new URL(target));assert.equal(name,'_blank');assert.match(features,/popup/);return {opener:{}};}};
+ vm.runInNewContext(fs.readFileSync(require.resolve('../detached-view.js'),'utf8'),sandbox);
+ const popup=sandbox.KiCadDetachedView.openSimulation(options);assert.equal(popup.opener,null);
+ const result=opened[0];assert.equal(result.pathname,'/analysis-viewer.html');
+ for(const name of ['repository','ref','file','drawingFile','resultView','uiTheme'])assert.equal(result.searchParams.get(name),options[name]);
+ assert.equal(result.searchParams.get('detached'),'1');assert.equal(result.searchParams.has('library'),false);
+ assert.throws(()=>sandbox.KiCadDetachedView.openSimulation({...options,ref:'HEAD'}),/pinned revision/);
+ assert.throws(()=>sandbox.KiCadDetachedView.openSimulation({...options,file:'../outside.wbk'}),/saved project file/);
+ sandbox.KiCadDetachedView.openSimulation({...options,file:'encoder/Encoder.kicad_sch',library:true});
+ assert.equal(opened.at(-1).searchParams.get('library'),'1');
+ const grants=[];sandbox.KiCadLocalWorkspace={openDetached:target=>grants.push(new URL(target))};
+ sandbox.KiCadDetachedView.openSimulation({...options,base:'https://local.test/analysis-viewer.html',ref:'local-import',allowLocal:true});
+ assert.equal(grants[0].searchParams.get('ref'),'local-import');
+});

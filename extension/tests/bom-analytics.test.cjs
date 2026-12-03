@@ -3,6 +3,7 @@ const api=require('../bom-analytics.js');
 test('retained KiCad 10 board agrees with native saved/reloaded track lengths within 0.0001 mm',()=>{
  const fs=require('node:fs'),path=require('node:path'),dir=path.join(__dirname,'fixtures/board-analytics'),reference=JSON.parse(fs.readFileSync(path.join(dir,'native-reference.json'),'utf8'));
  const b=api.board(fs.readFileSync(path.join(dir,reference.source),'utf8'));
+ assert.deepEqual(b.copperLayers,['F.Cu','B.Cu']);
  assert.ok(Math.abs(b.totalTrackLengthMm-reference.totalLengthMm)<0.0001);assert.equal(b.netTracks[0].name,'GND');assert.equal(b.netTracks[0].code,'name:GND');assert.equal(b.netTracks[0].segments,1);assert.equal(b.netTracks[0].arcs,2);assert.equal(b.omittedTracks,0);
 });
 const part=(ref,extra={})=>({kind:'symbol',path:'main.kicad_sch',id:ref,reference:ref,populated:true,properties:{Value:'10k',Footprint:'0603'},...extra});
@@ -40,4 +41,15 @@ test('placement review uses origins and supported edge envelope without declarin
  const b=api.board('(kicad_pcb(gr_rect(start 10 10)(end 40 30)(layer "Edge.Cuts"))(footprint "x"(uuid a)(property "Reference" "R1")(at 0 0))(footprint "x"(uuid b)(at 20 20))(footprint "x"(uuid c)))');
  assert.equal(b.placementCandidates.length,2);assert.equal(b.placementCandidates[0].reference,'R1');assert.equal(b.placementCandidates[0].reasons.length,2);assert.equal(b.placementCandidates[1].position,null);assert.deepEqual(b.edgeBounds,{minX:10,minY:10,maxX:40,maxY:30});assert.match(b.limits,/not confirmed unplaced/);
  const curved=api.board('(kicad_pcb(gr_rect(start 10 10)(end 40 30)(layer "Edge.Cuts"))(gr_arc(start 40 30)(mid 45 20)(end 40 10)(layer "Edge.Cuts"))(footprint "x"(at 50 20)))');assert.equal(curved.edgeBounds,null);assert.equal(curved.placementCandidates.length,0);assert.match(curved.warnings.join(' '),/envelope unavailable/);
+});
+
+test('BoM field totals keep currency buckets distinct and normalize power to watts',()=>{
+ const {fieldMetric}=require('../bom-analytics.js');
+ const make=(rate,power,currency)=>({properties:{Rate:rate,'Power (mW)':power,Currency:currency}});
+ const rows=[make('1.25','50','USD'),make('USD 3.75','0.2 W','USD'),make('€2','250 µW','EUR'),make('2.2 GBP','bad','EUR'),{...make('20 EUR','2 W','EUR'),populated:false},{...make('50 EUR','5 W','EUR'),excludeFromBom:true},make('','','')];
+ const cost=fieldMetric(rows,'Rate','currency');
+ assert.deepEqual(cost,{totals:[{unit:'USD',amount:5},{unit:'EUR',amount:2}],eligible:5,used:3,missing:1,invalid:1});
+ const power=fieldMetric(rows,'Power (mW)','power');
+ assert.equal(power.totals[0].unit,'W');assert.ok(Math.abs(power.totals[0].amount-0.25025)<1e-12);
+ assert.equal(power.invalid,1);assert.equal(power.missing,1);
 });

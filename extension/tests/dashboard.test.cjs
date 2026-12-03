@@ -1,9 +1,9 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),R=require('../project-recents.js');
 const source=fs.readFileSync(path.join(__dirname,'../dashboard.js'),'utf8'),tick=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture({networkEnabled=true,entries=[],failure=false}={}){
+function fixture({networkEnabled=true,entries=[],failure=false,globals={}}={}){
  class Node{constructor(tag){this.tag=tag;this.children=[];this.textContent='';this.attributes={};this.value='';this.hidden=false;this.classList={toggle(){}};}append(...nodes){this.children.push(...nodes);}replaceChildren(){this.children=[];}setAttribute(key,value){this.attributes[key]=value;}showModal(){this.open=true;}close(){this.open=false;}focus(){this.focused=true;}}
  const elements=new Map(),get=id=>{if(!elements.has(id))elements.set(id,new Node('div'));return elements.get(id);},calls=[];get('projectFilter').value='all';let saved=entries;
- const context={document:{getElementById:get,createElement:tag=>new Node(tag)},URL,KiCadProjectRecents:R,chrome:{runtime:{sendMessage:async request=>{calls.push(request);if(failure)return{ok:false,error:'Storage is unavailable'};if(request.type==='project-recents-remove')saved=saved.filter(entry=>entry.id!==request.id);if(request.type==='project-recents-clear')saved=[];return{ok:true,result:request.type==='project-recents-list'?{entries:saved,networkEnabled}:{opened:true}};}},storage:{onChanged:{addListener(){}}}}};vm.runInNewContext(source,context);return{get,calls};
+ const context={document:{getElementById:get,createElement:tag=>new Node(tag)},URL,KiCadProjectRecents:R,chrome:{runtime:{sendMessage:async request=>{calls.push(request);if(failure)return{ok:false,error:'Storage is unavailable'};if(request.type==='project-recents-remove')saved=saved.filter(entry=>entry.id!==request.id);if(request.type==='project-recents-clear')saved=[];return{ok:true,result:request.type==='project-recents-list'?{entries:saved,networkEnabled}:{opened:true}};}},storage:{onChanged:{addListener(){}}}},...globals};vm.runInNewContext(source,context);return{get,calls};
 }
 const entry=value=>{const normalized=R.normalize(value);return{...normalized,id:R.identity(normalized),lastOpened:1770000000000};};
 const remote=entry({kind:'remote',provider:'github',repository:'public/board',ref:'a'.repeat(40),file:'hardware/board.kicad_pcb'}),local=entry({kind:'local',name:'Local bench',localId:'b'.repeat(64)});
@@ -31,4 +31,41 @@ test('dashboard theme toggle updates body dataset and aria-pressed without local
  f.get('dashboardTheme').onclick();
  assert.equal(f.get('dashboardTheme').attributes['aria-pressed'],'false');
  assert.equal(f.get('dashboardTheme').textContent,'Light theme');
+});
+
+test('Dashboard opens standalone engineering tools and groups support links under Help',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../dashboard.html'),'utf8');
+ assert.match(html,/<a [^>]*href="calculator-viewer\.html"[^>]*data-icon="calculator"[^>]*>/);
+ assert.match(html,/<a [^>]*href="gerber-viewer\.html"[^>]*data-icon="layers"[^>]*>/);
+ assert.match(html,/<details class="dashboard-help">.*?href="terms\.html".*?data-product-about.*?<\/details>/);
+});
+
+test('Drive and Bitbucket imports ask for exact API access and use the local snapshot handoff',async()=>{
+ const parked=[],grants=[],messages=[],routes=[];
+ const f=fixture({globals:{
+  KiCadDriveSnapshot:require('../drive-snapshot.js'),KiCadGitSnapshot:require('../git-snapshot.js'),KiCadLocalImport:{},
+  KiCadLocalHandoff:{save:async payload=>{parked.push(payload);return 'safe-token';}},
+  KiCadChunkedReplies:{send:async(_runtime,request)=>{messages.push(request);return {ok:true,result:{project:{name:'snapshot'}}};}},
+  location:{assign:url=>routes.push(url)},chrome:{runtime:{sendMessage:async()=>({ok:true,result:{networkEnabled:true,entries:[]}})},
+   permissions:{request:async value=>{grants.push(value);return true;}}}
+ }});
+ await tick();
+ f.get('projectUrl').value='https://drive.google.com/drive/folders/folder';
+ f.get('projectUrl').oninput();
+ assert.equal(f.get('driveSettings').hidden,false);
+ f.get('driveApiKey').value='synthetic-drive-api-key';
+ await f.get('openProject').onsubmit({preventDefault(){}});
+ assert.equal(grants[0].origins[0],'https://www.googleapis.com/*');
+ assert.equal(messages[0].sourceKind,'drive');
+ assert.equal(messages[0].driveKey,'synthetic-drive-api-key');
+ assert.equal(f.get('driveApiKey').value,'');
+ assert.equal(JSON.stringify(parked).includes('synthetic-drive-api-key'),false);
+ assert.equal(routes[0],'local-viewer.html?handoff=safe-token');
+ f.get('projectUrl').value='https://bitbucket.org/example/board';
+ f.get('projectUrl').oninput();
+ assert.equal(f.get('driveSettings').hidden,true);
+ await f.get('openProject').onsubmit({preventDefault(){}});
+ assert.equal(grants[1].origins[0],'https://api.bitbucket.org/*');
+ assert.equal(messages[1].sourceKind,'bitbucket');
+ assert.equal('driveKey' in messages[1],false);
 });

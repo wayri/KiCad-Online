@@ -1,5 +1,27 @@
 "use strict";
 
+function mountSettingsNavigation() {
+  const tabs = Array.from(document.querySelectorAll?.("[data-settings-tab]") || []);
+  if (!tabs.length) return;
+  const pages = Array.from(document.querySelectorAll("[data-settings-page]"));
+  function showPage() {
+    const fragment = location.hash.slice(1);
+    const target = document.getElementById(fragment);
+    const targetPage = target?.closest("[data-settings-page]")?.dataset.settingsPage;
+    const selected = tabs.find(tab => tab.dataset.settingsTab === (targetPage || fragment)) || tabs[0];
+    for (const page of pages) page.hidden = page.dataset.settingsPage !== selected.dataset.settingsTab;
+    for (const tab of tabs) {
+      if (tab === selected) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    }
+    if (targetPage) target.scrollIntoView();
+    else window.scrollTo(0, 0);
+  }
+  window.addEventListener("hashchange", showPage);
+  showPage();
+}
+mountSettingsNavigation();
+
 const tokenInput = document.getElementById("token");
 const statusElement = document.getElementById("tokenStatus");
 const buttonSave = document.getElementById("saveToken");
@@ -40,8 +62,8 @@ async function refresh() {
   accountConnected = Boolean(result.configured);
   if (expiryTimer !== null) clearTimeout(expiryTimer);
   expiryTimer = null;
-  statusElement.textContent = result.configured ? "GitHub connected for up to eight hours. Supported Chrome sessions survive background idle. Browser restart or extension reload requires sign-in; other browsers may also sign out after background restart." :
-    "You are signed out. Public previews and local comments work without signing in.";
+  statusElement.textContent = result.configured ? "GitHub connected for up to eight hours." :
+    "You are signed out.";
   if (!result.configured && result.reason === 'background-restarted') statusElement.textContent =
     'The extension background restarted and could not recover the session key. Sign in again for review actions; GitHub authorization alone does not restore a lost key.';
   else if (!result.configured && result.reason === 'expired') statusElement.textContent =
@@ -54,7 +76,7 @@ async function refresh() {
   buttonClear.disabled = !result.configured;
   availability.textContent = result.configured ?
     'GitHub is connected. Return to your repository and refresh its preview to use this session.' :
-    'Connect GitHub only to synchronize or publish reviews. Open public/private project files through the repository website session without this connection.';
+    '';
   if (result.configured && Number.isFinite(result.expiresAt)) {
     expiryTimer = setTimeout(() => refresh().catch(error => { statusElement.textContent = error.message; }),
       Math.max(1000, result.expiresAt - Date.now() + 50));
@@ -62,8 +84,8 @@ async function refresh() {
 }
 function showScope() {
   scopeHelp.textContent = accessInput.value === "repo" ?
-    "Private access requests GitHub's repo scope, which grants broad read and write access to public and private repositories. It is used only for connected review actions, never project file loading. Prefer a fine-grained token restricted to the selected repository and review permissions; organization approval or SSO may be required." :
-    "Public access requests GitHub's public_repo scope. Credentials are encrypted with a temporary key kept only in memory.";
+    "Private OAuth grants broad read and write access to public and private repositories. For narrower access, use a fine-grained token." :
+    "Public OAuth uses GitHub's public_repo scope.";
 }
 accessInput.addEventListener("change", showScope);
 function stopTimer() {
@@ -171,7 +193,7 @@ Promise.all([refresh(), demoPage ? Promise.resolve({}) : request("github-device-
   clientInput.value = state.customClientId ?? state.clientId ?? "";
   availability.textContent = accountConnected ? 'GitHub is connected. Return to your repository and refresh its preview to use this session.' :
     state.releaseConfigured || state.clientId ? "Authorize this extension on GitHub using the code shown after sign-in." :
-    "GitHub sign-in needs the publisher's OAuth App registration in this build. Local review and GitHub draft links are available. Developers can configure their own App in Advanced connection settings.";
+    "This build needs the publisher's OAuth App registration for sign-in. Access tokens and custom OAuth are available below.";
   if (!accessInput.value) accessInput.value = "public_repo";
   showScope();
   if (state.active) { showDevice(state); schedulePoll(state.retryAfterMs); }

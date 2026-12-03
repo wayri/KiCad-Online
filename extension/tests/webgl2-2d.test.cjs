@@ -35,6 +35,29 @@ function createMockWebGL2() {
   return { gl, texSub };
 }
 
+test('WebGL rebuilds schematic symbol ink when DNP population changes',()=>{
+  const {gl}=createMockWebGL2();
+  const scene=Object.create(WebGL2Scene.prototype);
+  Object.assign(scene,{gl,segBuf:{},shapeBuf:{},drillBuf:{},selTex:{}});
+  let segmentBytes;
+  let bound;
+  gl.bindBuffer=(_target,buffer)=>{bound=buffer;};
+  gl.bufferData=(_target,data)=>{if(bound===scene.segBuf)segmentBytes=new Uint8Array(data);};
+  const symbol={type:'line',kind:'symbol',uuid:'R1',points:[{x:0,y:0},{x:2,y:0}],color:'#840000'};
+  const viewport={primitives:[symbol],pcb:false,dnpSymbolColor:'#73538b'};
+  const helpers={points:p=>p.points,schematicColor:color=>color,objectCategory:()=>null};
+  const ink=()=>[...segmentBytes.slice(20,24)];
+  scene.compile(viewport,helpers);
+  assert.deepEqual(ink(),[132,0,0,255]);
+  viewport.dnpSymbolIds=new Set(['R1']);
+  scene.compile(viewport,helpers);
+  assert.deepEqual(ink(),[115,83,139,255]);
+  assert.ok(new Uint16Array(segmentBytes.buffer)[13]&2048);
+  viewport.dnpSymbolIds=undefined;
+  scene.compile(viewport,helpers);
+  assert.deepEqual(ink(),[132,0,0,255]);
+});
+
 test('KiCadWebGL2 compiles instanced SDF geometry and updates selection masks in O(K)', () => {
   assert.deepEqual(parseRGBA('#2563eb', 1), [37, 99, 235, 255]);
   const { gl, texSub } = createMockWebGL2();

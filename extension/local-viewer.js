@@ -104,8 +104,8 @@ function updateHeaderState(activeFile){
   setTab('localTabLayout','layout',hasPcb);
   setTab('localTab3d','3d',hasPcb);
   setTab('localTabBom','bom',hasSch||hasPcb);
-  setTab('localTabDraftsman','draftsman',hasPcb||hasSch);
   setTab('localTabSimulation','simulation',hasSch||hasPcb);
+  if($('localTabAnalytics'))$('localTabAnalytics').disabled=!(hasSch||hasPcb);
  }
  if(detachEl)detachEl.hidden=false;
 }
@@ -126,6 +126,7 @@ function openDrawing(file,focus){
   if(typeof focus.netName==='string'&&focus.netName.length<=500&&!/[\x00-\x1f\x7f]/.test(focus.netName))q.searchParams.set('focusNet',focus.netName);
   if([focus.position?.x,focus.position?.y].every(n=>Number.isFinite(n)&&Math.abs(n)<=1e6)){q.searchParams.set('focusX',focus.position.x);q.searchParams.set('focusY',focus.position.y);}
   if(focus.view==='3d'&&isPcbPath(file))q.searchParams.set('view','3d');
+  if(active.paths.has(focus.probeResult)&&/\.(?:csv|tsv|raw|fft|prn|txt|json)$/i.test(focus.probeResult))q.searchParams.set('probeResult',focus.probeResult);
   target=q.href;
  }
  $('primaryViewer').src=target;$('welcome').hidden=true;$('localPanes').hidden=false;
@@ -134,7 +135,7 @@ function openDrawing(file,focus){
 
 function switchLocalView(mode){
  if(!active)return;
- if(parallel&&['schematic','layout','3d','bom','draftsman','simulation'].includes(mode))setParallel(false);
+ if(parallel&&['schematic','layout','3d','bom','simulation'].includes(mode))setParallel(false);
  const curFile=$('primaryFile').value||'';
  const curSrc=$('primaryViewer').src||'';
  const onPcbFrame=curSrc.includes('pcb-viewer.html')&&isPcbPath(curFile);
@@ -160,19 +161,19 @@ function switchLocalView(mode){
   else{pendingMode='bom';openDrawing(target);}
   return;
  }
- if(mode==='draftsman'){
-  const pcb=findProjectDrawing(true)||findProjectDrawing(false);if(!pcb)return;
-  currentMode='draftsman';
-  if(onPcbFrame||(onSchFrame&&!findProjectDrawing(true))){$('primaryViewer').contentWindow?.postMessage({type:'kicad-review:command',command:'workspace-view',mode:'draftsman'},location.origin);updateHeaderState(curFile);}
-  else{pendingMode='draftsman';openDrawing(pcb);}
+ if(mode==='analytics'){
+  if(onSchFrame||onPcbFrame){$('primaryViewer').contentWindow?.postMessage({type:'kicad-review:command',command:'workspace-view',mode},location.origin);return;}
+  const target=findProjectDrawing(false)||findProjectDrawing(true);
+  if(target){pendingMode=mode;openDrawing(target);}
   return;
  }
  if(mode==='simulation'){
   const target=curFile&&(isPcbPath(curFile)||isSchPath(curFile))?curFile:(findProjectDrawing(false)||findProjectDrawing(true));
   if(!target)return;
   currentMode='simulation';
-  if(onPcbFrame||onSchFrame){$('primaryViewer').contentWindow?.postMessage({type:'kicad-review:command',command:'workspace-view',mode:'simulation'},location.origin);updateHeaderState(curFile);}
-  else{pendingMode='simulation';openDrawing(target);}
+  pendingMode=null;
+  $('primaryViewer').src=url('analysis-viewer.html',target,{library:'1',drawingFile:target});
+  updateHeaderState(target);
  }
 }
 
@@ -181,12 +182,29 @@ function openURL(value){const u=new URL(value,base),page=u.pathname.slice(base.p
 const detachedGrants=new Set();
 function acceptDetached(value){try{const u=new URL(value,base);return Boolean(active)&&detachedGrants.has(u.href);}catch{return false;}}
 function openDetached(value){
- const u=new URL(value,base);if(!active||u.origin!==base.origin||u.pathname!==new URL('revision-viewer.html',base).pathname||!active.paths.has(u.searchParams.get('file'))||u.searchParams.get('repository')!==active.transport.scope||u.searchParams.get('ref')!==active.ref||!['schematic','layout','3d'].includes(u.searchParams.get('initialView'))||!/^[-\w]{32,128}$/.test(u.searchParams.get('viewSession')||''))throw Error('Invalid detached local project view.');
+ const u=new URL(value,base),query=u.searchParams;
+ if(!active||u.origin!==base.origin||!active.paths.has(query.get('file'))||query.get('repository')!==active.transport.scope||query.get('ref')!==active.ref)
+  throw Error('Invalid detached local project view.');
+ const drawingFile=query.get('drawingFile');
+ const analysis=u.pathname===new URL('analysis-viewer.html',base).pathname&&(!drawingFile||active.paths.has(drawingFile)&&(isPcbPath(drawingFile)||isSchPath(drawingFile)));
+ const drawing=u.pathname===new URL('revision-viewer.html',base).pathname&&['schematic','layout','3d'].includes(query.get('initialView'))&&/^[-\w]{32,128}$/.test(query.get('viewSession')||'');
+ if(!analysis&&!drawing)throw Error('Invalid detached local project view.');
  if(detachedGrants.size>=32)throw Error('Close this local project and reopen it before creating more detached views.');
  u.searchParams.set('detached','1');detachedGrants.add(u.href);const popup=window.open(u.href,'_blank','popup,width=1200,height=800');if(!popup){detachedGrants.delete(u.href);throw Error('The browser blocked the detached window. Allow popups for this viewer.');}return popup;
 }
 function triggerDetachMode(mode){
- if(!active||!['schematic','layout','3d'].includes(mode))return;
+ if(!active)return;
+ if(mode==='simulation'){
+  try{
+   const detach=currentMode==='simulation'&&$('primaryViewer').contentWindow?.KiCadDetachSimulation;
+   if(detach){detach();return;}
+   const drawingFile=findProjectDrawing(false)||findProjectDrawing(true);
+   const file=drawingFile||$('primaryFile').value||active.project.files[0]?.path;
+   openDetached(url('analysis-viewer.html',file,{library:'1',...(drawingFile?{drawingFile}:{})}));
+  }catch(error){status(error.message,true);}
+  return;
+ }
+ if(!['schematic','layout','3d'].includes(mode))return;
  const file=mode==='schematic'?findProjectDrawing(false):findProjectDrawing(true);
  if(!file){status(`No ${mode==='schematic'?'schematic':'PCB layout'} file is imported in this project.`,true);return;}
  const sid=(globalThis.crypto?.randomUUID?.()||('local-session-'+Date.now()+'-'+Math.random().toString(36).slice(2))).replace(/[^-\w]/g,'').padEnd(36,'0').slice(0,64);
@@ -231,8 +249,8 @@ for(const [id,mode,icon,text]of [
  ['localTabLayout','layout','board','Layout'],
  ['localTab3d','3d','cube','3D'],
  ['localTabBom','bom','assembly','BoM'],
- ['localTabDraftsman','draftsman','draftsman','PrintView'],
- ['localTabSimulation','simulation','analytics','Simulation']
+ ['localTabSimulation','simulation','analytics','Simulation'],
+ ['localTabAnalytics','analytics','analytics','Analytics']
 ]){
  const btn=$(id);if(!btn)continue;
  btn.onclick=()=>switchLocalView(mode);

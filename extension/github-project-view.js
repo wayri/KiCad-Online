@@ -8,6 +8,7 @@
     const SHA=/^[a-f0-9]{40}$/i;
     async function read(message,signal) {
       const {type,repository,ref='HEAD',file}=message;
+      const analysisOnly=type==='project-inventory'&&message.analysisOnly===true;
       if(!TYPES.has(type)||!data.validRepository(repository)||!data.validRef(ref))throw Error('Invalid GitHub project read.');
       if(type==='repository-tree'){
         const directory=message.directory,page=message.page??1;
@@ -41,7 +42,21 @@
         if(!paths.filePath(file)||!root.KiCadGitHubSessionReader.safePath(path)||!path.endsWith('.json'))throw Error('Invalid repository report path.');
         const content=await get(path,4*1024*1024);if(content===null)throw Error('Report was not found at this revision.');return {content,path};
       }
-      if(type==='project-file'){const content=await get(file);if(content===null)throw Error('Project file is unavailable at this commit.');return {path:file,content,snapshotRef:sha};}
+      if(type==='project-file'){
+        let content;
+        if(message.previewOnly===true){
+          // Raw asset reads stay within the requested transfer limit. The
+          // website text fallback may download a larger JSON blob envelope.
+          if(/\.(?:schdoc|pcbdoc)$/i.test(file))throw Error('Converted Altium drawings do not support a bounded text preview.');
+          const limit=data.PREVIEW_BYTE_LIMIT,asset=await buffer.asset(repository,sha,file,limit,signal);
+          if(!asset)throw Error('Bounded project preview is unavailable at this commit.');
+          const bytes=root.atob?Uint8Array.from(root.atob(asset.base64),c=>c.charCodeAt(0)):new Uint8Array(Buffer.from(asset.base64,'base64'));
+          if(bytes.byteLength>limit)throw Error('Project preview exceeds 512 KiB.');
+          content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+        }else content=await get(file);
+        if(content===null)throw Error('Project file is unavailable at this commit.');
+        return {path:file,content,snapshotRef:sha};
+      }
       if(type==='repo-asset'||type==='pdf-file'){
         const pdf=type==='pdf-file',path=message.file;
         if(!root.KiCadGitHubSessionReader.safePath(path)||!(pdf?/\.pdf$/i:/\.(?:step|stp|wrl|vrml|glb)$/i).test(path)||/[?%]/.test(path))throw Error('Invalid repository asset path.');
@@ -74,7 +89,7 @@
       const scopedModels=type==='repo-model-index'&&file!==undefined&&typeof buffer.modelInventory==='function';
       let rawInventory;
       try{
-        rawInventory=scopedModels?await buffer.modelInventory(repository,sha,file,signal):await buffer.inventory(repository,sha,signal,['project-inventory','drawing-files','project-search-files'].includes(type)?{directory:file.split('/').slice(0,-1).join('/'),scoped:true}:{});
+        rawInventory=scopedModels?await buffer.modelInventory(repository,sha,file,signal):await buffer.inventory(repository,sha,signal,['project-inventory','drawing-files','project-search-files'].includes(type)?{directory:file.split('/').slice(0,-1).join('/'),scoped:!analysisOnly,...(analysisOnly?{analysisOnly,sourceFile:file}:{})}:{});
       }catch(error){
         // A known project can open without folder HTML. Probe only its exact
         // same-stem companions, at the already resolved commit, through the same
@@ -91,7 +106,12 @@
       }
       const normalize=root.KiCadGitHubProjectBuffer?.normalizeInventory||(typeof require==='function'?require('./github-project-buffer.js').normalizeInventory:null),inventory=normalize?normalize(rawInventory,sha):rawInventory,warnings=[...(inventory.warnings||[])];
       const files=inventory.files.filter(item=>paths.filePath(item.path));
-      if(type==='project-inventory')return {files,snapshotRef:sha,warnings};
+      if(type==='project-inventory'){
+        if(!analysisOnly)return {files,snapshotRef:sha,warnings};
+        const candidates=data.sortAnalysisFiles(files.filter(item=>data.analysisPath(item.path)),file);
+        const truncated=Boolean(inventory.truncated||warnings.some(warning=>/incomplete|limited|limit reached/i.test(warning)));
+        return {files:candidates,snapshotRef:sha,warnings,truncated};
+      }
       const incomplete=warnings.some(warning=>/incomplete|limited|limit reached/i.test(warning));
       if(type==='repo-model-index')return {paths:incomplete?[]:inventory.files.map(item=>item.path).filter(path=>/\.(step|stp|wrl|vrml|glb)$/i.test(path)),snapshotRef:sha,...(scopedModels?{scopeDirectory:inventory.scopeDirectory}:{}),warnings:incomplete?[...warnings,'Library model matching is disabled for an incomplete inventory; explicit saved paths remain available.']:warnings};
       if(type==='drawing-files'){

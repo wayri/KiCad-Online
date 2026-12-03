@@ -85,7 +85,9 @@ test('right-dock Comments tab unhides commentsPane, wires quickCommentButton, an
   commentsPane.hidden = true;
   commentsSidebar.append(commentsPane);
   designInspector.append(propertiesPane);
-  body.append(frameControls, drawingTools, root, designNavigator, designInspector, commentsSidebar);
+  const drawingHost = makeNode('main', 'drawingHost');
+  root.append(designNavigator, drawingHost, designInspector, commentsSidebar);
+  body.append(frameControls, drawingTools, root);
 
   const doc = {
     body,

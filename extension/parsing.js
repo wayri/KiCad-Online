@@ -1,7 +1,7 @@
 /* Shared, side-effect-free Git host route parsing. */
 ((root) => {
   "use strict";
-  const filePattern = /(?:\.kicad_(?:sch|pcb|pro|prl|dru|wks)|\.(?:prjpcb|schdoc|pcbdoc|sch|brd|pro|lib|gbr|ger|gerber|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|drl|xln|exc|nc|xnc|gbrjob|html?|json|csv|tsv|txt|wbk|raw|pdf)|(?:^|\/)(?:fp|sym)-lib-table)$/i;
+  const filePattern = /(?:\.kicad_(?:sch|pcb|pro|prl|dru|wks)|\.(?:prjpcb|schdoc|pcbdoc|sch|brd|pro|lib|gbr|ger|gerber|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|drl|xln|exc|nc|xnc|gbrjob|html?|json|csv|tsv|txt|wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|egres|s[1-9][0-9]?p|pdf)|(?:^|\/)(?:fp|sym)-lib-table)$/i;
   const ownerPattern = /^[A-Za-z0-9_.-]+$/;
   const repoPattern = /^[A-Za-z0-9_.-]+$/;
 
@@ -153,6 +153,7 @@
       if (routeMatches && (parsedRoute.provider !== "gitlab" ||
           tail === `${embedded.head}/${embedded.file}` && embedded.repository === parsedRoute.repository)) {
         return { repository: parsedRoute.repository, file: embedded.file, head: embedded.head,
+          ...(embedded.ref && tail === `${embedded.ref}/${embedded.file}` && !/^[a-f0-9]{40}$/i.test(embedded.ref) ? { branch:embedded.ref } : {}),
           ...(parsedRoute.provider ? { provider: parsedRoute.provider, ...(parsedRoute.host?{host:parsedRoute.host}:{}) } : {}) };
       }
     }
@@ -172,6 +173,7 @@
       head: request.head
     });
     if (request.provider === "gitlab") { params.set("provider", "gitlab"); if(request.host)params.set("host",request.host); }
+    if (typeof request.branch === 'string' && request.branch.length<=200) params.set('historyBranch',request.branch);
     if (request.base) params.set("base", request.base);
     if (request.status === "added" || request.status === "removed") params.set("status", request.status);
     if (request.pullNumber !== undefined || request.pullRepository !== undefined) {

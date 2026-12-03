@@ -117,6 +117,115 @@
   const xref=length;text('xref\n0 6\n0000000000 65535 f \n');for(let i=1;i<=5;i++)text(String(offsets[i]).padStart(10,'0')+' 00000 n \n');text('trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n');
   const result=new Uint8Array(length);let at=0;for(const bytes of chunks){result.set(bytes,at);at+=bytes.length;}return result;
  }
+ const viewportOverlays='#reviewOverlay,#commentPins,#netHoverBubble,#drawingLegend,#blockMinimap,.differential-pair-offer,.workspace-highlight-bar,.fast-pi-overlay,.simulation-result-popover';
+ function visibleRect(node,win){
+  if(!node?.getBoundingClientRect)return null;
+  const rect=node.getBoundingClientRect(),style=win.getComputedStyle(node);
+  return rect.width>0&&rect.height>0&&style.visibility==='visible'&&Number(style.opacity)>0?rect:null;
+ }
+ const layoutStyles=('display position top right bottom left width height min-width min-height max-width max-height '+
+  'margin padding box-sizing overflow overflow-x overflow-y opacity z-index transform transform-origin '+
+  'color font-size font-family font-weight font-style font-variant line-height text-align white-space '+
+  'text-overflow text-transform text-decoration letter-spacing word-break overflow-wrap').split(' ');
+ const htmlStyles=('background-color background-image border border-radius box-shadow text-shadow clip-path '+
+  'align-items align-content align-self justify-content justify-items flex-direction flex-wrap flex-grow flex-shrink '+
+  'flex-basis order gap grid-template-columns grid-template-rows grid-column grid-row object-fit appearance accent-color').split(' ');
+ const svgStyles=('fill fill-opacity fill-rule stroke stroke-opacity stroke-width stroke-linecap stroke-linejoin '+
+  'stroke-dasharray stroke-dashoffset stroke-miterlimit paint-order vector-effect text-anchor dominant-baseline '+
+  'alignment-baseline clip-rule clip-path mask marker-start marker-mid marker-end stop-color stop-opacity').split(' ');
+ function viewportOverlayMarkup(overlays,viewport,win,rasterWidth,rasterHeight){
+  const namespace='http://www.w3.org/2000/svg',doc=win.document,svg=doc.createElementNS(namespace,'svg');
+  svg.setAttribute('width',rasterWidth);svg.setAttribute('height',rasterHeight);
+  svg.setAttribute('viewBox',[0,0,viewport.width,viewport.height].join(' '));
+  let budget=10000;
+  function copy(node){
+   if(node.nodeType===3)return doc.createTextNode(node.data);
+   if(node.nodeType!==1||['SCRIPT','IFRAME','STYLE','LINK','VIDEO'].includes(node.tagName.toUpperCase()))return null;
+   if(--budget<0)throw Error('The drawing overlay is too large to capture.');
+   const style=win.getComputedStyle(node);
+   if(style.display==='none'||style.visibility!=='visible'||Number(style.opacity)===0)return null;
+   const isCanvas=node.tagName==='CANVAS',clone=isCanvas?doc.createElement('img'):node.cloneNode(false);
+   clone.removeAttribute('style');
+   for(const attribute of [...clone.attributes]){
+    const key=attribute.localName.toLowerCase();
+    if(key.startsWith('on')||key==='popover'||['href','src','srcset','action','formaction'].includes(key)&&
+       !(key==='href'&&attribute.value.startsWith('#')||['src','href'].includes(key)&&/^data:image\/(png|jpeg|webp);base64,/i.test(attribute.value)))clone.removeAttributeNode(attribute);
+   }
+   if(isCanvas)clone.src=node.toDataURL('image/png');
+   const properties=node.namespaceURI===namespace?svgStyles:htmlStyles;
+   for(const name of [...layoutStyles,...properties]){
+    const value=style.getPropertyValue(name);
+    if(value&&(!/url\(/i.test(value)||/^url\(["']?#[\w:.-]+["']?\)$/.test(value)))clone.style.setProperty(name,value);
+   }
+   clone.style.setProperty('animation','none');
+   clone.style.setProperty('transition','none');
+   for(const child of node.childNodes){const part=copy(child);if(part)clone.append(part);}
+   if(node.tagName==='INPUT')clone.setAttribute('value',node.value);
+   if(node.tagName==='OPTION')clone.toggleAttribute('selected',node.selected);
+   return clone;
+  }
+  for(const overlay of overlays){
+   const rect=visibleRect(overlay,win);
+   if(!rect||rect.left>=viewport.right||rect.right<=viewport.left||rect.top>=viewport.bottom||rect.bottom<=viewport.top)continue;
+   const clone=copy(overlay);
+   if(!clone)continue;
+   const layer=doc.createElementNS(namespace,'foreignObject');
+   layer.setAttribute('width',viewport.width);layer.setAttribute('height',viewport.height);
+   const holder=doc.createElement('div');
+   holder.style.cssText='position:relative;width:100%;height:100%;overflow:hidden';
+   Object.assign(clone.style,{position:'absolute',inset:'auto',left:(rect.left-viewport.left)+'px',top:(rect.top-viewport.top)+'px',
+    width:rect.width+'px',height:rect.height+'px',boxSizing:'border-box',margin:'0',transform:'none'});
+   holder.append(clone);layer.append(holder);svg.append(layer);
+  }
+  return svg.childNodes.length?new win.XMLSerializer().serializeToString(svg):null;
+ }
+ async function currentViewportImage(view,{host,scene}={}){
+  const doc=host?.ownerDocument||root.document,win=doc?.defaultView;
+  if(!win||!host)throw Error('Open a drawing viewport to export.');
+  const commit=(surface,layers,extraOverlays=[])=>{
+   const rect=surface?.getBoundingClientRect();
+   if(!rect?.width||!rect.height||!surface.width||!surface.height)throw Error('The active viewport is unavailable.');
+   const out=doc.createElement('canvas');
+   const scale=Math.min(1,4096/Math.max(surface.width,surface.height),Math.sqrt(12000000/(surface.width*surface.height)));
+   out.width=Math.max(1,Math.floor(surface.width*scale));out.height=Math.max(1,Math.floor(surface.height*scale));
+   const ctx=out.getContext('2d');
+   if(!ctx)throw Error('Viewport capture is unavailable.');
+   ctx.scale(out.width/rect.width,out.height/rect.height);
+   ctx.fillStyle=win.getComputedStyle(host).backgroundColor;
+   ctx.fillRect(0,0,rect.width,rect.height);
+   const orderedLayers=[...layers].sort((a,b)=>(Number(win.getComputedStyle(a).zIndex)||0)-(Number(win.getComputedStyle(b).zIndex)||0)||
+    (a.compareDocumentPosition(b)&win.Node.DOCUMENT_POSITION_FOLLOWING?-1:1));
+   for(const layer of orderedLayers){
+    const box=visibleRect(layer,win);
+    if(!box)continue;
+    ctx.globalAlpha=Number(win.getComputedStyle(layer).opacity);
+    ctx.drawImage(layer,box.left-rect.left,box.top-rect.top,box.width,box.height);
+   }
+   ctx.globalAlpha=1;
+   const overlays=[...extraOverlays,...host.querySelectorAll(viewportOverlays)];
+   const ordered=overlays.map(node=>({node,z:Number(win.getComputedStyle(node).zIndex)||0}))
+    .sort((a,b)=>a.z-b.z).map(({node})=>node);
+   const markup=viewportOverlayMarkup(ordered,rect,win,out.width,out.height);
+   return {out,ctx,markup,rect};
+  };
+  let frame;
+  if(scene){
+   if(typeof scene.captureViewport!=='function')throw Error('The current 3D renderer does not support viewport export.');
+   frame=scene.captureViewport((surface,overlays)=>commit(surface,[surface],overlays));
+  }else{
+   const overview=host.querySelector('#sheetOverview:not([hidden]) .owned-canvas');
+   const surface=overview||view?.canvas;
+   const layers=overview?[overview]:(view?.viewportCaptureLayers?.()||[surface]);
+   frame=commit(surface,layers);
+  }
+  if(frame.markup){
+   const image=new win.Image();
+   image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(frame.markup);
+   await image.decode();
+   frame.ctx.drawImage(image,0,0,frame.rect.width,frame.rect.height);
+  }
+  return {canvas:frame.out};
+ }
  function drawingImage(view,{scope='full',create=()=>document.createElement('canvas')}={}){
   const owned=root.KiCadOwnedCanvas;if(!view?.viewport?.camera||!owned?.Camera||!owned.bounds||!['full','viewport'].includes(scope))throw Error('Open a 2D drawing to export.');
   let primitives=(view.primitives||[]).filter(p=>view.geometryVisible(p)&&(!p.layer||p.frame||view.visibleLayers.has(p.layer))&&(!view.focusedLayer||view.layerFocusMode!=='isolate'||!p.layer||p.layer===view.focusedLayer||p.hole||p.layer==='Edge.Cuts'));
@@ -157,5 +266,5 @@
   }
   u32(offset,0x06054b50);u16(offset+8,items.length);u16(offset+10,items.length);u32(offset+12,offset-central);u32(offset+16,central);return bytes;
  }
- root.KiCadReviewTools={papers,area,page,crop,capture,ruler,angle,snap,boardExtents,measurementHistory,rasterPDF,zipFiles,drawingImage};if(typeof module==='object'&&module.exports)module.exports=root.KiCadReviewTools;
+ root.KiCadReviewTools={papers,area,page,crop,capture,ruler,angle,snap,boardExtents,measurementHistory,rasterPDF,zipFiles,drawingImage,currentViewportImage};if(typeof module==='object'&&module.exports)module.exports=root.KiCadReviewTools;
 })(globalThis);

@@ -53,6 +53,9 @@ const KiCadReviewComments = (() => {
   function create(binding = null) {
   const FORMAT = "kicad-visual-review-comments";
   const MAX_IMPORT = 1024 * 1024;
+  // Leave space for provider reply links and Browser Session delivery receipts
+  // below the 60,000-byte write and 65,536-byte read budgets.
+  const MAX_ANNOTATION_BYTES = 59000;
   const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
   const REF = /^[A-Za-z0-9._/-]{1,200}$/;
   const ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -60,7 +63,7 @@ const KiCadReviewComments = (() => {
   const SEVERITIES = new Set(severityOptions.map(item=>item.value));
   const STATES = new Set(stateOptions.map(item=>item.value));
   const MENTION = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
-  const MARKER = /<!-- kicad-review:v1 ([A-Za-z0-9_-]{1,32000}) -->/g;
+  const MARKER = /<!-- kicad-review:(v[12]) ([A-Za-z0-9_-]{1,64000}) -->/g;
   const optional = (value, name, limit) => {
     if (value === undefined || value === null || value === "") return undefined;
     if (typeof value !== "string" || !value.trim() || value.length > limit || /[\x00-\x1f\x7f]/.test(value)) {
@@ -117,7 +120,7 @@ const KiCadReviewComments = (() => {
   function normalizeAnchor(anchor) {
     const result = normalizeScope(anchor);
     if(anchor.side!==undefined){if(!['front','back'].includes(anchor.side))throw new Error('Invalid comment board side.');result.side=anchor.side;}
-    for (const [name, limit] of [["uuid", 200], ["objectId", 200], ["reference", 100], ["netName", 500], ["kind", 80], ["variant", 100], ["sheetUuid", 200], ["sheetName", 500], ["instancePath", 2000]]) {
+    for (const [name, limit] of [["uuid", 200], ["objectId", 200], ["reference", 100], ["netName", 500], ["kind", 80], ["variant", typeof anchor.variant === "string" && anchor.variant.startsWith("native:") ? 207 : 100], ["sheetUuid", 200], ["sheetName", 500], ["instancePath", 2000]]) {
       const value = optional(anchor[name], name, limit);
       if (value !== undefined) result[name] = value;
     }
@@ -234,13 +237,82 @@ const KiCadReviewComments = (() => {
     }
     return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
-  function decodeNote(encoded) {
+  function decodeNote(version,encoded) {
     const binary = atob(encoded.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - encoded.length % 4) % 4));
-    return validateComment(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(
-      Uint8Array.from(binary, (character) => character.charCodeAt(0)))));
+    const value=JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(binary, (character) => character.charCodeAt(0))));
+    return validateComment(version==='v1'?value:expandNote(value));
   }
-  function toMarkdown(value, {severityBadge=true,stateBadge=true,layout='compact'} = {}) {
+  // v2 uses fixed short keys and coordinate tuples. Keep the exact note text
+  // for publication recovery even when a provider rewrites visible Markdown.
+  function compactNote(note) {
+    const a=note.anchor;
+    return {
+      i:note.id,t:note.text,c:note.createdAt,
+      u:note.updatedAt===note.createdAt?undefined:note.updatedAt,
+      s:note.severity==='info'?undefined:note.severity,
+      e:note.state==='open'?undefined:note.state,
+      d:note.threadType,g:note.tags.length?note.tags:undefined,
+      m:note.mentions.length?note.mentions:undefined,
+      r:note.remoteRefs.length?note.remoteRefs:undefined,b:note.attachments,
+      a:{
+        r:a.repository,c:a.ref,f:a.file,h:a.host,b:a.side,
+        u:a.uuid,o:a.objectId,l:a.reference,n:a.netName,k:a.kind,
+        v:a.variant,s:a.sheetUuid,t:a.sheetName,i:a.instancePath,x:a.reviewTarget,
+        p:a.position?[a.position.x,a.position.y]:undefined,
+        q:a.area?[a.area.x,a.area.y,a.area.width,a.area.height]:undefined
+      }
+    };
+  }
+  function expandNote(value) {
+    const a=value.a;
+    if(a.p!==undefined&&(!Array.isArray(a.p)||a.p.length!==2)||
+       a.q!==undefined&&(!Array.isArray(a.q)||a.q.length!==4))throw Error('Invalid comment coordinates.');
+    return {
+      id:value.i,text:value.t,createdAt:value.c,updatedAt:value.u,
+      severity:value.s,state:value.e,threadType:value.d,tags:value.g,
+      mentions:value.m,remoteRefs:value.r,attachments:value.b,
+      anchor:{
+        repository:a.r,ref:a.c,file:a.f,
+        ...(a.h!==undefined?{provider:'gitlab',host:a.h}:{}),side:a.b,
+        uuid:a.u,objectId:a.o,reference:a.l,netName:a.n,kind:a.k,variant:a.v,
+        sheetUuid:a.s,sheetName:a.t,instancePath:a.i,reviewTarget:a.x,
+        position:a.p&&{x:a.p[0],y:a.p[1]},
+        area:a.q&&{x:a.q[0],y:a.q[1],width:a.q[2],height:a.q[3]}
+      }
+    };
+  }
+  function appendMedia(lines,note,localAttachments) {
+    if(note.attachments?.length)for(const attachment of note.attachments){
+      lines.push('',`![Captured drawing area (${attachment.width} × ${attachment.height})](${attachment.url})`);
+    }
+    else if(note.capture)lines.push('', 'A drawing screenshot is stored with the local review note. Download it and attach it manually if needed.');
+    if(localAttachments)lines.push('', 'Attachments are saved locally. Attach them manually on the provider website.');
+  }
+  function toMarkdown(value, {severityBadge=true,stateBadge=true,layout='footer',localAttachments=false,pendingUpload=false} = {}) {
     const note = validateComment(value), anchor = note.anchor;
+    if(layout==='footer'){
+      const lines=[escapedComment(note.text)];
+      if(note.mentions.length){
+        const mentionPattern=collaborationScope(anchor).provider==='gitlab'
+          ? /(?:^|[^A-Za-z0-9_./+@-])@([A-Za-z0-9_][A-Za-z0-9_.-]{0,254})/g
+          : /(?:^|[^A-Za-z0-9_./+@-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/g;
+        const inline=new Set([...note.text.matchAll(mentionPattern)].map(match=>match[1].toLowerCase()));
+        const extra=note.mentions.filter(login=>!inline.has(login.toLowerCase()));
+        if(extra.length)lines.push('',extra.map(login=>'@'+login).join(' '));
+      }
+      appendMedia(lines,note,localAttachments);
+      const encoded=encodeNote(compactNote(note));
+      const body=[...lines,'',`<!-- kicad-review:v2 ${encoded} -->`].join('\n');
+      // The published image URL is also encoded in metadata, and GitLab
+      // attachment records can repeat the host and repository path.
+      const scope=collaborationScope(anchor);
+      const mediaBudget=pendingUpload&&note.capture?1024+4*(scope.repository.length+(scope.host?.length||0)):0;
+      if(new TextEncoder().encode(body).length+mediaBudget>MAX_ANNOTATION_BYTES){
+        throw Error('This message and its drawing context exceed the publishing limit. Shorten the message or remove some review context. Nothing posted.');
+      }
+      return body;
+    }
     const fileUrl = revisionUrl(anchor);
     const fileValue = fileUrl ? `[${escaped(anchor.file)}](<${fileUrl}>)` : escaped(anchor.file);
     let targetLabel = "Component / object";
@@ -277,8 +349,7 @@ const KiCadReviewComments = (() => {
     const lines = layout==='legacy'?["## KiCad visual review", "", ...(severityBadge?[`> ${level.symbol} **${level.label}** · review severity`, ...(stateBadge?[`> ${stateInfo(note.state).symbol} **${stateInfo(note.state).label}** · review state`]:[]), ""]:[]), "### "+escaped(commentLines[0]), "", escapedComment(commentLines.slice(1).join("\n")), "",
       "### Design context", "", "| Detail | Value |", "| --- | --- |",
       ...rows.map(([label, item, rawMarkdown]) => `| ${tableCell(label)} | ${rawMarkdown ? item : tableCell(item)} |`)]:[escapedComment(note.text)];
-    if(note.attachments?.length)for(const attachment of note.attachments)lines.push('',`![Captured drawing area (${attachment.width} × ${attachment.height})](${attachment.url})`);
-    else if(note.capture)lines.push("", "A drawing screenshot is stored with the local review note. Download it and attach it manually if needed.");
+    appendMedia(lines,note,localAttachments);
     if(layout!=='legacy'){
       const summary=['Design context',...(severityBadge?[level.label,...(stateBadge?[stateInfo(note.state).label]:[])]:[])].join(' · ');
       lines.push('',`<details><summary>${summary}</summary>`,'','| Detail | Value |','| --- | --- |',
@@ -295,7 +366,8 @@ const KiCadReviewComments = (() => {
     const notes = [];
     for (const match of text.matchAll(MARKER)) {
       if (notes.length >= 100) break;
-      try { notes.push(decodeNote(match[1])); } catch { /* Ignore unrelated or malformed markers. */ }
+      if(match[1]==='v1'&&match[2].length>32000)continue;
+      try { notes.push(decodeNote(match[1],match[2])); } catch { /* Ignore unrelated or malformed markers. */ }
     }
     return notes;
   }

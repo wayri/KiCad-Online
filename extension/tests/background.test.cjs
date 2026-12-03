@@ -234,6 +234,39 @@ test('settings verify authenticated identity and private repository access witho
   assert.match((await message({type:'github-access-test',repository:'owner/private'},options)).error,/signed out or expired/);
 });
 
+test('review access identifies the failing check and reports only verified 403 details', async t => {
+  const token='github_pat_'+'v'.repeat(40);
+  await message({type:'github-auth-set',token},options);
+  t.after(()=>message({type:'github-auth-clear'},options));
+  let identityFailure=false, headers={};
+  const calls=[];
+  withFetch(t,async (url,init)=>{
+    calls.push(url);
+    assert.equal(init.headers.Authorization,'Bearer '+token);
+    if(url.endsWith('/user')&&!identityFailure)return json({login:'reviewer'});
+    return new Response(null,{status:403,headers});
+  });
+  const check=()=>message({type:'github-access-test',repository:'owner/private'},options);
+  identityFailure=true;
+  assert.match((await check()).error,/^Connected account check failed.*HTTP 403/);
+  assert.deepEqual(calls,['https://api.github.com/user']);
+  identityFailure=false;
+  assert.match((await check()).error,/^Signed in as @reviewer.*exact cause.*unconfirmed/);
+  headers={'x-github-sso':'required; url=https://github.com/orgs/owner/sso?secret=opaque'};
+  const sso=await check();
+  assert.match(sso.error,/^Signed in as @reviewer.*requires SAML SSO/);
+  assert.doesNotMatch(JSON.stringify(sso),/opaque/);
+  headers={'x-ratelimit-remaining':'0','retry-after':'60',...headers};
+  assert.match((await check()).error,/rate limit reached.*Retry after 60 seconds/);
+  headers={'x-github-sso':'partial-results; url=https://github.com/orgs/owner/sso?secret=opaque'};
+  assert.match((await check()).error,/exact cause.*unconfirmed/);
+  assert.doesNotMatch((await check()).error,/opaque/);
+  headers={'x-ratelimit-remaining':'0','x-ratelimit-reset':'9999999999999999999999'};
+  const limited=await check();
+  assert.match(limited.error,/rate limit reached.*Wait before retrying/);
+  assert.doesNotMatch(limited.error,/Connect your GitHub account/);
+});
+
 test('background finishes device authorization without an options-page poll', async t => {
   await message({type:'github-auth-clear'},options);
   const savedTimer=global.setTimeout, savedClear=global.clearTimeout;
@@ -468,7 +501,7 @@ test('draft action opens issue composer or stages a PR textarea draft without po
   assert.equal((await message({ type: 'claim-comment-draft' }, githubTab(tabId, '/owner/board/pull/7/files'))).result, null);
   const claim = await message({ type: 'claim-comment-draft' }, githubTab(tabId, '/owner/board/pull/7'));
   assert.match(claim.result.body, /Check this symbol/);
-  assert.match(claim.result.body, /fork\/board/, 'draft retains the fork file anchor');
+  assert.deepEqual(KiCadReviewComments.fromMarkdown(claim.result.body)[0].anchor, forkNote.anchor);
   assert.equal((await message({ type: 'ack-comment-draft' }, githubTab(tabId, '/owner/board/pull/7'))).result.acknowledged, true);
   assert.equal((await message({ type: 'claim-comment-draft' }, githubTab(tabId, '/owner/board/pull/7'))).result, null);
   assert.match((await message({ type: 'open-comment-draft', comment: note, pullNumber: 0 })).error, /Invalid pull/);
@@ -489,7 +522,7 @@ test('discussion and existing issue drafts stay in their GitHub composers until 
   const claim = await message({ type: 'claim-comment-draft' },
     githubTab(discussion.result.tabId, '/base/board/discussions/new'));
   assert.match(claim.result.title, /^\[Major\]/);
-  assert.match(claim.result.body, /\| Severity \| Major \|/);
+  assert.equal(KiCadReviewComments.fromMarkdown(claim.result.body)[0].severity,'major');
   assert.equal((await message({ type: 'ack-comment-draft' },
     githubTab(discussion.result.tabId, '/base/board/discussions/new'))).result.acknowledged, true);
   const issue = await message({ type: 'open-comment-draft', comment: note,
@@ -730,7 +763,7 @@ test('explicit issue publication uses a fixed API origin and returns a Git sidec
   assert.equal(seen.length, 1);
   assert.equal(seen[0].url, 'https://api.github.com/repos/base/board/issues');
   assert.equal(seen[0].init.method, 'POST');
-  assert.match(JSON.parse(seen[0].init.body).body, /<!-- kicad-review:v1 /);
+  assert.match(JSON.parse(seen[0].init.body).body, /<!-- kicad-review:v2 [A-Za-z0-9_-]+ -->$/);
   assert.equal((await message(request)).result.duplicate, true);
   assert.equal(seen.length, 1, 'same note does not publish twice');
   assert.match((await message({ ...request, repository: '../evil' })).error, /Invalid target/);
@@ -1382,7 +1415,7 @@ test('website handoff prepares metadata without auth, tabs, receipts or network 
  const note=sampleComment();note.anchor.position={x:12,y:24};note.anchor.area={x:10,y:20,width:4,height:8};note.anchor.sheetUuid='11111111-2222-4333-8444-555555555555';note.anchor.sheetName='Power';note.anchor.instancePath='/root/power';
  const result=await message({type:'open-comment-draft',websiteHandoff:true,comment:note});assert.equal(result.ok,true);assert.equal(result.result.prefilled,true);
  const url=new URL(result.result.url);assert.equal(url.origin,'https://github.com');assert.equal(url.pathname,'/owner/board/issues/new');assert.equal(url.searchParams.get('body'),result.result.body);
- const roundtrip=KiCadReviewComments.fromMarkdown(result.result.body)[0];assert.deepEqual(roundtrip.anchor,note.anchor);assert.match(result.result.body,/End \(mm\)/);
+ const roundtrip=KiCadReviewComments.fromMarkdown(result.result.body)[0];assert.deepEqual(roundtrip.anchor,note.anchor);assert.match(result.result.body,/<!-- kicad-review:v2 [A-Za-z0-9_-]+ -->$/);
  assert.deepEqual({created:calls.created.length,updated:calls.updated.length,session:sessionStore.size},before);
  for(const [targetType,path]of [['issue','issues'],['discussion','discussions'],['pull-request','pull']]){
   const draft=await message({type:'open-comment-draft',websiteHandoff:true,comment:note,targetType,targetNumber:31,targetRepository:'base/board'});assert.equal(draft.result.url,'https://github.com/base/board/'+path+'/31');assert.equal(draft.result.prefilled,false);
@@ -1445,4 +1478,29 @@ test('repository discovery finds fabrication alongside a KiCad project without d
  assert.equal(reply.result.fabricationCount,2);
  assert.equal(reply.result.sha,shaValue);
  assert.equal(fixture.raw.length,0);
+});
+
+test('snapshot import is dashboard-only and requires policy and exact host permission',async t=>{
+ const dashboard={id:'test-id',url:extensionOrigin+'dashboard.html'};
+ const oldDrive=global.KiCadDriveSnapshot,oldPolicy=global.KiCadManagedPolicy,oldPermissions=chrome.permissions;
+ t.after(()=>{global.KiCadDriveSnapshot=oldDrive;global.KiCadManagedPolicy=oldPolicy;chrome.permissions=oldPermissions;});
+ let readCount=0,granted=false,network=false;
+ global.KiCadDriveSnapshot={parse:require('../drive-snapshot.js').parse,async load(source,{key}){
+  readCount++;assert.equal(source.id,'example');assert.equal(key,'synthetic-api-key');
+  return {project:{name:'Bench'}};
+ }};
+ global.KiCadManagedPolicy={assertNetwork:async()=>{if(!network)throw Error('Network disabled');}};
+ chrome.permissions={contains:async({origins})=>granted&&origins[0]==='https://www.googleapis.com/*'};
+ const request={type:'dashboard-import-snapshot',sourceKind:'drive',url:'https://drive.google.com/drive/folders/example',driveKey:'synthetic-api-key'};
+ assert.equal((await message(request,dashboard)).ok,false);
+ network=true;
+ assert.equal((await message(request,dashboard)).ok,false);
+ granted=true;
+ assert.notEqual((await message(request,{...dashboard,frameId:1})).ok,true);
+ assert.equal((await message(request,viewer)).ok,false);
+ assert.equal((await message({...request,url:'https://example.test/drive/folders/example'},dashboard)).ok,false);
+ assert.equal(readCount,0);
+ const reply=await message(request,dashboard);
+ assert.equal(reply.ok,true);assert.equal(readCount,1);
+ assert.equal(JSON.stringify(reply).includes(request.driveKey),false);
 });

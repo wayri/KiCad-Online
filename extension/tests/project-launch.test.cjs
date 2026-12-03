@@ -20,7 +20,7 @@ test('repository launch preserves root, branch, nested namespace and explicit bl
 test('direct file launch accepts separately supplied exact branch and commit metadata without losing slash refs',()=>{
  const sha='c'.repeat(40),file='HARDWARE/ESP32-PoE-hardware-revision-M2/ESP32-PoE_Rev_M2.kicad_pcb',source='https://github.com/OLIMEX/ESP32-POE/blob/feature/models/'+file;
  const info=launch.context(source,{ref:'feature/models',sha});assert.equal(info.kind,'drawing');assert.equal(info.repository,'OLIMEX/ESP32-POE');assert.equal(info.file,file);assert.equal(info.head,sha);
- const url=new URL(launch.viewerURL(info,file,p=>'chrome-extension://test/'+p));assert.equal(url.searchParams.get('head'),sha);assert.equal(url.searchParams.get('file'),file);
+ const url=new URL(launch.viewerURL(info,file,p=>'chrome-extension://test/'+p));assert.equal(url.searchParams.get('head'),sha);assert.equal(url.searchParams.get('file'),file);assert.equal(url.searchParams.get('historyBranch'),'feature/models');
  const project=launch.context(source.replace('.kicad_pcb','.kicad_pro'),{ref:'feature/models',sha});assert.equal(project.kind,'drawing');assert.equal(new URL(launch.viewerURL(project,project.file,p=>'chrome-extension://test/'+p)).pathname,'/project-viewer.html');
 });
 test('launcher rejects credential-bearing locations and unsafe project paths',()=>{

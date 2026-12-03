@@ -35,7 +35,7 @@ test('parseBusLabel expands ascending, descending and grouped buses while ignori
   assert.equal(parseBusLabel('VCC_3V3'),null);
 });
 
-test('docked highlight bar mounts into #highlightBarSlot and surfaces Highlight DP action without overlapping top bar',()=>{
+test('viewport highlight bar uses its drawing slot and keeps Highlight DP out of the top bar',()=>{
   class Node{
     constructor(tag){this.tag=tag;this.children=[];this.attributes={};this.hidden=false;this.parentNode=null;}
     append(...nodes){for(const n of nodes){n.parentNode=this;this.children.push(n);}}

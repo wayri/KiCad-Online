@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { buildProject, applyVariant, parseVariantConfig } = require("../design-model.js");
+const { buildProject, applyVariant, parseVariantConfig, declareNativeVariants, projectVariantNames } = require("../design-model.js");
 
 const file = (path, content) => ({ path, content });
 test("saved component classes and rule area selection retain their native source", () => {
@@ -144,12 +144,39 @@ test("unsafe paths, ambiguous same-unit refs, hostile properties and unsupported
   assert.ok(applyVariant(model, "v").filter((item) => item.reference === "U1").every((item) => item.populated));
 });
 
-test("saved native variant nodes are reported as unsupported overlay input", () => {
+test("native schematic variant overrides are scoped to the selected sheet instance", () => {
   const source = file("root.kicad_sch", `(kicad_sch ${part("U1", "one", 1,
-    `(instances (project "A" (path "/root" (variant (name "Assembly B") (dnp yes)))))`)})`);
+    `(instances (project "A"
+      (path "/root/left" (variant (name "Assembly B") (dnp yes) (in_bom no) (field (name "Value") (value "7401"))))
+      (path "/root/right" (variant (name "Assembly B") (dnp no) (on_board no)))))`)})`);
   const model = buildProject([source]);
-  assert.match(model.warnings[0], /native KiCad variant data/);
-  assert.equal(model.objects.find((item) => item.reference === "U1").populated, true);
+  assert.deepEqual(model.variants.map(item => item.name), ["Saved design", "Assembly B"]);
+  const [left] = applyVariant(model, "native:Assembly B", () => "/root/left");
+  assert.equal(left.populated, false);
+  assert.equal(left.excludeFromBom, true);
+  assert.equal(left.properties.Value, "7401");
+  const [right] = applyVariant(model, "native:Assembly B", () => "/root/right");
+  assert.equal(right.populated, true);
+  assert.equal(right.properties["Exclude from board"], "Yes");
+  assert.equal(applyVariant(model, "native:Assembly B")[0].populated, true);
+  assert.equal(applyVariant(model, "default")[0].properties.Value, "7400");
+});
+
+test("native KiCad PCB and project declarations include variants without overrides", () => {
+  const source = file("board.kicad_pcb", `(kicad_pcb
+    (variants (variant (name "Production")) (variant (name "Bench")))
+    (footprint "Resistor" (uuid "fp") (at 10 10) (property "Reference" "R1") (property "Value" "1k")
+      (variant (name "Bench") (dnp yes) (exclude_from_bom yes) (field (name "Value") (value "4k7")))
+      (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (uuid "p"))))`);
+  const model = buildProject([source]);
+  declareNativeVariants(model, projectVariantNames(JSON.stringify({schematic:{variants:[{name:"Bench"},{name:"Quiet"}]}})));
+  assert.deepEqual(model.variants.map(item => item.name), ["Saved design", "Production", "Bench", "Quiet"]);
+  const [footprint, pad] = applyVariant(model, "native:Bench");
+  assert.equal(footprint.populated, false);
+  assert.equal(footprint.excludeFromBom, true);
+  assert.equal(footprint.properties.Value, "4k7");
+  assert.equal(pad.populated, false);
+  assert.equal(applyVariant(model, "native:Quiet")[0].populated, true);
 });
 
 test("saved settings preserve empty and hostile property names, part attributes and selected library pins", () => {

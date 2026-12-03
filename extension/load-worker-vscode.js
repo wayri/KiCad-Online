@@ -617,7 +617,7 @@
   const field = (form, name) => textValue(child(form, name)?.[1]);
   const yesNo = (flag) => flag ? "Yes" : "No";
   const safeText = (value, limit = 200) => typeof value === "string" && !!value &&
-    value.length <= limit && !/[\x00-\x1f]/.test(value);
+    value.length <= limit && !/[\x00-\x1f\x7f]/.test(value);
 
   function nativeFlag(form, name) {
     const flag = child(form, name);
@@ -649,15 +649,60 @@
     const resolved = parts.join("/");
     return validPath(resolved) ? resolved : null;
   }
-  function hasNativeVariant(form) {
-    const queue = [form];
-    while (queue.length) {
-      const item = queue.pop();
-      if (!Array.isArray(item)) continue;
-      if (kindOf(item) === "variant") return true;
-      for (const entry of item) if (Array.isArray(entry)) queue.push(entry);
+  const nativeVariantId = (name) => 'native:' + name;
+  const isNativeVariantId = (id) => typeof id === 'string' && id.startsWith('native:') && safeText(id.slice(7));
+  function declareNativeVariants(model, names) {
+    for (const name of names) {
+      if (!safeText(name)) continue;
+      const id = nativeVariantId(name);
+      if (model._rules.has(id)) continue;
+      if (model.variants.length >= 1 + MAX_VARIANTS * 2) break;
+      model._rules.set(id, []);
+      model.variants.push({ id, name });
     }
-    return false;
+    return model;
+  }
+  function projectVariantNames(content) {
+    if (typeof content !== 'string' || content.length > 4 * MAX_CONFIG) return [];
+    try {
+      const entries = JSON.parse(content).schematic?.variants;
+      return Array.isArray(entries) ? entries.slice(0, MAX_VARIANTS).map(entry => entry?.name).filter(name => safeText(name)) : [];
+    } catch { return []; }
+  }
+  function addNativePartRules(model, item, record) {
+    const placements = item.kind === 'symbol'
+      ? children(child(item.form, 'instances'), 'project').flatMap(project => children(project, 'path'))
+      : [];
+    const rootPrefix = record.association?.rootUuid ? '/' + record.association.rootUuid : null;
+    const scoped = rootPrefix ? placements.filter(placement => {
+      const prefix = textValue(placement[1]);
+      return typeof prefix === 'string' && (prefix === rootPrefix || prefix.startsWith(rootPrefix + '/'));
+    }) : placements;
+    const add = (source, instance, singleInstance) => {
+      for (const variant of children(source, 'variant')) {
+        const name = field(variant, 'name');
+        if (!safeText(name)) continue;
+        declareNativeVariants(model, [name]);
+        const rules = model._rules.get(nativeVariantId(name));
+        if (!rules) continue;
+        const dnp = nativeFlag(variant, 'dnp'), inBom = nativeFlag(variant, 'in_bom');
+        const onBoard = nativeFlag(variant, 'on_board');
+        const properties = Object.fromEntries(children(variant, 'field').flatMap(entry => {
+          const key = field(entry, 'name'), value = field(entry, 'value');
+          return safeText(key, MAX_SAVED_PROPERTY_NAME_CHARS) && !RESERVED.has(key.toLowerCase()) &&
+            !["__proto__","constructor","prototype"].includes(key.toLowerCase()) &&
+            typeof value === 'string' && value.length <= MAX_SAVED_PROPERTY_VALUE_CHARS ? [[key,value]] : [];
+        }));
+        rules.push({ ids:[record.id], properties, instance, singleInstance,
+          populated:dnp===null?undefined:!dnp, excludeFromBom:inBom===null?nativeFlag(variant,'exclude_from_bom'):!inBom,
+          excludeFromBoard:onBoard===null?null:!onBoard });
+      }
+    };
+    if(item.kind==='footprint')add(item.form,null,false);
+    for(const placement of scoped){
+      const instance=textValue(placement[1]);
+      if(safeText(instance,1800))add(placement,instance,scoped.length===1);
+    }
   }
   function ownProps(source) { return Object.fromEntries(Object.entries(source || {})); }
   function frozenTree(node) {
@@ -696,7 +741,10 @@
     const captured = Array.isArray(tree) ? children(tree, "property") : [];
     return originals.slice(0, MAX_SAVED_PROPERTIES).map((property, index) => {
       const name = String(textValue(property[1] ?? "")), value = String(textValue(property[2] ?? ""));
+      const effects=child(property,"effects");
+      const hidden=nativeFlag(property,"hide")??(effects?(nativeFlag(effects,"hide")??effects.some(token=>textValue(token)==="hide")):false);
       return Object.freeze({
+        visible:!hidden,
         name: name.length <= MAX_SAVED_PROPERTY_NAME_CHARS ? name : null,
         value: value.length <= MAX_SAVED_PROPERTY_VALUE_CHARS ? value : null,
         nameLength: name.length, valueLength: value.length,
@@ -935,7 +983,7 @@
     }
     const config = normalizeConfig(variantConfig);
     const warnings = [...config.warnings];
-    const sheets = [], labels = new Map(), paths = new Set(files.map((file) => file.path));
+    const sheets = [], labels = new Map(), paths = new Set(files.map((file) => file.path)), nativeNames = new Set();
     const definitionsByPath = new Map(), rootUuids = new Map();
     const raw = diff.projectObjects(files, (file, parsed) => {
       const kind = kindOf(parsed) === "kicad_sch" ? "schematic" : "board";
@@ -949,7 +997,10 @@
         }
         definitionsByPath.set(file.path, definitions);
       }
-      if (hasNativeVariant(parsed)) warnings.push(`${file.path}: saved native KiCad variant data is present but is not interpreted by this review overlay.`);
+      if(kind==='board')for(const entry of children(child(parsed,'variants'),'variant')){
+        const name=field(entry,'name');
+        if(safeText(name)&&nativeNames.size<MAX_VARIANTS)nativeNames.add(name);
+      }
     },snapshot,{forConnectivity});
     const parentPaths = new Map();
     for (const item of raw) if (item.kind === "sheet") {
@@ -977,6 +1028,11 @@
     };
     for (const sheet of sheets) if (labels.has(sheet.path)) sheet.label = labels.get(sheet.path);
     const ids = new Map(), byRawKey = new Map(), objects = [];
+    const rules = new Map([["default", []]]);
+    const model = { sheets, objects, variants: [{ id:"default", name:"Saved design" },
+      ...config.variants.map(({id,name})=>({id,name}))], warnings };
+    Object.defineProperty(model, "_rules", { value: rules });
+    declareNativeVariants(model, nativeNames);
     const savedBudget = { nodes: 0, chars: 0 }, libraryCache = new Map();
     for (const item of raw) {
       const number = (ids.get(item.key) || 0) + 1;
@@ -1006,14 +1062,18 @@
         populationReason: part ? flags.populationReason : parent?.populationReason || null,
         excludeFromBom: part ? flags.excludeFromBom : parent ? parent.excludeFromBom : null };
       if (part) {
+        const attributes=child(item.form,"attr")||[];
+        const simulation=nativeFlag(item.form,"exclude_from_sim")===true||attributes.includes("exclude_from_sim");
+        const position=attributes.includes("exclude_from_pos_files");
+        if(simulation||position)record.bomExclusions={simulation,position};
         record.association = sourceAssociation(item.form, projectRootUuid(item.path));
+        addNativePartRules(model, item, record);
         const names = componentClasses(item.form, item.kind);
         if (names.length) record.savedComponentClasses = Object.freeze(names);
       }
       objects.push(record);
       if (!byRawKey.has(item.key)) byRawKey.set(item.key, record);
     }
-    const rules = new Map([["default", []]]);
     for (const variant of config.variants) {
       const selected = [];
       for (const rule of variant.parts) {
@@ -1036,12 +1096,9 @@
       }
       rules.set(variant.id, selected);
     }
-    const model = { sheets, objects, variants: [{ id: "default", name: "Saved design" },
-      ...config.variants.map(({ id, name }) => ({ id, name }))], warnings };
-    Object.defineProperty(model, "_rules", { value: rules });
     return model;
   }
-  function applyVariant(model, variantId) {
+  function applyVariant(model, variantId, instancePath = () => undefined) {
     if (!model || !Array.isArray(model.objects)) throw new Error("Invalid design model.");
     const overlays = variantId == null ? [] : model._rules?.get(variantId);
     if (!overlays) throw new Error(`Unknown variant: ${variantId}.`);
@@ -1050,7 +1107,19 @@
     for (const overlay of overlays) for (const id of overlay.ids) {
       const record = byId.get(id);
       if (!record) continue;
+      if (overlay.instance) {
+        const current = instancePath(record.path);
+        if (current ? current !== overlay.instance : !overlay.singleInstance) continue;
+      }
       Object.assign(record.properties, overlay.properties);
+      if(isNativeVariantId(variantId)&&Object.keys(overlay.properties).length)record.nativeVariantFields=Object.keys(overlay.properties);
+      if (typeof overlay.excludeFromBom === 'boolean') {
+        record.excludeFromBom = overlay.excludeFromBom;
+        record.properties["Exclude from BOM"] = yesNo(overlay.excludeFromBom);
+      }
+      if (typeof overlay.excludeFromBoard === 'boolean') {
+        record.properties["Exclude from board"] = yesNo(overlay.excludeFromBoard);
+      }
       if (overlay.populated !== undefined) {
         record.populationReason = overlay.populated ? null : record.populationReason || "DNP";
         record.populated = overlay.populated;
@@ -1063,7 +1132,7 @@
     }
     return records;
   }
-  root.KiCadDesignModel = { buildProject, applyVariant, parseVariantConfig };
+  root.KiCadDesignModel = { buildProject, applyVariant, parseVariantConfig, declareNativeVariants, projectVariantNames, isNativeVariantId };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadDesignModel;
 })(typeof globalThis === "object" ? globalThis : this);
 
@@ -1303,18 +1372,23 @@
   const button=doc.createElement('button');button.type='button';button.className='compatibility-button';button.title='Saved-file compatibility and feature availability';host.append(button);
   const dialog=doc.createElement('dialog');dialog.className='compatibility-dialog';dialog.setAttribute('aria-label','Saved-file compatibility');doc.body.append(dialog);
   const make=(tag,text)=>{const node=doc.createElement(tag);node.textContent=text;return node;};
+  function setHeading(label){
+   const heading=make('header','');heading.className='surface-close-heading';
+   const close=make('button','×');close.type='button';close.title='Close file compatibility';close.setAttribute('aria-label',close.title);close.className='surface-dismiss';close.onclick=()=>dialog.close();
+   heading.append(make('h2',label),close);dialog.replaceChildren(heading);
+  }
   function explain(feature){
    const result=capability(read(),feature.id);if(result.available)return true;
-   dialog.replaceChildren(make('h2',feature.label),make('p',result.reason));
+   setHeading(feature.label);dialog.append(make('p',result.reason));
    if(result.upgrade){const link=make('a','Get the latest stable KiCad');link.href='https://www.kicad.org/download/';link.target='_blank';link.rel='noopener noreferrer';dialog.append(link);}
-   const close=make('button','Close');close.type='button';close.onclick=()=>dialog.close();dialog.append(close);if(!dialog.open)dialog.showModal();return false;
+   if(!dialog.open)dialog.showModal();return false;
   }
   function show(){
-   const info=read();dialog.replaceChildren(make('h2','Saved-file compatibility'),make('p',info?.generatorVersion?`KiCad ${info.generatorVersion} · saved format ${info.formatVersion??'unknown'}`:'Generator version unknown; no major version inferred from the format date.'));
+   const info=read();setHeading('Saved-file compatibility');dialog.append(make('p',info?.generatorVersion?`KiCad ${info.generatorVersion} · saved format ${info.formatVersion??'unknown'}`:'Generator version unknown; no major version inferred from the format date.'));
    if(info?.restrictedPreview)dialog.append(make('p','Restricted legacy preview. Missing libraries, unsupported saved graphics and connectivity limits are reported by the drawing; feature availability does not imply complete format coverage.'));
    for(const feature of features){const result=capability(info,feature.id),row=make('button',`${result.available?'Available':'Blocked'} · ${feature.label}${result.available?'':' · Why?'}`);row.type='button';row.className='compatibility-feature';row.setAttribute('data-blocked',String(!result.available));row.title=result.reason;row.onclick=()=>result.available?undefined:explain(feature);dialog.append(row);}
    if(info?.unknown?.length)dialog.append(make('p','Omitted saved constructs: '+info.unknown.join(', ')+'. These are renderer limitations; upgrading alone is not a remedy.'));
-   const close=make('button','Close');close.type='button';close.onclick=()=>dialog.close();dialog.append(close);if(!dialog.open)dialog.showModal();
+   if(!dialog.open)dialog.showModal();
   }
   dialog.addEventListener('click',event=>{if(event.target===dialog){const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close();}});
   button.onclick=show;
@@ -2149,6 +2223,27 @@
     if (!entry || !Number.isFinite(Number(value(entry[1]))) || !Number.isFinite(Number(value(entry[2])))) return null;
     return { x: num(entry[1]), y: num(entry[2]) };
   };
+  const savedTrackWidth = node => {
+    const width = num(field(node, "width"));
+    return width > 0 ? width : undefined;
+  };
+  function polygonArea(points, coordinates) {
+    let twiceArea = 0;
+    if (coordinates) {
+      const originX = coordinates[0], originY = coordinates[1];
+      for (let i = 2; i + 3 < coordinates.length; i += 2) {
+        twiceArea += (coordinates[i] - originX) * (coordinates[i + 3] - originY)
+          - (coordinates[i + 1] - originY) * (coordinates[i + 2] - originX);
+      }
+    } else {
+      const origin = points[0];
+      for (let i = 1; i + 1 < points.length; i++) {
+        const a = points[i], b = points[i + 1];
+        twiceArea += (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+      }
+    }
+    return Number.isFinite(twiceArea) ? Math.abs(twiceArea) / 2 : null;
+  }
   function packedZone(coordinates) {
     let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
     for(let i=0;i<coordinates.length;i+=2){
@@ -2270,7 +2365,9 @@
       primitives.push(primitive);
     };
     const warned = new Set();
+    let unsupportedCoverageEdges = false;
     const warn = (label, node) => {
+      if (field(node,"layer") === "Edge.Cuts") unsupportedCoverageEdges = true;
       if (warned.has(label) || warnings.length >= 1000) return;
       warned.add(label);
       warnings.push(`${label}${uuid(node) ? ` (example ${uuid(node)})` : ""} is not drawn exactly.`);
@@ -2311,7 +2408,7 @@
           const at=theta=>({x:center.x+dx*Math.cos(theta)-dy*Math.sin(theta),y:center.y+dx*Math.sin(theta)+dy*Math.cos(theta)});
           start=end;mid=at(sweep/2);end=at(sweep);
         }
-        if (start && mid && end) push({ type:"arc", start:transform(start), mid:transform(mid), end:transform(end), width, ...meta });
+        if (start && mid && end) push({ type:"arc", start:transform(start), mid:transform(mid), end:transform(end), width, ...meta, ...(type==="arc"?{savedTrackWidthMm:savedTrackWidth(node)}:{}) });
         else warn(type, node);
       } else if (["gr_rect", "fp_rect"].includes(type)) {
         const a = point(node,"start"), b = point(node,"end");
@@ -2419,7 +2516,7 @@
       if (type === "segment") {
         const a = point(node,"start"), b = point(node,"end");
         if (a && b) push({ type:"line", points:[a,b], layer, color:colorFor(layer),
-          width:num(field(node,"width"),.2), fill:false, uuid:uuid(node) || undefined, kind:"track",...netMeta(node) });
+          width:num(field(node,"width"),.2), savedTrackWidthMm:savedTrackWidth(node), fill:false, uuid:uuid(node) || undefined, kind:"track",...netMeta(node) });
       } else if (type === "arc") {
         drawShape(node,layer);
       } else if (type === "via") {
@@ -2474,22 +2571,37 @@
         }
       } else if (type === "zone") {
         const filled = children(node,"filled_polygon");
+        const zoneName = String(field(node,"name") || "Zone");
+        const fillByLayer = new Map(), fillPrimitives = [];
         if (filled.length) {
           for (const region of filled) {
             const regionLayer = String(field(region,"layer") || layer), coordinates=child(region,"pts")?.[1];
             const geometry=coordinates instanceof Float64Array
               ? options.packedZones?packedZone(coordinates):{points:unpackZone(coordinates)} : {points:points(region)};
-            if (geometry.zoneCoordinates||geometry.points.length >= 3) push({ type:"polygon", ...geometry, layer:regionLayer, color:colorFor(regionLayer),
-              // Filled contours may bridge cut-outs with doubled-back segments.
-              // Those segments close the fill; they are not copper outlines.
-              fill:true, stroke:false, opacity:.22, uuid:uuid(node) || undefined, kind:"zone",...netMeta(node) });
+            if (!geometry.zoneCoordinates && geometry.points.length < 3) continue;
+            const area = polygonArea(geometry.points, geometry.zoneCoordinates);
+            fillByLayer.set(regionLayer, area === null ? NaN : (fillByLayer.get(regionLayer) ?? 0) + area);
+            // Doubled-back bridges across cut-outs cancel in the signed area.
+            const primitive = {type:"polygon", ...geometry, layer:regionLayer, color:colorFor(regionLayer),
+              fill:true, stroke:false, opacity:.22, uuid:uuid(node) || undefined, kind:"zone", zoneName, ...netMeta(node)};
+            fillPrimitives.push(primitive);push(primitive);
           }
         } else {
           warn("Unfilled zone",node);
         }
         const outlineLayers=(child(node,'layers')||[]).slice(1).map(item=>String(value(item)));
-        for(const polygon of children(node,'polygon')){const pts=points(polygon);if(pts.length<3)continue;
-          for(const outlineLayer of outlineLayers.length?outlineLayers:[layer])push({type:'polygon',points:pts,layer:outlineLayer,color:colorFor(outlineLayer),fill:false,width:.15,uuid:uuid(node)||undefined,kind:'zone-outline',...netMeta(node)});
+        for (const primitive of fillPrimitives) {
+          const area = fillByLayer.get(primitive.layer);
+          if (Number.isFinite(area)) primitive.zoneFillAreaMm2 = area;
+        }
+        const outlines = children(node,'polygon').map(points).filter(pts => pts.length >= 3);
+        const outlineAreas = outlines.map(pts => polygonArea(pts));
+        const outlineArea = outlineAreas.every(Number.isFinite) ? outlineAreas.reduce((sum, area) => sum + area, 0) : undefined;
+        for (const pts of outlines) {
+          for (const outlineLayer of outlineLayers.length ? outlineLayers : [layer]) {
+            push({type:'polygon',points:pts,layer:outlineLayer,color:colorFor(outlineLayer),fill:false,width:.15,
+              uuid:uuid(node)||undefined,kind:'zone-outline',zoneName,zoneOutlineAreaMm2:outlineArea,...netMeta(node)});
+          }
         }
       } else if (["gr_line","gr_arc","gr_rect","gr_circle","gr_poly","gr_text"].includes(type)) drawShape(node,layer);
       else if (["gr_curve","gr_text_box","gr_bitmap","dimension","target"].includes(type)) warn(type,node);
@@ -2499,7 +2611,7 @@
       item.kind === "track" ? 0 : item.kind === "via" ? 1 : item.kind === "pad" ? 2 :
       item.kind === "drill" ? 3 : 0;
     primitives.sort((a,b) => priority(a)-priority(b));
-    return { primitives, page, warnings, compatibility, embeddedFonts:Compatibility?.embeddedFonts?.(ast), layers:layerNames.length ? layerNames : [...new Set(primitives.map((item) => item.layer))], path,
+    return { primitives, page, warnings, compatibility, unsupportedCoverageEdges, embeddedFonts:Compatibility?.embeddedFonts?.(ast), layers:layerNames.length ? layerNames : [...new Set(primitives.map((item) => item.layer))], path,
       ...(options.packedZones&&primitives.some(primitive=>primitive.zoneCoordinates)?{packedZones:true}:{}) };
   }
   root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, pinOneColor, hydrateZonePoints };
@@ -2615,6 +2727,10 @@
         kind:record.kind, position:record.metadata.position});
       const stat=({pad:"pads",segment:"tracks",arc:"tracks",via:"vias",zone:"zones"})[record.kind];
       net.stats[stat]++;
+      if (stat === "tracks") {
+        const width = field(record.form,"width");
+        if (Number.isFinite(width) && width > 0) net.stats.minTrackWidthMm = Math.min(net.stats.minTrackWidthMm ?? Infinity,width);
+      }
       if (record.kind === "segment") {
         const a=point(record.form,"start"), b=point(record.form,"end");
         if (a && b) net.stats.lengthMm+=distance(a,b);
@@ -3221,10 +3337,10 @@
       return {id:id+'#'+count,label:human(id)+(count?' '+(count+1):''),entries:flattened(form,[i+1])};
     });
   }
-  function boardModel(tree){
+  function physicalStackup(tree){
     const setup=child(tree,'setup'),stack=child(setup,'stackup');
     const stackIndex=setup?.indexOf(stack),setupIndex=tree.indexOf(setup);
-    const stackup=stack?{
+    return stack?{
       sourcePath:pointer([setupIndex,stackIndex]),
       layers:children(stack,'layer').map((row,index)=>({
         index,name:String(scalar(row[1])??''),type:field(row,'type'),
@@ -3237,6 +3353,15 @@
       copperFinish:field(stack,'copper_finish'),dielectricConstraints:field(stack,'dielectric_constraints'),
       edgeConnector:field(stack,'edge_connector'),castellatedPads:field(stack,'castellated_pads'),edgePlating:field(stack,'edge_plating'),tree:stack
     }:null;
+  }
+  function readStackup(text){
+    validateSize(text,64*1024*1024);
+    const tree=sexpr(text,false,true);
+    if(tag(tree)!=='kicad_pcb')throw new Error('Expected a kicad_pcb board.');
+    return physicalStackup(tree);
+  }
+  function boardModel(tree){
+    const stackup=physicalStackup(tree);
     const layerRows=(child(tree,'layers')||[]).filter(Array.isArray).map(row=>({ordinal:scalar(row[0]),name:scalar(row[1]),type:scalar(row[2]),userName:scalar(row[3])??null}));
     const thickness=field(child(tree,'general'),'thickness');
     const sections=[];
@@ -3278,7 +3403,7 @@
     if(sections.reduce((sum,section)=>sum+section.entries.length,0)>LIMITS.entries)throw new Error('Settings have more than 50000 leaf values.');
     return {file,kind,title:({project:'Project settings','local-settings':'Local editor settings','board-settings':'Board setup','custom-rules':'Custom design rules',worksheet:'Drawing sheet','footprint-libraries':'Footprint library table','symbol-libraries':'Symbol library table'})[kind],tree,sections,warnings,...extra};
   }
-  root.KiCadProjectSettings={LIMITS,parse,flatten:flattened};
+  root.KiCadProjectSettings={LIMITS,parse,readStackup,flatten:flattened};
   if(typeof module==='object'&&module.exports)module.exports=root.KiCadProjectSettings;
 })(typeof globalThis==='object'?globalThis:this);
 
@@ -3319,12 +3444,28 @@
     const warnings=new Set(["Net classes use saved assignments and case-sensitive whole-name wildcards only; native regex matching, bus expansion, rule areas and derived assignments are not evaluated."]),classes=[],assignments=new Map(),patterns=[];
     let incomplete=false;
     const safe=(value)=>typeof value==="string"&&value.length>0&&value.length<=500&&!/[\x00-\x1f\x7f]/.test(value);
+    const tuningProfiles=new Map(),ambiguousProfiles=new Set();
+    const savedProfiles=project.tuning_profiles?.tuning_profiles_impedance_geometric;
+    for(const item of (Array.isArray(savedProfiles)?savedProfiles:[]).slice(0,256)){
+      const name=item?.profile_name;
+      if(!safe(name)||ambiguousProfiles.has(name))continue;
+      if(tuningProfiles.has(name)){tuningProfiles.delete(name);ambiguousProfiles.add(name);continue;}
+      const layers=new Map();
+      for(const layer of (Array.isArray(item.layer_entries)?item.layer_entries:[]).slice(0,64)){
+        const name=layer?.signal_layer;
+        if(typeof name!=='string'||!name.endsWith('.Cu')||!safe(name)||!Number.isFinite(layer.width)||layer.width<=0)continue;
+        const references=[layer.top_reference_layer,layer.bottom_reference_layer].filter(value=>safe(value)&&value.endsWith('.Cu')&&value!==name);
+        layers.set(name,{widthMm:layer.width/1e6,gapMm:Number.isFinite(layer.diff_pair_gap)&&layer.diff_pair_gap>0?layer.diff_pair_gap/1e6:null,references});
+      }
+      tuningProfiles.set(name,{name,kind:item.type===1?'differential':item.type===0?'single-ended':null,
+        targetOhms:Number.isFinite(item.target_impedance)&&item.target_impedance>0?item.target_impedance:null,layers});
+    }
     if(!Array.isArray(settings.classes))throw new Error("Saved net_settings.classes must be an array.");
     if(settings.classes.length>256)throw new Error("Project exceeds 256 net classes.");
     for(const [index,item] of settings.classes.entries()) {
       if(!safe(item?.name)){warnings.add("An invalid net class definition was omitted.");incomplete=true;continue;}
       if(classes.some(c=>c.name===item.name))throw new Error("Project has duplicate net class names.");
-      classes.push({name:item.name,pcbColor:savedColor(item.pcb_color),schematicColor:savedColor(item.schematic_color),priority:item.name==="Default"?Number.MAX_SAFE_INTEGER:Number.isFinite(item.priority)?item.priority:index});
+      classes.push({name:item.name,pcbColor:savedColor(item.pcb_color),schematicColor:savedColor(item.schematic_color),tuningProfile:safe(item.tuning_profile)?item.tuning_profile:null,priority:item.name==="Default"?Number.MAX_SAFE_INTEGER:Number.isFinite(item.priority)?item.priority:index});
       if(item.nets!==undefined){warnings.add("Legacy per-class nets are not interpreted; resave the project in current KiCad.");incomplete=true;}
     }
     if(!classes.some(c=>c.name==="Default"))classes.push({name:"Default",priority:Number.MAX_SAFE_INTEGER});
@@ -3346,7 +3487,17 @@
       patterns.push({pattern:item.pattern,netclass:item.netclass});addImplicit(item.netclass);
     }
     if(settings.netclass_chain_assignments!==undefined){warnings.add("Chain-derived net class assignments are not evaluated.");incomplete=true;}
-    return {classes,assignments,patterns,warnings:[...warnings],incomplete};
+    return {classes,assignments,patterns,warnings:[...warnings],incomplete,tuningProfiles};
+  }
+  function netTuningProfile(name,config){
+    if(!name||!config?.tuningProfiles?.size)return null;
+    const names=netClasses(name,config);
+    if(!names.length)return null;
+    for(const className of new Set([...names,'Default'])){
+      const profile=config.classes.find(item=>item.name===className)?.tuningProfile;
+      if(profile)return config.tuningProfiles.get(profile)||null;
+    }
+    return null;
   }
   function wildcard(pattern,name) {
     // Greedy glob matching with bounded lengths, no constructed regular expression.
@@ -3724,7 +3875,7 @@
     return {results,total,truncated:total>limit,error:null,warnings};
   }
 
-  const api={LIMITS,compile,createIndex,search,parseNetClasses,netClasses,savedColor,netClassColor,expandBusExpression,extractBuses,extractTextVariables};root.KiCadProjectSearch=api;
+  const api={LIMITS,compile,createIndex,search,parseNetClasses,netClasses,savedColor,netClassColor,netTuningProfile,expandBusExpression,extractBuses,extractTextVariables};root.KiCadProjectSearch=api;
   if(typeof module==="object" && module.exports)module.exports=api;
 })(typeof globalThis==="object"?globalThis:this);
 
@@ -3864,8 +4015,8 @@
   const text=(value,max=500)=>String(value??'').slice(0,max);
   const normalizedScope=scope=>({repository:scope?.repository||'',ref:scope?.ref||'',provider:scope?.provider||'github',host:scope?.host||'https://github.com'});
   const scopeKey=scope=>JSON.stringify(Object.values(normalizedScope(scope)));
-  const reportPath=path=>/\.(wbk|raw|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||(/\.json$/i.test(path)&&/draftsman|simulat|spice|emerge|report|analysis|(?:^|[._/-])(?:erc|drc)(?:[._/-]|$)/i.test(path));
-  const viewFor=path=>/draftsman/i.test(path)?'draftsman':/\.(wbk|raw|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||/simulat|spice|emerge/i.test(path)?'simulation':undefined;
+  const reportPath=path=>/\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||(/\.json$/i.test(path)&&/draftsman|simulat|spice|emerge|report|analysis|(?:^|[._/-])(?:erc|drc)(?:[._/-]|$)/i.test(path));
+  const viewFor=path=>/draftsman/i.test(path)?'draftsman':/\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||/simulat|spice|emerge/i.test(path)?'simulation':undefined;
   function sameScope(source,scope){return source&&scopeKey(source)===scopeKey(scope);}
   function scopedDrafts(storage,scope){
     const drafts=[];let total=0;
@@ -4055,7 +4206,7 @@
   const projectStem=path=>path.replace(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|prjpcb|schdoc|pcbdoc)$/i,'');
   const folder=path=>path.split('/').slice(0,-1).join('/');
   function relatedInventory(inventory,paths,anchors){
-    const supported=/\.(?:kicad_pro|pro|prjpcb|wbk|raw|csv|tsv|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl|kicad_wks|kicad_dru|kicad_sym|kicad_mod|step|stp|wrl|glb|svg|png|bmp|jpe?g)$/i;
+    const supported=/\.(?:kicad_pro|pro|prjpcb|wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl|kicad_wks|kicad_dru|kicad_sym|kicad_mod|step|stp|wrl|glb|svg|png|bmp|jpe?g)$/i;
     const entries=inventory.slice(0,LIMITS.inventory);
     const valid=entries.filter(item=>safePath(item?.path));
     const projectFile=/\.(?:kicad_pro|pro|prjpcb)$/i;
@@ -4233,7 +4384,7 @@
     const input=make('input');input.type='search';input.placeholder='Search open KiCad project';input.autocomplete='off';input.maxLength=2048;
     input.setAttribute('aria-label','Search open KiCad project');input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-expanded','false');
     const popover=make('div');popover.className='workspace-project-search-popup';popover.hidden=true;
-    const status=make('p','Search saved objects, files, simulations and PrintView. Ctrl+K to focus.');status.className='workspace-search-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    const status=make('p','Search saved objects, files and simulations. Ctrl+K to focus.');status.className='workspace-search-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     const list=make('div');list.id='workspace-search-results-'+(++nextId);list.setAttribute('role','listbox');input.setAttribute('aria-controls',list.id);
     const coverage=make('details'),warnings=make('p');
     coverage.className='workspace-search-coverage';coverage.hidden=true;
@@ -4252,16 +4403,17 @@
       if(rows[active]){input.setAttribute('aria-activedescendant',rows[active].id);rows[active].scrollIntoView?.({block:'nearest'});}
     }
     function render(result,pending=false){
+      const results=result.results.filter(item=>item.kind!=='draft'&&item.view!=='draftsman'&&!/\.kivi-draft\.json$/i.test(item.path||''));
       const previous=rows[active]?.result;
       const sameResult=item=>previous&&item.kind===previous.kind&&item.path===previous.path&&
         (item.uuid||item.id||item.label)===(previous.uuid||previous.id||previous.label);
       status.textContent=result.error||(
-        `${result.results.length} result${result.results.length===1?'':'s'}${pending?' · Indexing related files…':result.truncated?' · More matches available':''}`
+        `${results.length} result${results.length===1?'':'s'}${pending?' · Indexing related files…':result.truncated?' · More matches available':''}`
       );
       warnings.textContent=pending?'':result.warnings.filter(w=>!w.startsWith('Coverage:')).join(' ');
       coverage.hidden=!warnings.textContent;
       list.replaceChildren();rows=[];active=-1;input.removeAttribute('aria-activedescendant');
-      for(const [i,item]of result.results.entries()){
+      for(const [i,item]of results.entries()){
         const row=make('div');row.className='workspace-search-result';row.id=list.id+'-'+i;row.setAttribute('role','option');row.setAttribute('aria-selected','false');
         const button=make('button');button.type='button';button.className='workspace-search-open';
         const matched=item.detail&&item.detail!==item.label?make('small',item.detail):null;
@@ -4273,7 +4425,7 @@
         if(item.canShow3D){const three=make('button','Show in 3D');three.type='button';three.className='workspace-search-3d';three.addEventListener('click',()=>open({...item,view:'3d'}));row.append(three);}
         row.result=item;list.append(row);rows.push(row);
       }
-      const selected=result.results.findIndex(sameResult);
+      const selected=results.findIndex(sameResult);
       if(selected>=0)activate(selected);
     }
     async function run(){

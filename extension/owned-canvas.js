@@ -78,6 +78,7 @@ bool resolveStyle(uvec4 meta, vec4 baseColor, out vec4 outColor, out bool matche
   bool isZone = (flags & 256u) != 0u;
   bool isZoneOutline = (flags & 512u) != 0u;
   bool isFrame = (flags & 1024u) != 0u;
+  bool isDnp = (flags & 2048u) != 0u;
 
   if (isFrame) {
     if ((u_zoneMask & 4u) == 0u || u_pass != 0) return false;
@@ -121,8 +122,9 @@ bool resolveStyle(uvec4 meta, vec4 baseColor, out vec4 outColor, out bool matche
 
   if (u_highlightState == 3 && !isEdge) return false;
   if (u_highlightState == 2) {
-    vec3 ctxRgb = isEdge ? baseColor.rgb : mix(u_baseGray, baseColor.rgb, 0.08);
-    float a = isEdge ? min(1.0, lAlpha) : min(u_dimAlpha, lAlpha) * baseColor.a;
+    vec3 ctxRgb = isEdge || isDnp ? baseColor.rgb : mix(u_baseGray, baseColor.rgb, 0.08);
+    float dimAlpha = isDnp ? 0.65 : u_dimAlpha;
+    float a = isEdge ? min(1.0, lAlpha) : min(dimAlpha, lAlpha) * baseColor.a;
     outColor = vec4(ctxRgb, a);
     return true;
   }
@@ -430,6 +432,7 @@ class WebGL2Scene {
   compile(viewport, helpers) {
     const primitives = viewport.primitives || [];
     const netColorRef = viewport.netClassColors || null;
+    const dnpSymbols = viewport.dnpSymbolIds;
     const key = {
       primitives,
       length: primitives.length,
@@ -437,6 +440,7 @@ class WebGL2Scene {
       pcb: Boolean(viewport.pcb),
       pinOne: Boolean(viewport.showPinOneMarkers),
       netColorRef,
+      dnpSymbols,
     };
     if (
       this.compiledKey &&
@@ -445,7 +449,8 @@ class WebGL2Scene {
       this.compiledKey.dark === key.dark &&
       this.compiledKey.pcb === key.pcb &&
       this.compiledKey.pinOne === key.pinOne &&
-      this.compiledKey.netColorRef === key.netColorRef
+      this.compiledKey.netColorRef === key.netColorRef &&
+      this.compiledKey.dnpSymbols === key.dnpSymbols
     ) {
       return;
     }
@@ -593,12 +598,15 @@ class WebGL2Scene {
       if (p.kind === 'zone') flags |= 256;
       else if (p.kind === 'zone-outline') flags |= 512;
       if (p.frame) flags |= 1024;
+      const dnp = !p.frame && dnpSymbols?.has(p.ownerUuid || p.uuid);
+      if (dnp) flags |= 2048;
 
       const pinOne = viewport.pcb && viewport.showPinOneMarkers && p.pinOne && !p.hole ? pinOneHex : null;
       const netCol = netColorRef?.get(p) || null;
       let strokeStr;
       if (p.hole) strokeStr = '#000000';
       else if (p.kind === 'via') strokeStr = '#c5aa6c';
+      else if (dnp) strokeStr = viewport.dnpSymbolColor;
       else if (pinOne || netCol) strokeStr = pinOne || netCol;
       else if (p.sourceColor) strokeStr = p.sourceColor;
       else if (viewport.pcb) strokeStr = layerColors?.reviewColorFor?.(layer, viewport.dark) || p.color || '#819baa';
@@ -922,14 +930,15 @@ class WebGL2Scene {
             } else {
               const isEdge = (flags & 64) !== 0;
               if (highlightState === 3 && !isEdge) continue;
-              if (highlightState === 2 && !isEdge) {
+              if (highlightState === 2 && !isEdge && (flags & 2048) === 0) {
                 cr = baseGray[0] * 0.92 + (poly.rgba[0] / 255) * 0.08;
                 cg = baseGray[1] * 0.92 + (poly.rgba[1] / 255) * 0.08;
                 cb = baseGray[2] * 0.92 + (poly.rgba[2] / 255) * 0.08;
                 ca = Math.min(dimAlpha, lAlpha) * (poly.rgba[3] / 255);
               } else {
                 cr = poly.rgba[0] / 255; cg = poly.rgba[1] / 255; cb = poly.rgba[2] / 255;
-                ca = (poly.rgba[3] / 255) * lAlpha;
+                const alpha = highlightState === 2 && (flags & 2048) !== 0 ? Math.min(0.65, lAlpha) : lAlpha;
+                ca = (poly.rgba[3] / 255) * alpha;
               }
             }
           }
@@ -1376,6 +1385,8 @@ root.KiCadWebGL2 = KiCadWebGL2;
       });
     }
 
+    get dnpSymbolIds(){return this.pcb?null:this.dnpSymbolsByFile?.get(this.document?.filename);}
+    get dnpSymbolColor(){return this.dark?'#c0a5dd':'#73538b';}
     get primitives(){return this._primitives;}
     set primitives(value){this.hoverNet=null;this.hoverParts=null;if(this.hoverCanvas)this.hoverCanvas.hidden=true;this.releaseImages();if(this._spatialWarmHandle!=null){root.cancelIdleCallback?.(this._spatialWarmHandle);this._spatialWarmHandle=null;}this._primitives=value;this.spatialIndex=null;this.boardBounds=null;this.geometryBounds=new WeakMap();this.textBoundsCache=new WeakMap();this.pointCache=new WeakMap();this.pathCache=new WeakMap();this.pathCachePoints=0;this.pathCacheCount=0;this.ownedGeometry=new Map();let maxPad=0,hasUnmeasuredPad=false;for(const p of value||[]){
       if(p.kind==='pad'&&!p.hole&&p.layer?.endsWith('.Cu')){
@@ -1670,6 +1681,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
         if(!skipDenseText&&overlays.length){
           const picked=new Set(this.selected?.kind==='footprint-hit'?(this.ownedGeometry.get(this.selected.ownerUuid||this.selected.uuid)||[]):this.selected?[this.selected]:[]);
           let paintedText=0;
+          const dnpSymbols=this.dnpSymbolIds;
           for(let i=0;i<overlays.length;i++){
             const p=overlays[i],matches=this.netPrimitives.has(p)||(!this.netHighlight&&picked.has(p));
             const minTextPx=this.pcb&&overlays.length>1500?4.2:this.pcb&&overlays.length>500?3.0:1.8;
@@ -1686,6 +1698,9 @@ root.KiCadWebGL2 = KiCadWebGL2;
             const opacity=Math.min(dim&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(this.pcb?.045:.38):1,layerDim?.18:1);
             const contextGray=dim&&this.highlightMode!=='bright'&&!p.frame;
             const style={color:contextGray?(this.pcb&&p.layer?root.KiCadLayerColors?.contextColorFor?.(p.layer,this.dark)||(this.dark?'#87919b':'#737b83'):(this.dark?'#87919b':'#737b83')):color,opacity:matches?1:opacity};
+            if(!p.frame&&dnpSymbols?.has(p.ownerUuid||p.uuid)&&(contextGray||!matches||this.selectionColor==='source')){
+              style.color=this.dnpSymbolColor;if(contextGray)style.opacity=.65;
+            }
             this.paint(p,style);
           }
         }
@@ -1781,6 +1796,17 @@ root.KiCadWebGL2 = KiCadWebGL2;
     }
     textMaxSpan(p,zoom){return (String(p.text||'').length+3)*Math.max(p.fontHeight||p.size||1.27,p.fontWidth||0,(p.minPixelSize||1)/zoom)*1.6+4/zoom;}
     inView(p,view){const zoom=this.viewport.camera.zoom,margin=3/zoom;let box;if(p.type==='text'){if(Number.isFinite(p.x)&&Number.isFinite(p.y)&&!Number.isFinite(p.maxTextWidth)){const s=this.textMaxSpan(p,zoom);if(p.x-s>=view.x-margin&&p.x+s<=view.x+view.w+margin&&p.y-s>=view.y-margin&&p.y+s<=view.y+view.h+margin)return true;}box=this.textBounds(p);}else{box=this.geometryBounds.get(p);if(box===undefined){box=spatialBounds(p);this.geometryBounds.set(p,box||null);}}if(!box)return true;return box.x+box.w>=view.x-margin&&box.x<=view.x+view.w+margin&&box.y+box.h>=view.y-margin&&box.y<=view.y+view.h+margin;}
+    viewportCaptureLayers(){
+      const win=this.canvas.ownerDocument.defaultView;
+      const shown=canvas=>canvas&&win.getComputedStyle(canvas).display!=='none'&&
+        win.getComputedStyle(canvas).visibility==='visible'&&Number(win.getComputedStyle(canvas).opacity)>0;
+      if(shown(this.webgl?.canvas)){
+        if(!this.drawWebGL(this.isMoving()))throw Error('The active layout graphics could not be captured.');
+      }else if(shown(this.motion?.canvas)&&!this.motionFrame()){
+        throw Error('The moving viewport could not be captured. Try again once it settles.');
+      }
+      return [this.webgl?.canvas,this.motion?.canvas,this.canvas,this.hoverCanvas].filter(shown);
+    }
     draw(){
       this.setHoverNet(null);
       if(this.motionTimer!==null){clearTimeout(this.motionTimer);this.motionTimer=null;}this.wheelMotion=false;
@@ -1825,7 +1851,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       const view=c.bbox;
       const margin=3/c.zoom;
       const fastProj=!c.quarterTurns&&!c.flipped,halfW=c.width/2,halfH=c.height/2,camX=c.center.x,camY=c.center.y,camZ=c.zoom;
-      const isDefaultPaint=this.paint===Viewport.prototype.paint;
+      const isDefaultPaint=this.paint===Viewport.prototype.paint,dnpSymbols=this.dnpSymbolIds;
       let lineBatch=null,circleBatch=null,polyBatch=null,batched=0,batches=0;const selectedPaint=[],drillPaint=[];
       const flushLines=()=>{if(lineBatch){ctx.stroke();ctx.restore();lineBatch=null;batches++;}};
       const flushCircles=()=>{if(circleBatch){ctx.fill();ctx.restore();circleBatch=null;batches++;}};
@@ -1887,6 +1913,10 @@ root.KiCadWebGL2 = KiCadWebGL2;
         const color=p.kind==='via'?'#c5aa6c':matches&&!p.hole?(this.selectionColor==='layer'&&this.pcb&&p.layer?root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color:this.selectionColor!=='source'&&this.selectionColor!=='layer'?(this.pcb?'#ffe18b':this.dark?'#78d5ff':'#006ca8'):pinOneColor||netColor):pinOneColor||netColor,opacity=Math.min(dim&&!p.hole&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(this.pcb?.045:.38):1,layerDim&&!p.hole?.18:1);
         const contextGray=dim&&this.highlightMode!=='bright'&&!p.hole&&!p.frame;
         const style={color:contextGray?(this.pcb&&p.layer?root.KiCadLayerColors?.contextColorFor?.(p.layer,this.dark)||(this.dark?'#87919b':'#737b83'):(this.dark?'#87919b':'#737b83')):color,opacity:matches&&!p.hole?1:opacity};
+        if(!p.frame&&dnpSymbols?.has(p.ownerUuid||p.uuid)&&(contextGray||!matches||this.selectionColor==='source')){
+          style.color=this.dnpSymbolColor;if(contextGray)style.opacity=.65;
+          if(p.fill==='background')style.fillColor=this.dark?'#32322a':'#ffffc2';
+        }
         if(isDefaultPaint&&!matches&&!p.frame&&(style.opacity===1||contextGray)&&(p.opacity===undefined||p.opacity===1)&&!(this.pcb&&this.netHighlight&&this.highlightMode!=='bright'&&p.hole)){
           if(!p.hole&&p.type==='line'&&!p.fill&&!p.lineStyle&&p.stroke!==false){batchLine(p,style.color,style.opacity);continue;}
           if((p.type==='circle'||p.type==='pad'&&p.r)&&p.r&&(p.fill===true||p.hole)&&!p.lineStyle&&!p.fillColor){batchCircle(p,style.color,style.opacity);continue;}
@@ -1937,7 +1967,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
 
       const ctx=this.ctx,c=this.viewport.camera;ctx.save();let color=style.color||p.color||'#819baa';if(p.hole)color=this.paperVisible?this.paperColor():this.background();else if(!style.color){if(!this.pcb&&!p.sourceColor)color=schematicColor(color,this.dark);else if(p.layer&&root.KiCadLayerColors?.reviewColorFor)color=root.KiCadLayerColors.reviewColorFor(p.layer,this.dark);}
 
-      ctx.strokeStyle=color;ctx.fillStyle=style.color?color:['color','hatch','reverse_hatch','cross_hatch'].includes(p.fill)&&p.fillColor?p.fillColor:p.fill==='background'?(this.dark?'#32322a':'#ffffc2'):color;ctx.globalAlpha=Math.max(0,Math.min(1,(this.netPrimitives.has(p)&&!p.hole?1:Number.isFinite(p.opacity)?p.opacity:1)*(style.opacity??1)));ctx.lineWidth=Math.max(.65,(p.width||.15)*c.zoom);if(this.netPrimitives.has(p)&&!p.hole)ctx.lineWidth+=1.5;if(style.hover)ctx.lineWidth+=2;ctx.lineCap='round';ctx.lineJoin='round';const dashUnit=Math.max(1,ctx.lineWidth),dash={dash:[11,4],dot:[.2,4],dash_dot:[11,4,.2,4],dash_dot_dot:[11,4,.2,4,.2,4]}[p.lineStyle];ctx.setLineDash?.(dash?dash.map(n=>n*dashUnit):[]);
+      ctx.strokeStyle=color;ctx.fillStyle=style.fillColor||(style.color?color:['color','hatch','reverse_hatch','cross_hatch'].includes(p.fill)&&p.fillColor?p.fillColor:p.fill==='background'?(this.dark?'#32322a':'#ffffc2'):color);ctx.globalAlpha=Math.max(0,Math.min(1,(this.netPrimitives.has(p)&&!p.hole?1:Number.isFinite(p.opacity)?p.opacity:1)*(style.opacity??1)));ctx.lineWidth=Math.max(.65,(p.width||.15)*c.zoom);if(this.netPrimitives.has(p)&&!p.hole)ctx.lineWidth+=1.5;if(style.hover)ctx.lineWidth+=2;ctx.lineCap='round';ctx.lineJoin='round';const dashUnit=Math.max(1,ctx.lineWidth),dash={dash:[11,4],dot:[.2,4],dash_dot:[11,4,.2,4],dash_dot_dot:[11,4,.2,4,.2,4]}[p.lineStyle];ctx.setLineDash?.(dash?dash.map(n=>n*dashUnit):[]);
 
       if(p.type==='text'){const q=c.world_to_screen(p);ctx.translate(q.x,q.y);ctx.rotate(((p.angle||0)*(c.flipped?-1:1)+c.quarterTurns*90)*Math.PI/180);if(p.mirror&&!c.flipped)ctx.scale(-1,1);ctx.font=this.textFont(p);ctx.textAlign=p.align||'center';ctx.textBaseline=p.baseline||'middle';const height=p.fontHeight||p.size||1.27;if(p.fontWidth&&height>0)ctx.scale(p.fontWidth/height,1);const lines=this.displayTextLines(p);lines.forEach((text,i)=>ctx.fillText(text,0,(i-(lines.length-1)/2)*height*c.zoom*(p.lineSpacing||1.5)));ctx.restore();return;}
       if(p.type==='image'){const entry=this.imageResource(p);if(entry.ready&&p.points?.length===4){const [a,b,,d]=p.points.map(point=>c.world_to_screen(point));ctx.transform((b.x-a.x)/p.pixelWidth,(b.y-a.y)/p.pixelWidth,(d.x-a.x)/p.pixelHeight,(d.y-a.y)/p.pixelHeight,a.x,a.y);ctx.drawImage(entry.image,0,0);}ctx.restore();return;}

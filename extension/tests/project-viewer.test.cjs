@@ -4,10 +4,10 @@ function runtime(fetchFile,inventoryFiles=null,inventoryError=null,options={}){
  class Element extends EventTarget{get ownerDocument(){return context.document;}get firstChild(){return this.children[0];}constructor(){super();this.children=[];this.value='';this.hidden=false;this.style={};this.dataset={};this.attributes={};this.text='';}append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;this.text='';}setAttribute(k,v){this.attributes[k]=String(v);}set textContent(v){this.text=String(v);this.children=[];}get textContent(){return this.text+this.children.map(n=>n.textContent).join(' ');}getBoundingClientRect(){return{left:0,top:0,width:800,height:600};}getContext(){return new Proxy({},{get:(o,k)=>o[k]||(()=>{}),set:(o,k,v)=>(o[k]=v,true)});}}
  const elements=new Map(),get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},requests=[],handlers={};let mounted=null;
  const bodyClasses=new Set();const classList={add:(...names)=>names.forEach(n=>bodyClasses.add(n)),remove:(...names)=>names.forEach(n=>bodyClasses.delete(n)),toggle:(n,force)=>{const enabled=typeof force==='boolean'?force:!bodyClasses.has(n);if(enabled)bodyClasses.add(n);else bodyClasses.delete(n);return enabled;},contains:n=>bodyClasses.has(n)};
- const parentMessages=[];const context={setTimeout:(fn,ms)=>{const timer=setTimeout(fn,ms);timer.unref();return timer;},clearTimeout,parent:{postMessage:(message,origin)=>parentMessages.push({message,origin})},AbortController,KiCadLoading:options.loading,URLSearchParams,TextEncoder,TextDecoder,Map,Set,console,location:{origin:'https://viewer.test',search:'?repository=wayri/review&ref='+encodeURIComponent(options.ref||'main')+'&file='+encodeURIComponent(options.file||'board.kicad_pro')+(options.projectOnly?'&projectOnly=1':'')},document:{querySelector:()=>null,getElementById:get,createElement:()=>new Element(),createElementNS:()=>new Element(),body:{dataset:{},classList},documentElement:{style:{}}},addEventListener:(type,fn)=>handlers[type]=fn,
- KiCadReviewWorkspace:require('../review-workspace.js'),KiCadGitHub:require('../parsing.js'),KiCadProjectSettings:require('../project-settings.js'),KiCadProjectSettingsUI:require('../project-settings-ui.js'),KiCadBoardSetupUI:require('../board-setup-ui.js'),KiCadGerberRenderer:require('../gerber-renderer.js'),KiCadUIIcons:{decorate(){}},
+ const parentMessages=[];const context={setTimeout:(fn,ms)=>{const timer=setTimeout(fn,ms);timer.unref();return timer;},clearTimeout,URL,parent:{postMessage:(message,origin)=>parentMessages.push({message,origin})},AbortController,KiCadLoading:options.loading,URLSearchParams,TextEncoder,TextDecoder,Map,Set,console,location:{href:'https://viewer.test/project-viewer.html',origin:'https://viewer.test',search:'?repository=wayri/review&ref='+encodeURIComponent(options.ref||'main')+'&file='+encodeURIComponent(options.file||'board.kicad_pro')+(options.projectOnly?'&projectOnly=1':'')},document:{addEventListener(){},querySelector:()=>null,getElementById:get,createElement:()=>new Element(),createElementNS:()=>new Element(),body:{dataset:{},classList},documentElement:{style:{}}},addEventListener:(type,fn)=>handlers[type]=fn,
+ KiCadProjectLaunch:require('../project-launch.js'),KiCadReviewWorkspace:require('../review-workspace.js'),KiCadGitHub:require('../parsing.js'),KiCadProjectSettings:require('../project-settings.js'),KiCadProjectSettingsUI:require('../project-settings-ui.js'),KiCadBoardSetupUI:require('../board-setup-ui.js'),KiCadGerberRenderer:require('../gerber-renderer.js'),KiCadUIIcons:{decorate(){}},
  KiCadOwnedCanvas:{mount(host,options){mounted=new EventTarget();Object.assign(mounted,{...options,canvas:new Element(),viewport:{camera:new(require('../owned-canvas.js').Camera)(800,600)},resize(){},zoom_to_board(){},draw(){this.renderPrimitives?.(this.canvas.getContext(),this.viewport.camera,this);},dispose(){}});mounted.canvas.width=800;mounted.canvas.height=600;return mounted;}},
- chrome:{runtime:{getURL:name=>name,sendMessage:async request=>{requests.push(request);if(request.type==='project-inventory'&&inventoryError)return{ok:false,error:inventoryError};if(request.type==='project-inventory')return{ok:true,result:{snapshotRef:'a'.repeat(40),warnings:[],files:inventoryFiles||[{path:'board.kicad_pro'},{path:'top.gbr'},{path:'bottom.gbr'}]}};try{return{ok:true,result:{path:request.file,content:await fetchFile(request.file)}};}catch(e){return{ok:false,error:e.message};}}}}};
+ chrome:{runtime:{getURL:name=>name,sendMessage:async request=>{requests.push(request);const issue=request.type==='project-inventory'&&(typeof inventoryError==='function'?inventoryError():inventoryError);if(issue)return{ok:false,error:issue};if(request.type==='project-inventory')return{ok:true,result:{snapshotRef:'a'.repeat(40),warnings:[],files:inventoryFiles||[{path:'board.kicad_pro'},{path:'top.gbr'},{path:'bottom.gbr'}]}};try{return{ok:true,result:{path:request.file,content:await fetchFile(request.file)}};}catch(e){return{ok:false,error:e.message};}}}}};
  if(options.vscode)context.KiCadVSCodeContext={search:context.location.search};
  if(options.engineeringLauncher)context.KiCadEngineeringLauncher=options.engineeringLauncher;
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../project-viewer.js'),'utf8'),context);return{get,requests,canvas:()=>mounted,handlers,bodyClasses,parentMessages,context};
@@ -61,7 +61,7 @@ test('PCB selection opens one drawing preview; explicit setup retains saved laye
  focusControl.onclick();assert.equal(view.bodyClasses.has('focus-drawing'),true);
 
  view.get('projectTreeToggle').onclick();assert.equal(view.get('projectTreeToggle').attributes['aria-expanded'],'false');view.get('projectTreeToggle').onclick();assert.equal(view.get('projectTreeToggle').attributes['aria-expanded'],'true');
- view.get('drawingPreview').children[0].children.find(n=>n.textContent==='Close preview').onclick();assert.equal(view.get('drawingPreview').children.length,0);
+ view.get('drawingPreview').children[0].children.find(n=>n.attributes['aria-label']==='Close preview').onclick();assert.equal(view.get('drawingPreview').children.length,0);
  await view.get('loadBoardSetup').onclick();assert.equal(view.get('stackupPanel').hidden,false);assert.match(view.get('stackupContent').textContent,/1.6 mm/);assert.match(view.get('stackupContent').textContent,/F.Cu/);assert.match(view.get('stackupContent').textContent,/no saved physical stackup/);assert.doesNotMatch(view.get('stackupContent').textContent,/FR4/);
 });
 test('project folders start collapsed outside the active path and expand for search',async()=>{
@@ -75,10 +75,10 @@ test('project folders start collapsed outside the active path and expand for sea
 
 test('failed project metadata still opens the requested file and discloses unpinned incomplete structure',async()=>{
  const view=runtime(async()=>'{"board":{"design_settings":{"rules":{"min_clearance":0.2}}}}',null,'GitHub API rate limit reached.');await tick();
- view.get('settingsTab').onclick();assert.equal(view.get('projectFile').textContent,'board.kicad_pro');assert.match(view.get('settingSections').textContent,/Board constraints/);assert.match(view.get('inventoryNote').textContent,/rate limit.*not been pinned/);assert.equal(view.requests.find(r=>r.type==='project-file').ref,'main');assert.equal(view.get('loadBoardSetup').disabled,true);
+ view.get('settingsTab').onclick();assert.equal(view.get('projectFile').textContent,'board.kicad_pro');assert.match(view.get('settingSections').textContent,/Board constraints/);assert.match(view.get('inventoryNote').textContent,/Branch revision unverified/);assert.equal(view.get('projectRecovery').hidden,true);assert.equal(view.requests.find(r=>r.type==='project-file').ref,'main');assert.equal(view.get('loadBoardSetup').disabled,true);
 });
 test('failed metadata and source reads end loading with an actionable error and filename',async()=>{
- const view=runtime(async()=>{throw Error('GitHub authentication failed (HTTP 401). Reconnect your account.');},null,'GitHub denied this request.');await tick();assert.equal(view.get('projectFile').textContent,'board.kicad_pro');assert.match(view.get('projectStatus').textContent,/Unable to load board.kicad_pro.*Reconnect/);assert.doesNotMatch(view.get('projectFile').textContent,/Loading/);
+ const view=runtime(async()=>{throw Error('GitHub authentication failed (HTTP 401). Reconnect your account.');},null,'GitHub denied this request.');await tick();assert.equal(view.get('projectFile').textContent,'board.kicad_pro');assert.match(view.get('projectRecovery').textContent,/board\.kicad_pro.*Reconnect/);assert.doesNotMatch(view.get('projectFile').textContent,/Loading/);
 });
 
 
@@ -142,15 +142,45 @@ test('embedded project settings retains the file launch page and builds settings
 
 test('failed inventory retains an explicit commit without claiming its branch is unpinned',async()=>{
  const sha='c'.repeat(40),view=runtime(async()=> '{}',null,'Website HTTP404',{ref:sha});await tick();
- assert.match(view.get('inventoryNote').textContent,/requested commit is retained/);assert.doesNotMatch(view.get('inventoryNote').textContent,/not been pinned/);assert.equal(view.requests.find(r=>r.type==='project-file').ref,sha);assert.equal(view.get('projectRevision').textContent,sha);
+ assert.match(view.get('inventoryNote').textContent,/File list unavailable/);assert.equal(view.get('projectRecovery').hidden,true);assert.equal(view.requests.find(r=>r.type==='project-file').ref,sha);assert.equal(view.get('projectRevision').textContent,sha);
 });
 
-test('failed repository files offer local folder rendering without connecting a review account',async()=>{
- const view=runtime(async()=>{throw Error('Website access unavailable');});await tick();
- assert.match(view.get('projectStatus').textContent,/needs no GitHub\/GitLab app authorization/);
- assert.equal(view.get('projectStatus').children.find(n=>n.href).href,'local-viewer.html');
- assert.ok(view.requests.every(r=>['project-inventory','project-file'].includes(r.type)));
- const native=runtime(async()=>{throw Error('Unavailable');},null,null,{vscode:true});await tick();assert.equal(native.get('projectStatus').children.some(n=>n.href),false);
+test('project recovery retries inventory and the file, preserves the commit, and exits on success',async()=>{
+ let available=false;
+ const sha='c'.repeat(40),view=runtime(async()=>{if(!available)throw Error('Project file is unavailable at this commit.');return '{}';},null,()=>available?null:'Website access unavailable',{ref:sha});await tick();
+ const card=view.get('projectRecovery'),actions=card.children.find(n=>n.className==='project-recovery-actions');
+ assert.equal(view.bodyClasses.has('project-load-failed'),true);
+ assert.equal(card.hidden,false);
+ assert.match(card.textContent,/The file list and the requested file couldn’t be loaded/);
+ assert.match(card.textContent,/Website access unavailable/);
+ assert.ok(actions.children.some(n=>n.href==='https://github.com/wayri/review/tree/'+sha));
+ assert.ok(actions.children.some(n=>n.href==='local-viewer.html'));
+ assert.match(view.get('inventoryNote').textContent,/File list unavailable/);
+ assert.ok(view.requests.every(r=>['project-inventory','project-file'].includes(r.type)&&r.ref===sha));
+ available=true;
+ await actions.children.find(n=>n.textContent==='Retry project').onclick();
+ assert.equal(view.requests.filter(r=>r.type==='project-inventory').length,2);
+ assert.equal(card.hidden,true);
+ assert.equal(view.bodyClasses.has('project-load-failed'),false);
+ assert.equal(view.get('inventoryNote').textContent,'');
+ assert.match(view.get('projectStatus').textContent,/Viewing saved source/);
+});
+
+test('a failed file with a usable inventory has a file-only retry and clears stale drawing controls',async()=>{
+ let available=false;
+ const view=runtime(async file=>{if(file.endsWith('.gbr')&&!available)throw Error('Unavailable');return file.endsWith('.gbr')?gerber:file.endsWith('.kicad_pcb')?'(kicad_pcb (version 20240108) (general (thickness 1.6)) (layers (0 "F.Cu" signal)))':'{}';},[{path:'board.kicad_pro'},{path:'board.kicad_pcb'},{path:'top.gbr'}]);await tick();
+ await view.get('fileTree').children.find(n=>n.textContent==='board.kicad_pcb').onclick();
+ assert.ok(view.get('drawingPreview').children.length);
+ await view.get('fileTree').children.find(n=>n.textContent==='top.gbr').onclick();
+ assert.equal(view.get('drawingPreview').children.length,0);
+ assert.equal(view.get('openDesign').hidden,true);
+ const card=view.get('projectRecovery'),actions=card.children.find(n=>n.className==='project-recovery-actions');
+ available=true;await actions.children.find(n=>n.textContent==='Retry file').onclick();
+ assert.equal(view.requests.filter(r=>r.type==='project-inventory').length,1);
+ assert.equal(card.hidden,true);
+ assert.equal(view.get('gerberPanel').hidden,false);
+ const native=runtime(async()=>{throw Error('Unavailable');},null,null,{vscode:true});await tick();
+ assert.equal(native.get('projectRecovery').children.find(n=>n.className==='project-recovery-actions').children.some(n=>n.href),false);
 });
 
 

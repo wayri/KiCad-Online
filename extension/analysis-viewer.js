@@ -1,4 +1,4 @@
-/* Saved result presentation: local text only, no HTML execution or solver calls. */
+/* Inspect saved analysis files without executing their source. */
 (()=>{'use strict';
  const runtimeSend=message=>globalThis.KiCadChunkedReplies?globalThis.KiCadChunkedReplies.send(chrome.runtime,message):chrome.runtime.sendMessage(message);
  const nativeEditor=Boolean(globalThis.KiCadVSCodeContext&&!globalThis.KiCadAndroidRuntime);
@@ -11,20 +11,36 @@
   if(!['light','dark'].includes(inherited))try{inherited=JSON.parse(localStorage.getItem('kicad:workspace-theme:v1')||'null')?.uiTheme;}catch{}
   applyTheme(['light','dark'].includes(inherited)?inherited:document.body.classList.contains('dark')||matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
  }
- const locate=make('button','Locate net'),drawing=make('select');drawing.setAttribute('aria-label','Drawing for saved signal');locate.title='Highlight the exact saved voltage net in a drawing';$('probeTools').append(drawing,locate);let resultRevision=context.ref;
- function drawingURL(file,net){
-  const params=new URLSearchParams({...context,ref:resultRevision,file,uiTheme:currentTheme(),...(net?{focusNet:net}:{})});
+ const locate=make('button','Locate net'),drawing=make('select'),hoverProbe=make('button','Hover probe in drawing');drawing.setAttribute('aria-label','Drawing for saved signal');locate.title='Highlight the exact saved voltage net in a drawing';$('probeTools').append(drawing,locate);let resultRevision=context.ref;
+ function drawingURL(file,net,probeResult){
+  const params=new URLSearchParams({...context,ref:resultRevision,file,uiTheme:currentTheme(),...(net?{focusNet:net}:{}),...(probeResult?{probeResult}:{})});
   return chrome.runtime.getURL('browser-viewer.html')+'?'+params;
  }
  async function locateSignal(signal,announce){try{
    if(signal?.quantity!=='voltage'||typeof signal.net!=='string'||!signal.net||signal.net.length>500||/[\x00-\x1f\x7f]/.test(signal.net))throw Error('Select a saved voltage trace with an exact net name.');
    if(nativeEditor){const result=await request('analysis-focus-net',{file:globalThis.KiCadVSCodeContext.drawingFile,netName:signal.net});if(!result.delivered)throw Error('Open the original drawing to locate this net.');}
-   else{const file=[...drawing.options].some(option=>option.value===signal.sourcePath)?signal.sourcePath:drawing.value;if(!file)throw Error('Choose a drawing to locate this signal.');if(rootAndroid())window.top.KiCadAndroid.openDrawing(file,{netName:signal.net,ref:resultRevision});else window.open(drawingURL(file,signal.net),'_blank','noopener');}
+   else{const file=[...drawing.options].some(option=>option.value===signal.sourcePath)?signal.sourcePath:drawing.value;if(!file)throw Error('Choose a drawing to locate this signal.');if(rootAndroid())window.top.KiCadAndroid.openDrawing(file,{netName:signal.net,ref:resultRevision});else if(globalThis.KiCadLocalRuntime)globalThis.KiCadLocalWorkspace.openDrawing(file,{netName:signal.net});else window.open(drawingURL(file,signal.net),'_blank','noopener');}
    announce('Locating '+signal.net+'…');
  }catch(error){announce(error.message);}}
  locate.onclick=()=>{const plot=report?.plots[Number($('plot').value)],series=plot?.series?.find(s=>s.name===$('probeTrace').value);return locateSignal(series?.signal,text=>{$('cursor').textContent=text;});};
  drawing.hidden=nativeEditor;
- const familyLabels={kicad:'KiCad simulation',wayricad:'wayriCAD analysis',emerge:'EMerge results',other:'Other / unclassified exports'};
+ hoverProbe.type='button';hoverProbe.hidden=true;
+ $('probeTools').append(hoverProbe);
+ function openProbeDrawing(path,file=drawing.value){
+  if(!file)throw Error('Choose a schematic or PCB drawing first.');
+  if(globalThis.KiCadLocalRuntime)globalThis.KiCadLocalWorkspace.openDrawing(file,{probeResult:path});
+  else window.open(drawingURL(file,null,path),'_blank','noopener');
+ }
+ hoverProbe.onclick=()=>{
+  try{
+   const state=simulation?.getState();
+   const bound=state?.tabs.find(tab=>tab.id===state.activeTabId)?.binding?.path;
+   const path=bound||report?.path;
+   if(!path||/\.wbk$/i.test(path))throw Error('Choose a saved waveform for this workbook tab first.');
+   openProbeDrawing(path);
+  }catch(error){$('status').textContent=error.message;}
+ };
+ const familyLabels={kicad:'KiCad simulation',spice:'SPICE files and results',wayricad:'wayriCAD analysis',emerge:'EMerge results',other:'Other / unclassified exports'};
  const familyFilter=make('select'),familyRow=make('label','Source');familyFilter.id='resultFamily';familyFilter.setAttribute('aria-label','Result source family');familyRow.className='file-picker';
  for(const [value,label]of [['all','All saved results'],...Object.entries(familyLabels)])option(familyFilter,label,value);familyFilter.value='all';familyRow.append(familyFilter);$('file').parentNode.before(familyRow);
  const browse=make('details'),browseLabel=make('summary','Browse results'),viewBar=make('div');
@@ -32,23 +48,111 @@
  browse.className='analysis-file-browser';browse.append(browseLabel,familyRow,fileRow);
  viewBar.className='analysis-toolbar';views.before(viewBar);viewBar.append(views,browse);
  const standalone=!context.repository&&!nativeEditor&&!rootAndroid();
- const localInput=make('input'),localButton=make('button','Open EMerge file');
- localInput.type='file';localInput.hidden=true;
- localInput.accept=['.egres','.json',...Array.from({length:32},(_,i)=>'.s'+(i+1)+'p')].join(',');
+ const libraryMode=query.get('library')==='1';
+ const detached=query.get('detached')==='1';
+ if(libraryMode&&!detached)$('back').hidden=true;
+ const reportMain=document.querySelector('main'),libraryHost=make('section'),libraryBack=make('button','Results library');
+ libraryHost.className='simulation-library-host';libraryHost.hidden=true;
+ libraryBack.type='button';libraryBack.hidden=true;libraryBack.onclick=()=>showLibrary();
+ reportMain.before(libraryHost);$('theme').parentElement.append(libraryBack);
+ const localInput=make('input'),localButton=make('button','Open files');
+ localInput.type='file';localInput.hidden=true;localInput.multiple=true;
+ localInput.accept=['.asc','.net','.cir','.sp','.spi','.spice','.ckt','.scs','.plt','.raw','.fft','.prn','.wbk','.csv','.tsv','.txt','.egres','.json',...Array.from({length:32},(_,i)=>'.s'+(i+1)+'p')].join(',');
  localButton.type='button';localButton.onclick=()=>localInput.click();
- localInput.onchange=()=>{const file=localInput.files[0];localInput.value='';if(file)void load(file.name,file);};
+ let localFiles=null,currentResultPath=libraryMode?null:query.get('file');
+ const detach=make('button','Detach'),detachService=globalThis.KiCadDetachedView;
+ detach.type='button';detach.className='icon-only';detach.title='Detach Simulation';detach.setAttribute('aria-label','Detach Simulation view');
+ if(globalThis.KiCadUIIcons)detach.replaceChildren(KiCadUIIcons.icon('detach'));
+ if(detachService&&context.repository&&!detached&&!nativeEditor&&!rootAndroid()){
+  function openDetachedSimulation(){
+   if(localFiles)throw Error('Open a saved project result to detach Simulation.');
+   const library=reportMain.hidden||!currentResultPath;
+   return detachService.openSimulation({
+    ...context,base:location.href,ref:resultRevision,file:library?query.get('file'):currentResultPath,
+    drawingFile:drawing.value||query.get('drawingFile'),library,resultView:$('resultView').value,
+    uiTheme:currentTheme(),allowLocal:Boolean(globalThis.KiCadLocalRuntime)
+   });
+  }
+  globalThis.KiCadDetachSimulation=openDetachedSimulation;
+  detach.onclick=()=>{
+   libraryHost.querySelector('.analysis-detach-error')?.remove();
+   try{openDetachedSimulation();}catch(error){
+    if(!reportMain.hidden){$('status').textContent=error.message;return;}
+    const message=make('p',error.message);
+    message.className='analysis-detach-error';message.setAttribute('role','status');libraryHost.prepend(message);
+   }
+  };
+  $('theme').before(detach);
+ }
+ localInput.onchange=()=>{
+  const chosen=[...(localInput.files||[])];localInput.value='';if(!chosen.length)return;
+  if(chosen.length>64||chosen.reduce((sum,file)=>sum+file.size,0)>128*1024*1024||
+    chosen.some(file=>file.size>KiCadAnalysisData.MAX_BYTES||!KiCadAnalysisData.candidate(file.name))){
+   $('status').textContent='Choose up to 64 supported files, with a 64 MiB per-file and 128 MiB total budget.';return;
+  }
+  const files=new Map(chosen.map(file=>[file.name,file]));
+  if(files.size!==chosen.length){$('status').textContent='Choose files with distinct names.';return;}
+  localFiles=files;detach.hidden=true;familyFilter.value='all';
+  if(libraryMode||standalone){showLibrary(true);return;}
+  const first=chosen.find(file=>/\.wbk$/i.test(file.name))||
+   chosen.find(file=>KiCadAnalysisData.waveformPath(file.name))||chosen[0];
+  browse.hidden=chosen.length<2&&standalone;filterFiles(first.name);void load(first.name);
+ };
  viewBar.insertBefore(localButton,browse);viewBar.append(localInput);browse.hidden=standalone;
- if(standalone){$('probeTools').hidden=true;$('chart').hidden=true;$('graphControls').hidden=true;$('plot').disabled=true;$('status').textContent='Open a saved EMerge GUI, Touchstone, or Quick EMerge result.';}
- let resultFiles=[],knownFamilies=new Map();
+ if(standalone){$('probeTools').hidden=true;$('chart').hidden=true;$('graphControls').hidden=true;$('plot').disabled=true;$('status').textContent='Open a saved SPICE waveform, netlist, LTspice schematic, KiCad workbook, or analysis report.';}
+ let resultFiles=[],knownFamilies=new Map(),library=null,projectInventory=null;
+ function readInventory(){
+  if(!projectInventory)projectInventory=request('project-inventory',{file:query.get('drawingFile')||query.get('file'),analysisOnly:true})
+   .catch(error=>{projectInventory=null;throw error;});
+  return projectInventory;
+ }
+ function acceptInventory(inventory){
+  resultRevision=inventory.snapshotRef||context.ref;
+  const original=query.get('drawingFile');
+  const paths=[...new Set(inventory.files.filter(file=>/\.kicad_(sch|pcb)$/i.test(file.path)).map(file=>file.path))];
+  if(/\.kicad_(sch|pcb)$/i.test(original||'')&&!paths.includes(original))paths.unshift(original);
+  drawing.replaceChildren();
+  if(paths.length>1&&!paths.includes(original))option(drawing,'Choose drawing…','');
+  for(const path of paths)option(drawing,path,path);
+  if(paths.includes(original))drawing.value=original;
+  resultFiles=[...new Set(inventory.files.filter(file=>KiCadAnalysisData.candidate(file.path)).map(file=>file.path))];
+ }
+ function showLibrary(reset=false){
+  reportMain.hidden=true;libraryHost.hidden=false;libraryBack.hidden=true;
+  $('analysisTitle').textContent='Simulation';$('analysisTitle').removeAttribute('title');$('sourceLabel').textContent='';
+  if(reset){library?.close();library=null;}
+  if(library)return;
+  library=KiCadSimulationResults.openLibrary({
+   document,storage:globalThis.localStorage,container:libraryHost,
+   loadInventory:async()=>{
+    if(localFiles)return {snapshotRef:resultRevision,files:[...localFiles].map(([path,file])=>({path,size:file.size}))};
+    if(standalone)return {files:[]};
+    const inventory=await readInventory();if(!disposed&&!localFiles)acceptInventory(inventory);return inventory;
+   },
+   classify:path=>KiCadAnalysisData.family(path),openLocal:()=>localInput.click(),
+   loadPreview:nativeEditor?undefined:async(path,ref)=>{
+    const local=localFiles?.get(path);
+    if(local?.size>512*1024)throw Error('Preview budget exceeded.');
+    const source=local?await local.arrayBuffer():await readProjectFile(path,{previewOnly:true,ref});
+    return KiCadSimulationResults.preview(path,source);
+   },
+   openReport:(path,ref,viewMode)=>{
+    libraryHost.hidden=true;reportMain.hidden=false;libraryBack.hidden=false;
+    familyFilter.value='all';filterFiles(path);
+    return load(path,viewMode);
+   },
+   linkDrawing:!nativeEditor&&!rootAndroid()&&context.repository&&!localFiles?(path)=>openProbeDrawing(path):undefined
+  });
+ }
  function sourceFamily(path){return knownFamilies.get(path)||KiCadAnalysisData.family(path);}
- function familyDescription(value){return value==='all'?'Choose KiCad simulation, wayriCAD analysis, EMerge results, or unclassified exports.':value==='kicad'?'KiCad workbooks and saved circuit waveforms. Workbooks contain setup, not simulated samples.':value==='wayricad'?'wayriCAD saved plugin results. Spatial fields support 2D/3D overlays and saved-value probing; source PCB placement requires a matching hash.':value==='emerge'?'Saved EMerge GUI, Touchstone, and Quick EMerge results.':'Unclassified exports stay separate until their producer is identified. CSV/TSV filenames alone do not prove their origin.';}
- function filterFiles(preferred){$('file').replaceChildren();for(const path of resultFiles)if(familyFilter.value==='all'||sourceFamily(path)===familyFilter.value)option($('file'),path,path);if(preferred&&[...$('file').options].some(o=>o.value===preferred))$('file').value=preferred;familyFilter.title=familyDescription(familyFilter.value);familyFilter.setAttribute('aria-description',familyFilter.title);}
- familyFilter.onchange=()=>{const preferred=$('file').value;filterFiles(preferred);if($('file').value)void load($('file').value);else{ticket++;closeSimulation();globalThis.KiCadAnalysisBomLink?.update();report=null;chartMap=null;resetProbes();overlay.update(null,[]);$('sourceLabel').textContent=familyLabels[familyFilter.value]||'Saved results';$('status').textContent='No files in this source group. Choose another source group.';$('chart').hidden=true;$('graphEmpty').textContent='No saved results in this group.';$('plotLimits').textContent='';$('cursor').textContent='';$('plot').replaceChildren();$('table').replaceChildren();$('fieldList').replaceChildren();$('tableHost').replaceChildren();$('warnings').replaceChildren();$('sourceText').textContent='';$('probeTools').hidden=true;$('frameControl').hidden=true;$('graphControls').hidden=true;}};
+ function familyDescription(value){return value==='all'?'Choose KiCad simulation, SPICE, wayriCAD analysis, EMerge, or other exports.':value==='kicad'?'KiCad workbooks and saved circuit waveforms. Workbooks contain setup, not simulated samples.':value==='spice'?'LTspice and other SPICE sources and saved waveforms.':value==='wayricad'?'wayriCAD saved plugin results. Spatial fields support 2D/3D overlays and saved-value probing; source PCB placement requires a matching hash.':value==='emerge'?'Saved EMerge GUI, Touchstone, and Quick EMerge results.':'Unclassified exports stay separate until their producer is identified. CSV/TSV filenames alone do not prove their origin.';}
+ function filterFiles(preferred){$('file').replaceChildren();for(const path of localFiles?[...localFiles.keys()]:resultFiles)if(familyFilter.value==='all'||sourceFamily(path)===familyFilter.value)option($('file'),path,path);if(preferred&&[...$('file').options].some(o=>o.value===preferred))$('file').value=preferred;familyFilter.title=familyDescription(familyFilter.value);familyFilter.setAttribute('aria-description',familyFilter.title);}
+ familyFilter.onchange=()=>{const preferred=$('file').value;filterFiles(preferred);if($('file').value)void load($('file').value);else{ticket++;currentResultPath=null;closeSimulation();globalThis.KiCadAnalysisBomLink?.update();report=null;chartMap=null;resetProbes();overlay.update(null,[]);$('sourceLabel').textContent=familyLabels[familyFilter.value]||'Saved results';$('status').textContent='No files in this source group. Choose another source group.';$('chart').hidden=true;$('graphEmpty').textContent='No saved results in this group.';$('plotLimits').textContent='';$('cursor').textContent='';$('plot').replaceChildren();$('table').replaceChildren();$('fieldList').replaceChildren();$('tableHost').replaceChildren();$('warnings').replaceChildren();$('sourceText').textContent='';$('probeTools').hidden=true;$('frameControl').hidden=true;$('graphControls').hidden=true;}};
  const colors=['#0085bf','#d56142','#40a575','#a46ac9','#c89812','#bd5686'];
  const initialResultView=query.get('resultView');if(['map','2d','3d'].includes(initialResultView))$('resultView').value=initialResultView;
  let probeMode=null,probeA=null,probeB=null;
  function acceptProbe(point){$('cursor').textContent=point?describeProbe(point):'No saved value at this location.';if(point&&probeMode){if(probeMode==='A')probeA=point;else probeB=point;probeMode=null;renderProbes();draw();}}
- const overlay=KiCadAnalysisOverlay.mount({request,context,onProbe:acceptProbe,onHover:point=>{$('cursor').textContent=point?describeProbe(point):'';},onFrame:index=>{$('savedFrame').value=String(index);$('savedFrame').oninput();}});
+ const overlay=KiCadAnalysisOverlay.mount({request:(type,extra)=>request(type,{...extra,ref:resultRevision||context.ref}),context,onProbe:acceptProbe,onHover:point=>{$('cursor').textContent=point?describeProbe(point):'';},onFrame:index=>{$('savedFrame').value=String(index);$('savedFrame').oninput();}});
  function resetProbes(){probeMode=null;probeA=probeB=null;renderProbes();}
  function describeProbe(p){const coordinates=p?.xLabel&&p.yLabel?p.xLabel+' '+format(p.x)+' · '+p.yLabel+' '+format(p.y):p?'X '+format(p.x)+(p.y===undefined?' · '+p.axis:' mm · Y '+format(p.y)+' mm'+(Number.isFinite(p.z)?' · Z '+format(p.z)+' mm':'')):'';return p?coordinates+' · '+(p.value===null?'No saved value':format(p.value)+(p.unit?' '+p.unit:' · '+p.name))+' · '+p.method:'Not set';}
  function renderProbes(){
@@ -67,8 +171,8 @@
  function currentTheme(){
   return plotTheme||(document.body.classList.contains('dark')||document.body.classList.contains('vscode-dark')||document.body.classList.contains('vscode-high-contrast')||document.body.dataset.uiTheme==='dark'?'dark':'light');
  }
- async function readProjectFile(path){
-  const result=await request('project-file',{file:path,...(resultRevision?{ref:resultRevision}:{})});
+ async function readProjectFile(path,options={}){
+  const result=await request('project-file',{file:path,...(resultRevision?{ref:resultRevision}:{}),...options});
   const content=typeof result==='string'?result:result?.content;
   if(typeof content!=='string')throw Error('No saved text was returned for '+path+'.');
   return content;
@@ -78,17 +182,18 @@
   const target=$('simulationDrawing');$('simulationGraph').prepend(target);
   simulation.dispose();simulation=null;
   $('simulationGraph').hidden=true;$('legacyGraph').hidden=false;
-  $('probeTools').insertBefore(drawing,locate);
+  $('probeTools').insertBefore(drawing,locate);$('probeTools').append(hoverProbe);
  }
- function openSimulation(path,content,generation){
+ function openSimulation(path,content,generation,local){
   const workbook=/\.wbk$/i.test(path);
-  const waveform=report.plots.length>0&&report.plots.every(plot=>!plot.type)&&report.plots.some(plot=>plot.series.some(trace=>trace.signal?.quantity==='voltage'&&trace.signal.net));
-  const eligible=workbook?report.kind==='KiCad simulation workbook':report.kind==='ASCII SPICE simulation'&&report.plots.length>0||/\.(csv|tsv)$/i.test(path)&&waveform;
+  const lines=report.plots.length>0&&report.plots.every(plot=>!plot.type);
+  const voltage=lines&&report.plots.some(plot=>plot.series.some(trace=>trace.signal?.quantity==='voltage'&&trace.signal.net));
+  const eligible=workbook?report.kind==='KiCad simulation workbook':lines&&(report.spice||KiCadAnalysisData.rawPath(path)||KiCadAnalysisData.waveformPath(path)&&(local||voltage));
   if(!eligible)return;
-  const sources=workbook?new Set(resultFiles.filter(file=>/\.(raw|csv|tsv)$/i.test(file))):new Set();
-  const canLocate=nativeEditor||drawing.options.length>0;
+  const sources=workbook?new Set((local?[...localFiles.keys()]:resultFiles).filter(KiCadAnalysisData.waveformPath)):new Set();
+  const canLocate=!local&&(nativeEditor||drawing.options.length>0);
   simulation=KiCadSimulationWorkspace.mount($('simulationMount'),{
-   files:[{path,content}],theme:currentTheme(),allowLocalFiles:false,
+   files:[{path,content}],theme:currentTheme(),allowLocalFiles:false,preloadedResult:workbook?null:report,
    persistenceKey:JSON.stringify([context.provider||'github',context.host||'',context.repository||'',resultRevision||'']),
    selectionLabel:'Probe drawing',probeTarget:nativeEditor||!canLocate?null:$('simulationDrawing'),
    onSelect:canLocate?signal=>locateSignal(signal,text=>{
@@ -98,30 +203,39 @@
    resultSources:[...sources].map(path=>({path})),
    async readResult(path){
     if(disposed||generation!==ticket||!sources.has(path))throw Error('Choose a saved waveform from this project.');
-    return readProjectFile(path);
+    return local?localFiles.get(path).arrayBuffer():readProjectFile(path);
    }
   });
   $('simulationStatus').hidden=true;$('simulationStatus').textContent='';
   $('simulationDrawing').hidden=nativeEditor||!canLocate;
-  if(!nativeEditor&&canLocate)$('simulationDrawing').firstElementChild.append(drawing);
+  if(!nativeEditor&&canLocate){$('simulationDrawing').firstElementChild.append(drawing);$('simulationDrawing').append(hoverProbe);}
   $('simulationGraph').hidden=false;$('legacyGraph').hidden=true;
   chartMap=null;overlay.update(null,[]);
  }
- async function load(path,localFile){const generation=++ticket;closeSimulation();globalThis.KiCadAnalysisBomLink?.update();$('status').textContent='Loading '+path+'…';try{
-  if(localFile&&(!KiCadAnalysisEMerge.candidate(path)&&!/\.json$/i.test(path)))throw Error('Choose an EMerge result, Touchstone file, or Quick EMerge JSON.');
-  if(localFile&&localFile.size>KiCadAnalysisData.MAX_BYTES)throw Error('EMerge export exceeds 64 MiB.');
-  const source=await (localFile?localFile.text():readProjectFile(path));if(disposed||generation!==ticket)return;
-  report=localFile?KiCadAnalysisEMerge.parse(path,source):KiCadAnalysisData.parse(path,source);
-  if(!localFile){knownFamilies.set(path,report.family);familyFilter.value=report.family;filterFiles(path);}
+ async function load(path,viewMode='map'){
+ currentResultPath=path;
+ $('resultView').value=['2d','3d'].includes(viewMode)?viewMode:'map';
+ hoverProbe.hidden=true;
+ const localFile=localFiles?.get(path);
+ const generation=++ticket;closeSimulation();globalThis.KiCadAnalysisBomLink?.update();$('status').textContent='Loading '+path+'…';try{
+  const source=await (localFile?localFile.arrayBuffer():readProjectFile(path));if(disposed||generation!==ticket)return;
+  report=KiCadAnalysisData.parse(path,source);
+  knownFamilies.set(path,report.family);
+  if(!localFile)familyFilter.value=report.family;
+  hoverProbe.hidden=Boolean(localFile||nativeEditor||rootAndroid()||!drawing.options.length||
+   !(/\.wbk$/i.test(path)||KiCadSimulationResults.catalogue(report).length));
+  filterFiles(path);
   if(!localFile&&report.family!=='emerge')globalThis.KiCadAnalysisBomLink?.update(path,source,resultRevision);
   $('sourceLabel').textContent=(report.familyLabel||familyLabels[report.family])+' · '+report.kind+' · '+path;
   $('analysisTitle').textContent=path.split('/').at(-1);$('analysisTitle').title=path;
   const warnings=[...report.warnings];
-  $('sourceText').textContent=source.slice(0,512000);if(source.length>512000)$('sourceText').append(make('p','Source preview limited to 512,000 characters.'));
-  try{if(report.family!=='emerge')openSimulation(path,source,generation);}catch(error){closeSimulation();warnings.push(error.message);}
+  const preview=typeof source==='string'?source:report.kind==='Binary SPICE simulation'?'Binary waveform. See Graphs and Data for the decoded samples.':KiCadAnalysisData.decodeText(new Uint8Array(source,0,Math.min(source.byteLength,512000)));
+  $('sourceText').textContent=preview.slice(0,512000);
+  if(preview.length>512000||typeof source!=='string'&&source.byteLength>512000&&report.kind!=='Binary SPICE simulation')$('sourceText').append(make('p','Source preview truncated.'));
+  try{if(report.family!=='emerge')openSimulation(path,source,generation,Boolean(localFile));}catch(error){closeSimulation();warnings.push(error.message);}
   $('warnings').replaceChildren(...warnings.filter(w=>!simulation||!w.startsWith('This workbook stores simulation commands, signals and display settings, not waveform samples.')&&!w.startsWith('Complex traces are displayed as real and imaginary components')).map(w=>make('p',w)));
-  $('plot').replaceChildren();if(!simulation){report.plots.forEach((p,i)=>option($('plot'),p.title,i));void overlay.setReport(report.savedSource);selectPlot();}
-  $('table').replaceChildren();report.tables.forEach((t,i)=>option($('table'),t.title,i));rowLimit=100;fieldLimit=200;activateTab(simulation||report.plots.length?'graphs':report.tables.length?'tables':'fields');
+  $('plot').replaceChildren();if(!simulation){report.plots.forEach((p,i)=>option($('plot'),p.title,i));overlay.setReport(report.savedSource);selectPlot();}
+  $('table').replaceChildren();report.tables.forEach((t,i)=>option($('table'),t.title,i));rowLimit=100;fieldLimit=200;activateTab(simulation||report.plots.length?'graphs':report.tables.length?'tables':KiCadAnalysisData.spiceSourcePath(path)?'source':'fields');
   if($('tables').hidden)$('tableHost').replaceChildren();if($('fields').hidden)$('fieldList').replaceChildren();
  }catch(error){if(generation!==ticket)return;closeSimulation();report=null;chartMap=null;overlay.update(null,[]);$('status').textContent=error.message;$('chart').hidden=true;$('graphEmpty').textContent=error.message;$('fieldList').replaceChildren();$('tableHost').replaceChildren();$('warnings').replaceChildren();}}
  function renderFields(){if(!report)return;const q=$('search').value.toLowerCase();$('fieldList').replaceChildren();const matches=report.fields.filter(f=>(f.path+' '+String(f.value)).toLowerCase().includes(q));for(const field of matches.slice(0,fieldLimit)){const card=make('article');card.append(make('strong',field.path||'Value'),make('span',field.value===null?'null':field.value));$('fieldList').append(card);}if(matches.length>fieldLimit){const more=make('button','Show more properties · '+(matches.length-fieldLimit)+' remaining');more.onclick=()=>{fieldLimit+=200;renderFields();};$('fieldList').append(more);}}
@@ -204,6 +318,7 @@
  $('file').onchange=()=>{browse.open=false;return load($('file').value);};$('plot').onchange=selectPlot;$('table').onchange=()=>{rowLimit=100;renderTable();};$('moreRows').onclick=()=>{rowLimit+=100;renderTable();};$('search').oninput=()=>{fieldLimit=200;renderFields();};$('xScale').onchange=$('yScale').onchange=draw;
  $('theme').onclick=()=>{plotTheme=currentTheme()==='dark'?'light':'dark';applyTheme(plotTheme);simulation?.setTheme(plotTheme);draw();};
  $('back').onclick=()=>{
+  if(detached){window.close();return;}
   if(nativeEditor)void request('close-analysis-viewer',{file:query.get('file')}).catch(error=>{$('status').textContent=error.message;});
   else if(rootAndroid())window.top.KiCadAndroid.openProject(query.get('file')||'');
   else if(history.length>1)history.back();
@@ -211,19 +326,35 @@
   else window.close();
  };
  function rootAndroid(){try{return Boolean(window.KiCadAndroidRuntime||window.top.KiCadAndroid);}catch{return false;}}
- if(globalThis.KiCadVSCodeContext&&!globalThis.KiCadAndroidRuntime){$('theme').title='Toggle plot theme';$('back').title='Close report';$('back').setAttribute('aria-label','Close report');}
+ if(nativeEditor||detached){
+  $('theme').title='Toggle plot theme';
+  const close=$('back');
+  close.title=detached?'Close Simulation window':'Close report';close.setAttribute('aria-label',close.title);
+  close.replaceChildren(globalThis.KiCadUIIcons?.icon('close')||document.createTextNode('×'));
+  close.parentElement.append(close);
+ }
  let chartFrame=null;
  const observer=new ResizeObserver(()=>{
   if(disposed||chartFrame!==null)return;
   chartFrame=requestAnimationFrame(()=>{chartFrame=null;if(!disposed)draw();});
  });
  observer.observe($('chart'));
+ function syncWorkspaceTheme(event){
+  if(nativeEditor||rootAndroid()||event.key!=='kicad:workspace-theme:v1')return;
+  let theme;
+  try{theme=JSON.parse(event.newValue||'null')?.uiTheme;}catch{return;}
+  if(!['light','dark'].includes(theme))return;
+  plotTheme=null;applyTheme(theme);simulation?.setTheme(theme);draw();
+ }
+ addEventListener('storage',syncWorkspaceTheme);
  const themeObserver=typeof MutationObserver==='function'?new MutationObserver(()=>{if(simulation&&!plotTheme)simulation.setTheme(currentTheme());}):null;
  themeObserver?.observe(document.body,{attributes:true,attributeFilter:['class','data-ui-theme']});
- addEventListener('pagehide',()=>{disposed=true;ticket++;observer.disconnect();if(chartFrame!==null)cancelAnimationFrame(chartFrame);themeObserver?.disconnect();closeSimulation();overlay.dispose();});
- if(!standalone)(async()=>{try{const inventory=await request('project-inventory',{file:query.get('file')});if(disposed)return;resultRevision=inventory.snapshotRef||context.ref;for(const f of inventory.files.filter(f=>/\.kicad_(sch|pcb)$/i.test(f.path)))option(drawing,f.path,f.path);
-  const originalDrawing=query.get('drawingFile');
-  if([...drawing.options].some(option=>option.value===originalDrawing))drawing.value=originalDrawing;
-  else if(drawing.options.length>1){const prompt=make('option','Choose drawing…');prompt.value='';drawing.prepend(prompt);drawing.value='';}
-  resultFiles=[...new Set(inventory.files.filter(f=>KiCadAnalysisData.candidate(f.path)).map(f=>f.path))];const path=query.get('file');if(path&&KiCadAnalysisData.candidate(path)&&!resultFiles.includes(path))resultFiles.push(path);filterFiles(path);if(!$('file').value){$('status').textContent='No saved analysis results found.';return;}await load($('file').value);}catch(error){if(!disposed)$('status').textContent=error.message;}})();
+ addEventListener('pagehide',()=>{disposed=true;ticket++;library?.close();removeEventListener('storage',syncWorkspaceTheme);observer.disconnect();if(chartFrame!==null)cancelAnimationFrame(chartFrame);themeObserver?.disconnect();closeSimulation();overlay.dispose();});
+ if(libraryMode)showLibrary();
+ else if(!standalone)(async()=>{try{
+  const inventory=await readInventory();if(disposed||localFiles)return;acceptInventory(inventory);
+  const path=query.get('file');if(path&&KiCadAnalysisData.candidate(path)&&!resultFiles.includes(path))resultFiles.push(path);
+  filterFiles(path);if(!$('file').value){$('status').textContent='No saved analysis results found.';return;}
+  await load($('file').value,initialResultView);
+ }catch(error){if(!disposed)$('status').textContent=error.message;}})();
 })();

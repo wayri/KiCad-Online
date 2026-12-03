@@ -243,6 +243,7 @@ test('workspace-chrome mounts standalone Row 1 top bar, keeps Row 2 slots fixed 
     removeAttribute(k) { delete this.attributes[k]; }
     hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k); }
     addEventListener() {}
+    click() { if(!this.disabled)return this.onclick?.(); }
     querySelector(sel) {
       for (const c of this.children) {
         if ((sel.startsWith('#') && c.id === sel.slice(1)) || (sel.startsWith('.') && c.classes.has(sel.slice(1))) || c.tagName.toLowerCase() === sel) return c;
@@ -278,6 +279,8 @@ test('workspace-chrome mounts standalone Row 1 top bar, keeps Row 2 slots fixed 
   altiumBadge.textContent = 'Experimental · Altium';
   elements.get('frameControls').append(altiumBadge);
   const frameActions = elements.get('frameControls').querySelector('.frame-actions');
+  const searchHolder=new Element('div');searchHolder.classList.add('workspace-search-holder');
+  const projectSearch=new Element('input');projectSearch.value='ST01_OUT';searchHolder.append(projectSearch);
   const selMode = new Element('select');
   selMode.id = 'selectionMode';
   const dpBtn = new Element('button');
@@ -286,25 +289,48 @@ test('workspace-chrome mounts standalone Row 1 top bar, keeps Row 2 slots fixed 
   rotateCCW.id = 'rotateViewCCW';
   const rotateCW = new Element('button');
   rotateCW.id = 'rotateViewCW';
-  frameActions.append(selMode, dpBtn, rotateCCW, rotateCW);
+  const terminalNumbers=new Element('button');terminalNumbers.id='terminalNumbersButton';
+  const commentMarkers=new Element('button');commentMarkers.id='toggleCommentMarkers';
+  frameActions.append(selMode, dpBtn, rotateCCW, rotateCW,terminalNumbers,commentMarkers);
+  const download = new Element('button');download.id='downloadDrawing';elements.get('drawingTools').append(download);
+  const variantRibbon = new Element('div');variantRibbon.className='variant-ribbon';variantRibbon.classList.add('variant-ribbon');
+  const variantSelect=new Element('select');variantSelect.id='variantSelect';variantRibbon.append(variantSelect);
+  const sheetNavigation=new Element('nav');sheetNavigation.id='topSheetNavigation';
+  const sheetInstance=new Element('select');sheetInstance.classList.add('sheet-instance-select');
+  const allSheets=new Element('button');allSheets.id='allSheetPagesButton';
+  const variables=new Element('button');variables.id='schematicVariablesButton';
+  elements.get('frameControls').append(sheetNavigation,sheetInstance,variantRibbon,allSheets,variables);
 
+  const pointerHandlers = new Map();
   const doc = {
     body,
     getElementById: id => elements.get(id) || null,
     createElement: tag => new Element(tag),
     createTextNode: text => { const t = new Element('#text'); t.text = String(text ?? ''); return t; },
     querySelector: sel => body.querySelector(sel),
-    addEventListener() {}
+    addEventListener: (type, handler) => pointerHandlers.set(type, handler)
   };
   elements.get('mode3d').hidden = true;
   elements.get('mode3d').setAttribute('aria-pressed', 'false');
+  const powerTree=new Element('section');powerTree.id='powerPane';powerTree.hidden=true;elements.get('designInspector').append(powerTree);
+  let fastPIHolder,powerRenders=0,impedanceRuns=0;
+  const impedancePane=new Element('section');impedancePane.id='traceImpedancePane';elements.get('designInspector').append(impedancePane);
+  const impedance=new Element('button');impedance.id='openTraceImpedance';impedance.onclick=()=>{impedanceRuns++;controller.rightDock.activate('impedance');};elements.get('frameControls').append(impedance);
+  const fastPI=new Element('button');fastPI.id='openFastPI';elements.get('drawingTools').append(fastPI);
   const controller = {
     pcb: false,
     hasSheets: () => true,
+    renderPowerTree(){ powerRenders++; },
+    openFastPI(holder){ fastPIHolder=holder; },
+    closeFastPI(){ fastPIHolder=null; },
     setRightDock(d) { this.rightDock = d; }
   };
+  let onDockChange, storedPanels=JSON.stringify({leftOpen:true,leftPinned:true,rightOpen:true,rightPinned:true});
+  const compact = { matches:false, addEventListener(_type, handler){ onDockChange=handler; } };
   const host = {
     location: { search: '?file=Flight_Computer.kicad_sch' },
+    matchMedia: () => compact,
+    localStorage:{ getItem:()=>storedPanels, setItem:(_key,value)=>{storedPanels=value;} },
     addEventListener() {},
     KiCadUIIcons: require('../ui-icons.js')
   };
@@ -313,6 +339,10 @@ test('workspace-chrome mounts standalone Row 1 top bar, keeps Row 2 slots fixed 
 
   // Row 1 standalone top bar owns project name, Altium badge, and view navigation (not #frameControls)
   const topBar = elements.get('standaloneTopBar');
+  elements.get('frameControls').append(searchHolder);
+  chromeApi.reconcile();
+  assert.ok(topBar.contains(projectSearch));
+  assert.equal(elements.get('frameControls').contains(projectSearch),false);
   const toolbar = elements.get('frameControls');
   assert.ok(topBar, 'Standalone viewer mounts #standaloneTopBar');
   assert.equal(toolbar.parentNode.children.indexOf(topBar) < toolbar.parentNode.children.indexOf(toolbar), true, '#standaloneTopBar sits above #frameControls');
@@ -330,11 +360,117 @@ test('workspace-chrome mounts standalone Row 1 top bar, keeps Row 2 slots fixed 
   assert.equal(toolbar.contains(elements.get('highlightDifferentialPair')), false, 'Highlight DP stays out of Row 2');
   assert.equal(elements.get('drawingTools').hidden, true);
 
+  const tabs = elements.get('rightDockTabs');
+  const inspect = elements.get('rightTab-inspect');
+  const inspector = elements.get('designInspector');
+  assert.equal(tabs.parentNode.parentNode, elements.get('reviewWorkspace'));
+  assert.equal(inspector.contains(tabs), false);
+  assert.deepEqual(tabs.children.map(group=>group.children.map(tab=>tab.id)),[
+    ['rightTab-inspect','rightTab-explorer','rightTab-layers'],
+    ['rightTab-impedance'],
+    ['rightTab-comments'],
+    ['rightTab-power']
+  ]);
+  const powerTab=elements.get('rightTab-power');
+  let focusedTab;
+  powerTab.focus=()=>{focusedTab=powerTab;};
+  const commentsTab=elements.get('rightTab-comments');
+  commentsTab.focus=()=>{focusedTab=commentsTab;};
+  elements.get('rightTab-explorer').onkeydown({key:'ArrowDown',preventDefault(){}});
+  assert.equal(focusedTab,commentsTab,'keyboard navigation skips hidden Layers and impedance');
+  commentsTab.onkeydown({key:'ArrowDown',preventDefault(){}});
+  assert.equal(focusedTab,powerTab);
+  assert.equal(powerTab.tabIndex,0,'Fast DC drop is the final panel tab');
+  assert.equal(download.parentNode.parentNode, tabs.parentNode);
+  assert.equal(tabs.parentNode.children.at(-1).children.at(-1),download);
+  assert.equal(variantRibbon.contains(variantSelect),true);
+  assert.equal(variantRibbon.parentNode,frameActions);
+  const inspectTools=selMode.parentNode;
+  const drawingComments=frameActions.querySelector('.workspace-comment-group');
+  assert.deepEqual(inspectTools.children.slice(-2).map(node=>node.id),['topNetNamesButton','terminalNumbersButton']);
+  assert.deepEqual(drawingComments.children.map(node=>node.id),['quickCommentButton','toggleCommentMarkers']);
+  assert.equal(inspectTools.nextSibling,drawingComments);
+  const sheetTools=allSheets.parentNode;
+  assert.deepEqual(frameActions.children.filter(node=>[elements.get('fitDrawing').parentNode,sheetNavigation,sheetInstance,variantRibbon,inspectTools,sheetTools].includes(node)),[
+    elements.get('fitDrawing').parentNode,sheetNavigation,sheetInstance,variantRibbon,inspectTools,sheetTools
+  ]);
+  assert.equal(sheetTools.children.indexOf(allSheets)+1,sheetTools.children.indexOf(variables));
+  assert.equal(elements.has('rightTab-setup'),false);
+  assert.equal(elements.has('setupContainer'),false);
+  assert.equal(elements.get('viewerSettings').hidden,true);
+
+  assert.equal(elements.get('designNavigator').hidden, true, 'Previously pinned Sheets starts closed');
+  assert.equal(inspector.hidden, true, 'Previously pinned Properties starts closed');
+  assert.equal(tabs.hidden, false);
+  assert.equal(inspect.getAttribute('aria-selected'), 'false');
+  inspect.onclick();
+  assert.equal(inspector.hidden, false);
+  assert.equal(inspect.getAttribute('aria-selected'), 'true');
+  assert.equal(elements.get('highlightBarSlot').parentNode, elements.get('drawingHost'));
+
   // Left minimap dock lives inside #designNavigator and stays visible across Schematic, PCB, and 3D
   const nav = elements.get('designNavigator');
   const leftMinimapDock = elements.get('leftMinimapDock');
   assert.ok(leftMinimapDock && nav.contains(leftMinimapDock), '#leftMinimapDock is mounted inside left-most #designNavigator');
+  const leftPin=elements.get('workspacePin-left'),rightPin=elements.get('workspacePin-right');
+  const outside={target:elements.get('drawingHost')};
+  for(const [pin,panel,reopen] of [
+    [rightPin,inspector,inspect],
+    [leftPin,nav,body.querySelector('.workspace-panel-rail-left').children[0]]
+  ]){
+    assert.equal(pin.getAttribute('aria-pressed'),'true');
+    pin.onclick();
+    assert.equal(pin.getAttribute('aria-pressed'),'false');
+    assert.equal(panel.getAttribute('data-dock-floating'),'true');
+    pointerHandlers.get('pointerdown')({target:pin});
+    assert.equal(panel.hidden,false);
+    pointerHandlers.get('pointerdown')(outside);
+    assert.equal(panel.hidden,true);
+    reopen.onclick();
+    pin.onclick();
+    assert.equal(panel.getAttribute('data-dock-floating'),'false');
+    pointerHandlers.get('pointerdown')(outside);
+    assert.equal(panel.hidden,false);
+  }
+  assert.equal(JSON.parse(storedPanels).leftPinned,true);
+  assert.equal(JSON.parse(storedPanels).rightPinned,true);
+  compact.matches=true;onDockChange();
+  assert.equal(nav.hidden,false);
+  assert.equal(inspector.hidden,true);
+  inspect.onclick();
+  assert.equal(nav.hidden,true);
+  assert.equal(inspector.hidden,false);
+  compact.matches=false;onDockChange();
+  assert.equal(nav.hidden,false);
+  assert.equal(inspector.hidden,false);
   assert.equal(nav.hidden, false);
+
+  const comments=elements.get('rightTab-comments');
+  comments.onclick();
+  assert.equal(comments.getAttribute('aria-selected'),'true');
+  assert.equal(controller.rightDock.allowsAutomaticInspection(),false);
+  pointerHandlers.get('pointerdown')(outside);
+  assert.equal(inspector.hidden,false);
+  assert.equal(comments.getAttribute('aria-selected'),'true');
+  rightPin.onclick();
+  assert.equal(controller.rightDock.allowsAutomaticInspection(),true);
+  const confirmationButton=new Element('button');
+  confirmationButton.closest=selector=>selector.includes('dialog.comment-post-review[open]')?confirmationButton:null;
+  pointerHandlers.get('pointerdown')({target:confirmationButton});
+  assert.equal(inspector.hidden,false,'Terms confirmation keeps the unpinned Comments panel open');
+  rightPin.onclick();
+  controller.rightDock.activate('inspect');
+  assert.equal(controller.rightDock.allowsAutomaticInspection(),true);
+
+  const power=elements.get('rightTab-power'),traceTab=elements.get('rightTab-impedance');
+  assert.equal(traceTab.hidden,true);
+  power.click();
+  assert.equal(power.getAttribute('aria-label'),'Fast DC drop');
+  assert.equal(powerTree.hidden,true);
+  assert.equal(powerRenders,0);
+  assert.equal(inspector.querySelector('.fast-pi-layout-notice').hidden,false);
+  assert.equal(fastPIHolder,null);
+  inspect.click();
 
   // Transition to PCB Layout -> same buttons stay visible, now enabled
   controller.pcb = true;
@@ -347,12 +483,39 @@ test('workspace-chrome mounts standalone Row 1 top bar, keeps Row 2 slots fixed 
   assert.equal(elements.get('populationHighlight').disabled, false);
   assert.equal(nav.hidden, false, '#designNavigator remains visible on PCB Layout when project has sheets');
 
+  power.click();
+  assert.equal(fastPIHolder,elements.get('fastPIContainer'));
+  assert.equal(fastPIHolder.parentElement,elements.get('designInspector'));
+  assert.equal(fastPIHolder.hidden,false);
+  assert.equal(inspector.querySelector('.fast-pi-layout-notice').hidden,true);
+  assert.equal(power.getAttribute('aria-selected'),'true');
+  assert.equal(power.getAttribute('aria-label'),'Fast DC drop');
+  assert.equal(powerTree.hidden,true);
+  elements.get('rightTab-explorer').click();
+  assert.equal(fastPIHolder,null);
+  assert.equal(elements.get('fastPIContainer').hidden,true);
+  elements.get('explorerSub-power').click();
+  assert.equal(powerTree.hidden,false);
+  assert.equal(powerRenders,1);
+
   // Transition to 3D -> Cluster 1 zoom/rotate/flip group stays visible (no Row 2 jumping) and left panel stays visible
   elements.get('mode3d').setAttribute('aria-pressed', 'true');
   chromeApi.reconcile();
+  assert.ok(topBar.contains(projectSearch));
+  assert.equal(projectSearch.value,'ST01_OUT');
   const zoomGroup = elements.get('fitDrawing').parentElement;
   assert.equal(zoomGroup.hidden, false, 'Cluster 1 viewport controls remain visible in 3D so Row 2 never shifts');
   assert.equal(nav.hidden, false, '#designNavigator remains visible in 3D when project has sheets');
+  power.click();
+  assert.equal(fastPIHolder,elements.get('fastPIContainer'));
+  assert.equal(traceTab.hidden,false);
+  traceTab.click();
+  assert.equal(impedanceRuns,1);
+  assert.equal(impedancePane.hidden,false);
+  assert.equal(traceTab.getAttribute('aria-selected'),'true');
+  traceTab.click();
+  assert.equal(inspector.hidden,true);
+  assert.equal(impedanceRuns,1);
 });
 
 test('PCB and 3D workspace share companion schematic block hierarchy and bulk-select block/instance parts and nets', () => {
@@ -615,6 +778,8 @@ test('minimap retains classic block-card style and color-coded interblock lines,
   assert.equal(viewerJs.includes("miniFit.id='fitSheetTree'"), true, 'Minimap Fit button has stable #fitSheetTree identity');
   assert.equal(viewerJs.includes("miniBulkParts.id='miniBulkParts'"), true, 'Minimap footer exposes bulk Parts action');
   assert.equal(viewerJs.includes("miniBulkNets.id='miniBulkNets'"), true, 'Minimap footer exposes bulk Nets action');
+  assert.match(viewerJs, /miniTools\.append\(miniBulkBar\)/, 'Bulk actions share the footer with zoom and folding');
+  assert.match(viewerCss, /\.sheet-tree-miniature-tools\s*\{[^}]*flex-wrap:nowrap;[^}]*overflow-x:auto/, 'The footer scrolls horizontally when controls exceed one row');
   assert.match(viewerCss, /--sheet-mini-control-size:calc\(26px \* var\(--ui-scale,1\)\)/, 'Minimap toolbar controls share uniform 26px height');
   assert.match(viewerCss, /\.sheet-tree-miniature-tools button\{height:var\(--sheet-mini-control-size\)!important;min-height:var\(--sheet-mini-control-size\)!important;min-width:calc\(38px/, 'Fit button has proper 26px height and >=38px width matching zoom buttons');
 });

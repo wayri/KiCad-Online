@@ -165,6 +165,15 @@ test('header combobox uses inert nodes, keyboard navigation, 3D action, dismissa
  ui.destroy();assert.equal(holder.children.length,0);assert.equal(document.events.get('keydown').size,0);
 });
 
+test('header search omits PrintView documents while retaining ordinary files',async()=>{
+ const document=new Document(),holder=new Node('header'),opened=[];
+ const ui=mount({document,holder,scope,cache:new Map(),open:item=>opened.push(item),request:async type=>type==='project-search-files'?{files:[board]}:{files:[{path:'assembly.kivi-draft.json'},{path:'assembly.pdf'}]}});
+ ui.input.value='assembly';ui.input.fire('keydown',{key:'Enter'});await pause();
+ const results=all(holder,'div').filter(node=>node.attributes.role==='option');
+ assert.deepEqual(results.map(node=>node.result.path),['assembly.pdf']);
+ ui.destroy();
+});
+
 test('dismissal prevents late search rendering and rejected async opening is visible',async()=>{
  const gate=deferred(),document=new Document(),holder=new Node('header');
  const ui=mount({document,holder,scope,cache:new Map(),open:async()=>{throw Error('viewer closed');},request:async type=>{if(type==='project-search-files'){await gate.promise;return{files:[board]};}return{files:[]};}});

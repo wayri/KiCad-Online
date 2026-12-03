@@ -190,6 +190,7 @@
   async function send({repository,number,body,clientMutationId,confirmedSend,annotation,kind='issue'},apiFallback){
    if(!['issue','discussion'].includes(kind))throw Error('Unsupported website conversation type.');
    if(confirmedSend!==true||typeof clientMutationId!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(clientMutationId)||typeof body!=='string'||!body.trim()||new TextEncoder().encode(body).length>59000)throw Error('Explicit Send and a valid review message are required.');
+   if(annotation?.capture)comments.toMarkdown(annotation,{pendingUpload:true});
    const operation='website-review:'+JSON.stringify(kind==='issue'?[repository.toLowerCase(),number,clientMutationId]:[repository.toLowerCase(),kind,number,clientMutationId]);
    if(locks.has(operation))throw Error('This message is already being sent.');
    const work=(async()=>{
@@ -254,6 +255,7 @@
   async function createIssue({repository,title,body,clientMutationId,confirmedSend,annotation,kind='issue',categoryId}){
    if(!['issue','discussion'].includes(kind))throw Error('Unsupported website conversation type.');
    if(confirmedSend!==true||typeof title!=='string'||!title.trim()||title.length>256||typeof body!=='string'||!body.trim()||new TextEncoder().encode(body).length>59000||typeof clientMutationId!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(clientMutationId))throw Error('Explicit Send, a title and a valid issue message are required.');
+   if(annotation?.capture)comments.toMarkdown(annotation,{pendingUpload:true});
    const operation='website-new-'+kind+':'+JSON.stringify([repository.toLowerCase(),clientMutationId]);if(locks.has(operation))throw Error('This conversation is already being created.');
    const work=(async()=>{
     await assertWrites();if(kind==='discussion'&&!(await categories(repository)).some(item=>item.id===categoryId))throw Error('Choose an existing supported Discussion category.');const catalog=await call({repository,kind,action:'list'}),account=catalog.account;if(typeof account!=='string'||!account)throw Error('Sign in to GitHub in the matching repository before creating a conversation.');

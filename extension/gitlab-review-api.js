@@ -328,11 +328,12 @@ const KiCadGitLabReviewApi = (() => {
     if (typeof project?.path_with_namespace !== "string" || project.path_with_namespace.toLowerCase() !== repository.toLowerCase() || !Number.isSafeInteger(project.id) || project.id <= 0) throw fail("GitLab returned another project identity.", true);
     const policy = await commentPolicyStatus(host, repository,project.id);
     if (!policy.allowed) throw fail(`Repository comment policy blocked publication: ${policy.reason}`, true);
+    const draftBody=KiCadReviewComments.toMarkdown(note,{pendingUpload:true});
     await KiCadReviewComments.reservePublication(chrome.storage.local, JSON.stringify(['gitlab',host]), Date.now());
     if((note.capture||note.attachments?.length)&&project.visibility!=='public'&&project.enforce_auth_checks_on_uploads!==true)throw fail('GitLab image uploads can be public by URL. For a private/internal project, enable Require authentication to view media files in GitLab project settings, or remove the screenshot to post text only.',true);
     const attachments=note.capture?[await uploadCapture(note,host,repository,project.id,token,current)]:note.attachments?.map(value=>checkedAttachment(value,host,repository,project.id));
     const mutationPath=`/api/v4/projects/${project.id}`;
-    const body = KiCadReviewComments.toMarkdown(attachments?.length?{...note,attachments}:note);
+    const body=note.capture?KiCadReviewComments.toMarkdown({...note,attachments}):draftBody;
     if (epoch(host) !== current) throw fail("GitLab account changed or signed out.", true);
     await chrome.storage.local.set({ [key]: { status: "pending", startedAt: new Date().toISOString(),...(attachments?.length?{attachments}:{}) } });
     try {
@@ -486,12 +487,14 @@ const KiCadGitLabReviewApi = (() => {
       if(action==='edit'&&(target.author?.toLowerCase()!==policy.login.toLowerCase()||target.updatedAt!==message.expectedUpdatedAt))throw fail('Message ownership or revision changed. Refresh before editing.',true);
       if(action==='edit'&&(target.bodyTruncated||target.body.includes('kicad-review:')))throw fail('Edit complete drawing annotations on the service to preserve their anchors.',true);
       if(action==='reply'&&!target.replyDiscussionId)throw fail('This GitLab note has no verified reply discussion.',true);
-      let body=message.body;
+      let body=note?KiCadReviewComments.toMarkdown(note,{pendingUpload:true}):message.body;
       await KiCadReviewComments.reservePublication(chrome.storage.local,JSON.stringify(['gitlab',host]),Date.now());
       if(note){
         if((note.capture||note.attachments?.length)&&project.visibility!=='public'&&project.enforce_auth_checks_on_uploads!==true)throw fail('Private GitLab image uploads require authenticated media access. Remove the screenshot or enable the project setting.',true);
-        const attachments=note.capture?[await uploadCapture(note,host,repository,project.id,token,current)]:note.attachments?.map(value=>checkedAttachment(value,host,repository,project.id));
-        body=KiCadReviewComments.toMarkdown(attachments?.length?{...note,attachments}:note);
+        if(note.capture){
+          const attachment=await uploadCapture(note,host,repository,project.id,token,current);
+          body=KiCadReviewComments.toMarkdown({...note,attachments:[attachment]});
+        }else for(const attachment of note.attachments||[])checkedAttachment(attachment,host,repository,project.id);
       }
       if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
       await chrome.storage.local.set({[key]:{status:'pending',digest}});

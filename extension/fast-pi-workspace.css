@@ -1,6 +1,5 @@
-.fast-pi-panel{position:fixed;right:8px;top:70px;bottom:24px;width:min(340px,calc(100vw - 16px));z-index:1600;overflow:auto;background:var(--panel,#192530);color:var(--text,#e4edf7);border:1px solid #587180;border-radius:10px;padding:10px;box-shadow:0 5px 24px #0006;font:12px system-ui}.fast-pi-panel[hidden]{display:none}.fast-pi-panel.floating{top:15%;bottom:auto;max-height:75vh;resize:both;overflow:auto}.fast-pi-panel header{display:flex;align-items:center;gap:6px}.fast-pi-panel header strong{flex:1}.fast-pi-panel button,.fast-pi-panel input,.fast-pi-panel select{font:12px system-ui;min-height:28px;max-width:100%;box-sizing:border-box}.fast-pi-panel p{line-height:1.4}.fast-pi-inputs{display:grid;grid-template-columns:1fr 1fr;gap:7px}.fast-pi-inputs>label{display:flex;flex-direction:column;gap:3px}.fast-pi-inputs details{grid-column:1/-1}.fast-pi-stack label{display:grid;grid-template-columns:60px 1fr 1fr;gap:4px;margin:5px 0}.fast-pi-panel>div>p{display:flex;justify-content:space-between;gap:10px}.fast-pi-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:7}
+.fast-pi-panel{position:fixed;right:calc(8px + var(--panel-rail-width,0px));top:70px;bottom:24px;width:min(340px,calc(100vw - 16px - var(--panel-rail-width,0px)));z-index:1600;overflow:auto;background:var(--panel,#192530);color:var(--text,#e4edf7);border:1px solid #587180;border-radius:10px;padding:10px;box-shadow:0 5px 24px #0006;font:12px system-ui}.fast-pi-panel[hidden]{display:none}.fast-pi-panel header{display:flex;align-items:center;gap:6px}.fast-pi-panel header strong{flex:1}.fast-pi-panel button,.fast-pi-panel input,.fast-pi-panel select{font:12px system-ui;min-height:28px;max-width:100%;box-sizing:border-box}.fast-pi-panel p{line-height:1.4}.fast-pi-inputs{display:grid;grid-template-columns:1fr 1fr;gap:7px}.fast-pi-inputs>label{display:flex;flex-direction:column;gap:3px}.fast-pi-inputs details{grid-column:1/-1}.fast-pi-stack label{display:grid;grid-template-columns:60px 1fr 1fr;gap:4px;margin:5px 0}.fast-pi-panel>div>p{display:flex;justify-content:space-between;gap:10px}.fast-pi-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:7}
 
-.fast-pi-panel.floating header{cursor:move;touch-action:none}
 
 .fast-pi-panel{overscroll-behavior:contain;box-sizing:border-box}.fast-pi-panel small{display:block;color:var(--muted,#b7c8d5);line-height:1.4;margin:7px 0}.fast-pi-inputs{margin-top:12px}.fast-pi-inputs>label:first-child{grid-column:1/-1}.fast-pi-inputs>label:first-child select{font-weight:600}.fast-pi-inputs input,.fast-pi-inputs select{width:100%;min-width:0}.fast-pi-material{grid-column:1/-1;cursor:pointer}.fast-pi-inputs details{border:1px solid #587180;border-radius:5px;padding:7px}.fast-pi-inputs summary{cursor:pointer;font-weight:600}.fast-pi-actions{display:flex;gap:5px;flex-wrap:wrap;margin:12px 0}.fast-pi-solve{font-weight:700;flex:1}.fast-pi-status{border-left:3px solid #65bacb;padding-left:8px}.fast-pi-panel.picking .fast-pi-status{border-color:#f6a83d}.fast-pi-stack label{grid-template-columns:48px minmax(0,1fr) minmax(0,1fr)}.fast-pi-panel button{cursor:pointer}.fast-pi-panel button:disabled{cursor:default;opacity:.5}.fast-pi-panel :focus-visible{outline:2px solid #7ed4dd;outline-offset:2px}
 
@@ -46,3 +45,18 @@
 .fast-pi-panel.picking .fast-pi-inputs,.fast-pi-panel.picking>.fast-pi-intro,.fast-pi-panel.picking>.fast-pi-output,.fast-pi-panel.picking>.fast-pi-legend,.fast-pi-panel.picking>.fast-pi-display-control{display:none!important}
 .fast-pi-panel.picking{bottom:auto;max-height:180px}
 @media(max-width:700px){.fast-pi-panel.picking{bottom:0;top:auto}.fast-pi-panel:not(.picking) .fast-pi-inputs{grid-template-columns:1fr 1fr}.fast-pi-quick-pick,.fast-pi-solve{min-height:40px!important}}
+
+#fastPIContainer{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
+.fast-pi-panel.fast-pi-docked{position:static;inset:auto;width:100%;max-height:none;min-width:0;overflow:visible;resize:none;padding:10px 12px;border:0;border-radius:0;box-shadow:none;background:transparent}
+.fast-pi-docked header{position:static;background:transparent}
+.fast-pi-docked header:not(:has(button:not([hidden]))){display:none}
+.fast-pi-docked .fast-pi-actions{gap:6px}
+.fast-pi-docked .fast-pi-actions button{padding-inline:8px}
+.fast-pi-docked .fast-pi-stack input{min-width:0}
+
+@media(max-width:700px){
+ body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused) #designInspector:has(.fast-pi-docked.picking:not([hidden])):not([hidden]){
+  width:min(var(--panel-overlay-width),max(138px,40vw))!important;
+ }
+ .fast-pi-docked.picking .fast-pi-actions button{white-space:normal}
+}

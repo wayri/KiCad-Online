@@ -40,6 +40,8 @@
  function viewerURL(info,file,getURL){
   if(typeof file!=='string'||!root.KiCadGitHub?.filePath(file)||!(/(?:\.kicad_(?:pro|sch|pcb)|\.(?:prjpcb|schdoc|pcbdoc|sch|brd|pro))$/i.test(file)||fabrication(file)))throw Error('Invalid KiCad project path.');
   const project=/(?:\.kicad_pro|\.pro|\.prjpcb)$/i.test(file),head=info.sha||info.head,params=new URLSearchParams({repository:project?info.headRepository||info.repository:info.repository,ref:head,head,file});
+  const branch=!info.revisionKind&&branchName(info.branch||info.ref||info.head);
+  if(branch&&info.pullNumber===undefined)params.set('historyBranch',branch);
   if(info.pullNumber!==undefined){
    const parse=root.KiCadGitHub||(typeof require==='function'?require('./parsing.js'):null),review=parse.viewerParams({repository:info.repository,headRepository:info.headRepository,file,head,base:info.base,pullNumber:info.pullNumber,pullRepository:info.pullRepository||info.repository});
    for(const key of ['headRepository','base','pullNumber','pullRepository'])if(review.has(key))params.set(key,review.get(key));
@@ -59,7 +61,7 @@
   if(info.provider==='gitlab'){params.set('provider','gitlab');params.set('host',info.host||'https://gitlab.com');}
   return getURL('gerber-viewer.html')+'?'+params;
  }
- function repositoryProjectsURL({repository,ref,file,provider,host},getURL){
+ function repositoryProjectsURL({repository,ref,file,provider,host,branch:branchHint},getURL){
   const gitlab=provider==='gitlab',segments=String(repository||'').split('/');
   if(segments.length<2||(!gitlab&&segments.length!==2)||segments.some(part=>!(/^[A-Za-z0-9_.-]+$/).test(part)||part==='.'||part==='..'))return null;
   let origin='https://github.com';
@@ -71,17 +73,87 @@
   const branch=revision?(gitlab?'/-/tree/':'/tree/')+revision.split('/').map(encodeURIComponent).join('/'):'';
   const params=new URLSearchParams({source:origin+'/'+segments.join('/')+branch,ref:revision||'HEAD',projects:'1'});
   if(file)params.set('current',file);
+  if(branchName(branchHint))params.set('historyBranch',branchHint);
   return getURL('project-launcher.html')+'?'+params;
  }
  function folderURL(info,directory,getURL){
   const sha=info.sha,repository=info.headRepository||info.repository,gitlab=info.provider==='gitlab';
   if(!/^[a-f0-9]{40}$/i.test(sha||'')||directory&&!root.KiCadGitHub.filePath(directory+'/folder.kicad_pro'))throw Error('Invalid repository folder.');
-  const base=repositoryProjectsURL({repository,ref:sha,provider:info.provider,host:info.host},getURL);
+  const base=repositoryProjectsURL({repository,ref:sha,provider:info.provider,host:info.host,branch:info.branch||info.ref},getURL);
   if(!base)throw Error('Invalid repository folder.');
   const url=new URL(base),source=url.searchParams.get('source'),segments=directory?directory.split('/').map(encodeURIComponent):[];
   if(segments.length)url.searchParams.set('source',source+'/'+segments.join('/'));
   url.searchParams.set('folder','1');
   return url.href;
  }
- const api={context,viewerURL,fabricationURL,repositoryProjectsURL,folderURL};root.KiCadProjectLaunch=api;if(typeof module==='object'&&module.exports)module.exports=api;
+ const shaPattern=/^[a-f0-9]{40}$/i;
+ function branchName(value){
+  if(typeof value!=='string'||!value||value==='HEAD'||shaPattern.test(value)||value.length>200)return '';
+  if(/[\x00-\x20\x7f~^:?*\[\\]/.test(value)||value.includes('..')||value.includes('@{')||value==='@')return '';
+  return value.split('/').every(part=>part&&!part.startsWith('.')&&!part.endsWith('.lock'))&&!value.endsWith('.')?value:'';
+ }
+ function mountBranchPicker(holder,{current,ref,load,resolve,navigate}){
+  if(!holder)return;
+  const doc=holder.ownerDocument||root.document;
+  const make=(tag,text)=>{const node=doc.createElement(tag);if(text)node.textContent=text;return node;};
+  const menu=make('details'), trigger=make('summary'), label=make('span',current||(shaPattern.test(ref||'')?ref.slice(0,8):'Branch'));
+  const panel=make('form'), choices=make('select'), manual=make('input'), open=make('button','Switch branch'), status=make('p');
+  menu.className='project-branch-picker';label.className='project-branch-label';
+  trigger.title=current?'Switch branch · '+current:'Switch branch · '+ref;
+  trigger.setAttribute('aria-label',trigger.title);
+  if(root.KiCadUIIcons?.icon)trigger.append(root.KiCadUIIcons.icon('repository'));
+  trigger.append(label);
+  if(root.KiCadUIIcons?.icon)trigger.append(root.KiCadUIIcons.icon('chevron-down'));
+  choices.setAttribute('aria-label','Repository branch');
+  manual.placeholder='Enter exact branch name';manual.setAttribute('aria-label','Branch name');manual.maxLength=200;manual.hidden=true;
+  open.type='submit';status.setAttribute('role','status');
+  panel.append(choices,manual,open,status);menu.append(trigger,panel);holder.append(menu);
+  const option=(value,text)=>{const node=make('option',text);node.value=value;return node;};
+  const shown=current||(shaPattern.test(ref||'')?'Commit '+ref.slice(0,10):'Default revision');
+  function showBranches(branches){
+   const names=[...new Set(branches.map(item=>branchName(item?.name)).filter(Boolean))];
+   choices.replaceChildren(option('',shown+' (current)'),...names.filter(name=>name!==current).map(name=>option(name,name)),option(':manual','Enter branch name…'));
+   choices.value='';manual.hidden=true;open.disabled=true;
+  }
+  showBranches([]);
+  const request=async()=>{
+   status.textContent='Loading branches…';
+   try{
+    const listing=await load();
+    if(!Array.isArray(listing?.branches)||listing.branches.length>100)throw Error('Invalid branch listing.');
+    if(choices.value!==':manual'&&!switching)showBranches(listing.branches);
+    loaded=choices.value!==':manual';
+    status.textContent=listing.truncated?'Enter a branch name if it is outside this list.':'';
+   }catch(error){status.textContent='Branch list unavailable. Enter an exact branch name to try opening it.';}
+  };
+  let loaded=false,loading=false,switching=false;
+  menu.addEventListener('toggle',async()=>{
+   if(!menu.open||loaded||loading)return;
+   loading=true;
+   try{await request();}finally{loading=false;}
+  });
+  const chosen=()=>branchName(choices.value===':manual'?manual.value.trim():choices.value);
+  choices.addEventListener('change',()=>{
+   manual.hidden=choices.value!==':manual';if(!manual.hidden)manual.focus();
+   open.disabled=!chosen()||chosen()===current;
+  });
+  manual.addEventListener('input',()=>{open.disabled=!chosen()||chosen()===current;});
+  panel.addEventListener('submit',async event=>{
+   event.preventDefault();
+   const name=chosen();if(!name||name===current||switching)return;
+   switching=true;open.disabled=true;choices.disabled=manual.disabled=true;
+   status.textContent='Opening '+name+'…';
+   try{
+    const result=await resolve(name);
+    if(!shaPattern.test(result?.sha||''))throw Error('The branch did not resolve to a saved commit.');
+    navigate(name,result.sha.toLowerCase());
+   }catch(error){
+    status.textContent=error.message||'Could not open this branch.';
+    switching=false;open.disabled=false;choices.disabled=manual.disabled=false;
+   }
+  });
+  doc.addEventListener('pointerdown',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false;},true);
+  menu.addEventListener('keydown',event=>{if(menu.open&&event.key==='Escape'){event.preventDefault();menu.open=false;trigger.focus();}});
+ }
+ const api={context,viewerURL,fabricationURL,repositoryProjectsURL,folderURL,branchName,mountBranchPicker};root.KiCadProjectLaunch=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

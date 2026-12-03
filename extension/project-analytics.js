@@ -1,0 +1,303 @@
+(() => {
+  'use strict';
+  const $=id=>document.getElementById(id);
+  const make=(tag,value,css)=>{const node=document.createElement(tag);if(value!==undefined)node.textContent=value;if(css)node.className=css;return node;};
+  const numberFormat=new Intl.NumberFormat(undefined,{maximumFractionDigits:3});
+  const fineFormat=new Intl.NumberFormat(undefined,{maximumFractionDigits:6,useGrouping:false});
+  const number=value=>Number.isFinite(value)?numberFormat.format(value):'—';
+  const fine=value=>Number.isFinite(value)?fineFormat.format(value):'—';
+  const unit=(value,suffix)=>Number.isFinite(value)?number(value)+' '+suffix:'—';
+  let renderer=null,downloadURL=null;
+  const status=message=>{$('status').hidden=!message;$('status').textContent=message||'';};
+  function section(id,title){
+    const panel=make('section',undefined,'report-section'),heading=make('div',undefined,'section-heading');
+    panel.id=id;heading.append(make('h2',title));panel.append(heading);$('report').append(panel);
+    return {panel,heading};
+  }
+  function metrics(parent,values){
+    const list=make('dl',undefined,'metrics');
+    for(const [label,value] of values){
+      const cell=make('div');cell.append(make('dt',label),make('dd',value));list.append(cell);
+    }
+    parent.append(list);
+  }
+  function table(parent,columns,rows,numberColumns=[]){
+    const wrap=make('div',undefined,'table-wrap'),grid=make('table'),head=make('thead'),labels=make('tr'),body=make('tbody');
+    grid.setAttribute('aria-label',columns.join(', '));
+    columns.forEach((label,index)=>{const cell=make('th',label,numberColumns.includes(index)?'numeric':undefined);cell.scope='col';labels.append(cell);});
+    head.append(labels);
+    const elements=rows.map(values=>{
+      const row=make('tr');
+      values.forEach((value,index)=>{
+        const cell=make('td',undefined,numberColumns.includes(index)?'numeric':undefined);
+        if(value instanceof Node)cell.append(value);else cell.textContent=value??'—';
+        row.append(cell);
+      });
+      body.append(row);return row;
+    });
+    grid.append(head,body);wrap.append(grid);parent.append(wrap);
+    return elements;
+  }
+  const savedColors={black:'#262a2f',white:'#f0eee0',red:'#bc534e',blue:'#4c70a6',green:'#3a9169',purple:'#805a9c',yellow:'#cea74b',orange:'#be7944',brown:'#935f48',silver:'#adb8bc',gold:'#bf9d46',gray:'#767e85',grey:'#767e85',clear:'#a9b5ae'};
+  function displayColor(layer){
+    const color=String(layer.color||'').trim().toLowerCase();
+    if(/^#[0-9a-f]{6}([0-9a-f]{2})?$/.test(color))return color.slice(0,7);
+    return savedColors[color]||(/\.Cu$/i.test(layer.name)?'#c48452':/\.SilkS$/i.test(layer.name)?'#dedbc5':/\.Mask$/i.test(layer.name)?'#568771':'#a28b65');
+  }
+  function stackupLeaders(layout, details, layers, rows) {
+    const svgNode = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
+    const svg = svgNode('svg');
+    svg.classList.add('stack-leaders');
+    svg.setAttribute('aria-hidden', 'true');
+    const leaders = layers.map((layer, index) => {
+      const group = svgNode('g'), path = svgNode('path'), rowDot = svgNode('circle');
+      group.dataset.layerIndex = String(index);
+      group.style.setProperty('--leader-color', layer.displayColor);
+      rowDot.setAttribute('r', '2.5');
+      group.append(path, rowDot);
+      svg.append(group);
+      return { group, path, rowDot };
+    });
+    layout.append(svg);
+
+    const wrap = details.querySelector('.table-wrap');
+    const header = wrap.querySelector('th');
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    let canvas, anchors, frame = 0, selected = -1, hovered = -1, focused = -1;
+
+    function draw() {
+      if (!canvas) return;
+      const origin = layout.getBoundingClientRect();
+      const scene = canvas.getBoundingClientRect();
+      const tableBounds = wrap.getBoundingClientRect();
+      const headerBottom = header.getBoundingClientRect().bottom;
+      const stacked = tableBounds.left < scene.right;
+      const active = hovered >= 0 ? hovered : focused >= 0 ? focused : selected;
+      svg.setAttribute('viewBox', '0 0 ' + origin.width + ' ' + origin.height);
+      leaders.forEach(({ group, path, rowDot }, index) => {
+        const anchor = anchors.get(index)?.[stacked ? 'left' : 'right'];
+        const row = rows[index].getBoundingClientRect();
+        const top = Math.max(row.top, headerBottom, tableBounds.top);
+        const bottom = Math.min(row.bottom, tableBounds.bottom);
+        const visible = anchor && bottom - top > 4 && (!stacked || index === active);
+        group.style.display = visible ? '' : 'none';
+        if (!visible) return;
+
+        const x1 = scene.left - origin.left + anchor[0];
+        const y1 = scene.top - origin.top + anchor[1];
+        const x2 = tableBounds.left - origin.left;
+        const y2 = (top + bottom) / 2 - origin.top;
+        const bend = (x2 - x1) * 0.48;
+        const control1 = stacked ? x2 - 8 : x1 + bend;
+        const control2 = stacked ? x2 - 8 : x2 - bend;
+        path.setAttribute('d', 'M ' + x1 + ' ' + y1 + ' C ' + control1 + ' ' + y1 +
+          ' ' + control2 + ' ' + y2 + ' ' + x2 + ' ' + y2);
+        rowDot.setAttribute('cx', x2);
+        rowDot.setAttribute('cy', y2);
+        group.classList.toggle('is-active', index === active);
+      });
+      if (active >= 0) svg.append(leaders[active].group);
+    }
+
+    function queueDraw() {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        draw();
+      });
+    }
+
+    wrap.addEventListener('scroll', queueDraw, { ...options, passive: true });
+    rows.forEach((row, index) => {
+      row.addEventListener('pointerenter', () => { hovered = index; queueDraw(); }, options);
+      row.addEventListener('pointerleave', () => { hovered = -1; queueDraw(); }, options);
+      row.addEventListener('focusin', () => { focused = index; queueDraw(); }, options);
+      row.addEventListener('focusout', () => { focused = -1; queueDraw(); }, options);
+    });
+    const resize = new ResizeObserver(queueDraw);
+    resize.observe(layout);
+    resize.observe(wrap);
+    return {
+      project(element, nextAnchors) { canvas = element; anchors = nextAnchors; draw(); },
+      select(index) { selected = index; queueDraw(); },
+      dispose() {
+        controller.abort();
+        resize.disconnect();
+        if (frame) cancelAnimationFrame(frame);
+      },
+    };
+  }
+
+  function stackupView(data){
+    const {panel}=section('stackup','Physical stackup');
+    if(!data.stackup?.layers.length){
+      panel.append(make('p',data.stackupError||'This PCB has no saved physical stackup.', 'muted'));
+      return;
+    }
+    const stack=data.stackup;
+    const metadata=[['Copper finish',stack.copperFinish],['Dielectric constraints',stack.dielectricConstraints],['Edge connector',stack.edgeConnector],['Edge plating',stack.edgePlating],['Castellated pads',stack.castellatedPads]].filter(([,value])=>value!==null&&value!==undefined);
+    if(metadata.length)metrics(panel,metadata);
+    const layout=make('div',undefined,'stack-layout'),graphic=make('div'),details=make('div');
+    layout.append(graphic,details);panel.append(layout);
+    let rows=[],buttons=[];
+    let diagram, leaders;
+    const select=(index,fromCanvas=false)=>{
+      if(!Number.isInteger(index))return;
+      rows.forEach((row,i)=>{row.dataset.selected=String(i===index);buttons[i].setAttribute('aria-pressed',String(i===index));});
+      if(fromCanvas)rows[index]?.scrollIntoView({block:'nearest',inline:'nearest'});
+      else diagram?.select(index);
+      leaders?.select(index);
+    };
+    const layers=stack.layers.map(layer=>({...layer,displayColor:displayColor(layer)}));
+    const values=layers.map((layer,index)=>{
+      const button=make('button',undefined,'stack-layer');button.type='button';button.setAttribute('aria-pressed','false');
+      const swatch=make('span',undefined,'swatch');swatch.style.backgroundColor=layer.displayColor;button.append(swatch,make('span',layer.name));
+      button.onclick=()=>select(index);buttons.push(button);
+      const thickness=layer.thicknessMm===null&&layer.thicknessValuesMm?.length>1?layer.thicknessValuesMm.map(fine).join(' / '):fine(layer.thicknessMm);
+      return [button,layer.type||'—',thickness,layer.material||'—',fine(layer.epsilonR),fine(layer.lossTangent),layer.color||'—'];
+    });
+    rows=table(details,['Layer','Type','mm','Material','εr','tan δ','Saved color'],values,[2,4,5]);
+    leaders=stackupLeaders(layout,details,layers,rows);
+    diagram=globalThis.KiCadAnalyticsStackup?.mount(graphic,{
+      layers,onSelect:index=>select(index,true),onProjection:leaders.project,
+    });
+    renderer={dispose(){diagram?.dispose();leaders.dispose();}};
+    panel.append(make('p','Thickness and material values are read from the saved PCB. Multiple thickness entries are shown individually. Display colors fill in where KiCad leaves color unspecified.','muted'));
+  }
+  function bar(value,max,suffix=''){
+    const group=make('div',undefined,'layer-bar'),meter=make('meter');meter.min=0;meter.max=Math.max(1,max);meter.value=value;meter.setAttribute('aria-hidden','true');
+    group.append(meter,make('span',number(value)+suffix));return group;
+  }
+  function insightsView(data){
+    const {board,bom,stackup,copper}=data;
+    const {panel}=section('insights','Review priorities');
+    const grid=make('div',undefined,'insight-grid');
+    function card(role,message,target,label){
+      const article=make('article',undefined,'insight-card'),link=make('a',label);
+      link.href=target;
+      article.append(make('h3',role),make('p',message),link);
+      grid.append(article);
+    }
+    const longest=board?.topNets.find(net=>net.name!=='Unassigned');
+    card('Circuit design',longest?
+      longest.name+' has the most routed copper ('+unit(longest.lengthMm,'mm')+'). Check branch topology and timing requirements in Layout.':
+      'Open the associated PCB to identify nets with the most routed copper.',longest?'#routed-nets':'#copper','Inspect routed nets');
+    const top=copper?.layers?.find(layer=>layer.layer==='F.Cu'),bottom=copper?.layers?.find(layer=>layer.layer==='B.Cu');
+    const narrow=board?.narrowestTracks?.reduce((best,item)=>!best||item.widthMm<best.widthMm?item:best,null);
+    const outer=top&&bottom?'Outer copper differs by '+number(Math.abs(top.percent-bottom.percent))+' percentage points. ':'';
+    card('PCB layout',outer+(narrow?
+      'The narrowest saved trace is '+fine(narrow.widthMm)+' mm on '+narrow.layer+' ('+narrow.net+'). Compare it with fabrication limits.':
+      'Compare copper coverage across layers and check it against the fabricator’s requirements.'),'#copper','Inspect copper and widths');
+    card('Assembly planning',bom?
+      number(bom.fitted)+' fitted parts and '+number(bom.dnp)+' DNP in '+data.variantName+'. The fitted BoM has '+number(bom.fittedGroups)+' groups to plan and source.':
+      'Open a PCB or schematic with saved parts to review assembly quantities.','#bom','Open BoM and CSV');
+    const checks=[];
+    if(board?.unfilledZoneCount)checks.push(number(board.unfilledZoneCount)+' copper zones without saved fill');
+    if(board?.placementCount)checks.push(number(board.placementCount)+' footprint origins to verify');
+    if(board&&!stackup?.layers.length)checks.push('no saved physical stackup');
+    card('Design review',checks.length?'Review '+checks.join(', ')+'.':
+      board?'Review the saved geometry alongside the project’s KiCad DRC report.':'Open the associated PCB to check saved fill, placement, and stackup.',
+      board?.unfilledZoneCount?'#unfilled-zones':board?.placementCount?'#placement-candidates':stackup?.layers.length?'#stackup':'#overview',
+      board?.unfilledZoneCount?'Inspect unfilled zones':board?.placementCount?'Inspect footprint origins':stackup?.layers.length?'Inspect stackup':'Open board overview');
+    panel.append(grid);
+  }
+  function copperView(board,error,copper){
+    const {panel}=section('copper','Copper & routing');
+    const measured=copper?.layers||[];
+    if(!board&&!measured.length){panel.append(make('p',error||copper?.message||'Open Analytics from a PCB to view copper and routing.','muted'));return;}
+    if(measured.length){
+      metrics(panel,[['Board area',unit(copper.boardAreaMm2,'mm²')],['Sampling pitch',fine(copper.sampleMm)+' mm']]);
+    }
+    const omitted=measured.reduce((total,layer)=>total+layer.omitted,0);
+    const note=measured.length?
+      'Estimated from saved zone fills, routed tracks, pads, vias and supported copper graphics. Overlaps are counted once, drills remove copper, and coverage is divided by the board area inside Edge.Cuts, excluding cutouts.':copper?.message;
+    if(note)panel.append(make('p',note,'muted'));
+    if(measured.length)panel.append(make('p','Coverage follows the viewer’s supported geometry. It omits copper text and any unsupported pad or artwork features.','muted'));
+    if(omitted)panel.append(make('p',number(omitted)+' copper shapes could not be measured. Check the saved artwork before using these estimates for fabrication.','muted'));
+    if(!board&&error)panel.append(make('p',error,'muted'));
+    board??={copperLayers:[],layerFill:[],layerTracks:[],trackArea:[],topNets:[],warnings:[]};
+    const fill=new Map(board.layerFill.map(({layer,areaMm2})=>[layer,areaMm2]));
+    const tracks=new Map(board.layerTracks.map(({layer,lengthMm})=>[layer,lengthMm]));
+    const routedArea=new Map(board.trackArea.map(({layer,areaMm2})=>[layer,areaMm2]));
+    const coverage=new Map(measured.map(item=>[item.layer,item]));
+    const widths=new Map((board.narrowestTracks||[]).map(item=>[item.layer,item]));
+    const layers=[...new Set([...board.copperLayers,...coverage.keys(),...fill.keys(),...tracks.keys()])].filter(layer=>layer.endsWith('.Cu'));
+    table(panel,['Layer','Total copper (mm²)','Board covered','Saved zone fill (mm²)','Routed area¹ (mm²)','Track length (mm)','Narrowest trace (mm)'],
+      layers.map(layer=>{
+        const put=coverage.get(layer), narrow=widths.get(layer);
+        const percent=put?bar(put.percent,100,'%'):'—';
+        const trace=narrow?make('span',fine(narrow.widthMm)):null;
+        if(trace)trace.title=narrow.net;
+        return [layer,number(put?.areaMm2),percent,board.copperLayers.length?number(fill.get(layer)||0):'—',
+          board.copperLayers.length?number(routedArea.get(layer)||0):'—',board.copperLayers.length?number(tracks.get(layer)||0):'—',trace||'—'];
+      }),[1,2,3,4,5,6]);
+    if(board.copperLayers.length)panel.append(make('p','¹ Routed area uses saved width × centreline length. The zone and routed columns are reported separately and can overlap.','muted'));
+    if(board.unfilledZoneCount){
+      const zones=make('details');
+      zones.id='unfilled-zones';
+      zones.append(make('summary',number(board.unfilledZoneCount)+' zones without saved fill'));
+      const list=make('ul');
+      for(const name of board.unfilledZones)list.append(make('li',name));
+      zones.append(list);
+      if(board.unfilledZoneCount>board.unfilledZones.length)zones.append(make('p','Showing the first '+number(board.unfilledZones.length)+' zones.'));
+      panel.append(zones);
+    }
+    if(board.topNets.length){
+      const heading=make('h3','Longest routed nets');heading.id='routed-nets';panel.append(heading);
+      table(panel,['Net','Length (mm)','Segments','Arcs'],board.topNets.map(net=>[net.name,number(net.lengthMm),number(net.segments),number(net.arcs)]),[1,2,3]);
+    }
+    if(board.warnings.length){
+      const notes=make('details');notes.append(make('summary','Geometry notes'));for(const warning of board.warnings)notes.append(make('p',warning));panel.append(notes);
+    }
+  }
+  function bomView(bom,error){
+    const {panel,heading}=section('bom','BoM & assembly');
+    if(!bom){panel.append(make('p',error||'BoM metrics are unavailable for this drawing.','muted'));return;}
+    if(bom.csv){
+      downloadURL=URL.createObjectURL(new Blob([bom.csv],{type:'text/csv;charset=utf-8'}));
+      const exportLink=make('a','Download BoM CSV','report-action');exportLink.href=downloadURL;exportLink.download='bom.csv';heading.append(exportLink);
+    }
+    metrics(panel,[['Parts',number(bom.total)],['Fitted',number(bom.fitted)],['DNP',number(bom.dnp)],['Excluded',number(bom.excluded)],['BoM groups',number(bom.groupCount)]]);
+    const layout=make('div',undefined,'report-columns'),footprints=make('div'),groups=make('div');layout.append(footprints,groups);panel.append(layout);
+    footprints.append(make('h3','Most used footprints'));groups.append(make('h3','Part groups'));
+    table(footprints,['Footprint','Parts'],bom.footprints.map(([name,count])=>[name,number(count)]),[1]);
+    table(groups,['Value','Footprint','Population','Qty'],bom.groups.map(group=>[group.value||'—',group.footprint||'—',group.populated?'Fitted':'DNP',number(group.count)]),[3]);
+    if(bom.groupCount>bom.groups.length)groups.append(make('p','Showing the '+number(bom.groups.length)+' largest groups. The CSV includes all groups.','muted'));
+    if(bom.kind==='symbol')panel.append(make('p','Schematic totals count saved sheet-file and reference pairs. Repeated instances are not expanded.','muted'));
+  }
+  function overview(data){
+    const {panel}=section('overview','Board overview'),board=data.board;
+    if(!board){panel.append(make('p',data.boardError||'Open Analytics from the associated PCB to see board metrics.','muted'));return;}
+    const bounds=board.edgeBounds;
+    metrics(panel,[['Board envelope',bounds?number(bounds.maxX-bounds.minX)+' × '+unit(bounds.maxY-bounds.minY,'mm'):'—'],['Board thickness',unit(board.boardThicknessMm,'mm')],
+      ['Copper layers',number(board.copperLayers.length)],['Routed length',unit(board.totalTrackLengthMm,'mm')],['Footprints',number(board.footprints)],['Pads',number(board.pads)],
+      ['SMD pads',number(board.smdPads)],['Drilled pads',number(board.drilledPads)],['Vias',number(board.vias)],['Zones',number(board.zoneCount)],['Routed nets',number(board.netCount)]]);
+    if(board.placementCount){
+      const candidates=make('details');candidates.id='placement-candidates';candidates.append(make('summary',number(board.placementCount)+' footprint origins to review'));
+      table(candidates,['Reference','Reason'],board.placementCandidates.map(item=>[item.reference||item.uuid||'—',item.reasons.join(', ')]));panel.append(candidates);
+    }
+  }
+  function render(data){
+    if(data.theme==='light'||data.theme==='dark')document.documentElement.dataset.theme=data.theme;
+    const design=data.activePath.split('/').at(-1).replace(/\.[^.]+$/,'');
+    $('title').textContent=design+' analytics';
+    document.title=design+' analytics · KiCad Online';
+    $('source').textContent=[data.activePath,data.boardPath&&data.boardPath!==data.activePath?data.boardPath:null,data.ref?.slice(0,12),data.variantName].filter(Boolean).join(' · ');
+    $('sections').hidden=false;status('');
+    overview(data);insightsView(data);stackupView(data);copperView(data.board,data.boardError,data.copper);bomView(data.bom,data.bomError);
+  }
+  $('closeReport').onclick=()=>{if(parent!==window)parent.postMessage({type:'kicad-analytics:close',id:location.hash.slice(1)},new URLSearchParams(location.search).get('parentOrigin')||location.origin);else window.close();};
+  const close=KiCadProjectAnalyticsSession.receive(location.hash.slice(1),{onReport:render,onError:status});
+  // Preserve the session identifier while navigating the sections.
+  function followSection(event){
+    const link=event.target.closest('a[href^="#"]');if(!link)return;
+    const target=document.getElementById(link.hash.slice(1));if(!target)return;
+    event.preventDefault();
+    if(target.tagName==='DETAILS')target.open=true;
+    target.scrollIntoView({block:'start'});
+  }
+  $('sections').addEventListener('click',followSection);
+  $('report').addEventListener('click',followSection);
+  addEventListener('pagehide',()=>{close();renderer?.dispose();if(downloadURL)URL.revokeObjectURL(downloadURL);},{once:true});
+})();

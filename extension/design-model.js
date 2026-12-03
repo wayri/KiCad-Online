@@ -28,7 +28,7 @@
   const field = (form, name) => textValue(child(form, name)?.[1]);
   const yesNo = (flag) => flag ? "Yes" : "No";
   const safeText = (value, limit = 200) => typeof value === "string" && !!value &&
-    value.length <= limit && !/[\x00-\x1f]/.test(value);
+    value.length <= limit && !/[\x00-\x1f\x7f]/.test(value);
 
   function nativeFlag(form, name) {
     const flag = child(form, name);
@@ -60,15 +60,60 @@
     const resolved = parts.join("/");
     return validPath(resolved) ? resolved : null;
   }
-  function hasNativeVariant(form) {
-    const queue = [form];
-    while (queue.length) {
-      const item = queue.pop();
-      if (!Array.isArray(item)) continue;
-      if (kindOf(item) === "variant") return true;
-      for (const entry of item) if (Array.isArray(entry)) queue.push(entry);
+  const nativeVariantId = (name) => 'native:' + name;
+  const isNativeVariantId = (id) => typeof id === 'string' && id.startsWith('native:') && safeText(id.slice(7));
+  function declareNativeVariants(model, names) {
+    for (const name of names) {
+      if (!safeText(name)) continue;
+      const id = nativeVariantId(name);
+      if (model._rules.has(id)) continue;
+      if (model.variants.length >= 1 + MAX_VARIANTS * 2) break;
+      model._rules.set(id, []);
+      model.variants.push({ id, name });
     }
-    return false;
+    return model;
+  }
+  function projectVariantNames(content) {
+    if (typeof content !== 'string' || content.length > 4 * MAX_CONFIG) return [];
+    try {
+      const entries = JSON.parse(content).schematic?.variants;
+      return Array.isArray(entries) ? entries.slice(0, MAX_VARIANTS).map(entry => entry?.name).filter(name => safeText(name)) : [];
+    } catch { return []; }
+  }
+  function addNativePartRules(model, item, record) {
+    const placements = item.kind === 'symbol'
+      ? children(child(item.form, 'instances'), 'project').flatMap(project => children(project, 'path'))
+      : [];
+    const rootPrefix = record.association?.rootUuid ? '/' + record.association.rootUuid : null;
+    const scoped = rootPrefix ? placements.filter(placement => {
+      const prefix = textValue(placement[1]);
+      return typeof prefix === 'string' && (prefix === rootPrefix || prefix.startsWith(rootPrefix + '/'));
+    }) : placements;
+    const add = (source, instance, singleInstance) => {
+      for (const variant of children(source, 'variant')) {
+        const name = field(variant, 'name');
+        if (!safeText(name)) continue;
+        declareNativeVariants(model, [name]);
+        const rules = model._rules.get(nativeVariantId(name));
+        if (!rules) continue;
+        const dnp = nativeFlag(variant, 'dnp'), inBom = nativeFlag(variant, 'in_bom');
+        const onBoard = nativeFlag(variant, 'on_board');
+        const properties = Object.fromEntries(children(variant, 'field').flatMap(entry => {
+          const key = field(entry, 'name'), value = field(entry, 'value');
+          return safeText(key, MAX_SAVED_PROPERTY_NAME_CHARS) && !RESERVED.has(key.toLowerCase()) &&
+            !["__proto__","constructor","prototype"].includes(key.toLowerCase()) &&
+            typeof value === 'string' && value.length <= MAX_SAVED_PROPERTY_VALUE_CHARS ? [[key,value]] : [];
+        }));
+        rules.push({ ids:[record.id], properties, instance, singleInstance,
+          populated:dnp===null?undefined:!dnp, excludeFromBom:inBom===null?nativeFlag(variant,'exclude_from_bom'):!inBom,
+          excludeFromBoard:onBoard===null?null:!onBoard });
+      }
+    };
+    if(item.kind==='footprint')add(item.form,null,false);
+    for(const placement of scoped){
+      const instance=textValue(placement[1]);
+      if(safeText(instance,1800))add(placement,instance,scoped.length===1);
+    }
   }
   function ownProps(source) { return Object.fromEntries(Object.entries(source || {})); }
   function frozenTree(node) {
@@ -107,7 +152,10 @@
     const captured = Array.isArray(tree) ? children(tree, "property") : [];
     return originals.slice(0, MAX_SAVED_PROPERTIES).map((property, index) => {
       const name = String(textValue(property[1] ?? "")), value = String(textValue(property[2] ?? ""));
+      const effects=child(property,"effects");
+      const hidden=nativeFlag(property,"hide")??(effects?(nativeFlag(effects,"hide")??effects.some(token=>textValue(token)==="hide")):false);
       return Object.freeze({
+        visible:!hidden,
         name: name.length <= MAX_SAVED_PROPERTY_NAME_CHARS ? name : null,
         value: value.length <= MAX_SAVED_PROPERTY_VALUE_CHARS ? value : null,
         nameLength: name.length, valueLength: value.length,
@@ -346,7 +394,7 @@
     }
     const config = normalizeConfig(variantConfig);
     const warnings = [...config.warnings];
-    const sheets = [], labels = new Map(), paths = new Set(files.map((file) => file.path));
+    const sheets = [], labels = new Map(), paths = new Set(files.map((file) => file.path)), nativeNames = new Set();
     const definitionsByPath = new Map(), rootUuids = new Map();
     const raw = diff.projectObjects(files, (file, parsed) => {
       const kind = kindOf(parsed) === "kicad_sch" ? "schematic" : "board";
@@ -360,7 +408,10 @@
         }
         definitionsByPath.set(file.path, definitions);
       }
-      if (hasNativeVariant(parsed)) warnings.push(`${file.path}: saved native KiCad variant data is present but is not interpreted by this review overlay.`);
+      if(kind==='board')for(const entry of children(child(parsed,'variants'),'variant')){
+        const name=field(entry,'name');
+        if(safeText(name)&&nativeNames.size<MAX_VARIANTS)nativeNames.add(name);
+      }
     },snapshot,{forConnectivity});
     const parentPaths = new Map();
     for (const item of raw) if (item.kind === "sheet") {
@@ -388,6 +439,11 @@
     };
     for (const sheet of sheets) if (labels.has(sheet.path)) sheet.label = labels.get(sheet.path);
     const ids = new Map(), byRawKey = new Map(), objects = [];
+    const rules = new Map([["default", []]]);
+    const model = { sheets, objects, variants: [{ id:"default", name:"Saved design" },
+      ...config.variants.map(({id,name})=>({id,name}))], warnings };
+    Object.defineProperty(model, "_rules", { value: rules });
+    declareNativeVariants(model, nativeNames);
     const savedBudget = { nodes: 0, chars: 0 }, libraryCache = new Map();
     for (const item of raw) {
       const number = (ids.get(item.key) || 0) + 1;
@@ -417,14 +473,18 @@
         populationReason: part ? flags.populationReason : parent?.populationReason || null,
         excludeFromBom: part ? flags.excludeFromBom : parent ? parent.excludeFromBom : null };
       if (part) {
+        const attributes=child(item.form,"attr")||[];
+        const simulation=nativeFlag(item.form,"exclude_from_sim")===true||attributes.includes("exclude_from_sim");
+        const position=attributes.includes("exclude_from_pos_files");
+        if(simulation||position)record.bomExclusions={simulation,position};
         record.association = sourceAssociation(item.form, projectRootUuid(item.path));
+        addNativePartRules(model, item, record);
         const names = componentClasses(item.form, item.kind);
         if (names.length) record.savedComponentClasses = Object.freeze(names);
       }
       objects.push(record);
       if (!byRawKey.has(item.key)) byRawKey.set(item.key, record);
     }
-    const rules = new Map([["default", []]]);
     for (const variant of config.variants) {
       const selected = [];
       for (const rule of variant.parts) {
@@ -447,12 +507,9 @@
       }
       rules.set(variant.id, selected);
     }
-    const model = { sheets, objects, variants: [{ id: "default", name: "Saved design" },
-      ...config.variants.map(({ id, name }) => ({ id, name }))], warnings };
-    Object.defineProperty(model, "_rules", { value: rules });
     return model;
   }
-  function applyVariant(model, variantId) {
+  function applyVariant(model, variantId, instancePath = () => undefined) {
     if (!model || !Array.isArray(model.objects)) throw new Error("Invalid design model.");
     const overlays = variantId == null ? [] : model._rules?.get(variantId);
     if (!overlays) throw new Error(`Unknown variant: ${variantId}.`);
@@ -461,7 +518,19 @@
     for (const overlay of overlays) for (const id of overlay.ids) {
       const record = byId.get(id);
       if (!record) continue;
+      if (overlay.instance) {
+        const current = instancePath(record.path);
+        if (current ? current !== overlay.instance : !overlay.singleInstance) continue;
+      }
       Object.assign(record.properties, overlay.properties);
+      if(isNativeVariantId(variantId)&&Object.keys(overlay.properties).length)record.nativeVariantFields=Object.keys(overlay.properties);
+      if (typeof overlay.excludeFromBom === 'boolean') {
+        record.excludeFromBom = overlay.excludeFromBom;
+        record.properties["Exclude from BOM"] = yesNo(overlay.excludeFromBom);
+      }
+      if (typeof overlay.excludeFromBoard === 'boolean') {
+        record.properties["Exclude from board"] = yesNo(overlay.excludeFromBoard);
+      }
       if (overlay.populated !== undefined) {
         record.populationReason = overlay.populated ? null : record.populationReason || "DNP";
         record.populated = overlay.populated;
@@ -474,6 +543,6 @@
     }
     return records;
   }
-  root.KiCadDesignModel = { buildProject, applyVariant, parseVariantConfig };
+  root.KiCadDesignModel = { buildProject, applyVariant, parseVariantConfig, declareNativeVariants, projectVariantNames, isNativeVariantId };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadDesignModel;
 })(typeof globalThis === "object" ? globalThis : this);

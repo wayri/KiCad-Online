@@ -76,3 +76,87 @@ test('CSV exports retain selectable signals beyond the first 64 columns',()=>{
  const names=Array.from({length:69},(_,i)=>'V(/n'+i+')'),report=data.parse('many.csv','time;'+names.join(';')+'\n0;'+'1;'.repeat(68)+'1');
  assert.equal(report.plots[0].series.length,69);assert.equal(simulation.match(report,{qualifiedNetName:'/n68'}).length,1);
 });
+
+function libraryDocument(){
+ const all=(node,predicate)=>node.children.flatMap(child=>[...(predicate(child)?[child]:[]),...all(child,predicate)]);
+ const createElement=tag=>({
+  tag,children:[],attributes:{},value:'',className:'',textContent:'',
+  append(...children){for(const child of children){child.parent=this;this.children.push(child);}},
+  replaceChildren(){this.children=[];},
+  setAttribute(name,value){this.attributes[name]=value;},
+  remove(){this.parent.children=this.parent.children.filter(child=>child!==this);},
+  getContext(){return {beginPath(){},moveTo(){},lineTo(){},stroke(){}};},
+  focus(){this.focused=true;}
+ });
+ return {document:{createElement},all};
+}
+
+test('inline library excludes metadata and separates report, overlay and hover actions',async()=>{
+ const {document,all}=libraryDocument(),container=document.createElement('main');
+ const files=['quickpi/package.json','reports/design.json','sim/metadata.json','sim/Encoder.wbk','sim/ac.raw','field.pocket-kivi.json','unclassified.csv'];
+ const opened=[],linked=[],located=[];let local=0;
+ const signal={series:{name:'V(out)'},plot:{title:'Transient'}};
+ const library=simulation.openLibrary({document,container,loadInventory:async()=>({files:files.map(path=>({path})),snapshotRef:'revision'}),classify:data.family,
+  openReport:(...args)=>opened.push(args),linkReport:(...args)=>{linked.push(args);return [signal];},locateSignal:value=>located.push(value),openLocal:()=>{local++;}
+ });
+ await new Promise(setImmediate);
+ const titles=all(library,node=>node.className==='saved-report-open');
+ assert.deepEqual(titles.map(node=>node.title),['sim/Encoder.wbk','sim/ac.raw','field.pocket-kivi.json','unclassified.csv']);
+ assert.equal(titles[0].children[1].textContent,'Workbook');
+ assert.equal(opened.length,0);
+ await titles[0].onclick();
+ assert.deepEqual(opened,[['sim/Encoder.wbk','revision',undefined]]);
+ assert.equal(container.children.length,1);
+ const overlay=all(library,node=>node.textContent==='Explore 3D overlay')[0];
+ await overlay.onclick();
+ assert.deepEqual(opened.at(-1),['field.pocket-kivi.json','revision','3d']);
+ const trace=titles[1].parent;
+ await all(trace,node=>node.textContent==='Link hover probes')[0].onclick();
+ assert.deepEqual(linked,[['sim/ac.raw','revision']]);
+ const select=all(library,node=>node.tag==='select')[0];select.value='0';select.onchange();
+ assert.deepEqual(located,[signal]);
+ all(library,node=>node.textContent==='Open local files')[0].onclick();
+ assert.equal(local,1);
+ library.close();
+ assert.equal(container.children.length,0);
+});
+
+test('cards load real previews only for visible entries and cap concurrent and total requests',async t=>{
+ const original=globalThis.IntersectionObserver;
+ let observer;
+ globalThis.IntersectionObserver=class{
+  constructor(callback){this.callback=callback;this.observed=new Set();observer=this;}
+  observe(node){this.observed.add(node);}
+  unobserve(node){this.observed.delete(node);}
+  disconnect(){this.observed.clear();}
+  show(targets){this.callback(targets.map(target=>({target,isIntersecting:true})));}
+ };
+ t.after(()=>{if(original)globalThis.IntersectionObserver=original;else delete globalThis.IntersectionObserver;});
+ const {document,all}=libraryDocument(),container=document.createElement('main');
+ const paths=Array.from({length:30},(_,index)=>'sim/run'+String(index).padStart(2,'0')+'.raw');
+ const requests=[],pending=[];
+ const library=simulation.openLibrary({document,container,classify:data.family,openReport(){},
+  loadInventory:()=>({files:paths.map(path=>({path})),snapshotRef:'commit'}),
+  loadPreview:(...args)=>new Promise(resolve=>{requests.push(args);pending.push(resolve);})
+ });
+ await new Promise(setImmediate);
+ assert.equal(requests.length,0);
+ const cards=[...observer.observed];
+ observer.show(cards.slice(1));
+ await new Promise(setImmediate);
+ assert.deepEqual(requests,[[paths[1],'commit'],[paths[2],'commit']]);
+ pending.shift()({kind:'Transient',label:'V(out)',points:[{x:0,y:2},{x:1,y:3}]});
+ await new Promise(setImmediate);
+ assert.equal(cards[1].children[1].textContent,'Transient');
+ assert.equal(all(cards[1],node=>node.tag==='canvas').length,1);
+ assert.deepEqual(requests.at(-1),[paths[3],'commit']);
+ while(pending.length){
+  assert.ok(pending.length<=2);
+  pending.splice(0).forEach(resolve=>resolve(null));
+  await new Promise(setImmediate);
+ }
+ assert.equal(requests.length,24);
+ assert.ok(requests.every(([path])=>path!==paths[0]));
+ library.close();
+ assert.equal(observer.observed.size,0);
+});

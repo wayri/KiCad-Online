@@ -97,6 +97,11 @@ body:has(#signinAvailability){font-size:14px;max-width:48rem;margin:16px auto;pa
  .field-comment-action svg{width:15px;height:15px}
 }
 
+.surface-close-heading{display:flex;align-items:flex-start;gap:8px}
+.surface-close-heading>:first-child{min-width:0;overflow-wrap:anywhere}
+body .surface-close-heading>.surface-dismiss,body .section-page-header>.section-page-back{margin-inline-start:auto}
+body .chat-header>.chat-close{margin-inline-start:auto}
+
 /* Transient header menus escape narrow action clusters and stay dismissible. */
 body .revision-picker-panel{position:fixed;right:auto;bottom:auto;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);min-width:0;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;white-space:normal}
 body .revision-picker-panel :is(label,details,select,input){min-width:0;max-width:100%;box-sizing:border-box}

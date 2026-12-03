@@ -92,7 +92,7 @@ and selection controls; commenting remains in the main drawing workspace.
 
 ### Variants and DNP/DNI
 
-Use **Manage variants** to create/import a review variant and stage fitted/DNP, Value, Footprint or MPN overrides. Choose **Save variants** to retain edits. The selected variant affects BoM quantities and supported population overlays without changing the source drawing.
+Use the **Variant** selector to switch between the saved design and available assembly variants. The selected variant affects BoM quantities and supported population overlays without changing the source drawing.
 
 Enable **DNP / DNI** in PCB drawing tools to highlight omitted footprints. BoM exclusion alone does not mean DNP. Imported BoM Studio exports describe the exported variant; they cannot reconstruct variants omitted by the producer. See [variants](variants.md).
 

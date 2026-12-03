@@ -3,7 +3,7 @@ body .section-page:not([hidden]):is([open],section){position:fixed!important;ins
 body .section-page .android-sheet-handle,body .section-page .android-sheet-dismiss{display:none!important}
 body .section-page .section-page-header{position:sticky;top:0;z-index:2;display:flex!important;align-items:center;justify-content:flex-start!important;gap:8px;min-height:52px;padding:4px 12px!important;background:inherit;border-bottom:1px solid var(--line,#ccd3db)}
 body .section-page .section-page-header :is(h2,strong){font-size:14px;margin:0;line-height:1.3}
-body .section-page .section-page-back{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;display:flex;align-items:center;justify-content:center;border:0;background:transparent;color:inherit;padding:10px!important;flex:none}
+body .section-page .section-page-back{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;display:flex;align-items:center;justify-content:center;border:0;background:transparent;color:inherit;padding:10px!important;flex:none;margin-inline-start:auto}
 body .section-page-back .ui-icon{width:22px;height:22px;flex:none}
 body .section-page>.android-sheet-content,body .section-page>.github-content{padding:16px;max-width:960px;margin:0 auto;width:100%;box-sizing:border-box;max-height:none!important}
 body section.section-page>:not(.section-page-header){margin-left:16px;margin-right:16px}

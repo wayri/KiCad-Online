@@ -2,10 +2,10 @@
 ((root)=>{
 'use strict';
 const pathOK=p=>typeof p==='string'&&p.length<=500&&!/[\\:\x00-\x1f]/.test(p)&&p.split('/').every(x=>x&&x!=='.'&&x!=='..');
-const drawing=p=>/(?:\.kicad_(sch|pcb)|\.(?:sch|schdoc|pcbdoc))$/i.test(p),textFile=p=>/\.(kicad_(sch|pcb|pro|prl|dru|wks)|prjpcb|schdoc|pcbdoc|sch|pro|lib|json|gbr|ger|gerber|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|drl|xln|csv|tsv|txt|wbk|raw|html|htm)$/i.test(p)||/(^|\/)(sym-lib-table|fp-lib-table)$/i.test(p);
+const drawing=p=>/(?:\.kicad_(sch|pcb)|\.(?:sch|schdoc|pcbdoc))$/i.test(p),textFile=p=>/\.(kicad_(sch|pcb|pro|prl|dru|wks)|prjpcb|schdoc|pcbdoc|sch|pro|lib|json|gbr|ger|gerber|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|drl|xln|csv|tsv|txt|wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|egres|s[1-9][0-9]?p|html|htm)$/i.test(p)||/(^|\/)(sym-lib-table|fp-lib-table)$/i.test(p);
 // Candidate reports are opened as inert saved data, including unfamiliar JSON schemas.
 const fabricationFile=p=>typeof p==='string'&&/\.(gbr|ger|gerber|gtl|gbl|gts|gbs|gto|gbo|gtp|gbp|gko|gm\d+|g\d+|drl|xln)$/i.test(p);
-const analysisFile=p=>typeof p==='string'&&/\.(wbk|raw|csv|tsv|html|htm|json|txt|egres|s[1-9][0-9]?p)$/i.test(p);
+const analysisFile=p=>typeof p==='string'&&/\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|html|htm|json|txt|egres|s[1-9][0-9]?p)$/i.test(p);
 const pdfFile=p=>typeof p==='string'&&/\.pdf$/i.test(p);
 // Match drawing parser budgets in UTF-8 bytes; retain existing inert report budgets.
 const textFileByteLimit=p=>(/\.(?:kicad_pcb|pcbdoc)$/i.test(p)?64:/\.schdoc$/i.test(p)?16:/(?:\.kicad_sch|\.sch|\.lib)$/i.test(p)?8:32)*1024*1024;
@@ -13,7 +13,7 @@ function validate(value){
  if(!value||!Array.isArray(value.files)||value.files.length>2000||!Array.isArray(value.assets||[])||(value.assets||[]).length>2000)throw Error('Invalid local project.');
  const disk=Boolean(value.diskBacked),temporary=Boolean(value.temporary);if(temporary&&(!disk||!Number.isSafeInteger(value.expiresAt)||value.expiresAt<=Date.now()))throw Error('Temporary project expired. Download it again.');const diskEntry=f=>pathOK(f.path)&&new RegExp('^/assets/viewer/'+(temporary?'temporary-downloads':'downloaded')+'/[a-f0-9]{32}/[0-9]{1,4}$').test(f.diskPath)&&Number.isSafeInteger(f.size)&&f.size>=0&&f.size<=256*1024*1024;
  const names=new Set();let total=0;
- const files=value.files.map(f=>{if(disk){if(!diskEntry(f)||!textFile(f.path)||names.has(f.path))throw Error('Invalid disk project file.');names.add(f.path);total+=f.size;return{path:f.path,size:f.size,diskPath:f.diskPath};}if(!pathOK(f.path)||!textFile(f.path)||names.has(f.path)||typeof f.content!=='string')throw Error('Invalid or duplicate project file.');const limit=textFileByteLimit(f.path);if(f.content.length>limit)throw Error('Project file exceeds '+limit/(1024*1024)+' MiB: '+f.path);const bytes=new TextEncoder().encode(f.content).length;if(bytes>limit)throw Error('Project file exceeds '+limit/(1024*1024)+' MiB: '+f.path);names.add(f.path);total+=bytes;return{path:f.path,content:f.content};});
+ const files=value.files.filter(f=>!/(?:^|\/)\.kicad-review\.json$/i.test(f.path)).map(f=>{if(disk){if(!diskEntry(f)||!textFile(f.path)||names.has(f.path))throw Error('Invalid disk project file.');names.add(f.path);total+=f.size;return{path:f.path,size:f.size,diskPath:f.diskPath};}if(!pathOK(f.path)||!textFile(f.path)||names.has(f.path)||typeof f.content!=='string')throw Error('Invalid or duplicate project file.');const limit=textFileByteLimit(f.path);if(f.content.length>limit)throw Error('Project file exceeds '+limit/(1024*1024)+' MiB: '+f.path);const bytes=new TextEncoder().encode(f.content).length;if(bytes>limit)throw Error('Project file exceeds '+limit/(1024*1024)+' MiB: '+f.path);names.add(f.path);total+=bytes;return{path:f.path,content:f.content};});
  const assets=(value.assets||[]).map(f=>{if(disk){if(!diskEntry(f)||!/\.(step|stp|wrl|vrml|glb|pdf)$/i.test(f.path)||names.has(f.path))throw Error('Invalid disk model.');if(pdfFile(f.path)&&f.size>32*1024*1024)throw Error('PDF exceeds 32 MiB.');names.add(f.path);total+=f.size;return{path:f.path,size:f.size,diskPath:f.diskPath};}if(!pathOK(f.path)||! /\.(step|stp|wrl|vrml|glb|pdf)$/i.test(f.path)||names.has(f.path)||typeof f.base64!=='string'||f.base64.length>44*1024*1024||! /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(f.base64))throw Error('Invalid model asset.');const bytes=f.base64.length*3/4-(f.base64.endsWith('==')?2:f.base64.endsWith('=')?1:0);if(pdfFile(f.path)&&bytes>32*1024*1024)throw Error('PDF exceeds 32 MiB.');names.add(f.path);total+=bytes;return{path:f.path,base64:f.base64,...(pdfFile(f.path)?{encoding:'base64'}:{})};});
  if(total>(disk?1024:96)*1024*1024||!(assets.some(f=>pdfFile(f.path))||files.some(f=>drawing(f.path)||/(?:\.kicad_pro|\.pro|\.prjpcb)$/i.test(f.path)||analysisFile(f.path)||fabricationFile(f.path))))throw Error(disk?'Downloaded project exceeds 1 GiB or has no KiCad drawings or analysis reports.':'Choose a KiCad drawing, project or analysis report (maximum 96 MiB).');
  let repositoryTree;if(value.repositoryTree){const tree=value.repositoryTree;if(!Array.isArray(tree.entries)||tree.entries.length>10000)throw Error('Invalid repository tree.');const seen=new Set();repositoryTree={truncated:Boolean(tree.truncated),entries:tree.entries.map(entry=>{if(!pathOK(entry.path)||!['blob','tree','commit'].includes(entry.type)||seen.has(entry.path))throw Error('Invalid repository tree entry.');seen.add(entry.path);return{path:entry.path,type:entry.type};})};}
@@ -41,6 +41,37 @@ function transport(project,storage,options={}){
   finally{cached.settled=true;if(!keep&&reads.get(path)===cached)reads.delete(path);}
  };
  const read=path=>{if(!pathOK(path)||!source.has(path))throw Error('File not imported: '+path+'. Open its project folder to include sheets and models.');return source.get(path);};
+ const previewSource=async path=>{
+  const entry=read(path),limit=root.KiCadBrowserData.PREVIEW_BYTE_LIMIT;
+  const tooLarge=()=>Error('Project preview exceeds 512 KiB.');
+  if(!entry.diskPath){
+   if(entry.content.length>limit||new TextEncoder().encode(entry.content).length>limit)throw tooLarge();
+   return {path,content:entry.content,snapshotRef:ref};
+  }
+  if(entry.size>limit)throw tooLarge();
+  const response=await root.fetch(entry.diskPath);
+  if(!response.ok||Number(response.headers.get('content-length'))>limit){
+   await response.body?.cancel();
+   if(!response.ok)throw Error('Downloaded file unavailable.');
+   throw tooLarge();
+  }
+  const reader=response.body?.getReader();
+  if(!reader)throw Error('Bounded project preview is unavailable.');
+  const decoder=new TextDecoder('utf-8',{fatal:true});
+  let bytes=0,content='';
+  try{
+   for(;;){
+    const {done,value}=await reader.read();
+    if(done)break;
+    bytes+=value.byteLength;
+    if(bytes>limit)throw tooLarge();
+    content+=decoder.decode(value,{stream:true});
+   }
+   content+=decoder.decode();
+  }catch(error){await reader.cancel().catch(()=>{});throw error;}
+  finally{reader.releaseLock();}
+  return {path,content,snapshotRef:ref};
+ };
  const notesKey=file=>(options.local?'local-notes:':'android-notes:')+project.id+':'+file;
  const getNotes=file=>JSON.parse(storage.getItem(notesKey(file))||'[]');
  const dispatch=async message=>{
@@ -54,8 +85,14 @@ function transport(project,storage,options={}){
    case 'repository-history':return{commits:[],hasMore:false,warnings:['Commit history requires a connected GitHub/GitLab project or a local Git workspace in VS Code.']};
    case 'repository-branches':return{branches:[],warnings:[]};
    case 'revision-resolve':return{sha:ref};
-   case 'project-inventory':return{files:[...project.files,...(options.local?project.assets:[])].map(f=>({path:f.path,size:f.size??(typeof f.content==='string'?new TextEncoder().encode(f.content).length:Math.floor(f.base64.length*3/4))})),snapshotRef:ref,warnings:[]};
-   case 'project-file':return readSource(message.file);
+   case 'project-inventory':{
+    const data=root.KiCadBrowserData,analysisOnly=message.analysisOnly===true;
+    const candidates=analysisOnly?data.sortAnalysisFiles(project.files.filter(f=>data.analysisPath(f.path)),message.file):[...project.files,...(options.local?project.assets:[])];
+    const capped=analysisOnly&&candidates.length>data.ANALYSIS_INVENTORY_LIMIT;
+    const files=(analysisOnly?candidates.slice(0,data.ANALYSIS_INVENTORY_LIMIT):candidates).map(f=>({path:f.path,size:f.size??(typeof f.content==='string'?new TextEncoder().encode(f.content).length:Math.floor(f.base64.length*3/4))}));
+    return {files,snapshotRef:ref,warnings:capped?['Saved analysis discovery reached 1000 candidate files; inventory is incomplete.']:[],...(analysisOnly?{truncated:capped||Boolean(project.repositoryTree?.truncated)}:{})};
+   }
+   case 'project-file':return message.previewOnly===true?previewSource(message.file):readSource(message.file);
    case 'project':return root.KiCadBrowserData.loadProject(scope,ref,message.file,async(_,__,file)=>{if(source.has(file))return(await readSource(file)).content;const lower=String(file).toLowerCase(),match=[...source.keys()].find(k=>k.toLowerCase()===lower);return match?(await readSource(match)).content:null;},async(_,__,dir)=>project.files.filter(f=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(f.path)&&f.path.split('/').slice(0,-1).join('/')===dir).map(f=>f.path),project.remote?.provider||'github',async()=>project.files.filter(f=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(f.path)).map(f=>f.path));
    case 'drawing-files':return{files:project.files.filter(f=>drawing(f.path)).map(f=>f.path),warnings:[]};
    case 'project-search-files':if(project.diskBacked&&project.files.reduce((n,f)=>n+f.size,0)>512*1024*1024)throw Error('Whole-project search exceeds the active 512 MiB memory budget. Search the current drawing instead.');return{files:await Promise.all(project.files.filter(f=>drawing(f.path)).map(f=>readSource(f.path))),settings:await Promise.all(project.files.filter(f=>/(?:\.kicad_pro|\.pro)$/i.test(f.path)).map(f=>readSource(f.path))),warnings:[],snapshotRef:ref,totalDrawings:project.files.filter(f=>drawing(f.path)).length};

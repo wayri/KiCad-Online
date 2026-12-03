@@ -15,7 +15,9 @@ test('comment round trip preserves the validated anchor and text', () => {
   assert.equal(normalized.ignored, undefined);
   assert.equal(normalized.severity, 'info', 'older notes default to informational severity');
   assert.deepEqual(comments.parseComments(comments.exportComments([note])), [normalized]);
-  assert.match(comments.toMarkdown(note), /\| Position \(mm\) \| 23.5, -4.25 \|/);
+  const body=comments.toMarkdown(note);
+  assert.match(body,/^Check pin 3\n\n<!-- kicad-review:v2 [A-Za-z0-9_-]+ -->$/);
+  assert.deepEqual(comments.fromMarkdown(body),[normalized]);
 });
 
 test('rejects oversized text, invalid paths, positions, timestamps and imports', () => {
@@ -30,11 +32,11 @@ test('rejects oversized text, invalid paths, positions, timestamps and imports',
   assert.throws(() => comments.exportComments(Array.from({ length: 101 }, (_, index) => ({ ...sample(), id: `note-${index}` }))), /Too many/);
 });
 
-test('escapes file and object metadata in a GitHub Markdown draft', () => {
+test('escapes file and object metadata in legacy GitHub Markdown drafts', () => {
   const note = sample();
   note.anchor.file = 'design/part](bad.example).kicad_sch';
   note.anchor.reference = 'U3*`[link]';
-  const markdown = comments.toMarkdown(note);
+  const markdown = comments.toMarkdown(note,{layout:'compact'});
   assert.match(markdown, /part\\\]\\\(bad\\\.example\\\)/);
   assert.match(markdown, /U3\\\*\\`\\\[link\\\]/);
   assert.match(markdown, /Check pin 3/);
@@ -44,8 +46,8 @@ test('escapes file and object metadata in a GitHub Markdown draft', () => {
 test('GitHub Markdown marker round-trips severity and ignores malformed or unrelated comments', () => {
   const note = { ...sample(), severity: 'critical', text: 'Fix this before release' };
   const markdown = comments.toMarkdown(note);
-  assert.match(markdown, /\| Severity \| Critical \|/);
-  assert.match(markdown, /<!-- kicad-review:v1 [A-Za-z0-9_-]+ -->/);
+  assert.match(markdown, /<!-- kicad-review:v2 [A-Za-z0-9_-]+ -->$/);
+  assert.doesNotMatch(markdown,/Severity|Design context/);
   assert.deepEqual(comments.fromMarkdown(`Unrelated discussion\n${markdown}\n<!-- kicad-review:v1 bad -->`),
     [comments.validateComment(note)]);
   assert.deepEqual(comments.fromMarkdown('<!-- kicad-review:v1 bad -->'), []);
@@ -59,8 +61,7 @@ test('new skip state and mentions round-trip while older lifecycle states remain
   assert.deepEqual(normalized.mentions, ['alice','Bob']);
   assert.equal(normalized.state, 'skipped');
   assert.deepEqual(comments.parseSidecar(comments.serializeSidecar([note])), [normalized]);
-  assert.match(comments.toMarkdown(note), /\| Mentions \| @alice, @Bob \|/);
-  assert.match(comments.toMarkdown(note), /\| Updated \(UTC\) \| 2026-10-04T10:20:00\.000Z \|/);
+  assert.match(comments.toMarkdown(note), /\n@alice @Bob\n/);
   assert.deepEqual(comments.fromMarkdown(comments.toMarkdown(note)), [normalized]);
   for (const state of ['open','resolved','wont-fix']) assert.equal(comments.validateComment({...sample(),state}).state,state);
 });
@@ -73,14 +74,14 @@ test('mention validation rejects injection and oversize input without changing s
   assert.throws(() => comments.validateComment({...sample(),state:'done'}), /state/);
   assert.throws(() => comments.validateComment({...sample(),updatedAt:'2026-10-02T00:00:00Z'}), /precedes/);
   const markdown = comments.toMarkdown({...sample(),mentions:['@alice'],text:'@alice check <script>'});
-  assert.match(markdown, /\| Mentions \| @alice \|/);
+  assert.equal(markdown.match(/@alice/g).length,1);
   assert.equal(markdown.includes('<script>'), false, 'note text is emitted as escaped plain Markdown');
 });
 
-test('GitHub body formats user text and drawing context safely while retaining the revision permalink and marker',()=>{
+test('legacy GitHub Markdown context, permalink and area remain readable',()=>{
  const note={...sample(),threadType:'discussion',severity:'major',state:'resolved',text:'Check **spacing** | fast\n@alice <script>alert(1)</script>',tags:['placement|clearance'],mentions:['alice'],
   anchor:{...sample().anchor,repository:'owner/repo',ref:'feature/review',file:'design/a (rev)#1.kicad_pcb',kind:'footprint',reference:'J1|A',variant:'prototype'}};
- const markdown=comments.toMarkdown(note);
+ const markdown=comments.toMarkdown(note,{layout:'compact'});
  assert.ok(markdown.startsWith('Check '));assert.match(markdown,/<details><summary>Design context · Major · Resolved<\/summary>/);assert.doesNotMatch(markdown,/^## /m);
  assert.match(markdown, /Check.*\n@alice/s);
  assert.equal(markdown.includes('<script>'),false);
@@ -94,9 +95,59 @@ test('GitHub body formats user text and drawing context safely while retaining t
  assert.ok(markdown.includes('| Mentions | @alice |'));
  assert.match(markdown,/<!-- kicad-review:v1 [A-Za-z0-9_-]+ -->/);
  const netNote={...note,id:'net-note',anchor:{...note.anchor,kind:'net',reference:'SENSE | DATA',position:undefined,area:{x:1,y:2,width:3,height:4}}};
- const netBody=comments.toMarkdown(netNote);
+ const netBody=comments.toMarkdown(netNote,{layout:'compact'});
  assert.ok(netBody.includes('| Net | SENSE \\| DATA |'));
  assert.ok(netBody.includes('| Area (mm) | 1, 2; 3 × 4 |')); assert.deepEqual(comments.fromMarkdown(markdown),[comments.validateComment(note)]);
+});
+
+test('compact footer preserves exact area, sheet identity and BoM metadata in under half the legacy body size',()=>{
+ const note={...sample(),text:'Inspect J1 — 2 µm\r\nVerify **clearance**',severity:'major',state:'skipped',threadType:'discussion',tags:['DFM'],
+  anchor:{...sample().anchor,area:{x:1.000000123,y:-2.345678901,width:3.125,height:4.75},side:'back',
+   sheetName:'Power / 電源',sheetUuid:'11111111-2222-3333-4444-555555555555',instancePath:'/root/power',
+   reviewTarget:{surface:'bom',field:'Value',value:'10 µF',references:['C1','C2']}}};
+ const body=comments.toMarkdown(note),legacy=comments.toMarkdown(note,{layout:'compact'});
+ assert.ok(body.length<legacy.length/2);
+ assert.equal(body.match(/<!-- kicad-review:/g).length,1);
+ assert.ok(body.endsWith(' -->'));
+ assert.deepEqual(comments.fromMarkdown(body+'\n'+legacy),[comments.validateComment(note),comments.validateComment(note)]);
+ const marker=body.match(/kicad-review:v2 ([A-Za-z0-9_-]+)/)[1];
+ const packed=JSON.parse(Buffer.from(marker,'base64url').toString('utf8'));
+ packed.a.q=[1,2,-3,4];
+ assert.deepEqual(comments.fromMarkdown('<!-- kicad-review:v2 '+Buffer.from(JSON.stringify(packed)).toString('base64url')+' -->'),[]);
+});
+
+test('annotations near the provider byte ceiling round-trip with the receipt trailer; larger ones stay valid local drafts',()=>{
+  const chat=require('../chat-content.js'),note={...sample(),text:'界'.repeat(4000),severity:'critical',state:'skipped',
+    anchor:{...sample().anchor,position:{x:-1000000,y:1000000},area:{x:-1000000,y:0,width:1000000,height:1000000},
+      reviewTarget:{surface:'bom',field:'Value',value:'界'.repeat(4000),references:[]}}};
+  const references=Array.from({length:100},(_,index)=>'界'.repeat(97)+String(index).padStart(3,'0'));
+  // Choose the highest number of references which still fits the write cap.
+  let accepted;
+  for(const reference of references){
+    note.anchor.reviewTarget.references.push(reference);
+    try{accepted=comments.toMarkdown(note);}
+    catch(error){assert.match(error.message,/publishing limit.*Nothing posted/);break;}
+  }
+  const size=Buffer.byteLength(accepted);
+  assert.ok(size>58500&&size<=59000,size);
+  const receipt='\n\n<!-- pocket-kiview-session:12345678-1234-1234-1234-123456789abc -->';
+  const result=chat.content('> Reply to reviewer\n\n'+accepted+receipt);
+  assert.equal(result.truncated,false);
+  assert.equal(result.annotations.length,1);
+  assert.equal(result.annotations[0].text.length,4000);
+  assert.equal(result.annotations[0].anchor.reviewTarget.references.length,note.anchor.reviewTarget.references.length-1);
+  assert.deepEqual(comments.parseSidecar(comments.serializeSidecar([note])),[comments.validateComment(note)]);
+  assert.throws(()=>comments.toMarkdown(note),/publishing limit/);
+});
+test('metadata reads skip malformed and truncated markers and stop after 100 valid notes',()=>{
+  const markers=Array.from({length:105},(_,index)=>comments.toMarkdown({...sample(),id:`stress-${index}`}));
+  const malformed='<!-- kicad-review:v2 bad -->';
+  const unicode='\uD800';
+  const wrongJson=Buffer.from(JSON.stringify({i:'bad',t:unicode,c:'bogus'})).toString('base64url');
+  const parsed=comments.fromMarkdown([malformed,`<!-- kicad-review:v2 ${wrongJson} -->`,...markers,markers[0].slice(0,-4)].join('\n\n'));
+  assert.equal(parsed.length,100);
+  assert.equal(parsed[0].id,'stress-0');
+  assert.equal(parsed.at(-1).id,'stress-99');
 });
 
 const attachment=()=>({provider:'github',repository:'owner/board',mime:'image/png',url:'https://github.com/user-attachments/assets/01234567-89ab-cdef-0123-456789abcdef',width:200,height:100});
@@ -200,10 +251,10 @@ test('created date restrictions combine with type, state, severity, read, search
 });
 
 
-test('five review levels preserve old notes, sort consistently and publish self-contained coloured severity banners',()=>{
+test('five review levels and their display metadata survive compact publication and sorting',()=>{
  assert.deepEqual(comments.severityOptions.map(x=>x.value),['info','level-1','minor','major','critical']);
  const notes=comments.severityOptions.map(level=>({...sample(),id:'note-'+level.value,severity:level.value}));
- for(const [i,note]of notes.entries()){const level=comments.severityOptions[i],body=comments.toMarkdown(note);assert.ok(body.includes('<summary>Design context · '+level.label+' · '));assert.ok(body.includes('| Severity | '+level.label+' |'));assert.deepEqual(comments.fromMarkdown(body),[comments.validateComment(note)]);assert.ok(!body.includes('shields.io'));assert.equal(comments.severityInfo(note.severity),level);}
+ for(const [i,note]of notes.entries()){const level=comments.severityOptions[i],body=comments.toMarkdown(note);assert.match(body,/kicad-review:v2 /);assert.deepEqual(comments.fromMarkdown(body),[comments.validateComment(note)]);assert.ok(!body.includes('shields.io'));assert.equal(comments.severityInfo(note.severity),level);}
  assert.deepEqual(comments.sortAndFilter(notes).map(x=>x.severity),['critical','major','minor','level-1','info']);assert.equal(comments.sortAndFilter(notes,{severity:'level-1'})[0].id,'note-level-1');
  assert.deepEqual(comments.parseComments(comments.exportComments(notes)),notes.map(comments.validateComment));for(const value of ['level1','Level 1','__proto__',0])assert.equal(comments.isSeverity(value),false);
  assert.equal(comments.validateComment(sample()).severity,'info');
@@ -211,7 +262,7 @@ test('five review levels preserve old notes, sort consistently and publish self-
 
 
 test('review states round-trip closed and skipped, infer provider state and retain legacy resolution filters',()=>{
- const states=['open','closed','skipped','resolved','wont-fix'];for(const state of states){const note={...sample(),state},body=comments.toMarkdown(note);assert.equal(comments.fromMarkdown(body)[0].state,state);assert.ok(body.includes(' · '+comments.stateInfo(state).label+'</summary>'));}
+ const states=['open','closed','skipped','resolved','wont-fix'];for(const state of states){const note={...sample(),state},body=comments.toMarkdown(note);assert.equal(comments.fromMarkdown(body)[0].state,state);assert.match(body,/kicad-review:v2 /);}
  const note={...sample(),state:'open',github:{state:'closed'}};assert.equal(comments.effectiveState(note),'closed');assert.equal(comments.sortAndFilter([note],{state:'closed'}).length,1);assert.equal(comments.sortAndFilter([note],{state:'open'}).length,0);assert.equal(note.state,'open');assert.equal(comments.effectiveState({...note,state:'skipped'}),'skipped');assert.equal(comments.effectiveState({...note,state:'resolved',github:{state:'open'}}),'open');
  assert.equal(comments.effectiveState(note,['closed',null]),'open');assert.equal(comments.effectiveState(note,['closed','open']),'open');assert.equal(comments.effectiveState(note,['closed','closed']),'closed');assert.equal(comments.effectiveState({...sample(),state:'open',github:{state:'opened'}}),'open');
  assert.equal(comments.sortAndFilter(states.map(state=>({...sample(),id:state,state})),{state:'closed'}).length,3);assert.equal(comments.sortAndFilter([{...sample(),state:'resolved'}],{state:'resolved'}).length,1);assert.throws(()=>comments.validateComment({...sample(),state:'done'}),/state/);
@@ -247,7 +298,7 @@ test('property and BoM review targets survive provider Markdown and local export
   const valid=comments.validateComment(note),markdown=comments.toMarkdown(valid);
   assert.deepEqual(comments.fromMarkdown(markdown)[0].anchor,valid.anchor);
   assert.deepEqual(comments.parseComments(comments.exportComments([valid]))[0].anchor,valid.anchor);
-  assert.match(markdown,/Reviewed value/);assert.match(markdown,/BoM references/);
+  assert.doesNotMatch(markdown,/Reviewed value|BoM references/);
   assert.equal(valid.anchor.uuid,'component-uuid');assert.deepEqual(valid.anchor.position,{x:23.5,y:-4.25});
  }
 });

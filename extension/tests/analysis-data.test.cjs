@@ -30,7 +30,7 @@ test('legacy workbook displays commands and signals and rejects truncation',()=>
  const r=data.parse('old.wbk','version 5\n1\n9\n.tran 1n 1u\n1\n1\nV(out)\nrgb(0,0,255)\n1\nMAX V(out)\n%.2f\n0\n.tran 1n 1u\n');
  assert.ok(r.fields.some(f=>f.value==='V(out)'));assert.equal(r.plots.length,0);assert.throws(()=>data.parse('broken.wbk','version 5\n1\n9'),/Incomplete/);
 });
-test('ASCII SPICE real and complex samples parse; binary is explicitly rejected',()=>{
+test('ASCII SPICE parses samples and requires original bytes for binary',()=>{
  const head='Title: Test\nFlags: real\nNo. Variables: 2\nNo. Points: 2\nVariables:\n0 time time\n1 v(out) voltage\nValues:\n';
  const r=data.parse('wave.raw',head+'0 0\n0.5\n1 1e-6\n1\n');assert.equal(r.plots[0].series[0].points[1].y,1);
  const complex=data.parse('ac.raw',head.replace('real','complex')+'0 1,0\n2,3\n1 10,0\n4,5\n');assert.equal(complex.plots[0].series.length,2);
@@ -79,4 +79,43 @@ test('saved HTML extracts text and table data without a DOM or executable resour
  assert.throws(()=>data.htmlReport('<br>'.repeat(250001)),/complex/);
  assert.throws(()=>data.htmlReport('<table>'.repeat(129)),/nesting/);
  const text=data.htmlReport('&#0; &#xD800; &#x110000; &unknown;');assert.equal(text.text,'\ufffd \ufffd \ufffd &unknown;');
+});
+
+function binaryRaw(flags, samples, ltspice=false){
+ const complex=flags.includes('complex'),fast=flags.includes('fastaccess');
+ const header=['Title: RC test','Plotname: '+(complex?'AC Analysis':'Transient Analysis'),'Flags: '+flags,'No. Variables: 2',
+  'No. Points: '+samples.length,...(ltspice?['Command: Linear Technology Corporation LTspice']:[]),'Variables:',
+  complex?'0 frequency frequency':'0 time time','1 V(OUT) voltage','Binary:',''].join('\r\n');
+ const width=complex?16:ltspice?4:8,xWidth=complex?16:8,bytes=Buffer.alloc((xWidth+width)*samples.length);
+ samples.forEach(([x,y,imaginary=0],i)=>{
+  const xOffset=fast?i*xWidth:i*(xWidth+width),yOffset=fast?xWidth*samples.length+i*width:xOffset+xWidth;
+  bytes.writeDoubleLE(x,xOffset);
+  if(width===4)bytes.writeFloatLE(y,yOffset);else bytes.writeDoubleLE(y,yOffset);
+  if(complex)bytes.writeDoubleLE(imaginary,yOffset+8);
+ });
+ return Buffer.concat([Buffer.from(header,ltspice?'utf16le':'utf8'),bytes]);
+}
+test('LTspice UTF-16 binary and Fast Access read identical saved samples',()=>{
+ const read=flags=>data.parse('RC.raw',binaryRaw(flags,[[0,0],[-1e-6,.5],[2e-6,1]],true));
+ const ordinary=read('real forward'),fast=read('real forward fastaccess');
+ assert.equal(ordinary.family,'spice');
+ assert.deepEqual(ordinary.tables[0].rows,[[0,0],[1e-6,.5],[2e-6,1]]);
+ assert.deepEqual(fast.tables,ordinary.tables);
+});
+test('SPICE binary supports real doubles and saved AC components, and rejects truncation',()=>{
+ const bytes=binaryRaw('real',[[0,.25],[1,.75]]);
+ assert.deepEqual(data.parse('ngspice.raw',bytes).tables[0].rows,[[0,.25],[1,.75]]);
+ assert.throws(()=>data.parse('truncated.raw',bytes.subarray(0,-8)),/payload size/);
+ const ac=data.parse('ltspice.raw',binaryRaw('complex forward log',[[10,1,-.5],[100,.5,-1]],true));
+ assert.deepEqual(ac.plots[0].series.map(s=>[s.signal.component,s.points[1].y]),[['real',.5],['imaginary',-1]]);
+});
+test('circuit source stays inert and Xyce print data uses the physical axis',()=>{
+ const sch=data.parse('RC.asc',Buffer.from('Version 4\nSHEET 1 880 680\nTEXT 100 50 Left 2 !.tran 1m\n','utf16le'));
+ assert.equal(sch.fields[0].value,'.tran 1m');
+ assert.equal(sch.plots.length,0);
+ const net=data.parse('RC.cir','RC test\n.include model.lib\n.tran 1m\n.end\n');
+ assert.deepEqual(net.fields.map(f=>f.value),['.include model.lib','.tran 1m']);
+ assert.equal(net.plots.length,0);
+ const print=data.parse('RC.prn','Index TIME V(OUT)\n0 0 .25\n1 .001 .75\nEnd of Xyce(TM) Simulation\n');
+ assert.deepEqual(print.plots[0].series[0].points,[{x:0,y:.25},{x:.001,y:.75}]);
 });

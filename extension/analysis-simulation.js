@@ -1,21 +1,58 @@
 /* Saved waveform links. Never infer connectivity or run simulation commands. */
 ((root)=>{'use strict';
+ const reportIndexes=new WeakMap();
  function catalogue(report){
+  if(!report||typeof report!=='object')return [];
+  if(reportIndexes.has(report))return reportIndexes.get(report).entries;
   const entries=[];
   for(const [plotIndex,plot]of (report?.plots||[]).entries())for(const [seriesIndex,series]of (plot.series||[]).entries()){
    const signal=series.signal;if(signal?.quantity!=='voltage'||typeof signal.net!=='string'||!signal.net||!series.points?.length)continue;
    entries.push({plot,series,plotIndex,seriesIndex,net:signal.net,sourcePath:signal.sourcePath||null,resultPath:report.path,family:report.family||'other',familyLabel:report.familyLabel||'Saved waveform export'});
   }
-  return entries;
+  const byNet=new Map();
+  for(const entry of entries){
+   if(!byNet.has(entry.net))byNet.set(entry.net,[]);
+   byNet.get(entry.net).push(entry);
+  }
+  reportIndexes.set(report,{entries,byNet});return entries;
  }
  function match(report,selection){
   if(!selection)return [];
-  return catalogue(report).filter(entry=>{
-   // A qualified name is supplied by the connectivity model, never derived by
-   // stripping a filename, adding '/' or searching for a same-named local net.
-   if(entry.sourcePath)return entry.sourcePath===selection.sourcePath&&entry.net===selection.netName;
-   return typeof selection.qualifiedNetName==='string'&&entry.net===selection.qualifiedNetName;
-  });
+  catalogue(report);
+  const entries=reportIndexes.get(report)?.byNet;
+  if(!entries)return [];
+  const direct=(entries.get(selection.netName)||[]).filter(entry=>entry.sourcePath&&entry.sourcePath===selection.sourcePath);
+  const qualified=(entries.get(selection.qualifiedNetName)||[]).filter(entry=>!entry.sourcePath);
+  return [...direct,...qualified];
+ }
+ function samplePreview(points){
+  if(!points?.length)return [];
+  const result=[],size=Math.max(1,Math.ceil(points.length/48));
+  for(let i=0;i<points.length;i+=size){
+   let min=null,max=null;
+   for(let j=i;j<Math.min(i+size,points.length);j++){
+    const point=points[j];
+    if(!Number.isFinite(point.x)||!Number.isFinite(point.y))continue;
+    if(min===null||point.y<points[min].y)min=j;
+    if(max===null||point.y>points[max].y)max=j;
+   }
+   if(min!==null){result.push(points[Math.min(min,max)]);if(min!==max)result.push(points[Math.max(min,max)]);}
+  }
+  return result;
+ }
+ function preview(path,source){
+  const bound=512*1024;
+  const bytes=typeof source==='string'?(source.length>bound?Infinity:new TextEncoder().encode(source).byteLength):source?.byteLength;
+  if(!bytes||bytes>bound)throw Error('Open the result to inspect files larger than 512 KiB.');
+  const report=root.KiCadAnalysisData.parse(path,source);
+  const plot=report.plots?.find(item=>item.series?.some(trace=>trace.points?.length));
+  const series=plot?.series?.find(item=>item.points?.some(point=>Number.isFinite(point.x)&&Number.isFinite(point.y)));
+  const kind=report.kind;
+  const detail=series?plot.title+' · '+series.name+' · '+series.points.length.toLocaleString()+' saved samples'
+   :report.plots?.length?report.plots[0].title+' · saved field'
+   :report.tables?.length?report.tables[0].title+' · '+report.tables[0].rows.length.toLocaleString()+' rows'
+   :/\.wbk$/i.test(path)?'Workbook controls and saved signal definitions':'Open to inspect this saved source';
+  return {kind,label:report.familyLabel,detail,points:samplePreview(series?.points)};
  }
  const format=value=>Number.isFinite(value)?Number(value.toPrecision(5)).toString():'missing';
  function mount({container=root.document.body,onSelect,onOpen}={}){
@@ -46,44 +83,163 @@
   return {move(point){if(disposed||panel.hidden||!point||!Number.isFinite(point.x)||!Number.isFinite(point.y))return;anchor=point;position();},show({report,selection,anchor:point}){if(disposed)return [];entries=match(report,selection);if(!entries.length){hide();return [];}anchor=point&&Number.isFinite(point.x)&&Number.isFinite(point.y)?point:{x:8,y:8};title.textContent=selection.qualifiedNetName||selection.netName;select.replaceChildren();entries.forEach((entry,i)=>{const option=make('option',entry.series.name+' · '+entry.plot.title);option.value=String(i);select.append(option);});panel.hidden=false;choose();return entries;},hide,dispose(){disposed=true;root.removeEventListener('resize',resize);panel.remove();entries=[];active=null;}};
  }
 
- const librarySources=[['kicad','KiCad internal'],['wayricad','WayriCAD'],['emerge','EMerge'],['other','Other exports']];
- function openLibrary({document,storage,loadInventory,classify,openReport,linkReport,locateSignal,openFastDrop,openLocal}){
+ function mountHover(container){
+  const document=container.ownerDocument,panel=document.createElement('section'),title=document.createElement('strong'),canvas=document.createElement('canvas'),labels=document.createElement('small');
+  panel.className='simulation-result-popover simulation-hover-probe';panel.hidden=true;panel.setAttribute('aria-hidden','true');
+  canvas.width=240;canvas.height=76;panel.append(title,canvas,labels);container.append(panel);
+  const ctx=canvas.getContext('2d'),cache=new WeakMap();
+  let active=null;
+  function samples(series){
+   if(!cache.has(series)){
+    const points=samplePreview(series.points);
+    let last=series.points.length-1;
+    while(last>=0&&!Number.isFinite(series.points[last].y))last--;
+    cache.set(series,{points,last:series.points[last]});
+   }
+   return cache.get(series);
+  }
+  function show(entries,x,y){
+   if(!entries.length){hide();return;}
+   const shown=entries.slice(0,4);
+   if(!active||shown.length!==active.length||shown.some((entry,i)=>active[i]!==entry)){
+    active=shown;
+    const single=shown.length===1;
+    title.textContent=single?shown[0].series.name:shown.length+' saved voltage traces';
+    labels.textContent=shown.map(({series})=>{
+     const {last}=samples(series),unit=series.signal.unit;
+     return (single?'Last sample':series.name)+' '+format(last?.y)+(unit?' '+unit:'');
+    }).join(' · ');
+    canvas.hidden=!single;
+    if(single&&ctx){
+     const {points}=samples(shown[0].series);
+     ctx.clearRect(0,0,240,76);
+     const xs=points.map(p=>p.x),ys=points.map(p=>p.y),minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
+     ctx.strokeStyle='#229dc8';ctx.lineWidth=1.6;ctx.beginPath();
+     points.forEach((p,index)=>{
+      const xx=6+228*(maxX===minX ? .5 : (p.x-minX)/(maxX-minX));
+      const yy=4+68*(maxY===minY ? .5 : (maxY-p.y)/(maxY-minY));
+      if(index)ctx.lineTo(xx,yy);else ctx.moveTo(xx,yy);
+     });
+     ctx.stroke();
+    }
+   }
+   panel.hidden=false;
+   const rect=panel.getBoundingClientRect();
+   panel.style.left=Math.max(8,Math.min(x+14,(root.innerWidth||document.documentElement.clientWidth)-rect.width-8))+'px';
+   panel.style.top=Math.max(8,Math.min(y+24,(root.innerHeight||document.documentElement.clientHeight)-rect.height-8))+'px';
+  }
+  function hide(){panel.hidden=true;active=null;}
+  return {show,hide,dispose(){panel.remove();}};
+ }
+
+ const librarySources=[['kicad','KiCad internal'],['spice','SPICE'],['wayricad','WayriCAD'],['emerge','EMerge'],['other','Unknown exports']];
+ function libraryEntry(path,classify){
+  const name=path.split('/').at(-1),dot=name.lastIndexOf('.');
+  if(dot<=0)return null;
+  const extension=name.slice(dot+1).toLowerCase(),family=classify(path);
+  if(/^(?:package(?:-lock)?|tsconfig(?:\..+)?|manifest|settings|metadata|project|config|composer|jsconfig)\.json$/i.test(name))return null;
+  if(extension==='wbk')return {path,family,kind:'Workbook',priority:0};
+  if(['raw','fft','prn','asc','cir','net','sp','spi','spice','ckt','scs','plt','egres'].includes(extension)||/^s[1-9][0-9]?p$/.test(extension)){
+   const kind=/^s[1-9][0-9]?p$/.test(extension)?'Touchstone':extension==='egres'?'EMerge result':['raw','fft','prn','plt'].includes(extension)?'Waveform':'SPICE source';
+   return {path,family,kind,priority:1};
+  }
+  if(['csv','tsv','json','html','htm','txt'].includes(extension)){
+   if(family!=='other')return {path,family,kind:family==='emerge'?'EMerge result':family==='wayricad'?'WayriCAD result':'Saved result',priority:1};
+   const hasResultName=/(?:^|[_. -])(?:waveforms?|transient|ac[_. -]?sweep|dc[_. -]?sweep|sim(?:ulation)?(?:[_. -]?(?:results?|report))?|thermal[_. -]?(?:results?|report)|mechanical[_. -]?(?:results?|report)|analysis[_. -]?(?:results?|report))(?:[_. -]|$)/i.test(name);
+   const inResultFolder=/(?:^|\/)(?:sim(?:ulation)?s?|waveforms?|spice|ngspice)(?:\/|$)/i.test(path);
+   if(['csv','tsv'].includes(extension)||hasResultName||inResultFolder&&/^(?:results?|report|output|export)\./i.test(name)){
+    return {path,family,kind:['csv','tsv'].includes(extension)?'Delimited export':'Unknown export',priority:2};
+   }
+  }
+  return null;
+ }
+ function openLibrary({document,storage,loadInventory,classify,openReport,linkReport,locateSignal,linkDrawing,openFastDrop,openLocal,loadPreview,container}){
   const make=(tag,text)=>{const node=document.createElement(tag);if(text)node.textContent=text;return node;};
   const button=(text,action)=>{const node=make('button',text);node.type='button';node.onclick=action;return node;};
-  const dialog=make('dialog');dialog.className='bom-manager saved-reports-dialog';
+  const dialog=make(container?'section':'dialog');dialog.className=container?'saved-reports-inline':'bom-manager saved-reports-dialog';
   dialog.setAttribute('aria-label','Simulation results');
   const heading=make('header');heading.className='bom-manager-heading';
-  heading.append(make('h2','Simulation results'),button('Close',()=>dialog.close()));
+  heading.append(make('h2','Simulation results'));
+  if(openLocal)heading.append(button('Open local files',openLocal));
+  if(!container)heading.append(button('Close',()=>dialog.close()));
   const body=make('section'),tools=make('div'),sources=make('nav'),layout=make('div');
   body.className='saved-reports-content';tools.className='saved-reports-tools';
   sources.className='saved-report-segments';sources.setAttribute('aria-label','Result source');
   layout.className='saved-report-segments';layout.setAttribute('role','group');layout.setAttribute('aria-label','Results layout');
-  if(openLocal)heading.insertBefore(button('Open local result',openLocal),heading.lastChild);
   const search=make('input');search.type='search';search.placeholder='Find a workbook or result';search.setAttribute('aria-label','Find saved result');
   const status=make('p');status.className='saved-report-status';status.setAttribute('role','status');
   const list=make('div');list.className='saved-report-list';
-  let source='all',view='list',inventory=null,entries=[],disposed=false,opening=false,linkTicket=0,loadError='',linkedResult=null;
+  let source='all',view='cards',inventory=null,entries=[],disposed=false,opening=false,linkTicket=0,loadError='',linkedResult=null;
   const storageKey='kicad:simulation-results-layout';
-  try{if(storage?.getItem(storageKey)==='cards')view='cards';}catch{}
+  try{if(storage?.getItem(storageKey)==='list')view='list';}catch{}
   const sourceControls=new Map(),layoutControls=new Map();
-  const visibleEntries=()=>{const query=search.value.trim().toLowerCase();return entries.filter(entry=>entry.path.toLowerCase().includes(query));};
+  const previews=new Map(),previewTargets=new Map(),visiblePreviews=new Set();
+  const previewLimit=24,previewConcurrency=2;
+  let activePreviews=0;
+  const observer=loadPreview&&typeof root.IntersectionObserver==='function' ? new root.IntersectionObserver(changes=>{
+   for(const change of changes){
+    if(change.isIntersecting&&previewTargets.has(change.target))visiblePreviews.add(change.target);
+    else visiblePreviews.delete(change.target);
+   }
+   startPreviews();
+  },{root:container?null:dialog}) : null;
+  function drawPreview(target,preview){
+   if(!preview)return;
+   const {badge,samples}=target;
+   if(typeof preview.kind==='string'&&preview.kind.trim())badge.textContent=preview.kind;
+   if(!samples)return;
+   const points=preview.points;
+   if(Array.isArray(points)&&points.length>1){
+    const bounded=points.filter(point=>Number.isFinite(point?.x)&&Number.isFinite(point?.y));
+    if(bounded.length>1){
+     const canvas=make('canvas');canvas.width=480;canvas.height=80;canvas.setAttribute('aria-hidden','true');
+     const context=canvas.getContext?.('2d');
+     if(context){
+      const xValues=bounded.map(point=>point.x),yValues=bounded.map(point=>point.y);
+      const xMin=Math.min(...xValues),xMax=Math.max(...xValues),yMin=Math.min(...yValues),yMax=Math.max(...yValues);
+      context.strokeStyle=root.getComputedStyle?.(samples).color||'#28699b';context.lineWidth=2.5;context.beginPath();
+      bounded.forEach(({x,y},index)=>{
+       const px=xMax===xMin?240:5+470*(x-xMin)/(xMax-xMin);
+       const py=yMax===yMin?40:75-70*(y-yMin)/(yMax-yMin);
+       if(index)context.lineTo(px,py);else context.moveTo(px,py);
+      });
+      context.stroke();samples.append(canvas);
+     }
+    }
+   }
+   if(preview.label)samples.append(make('small',preview.label));
+   if(preview.detail)samples.append(make('small',preview.detail));
+  }
+  function startPreviews(){
+   for(const node of visiblePreviews){
+    if(disposed||activePreviews>=previewConcurrency||previews.size>=previewLimit)break;
+    visiblePreviews.delete(node);
+    const target=previewTargets.get(node);
+    if(!target)continue;
+    observer.unobserve(node);
+    const {entry}=target;
+    if(previews.has(entry.path))continue;
+    previews.set(entry.path,null);
+    activePreviews++;
+    Promise.resolve().then(()=>loadPreview(entry.path,inventory.snapshotRef)).then(preview=>{
+     if(disposed)return;
+     const result=preview?{...preview,points:Array.isArray(preview.points)&&preview.points.length>128
+      ?Array.from({length:128},(_,index)=>preview.points[Math.round(index*(preview.points.length-1)/127)]) : preview.points}:null;
+     previews.set(entry.path,result);
+     for(const current of previewTargets.values())if(current.entry.path===entry.path)drawPreview(current,result);
+    }).catch(()=>{}).finally(()=>{activePreviews--;startPreviews();});
+   }
+  }
+  const visibleEntries=()=>{const query=search.value.trim().toLowerCase();return entries.filter(entry=>entry.path.toLowerCase().includes(query)||entry.kind.toLowerCase().includes(query));};
   async function open(entry,control,resultView){
    if(opening||disposed)return;
    opening=true;control.disabled=true;
-   try{await openReport(entry.path,inventory.snapshotRef,resultView);if(!disposed)dialog.close();}
+   try{await openReport(entry.path,inventory.snapshotRef,resultView);if(!disposed&&!container)dialog.close();}
    catch(error){if(!disposed)status.textContent=error.message;}
    finally{opening=false;control.disabled=false;}
   }
-  function openOnlyWorkbook(){
-   if(source!=='kicad'||!inventory)return;
-   const books=visibleEntries().filter(entry=>entry.workbook);
-   if(books.length===1)void open(books[0],sourceControls.get('kicad'));
-  }
   for(const [id,label]of [['all','All'],...librarySources]){
-   const control=button(label,()=>{
-    source=id;render();
-    openOnlyWorkbook();
-   });
+   const control=button(label,()=>{source=id;render();});
    sourceControls.set(id,control);sources.append(control);
   }
   for(const [id,label]of [['list','List'],['cards','Cards']]){
@@ -91,44 +247,53 @@
    layoutControls.set(id,control);layout.append(control);
   }
   tools.append(search,layout);
-  if(openFastDrop)tools.append(button('Fast DC drop',()=>{dialog.close();openFastDrop();}));
+  if(openFastDrop)tools.append(button('Fast DC drop',()=>{if(!container)dialog.close();openFastDrop();}));
   body.append(sources,tools,status,list);dialog.append(heading,body);
   function row(entry,focusSignal){
    const result=make('article');result.className='saved-report-entry';
    const slash=entry.path.lastIndexOf('/'),name=entry.path.slice(slash+1),folder=entry.path.slice(0,Math.max(0,slash));
    const title=button('',()=>open(entry,title));title.className='saved-report-open';title.title=entry.path;
-   title.append(make('strong',name));if(folder)title.append(make('small',folder));
+   const badge=make('span',entry.kind);badge.className='saved-report-kind';
+   title.append(make('strong',name),badge);if(folder)title.append(make('small',folder));
+   const samples=view==='cards'?make('span'):null;
+   if(samples){samples.className='saved-report-preview';title.append(samples);}
+   const target={entry,badge,samples};
+   if(previews.has(entry.path))drawPreview(target,previews.get(entry.path));
+   if(observer&&samples){
+    previewTargets.set(title,target);
+    if(!previews.has(entry.path)&&previews.size<previewLimit)observer.observe(title);
+   }
    result.append(title);
    const actions=make('div');actions.className='saved-report-actions';
    if(entry.family==='wayricad'&&/\.json$/i.test(entry.path)){
     for(const mode of ['2d','3d']){
-     const control=button(mode.toUpperCase()+' + probe',()=>open(entry,control,mode));
+     const control=button('Explore '+mode.toUpperCase()+' overlay',()=>open(entry,control,mode));
      control.className='quiet-button';actions.append(control);
     }
    }
-   if(linkReport&&entry.family!=='emerge'&&/\.(csv|tsv|raw|json)$/i.test(entry.path)){
+   const canLink=entry.family!=='emerge'&&/\.(csv|tsv|raw|fft|prn|txt|json)$/i.test(entry.path);
+   if(linkDrawing&&canLink)actions.append(button('Probe in drawing',()=>{
+    try{linkDrawing(entry.path,inventory.snapshotRef);}catch(error){status.textContent=error.message;}
+   }));
+   if(linkReport&&locateSignal&&canLink){
     const linked=make('div');linked.className='saved-report-link';
-    const control=button('Link net plots',async()=>{
+    const control=button('Link hover probes',async()=>{
      const ticket=++linkTicket;control.disabled=true;status.textContent='Loading saved samples…';
      try{
       const signals=await linkReport(entry.path,inventory.snapshotRef);
       if(disposed||ticket!==linkTicket||!signals)return;
       linkedResult={path:entry.path,signals};render(entry.path);
-      status.textContent='Select a signal or close this view and select its net.';
+      status.textContent='Select a signal or hover its net on the drawing.';
      }catch(error){if(!disposed&&ticket===linkTicket)status.textContent=error.message;}
      finally{control.disabled=false;}
     });
-    control.className='quiet-button';
-    if(/\.json$/i.test(entry.path)){
-     const more=make('details');more.append(make('summary','Net plots'),control);actions.append(more);
-    }else actions.append(control);
-    result.append(actions,linked);
+    control.className='quiet-button';actions.append(control);result.append(actions,linked);
     if(linkedResult?.path===entry.path){
      const {signals}=linkedResult;
      const select=make('select');select.setAttribute('aria-label','Saved waveform signal');
      const prompt=make('option','Select a saved voltage signal…');prompt.value='';select.append(prompt);
      signals.slice(0,2000).forEach((signal,index)=>{const option=make('option',signal.series.name+' · '+signal.plot.title);option.value=String(index);select.append(option);});
-     select.onchange=()=>{if(select.value!==''){locateSignal(signals[Number(select.value)]);dialog.close();}};
+     select.onchange=()=>{if(select.value!==''){locateSignal(signals[Number(select.value)]);if(!container)dialog.close();}};
      linked.append(select);
      if(focusSignal===entry.path)queueMicrotask(()=>select.focus());
     }
@@ -138,6 +303,7 @@
   function render(focusSignal){
    for(const [id,control]of sourceControls)control.setAttribute('aria-pressed',String(id===source));
    for(const [id,control]of layoutControls)control.setAttribute('aria-pressed',String(id===view));
+   observer?.disconnect();visiblePreviews.clear();previewTargets.clear();
    list.setAttribute('data-layout',view);list.replaceChildren();
    if(!inventory){status.textContent=loadError||'Finding saved results…';return;}
    const matching=visibleEntries();
@@ -156,22 +322,29 @@
    if(inventory.truncated)status.textContent+=' · Partial project listing';
   }
   search.oninput=render;
-  dialog.addEventListener('click',event=>{
-   if(event.target!==dialog)return;
-   const box=dialog.getBoundingClientRect();
-   if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)dialog.close();
-  });
-  dialog.addEventListener('close',()=>{disposed=true;dialog.remove();},{once:true});
-  document.body.append(dialog);dialog.showModal();render();
+  function dispose(){disposed=true;observer?.disconnect();visiblePreviews.clear();previewTargets.clear();dialog.remove();}
+  if(container){
+   dialog.close=dispose;
+   container.append(dialog);
+  }else{
+   dialog.addEventListener('click',event=>{
+    if(event.target!==dialog)return;
+    const box=dialog.getBoundingClientRect();
+    if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)dialog.close();
+   });
+   dialog.addEventListener('close',dispose,{once:true});
+   document.body.append(dialog);dialog.showModal();
+  }
+  render();
   Promise.resolve().then(loadInventory).then(result=>{
    if(disposed)return;
    inventory=result;
-   const paths=[...new Set((result.files||[]).map(file=>file.path).filter(path=>typeof path==='string'&&(/\.(json|csv|tsv|wbk|raw|html?|egres|s[1-9][0-9]?p)$/i.test(path)||/\.txt$/i.test(path)&&/(report|analysis|sim|thermal|mechanic)/i.test(path))))];
-   entries=paths.map(path=>({path,family:classify(path),workbook:/\.wbk$/i.test(path)}))
-    .sort((a,b)=>Number(b.workbook)-Number(a.workbook)||a.path.localeCompare(b.path));
-   render();openOnlyWorkbook();
+   const paths=[...new Set((result.files||[]).map(file=>file.path).filter(path=>typeof path==='string'))];
+   entries=paths.map(path=>libraryEntry(path,classify)).filter(Boolean)
+    .sort((a,b)=>a.priority-b.priority||a.path.localeCompare(b.path));
+   render();
   }).catch(error=>{if(!disposed){loadError=error.message;render();}});
   return dialog;
  }
- const API={catalogue,match,mount,openLibrary};root.KiCadSimulationResults=API;if(typeof module==='object'&&module.exports)module.exports=API;
+ const API={catalogue,match,mount,mountHover,preview,openLibrary};root.KiCadSimulationResults=API;if(typeof module==='object'&&module.exports)module.exports=API;
 })(globalThis);

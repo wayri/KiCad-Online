@@ -263,6 +263,7 @@ test('compact saved fills survive worker cloning without changing copper or comp
  const payload=structuredClone({design,model},{transfer:design.primitives.filter(p=>p.zoneCoordinates).map(p=>p.zoneCoordinates.buffer)});
  const rendered=renderer.hydrateZonePoints(payload.design),front=rendered.primitives.find(p=>p.kind==='zone'&&p.layer==='F.Cu');
  assert.ok(payload.model.nets[0].primitives.includes(front));
+ assert.equal(front.zoneFillAreaMm2,450.5);
  assert.deepEqual(front.points,renderer.build(plain,path).primitives.find(p=>p.kind==='zone'&&p.layer==='F.Cu').points);
  assert.equal(front.points,front.points);
  const first=front.points;rendered.releaseZonePoints();

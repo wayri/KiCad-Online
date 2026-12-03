@@ -4,9 +4,17 @@
 const local=root.KiCadLocalProject||(typeof require==='function'?require('./local-project.js'):null);
 const getAltium=()=>root.KiCadAltiumImporter||(typeof require==='function'?require('./altium-importer.js'):null);
 const MAX=96*1024*1024,COUNT=2000;
+const gitMetadata=path=>typeof path==='string'&&/(?:^|\/)\.git(?:\/|$)/i.test(path);
 async function readFiles(entries,{stripFolder=false}={}){
- if(!Array.isArray(entries)||!entries.length||entries.length>COUNT)throw Error('Choose 1–2000 files.');
- let items=entries.map(item=>({file:item.file||item,path:item.path||item.webkitRelativePath||item.name}));
+ if(!Array.isArray(entries))throw Error('Choose 1–2000 files.');
+ let items=[];
+ for(const item of entries){
+  const path=item.path||item.webkitRelativePath||item.name;
+  if(gitMetadata(path)||/(?:^|\/)\.kicad-review\.json$/i.test(path))continue;
+  if(items.length===COUNT)throw Error('Choose 1–2000 files.');
+  items.push({file:item.file||item,path});
+ }
+ if(!items.length)throw Error('Choose 1–2000 files.');
  if(stripFolder&&items.every(i=>typeof i.path==='string'&&i.path.includes('/')&&i.path.split('/')[0]===items[0].path.split('/')[0]))items=items.map(i=>({...i,path:i.path.split('/').slice(1).join('/')}));
  const altium=getAltium();
  const files=[],assets=[],inventory=[],seen=new Set();let total=0,ignored=0,projectName='Local project';
@@ -38,6 +46,7 @@ async function dropped(data){
  if(!entries.length)return readFiles([...(data.files||[])],{stripFolder:true});
  const files=[];let visited=0;
  async function walk(entry,prefix=''){
+  if(gitMetadata(entry.name))return;
   if(++visited>4000)throw Error('Dropped folder exceeds 4000 entries. Choose a smaller project.');
   const path=prefix+entry.name;if(!local.pathOK(path))throw Error('Invalid dropped path.');
   if(entry.isFile){const file=await new Promise((ok,no)=>entry.file(ok,no));files.push({path,file});if(files.length>COUNT)throw Error('Dropped project exceeds 2000 files.');}

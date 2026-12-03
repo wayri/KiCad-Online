@@ -8,7 +8,7 @@ function schedule(){clearTimeout(timer);if(!document.hidden)timer=setTimeout(()=
 function render(value){
  $('title').textContent='#'+value.number+' · '+value.title;
  const list=[value,...value.comments];$('messages').replaceChildren(...list.map(item=>{
-  const row=document.createElement('article'),author=document.createElement('strong'),time=document.createElement('small'),body=document.createElement('p');author.textContent='@'+(item.author||'deleted account');time.textContent=new Date(item.createdAt).toLocaleString();body.textContent=item.body.replace(/\n*<!-- (?:pocket-kiview-session:[A-Za-z0-9_-]+|kicad-review:v1 [A-Za-z0-9+/=_-]+) -->/g,'');row.append(author,time,body);return row;
+  const row=document.createElement('article'),author=document.createElement('strong'),time=document.createElement('small'),body=document.createElement('p');author.textContent='@'+(item.author||'deleted account');time.textContent=new Date(item.createdAt).toLocaleString();body.textContent=item.body.replace(/\n*<!-- (?:pocket-kiview-session:[A-Za-z0-9_-]+|kicad-review:v[12] [A-Za-z0-9+/=_-]+) -->/g,'');row.append(author,time,body);return row;
  }));
  $('send').disabled=!value.capabilities?.create;
 }

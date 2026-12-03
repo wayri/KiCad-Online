@@ -9,7 +9,7 @@ const walk=node=>[node,...node.children.flatMap(walk)];
 test('saved schematic parts are primary even when one CSV exists; explicit import stays separate',async()=>{
  const selected=[],u1={kind:'symbol',reference:'U1',path:'root.kicad_sch',properties:{Value:'Amplifier',Footprint:'SOIC-8'},populated:false},objects=[u1,{...u1,uuid:'second-unit'},{kind:'symbol',reference:'#PWR1',path:'root.kicad_sch'}, {kind:'symbol',reference:'R1',path:'child.kicad_sch',properties:{Value:'1k'},excludeFromBom:true}];
  const {api,holder}=harness(['BoM.csv'],{loadDrawing:async()=>({objects}),onSelect:part=>selected.push(part)});await api.show();
- const stage=holder.children[2],find=text=>walk(holder).find(n=>n.textContent===text);assert.equal(stage.children[0].className,'bom-browser-parts');assert.equal(walk(stage).filter(n=>n.tagName==='iframe').length,0);assert(find('Amplifier'));assert(find('DNP'));assert(find('Excluded'));assert.equal(walk(stage).filter(n=>n.tagName==='button'&&n.textContent==='U1').length,1);
+ const stage=holder.children[2],find=text=>walk(holder).find(n=>n.textContent===text);assert.equal(stage.children[0].className,'bom-browser-parts');assert.equal(walk(stage).filter(n=>n.tagName==='iframe').length,0);assert(find('Amplifier'));assert(find('DNP'));assert(find('Excluded from BOM'));assert.equal(walk(stage).filter(n=>n.tagName==='button'&&n.textContent==='U1').length,1);
  find('U1').click();assert.equal(selected[0],u1);assert.equal(api.select({reference:'R1',path:'child.kicad_sch'}),true);assert.equal(find('R1')['aria-pressed'],'true');
  find('Import CSV / iBOM').click();assert.equal(stage.children[0].title,'Import CSV or iBOM');assert.equal(stage.children[0].src,'https://viewer.test/bom-viewer.html?embeddedBom=1');
  find('Drawing parts').click();await new Promise(setImmediate);assert.equal(stage.children[0].className,'bom-browser-parts');
@@ -17,8 +17,8 @@ test('saved schematic parts are primary even when one CSV exists; explicit impor
 test('companion buttons open native schematic layout and 3D views without replacing the parts table',async()=>{
  const modes=[],frames=[],{api,holder}=harness([],{loadDrawing:async()=>({objects:[{kind:'footprint',reference:'R1',properties:{Value:'1k'}}]}),companion:async mode=>{modes.push(mode);return {file:'board.kicad_pcb',url:'https://viewer.test/pcb-viewer.html?mode='+mode};},onFrame:f=>frames.push(f)});await api.show();const stage=holder.children[2],table=stage.children[0],find=text=>walk(holder).find(n=>n.textContent===text);
  assert.deepEqual(modes,['schematic']);assert.equal(find('Schematic')['aria-pressed'],'true');assert.equal(frames.length,1);await api.show();assert.deepEqual(modes,['schematic']);
- find('3D').click();await new Promise(setImmediate);assert.deepEqual(modes,['schematic','3d']);assert.equal(stage.children[0],table);assert.equal(stage.children[1].children[0].title,'3d \u00b7 board.kicad_pcb');assert.equal(frames.at(-1),stage.children[1].children[0]);
- find('Parts only').click();assert.equal(stage.children[1].hidden,true);assert.equal(frames.at(-1),null);
+ find('3D').click();await new Promise(setImmediate);assert.deepEqual(modes,['schematic','3d']);assert.equal(stage.children[0],table);const [controls,viewport]=stage.children[1].children;assert.equal(controls['aria-label'],'BoM companion view');assert.equal(viewport.children[0].title,'3d \u00b7 board.kicad_pcb');assert.equal(frames.at(-1),viewport.children[0]);
+ find('Parts only').click();assert.equal(viewport.hidden,true);assert.equal(controls.hidden,undefined);assert.equal(frames.at(-1),null);
 });
 test('variant updates retain the selected row, focused reference and table reading position',async()=>{
  const picks=[],part={kind:'symbol',reference:'R1',path:'root.kicad_sch',properties:{Value:'1k'},populated:true},h=harness([],{loadDrawing:async()=>({objects:[part]}),onSelect:value=>picks.push(value)});await h.api.show();const host=h.holder.children[2].children[0],pick=walk(host).find(n=>n.tagName==='button');host.scrollTop=375;pick.focus();pick.click();assert.equal(h.doc.activeElement,pick);assert.equal(host.scrollTop,375);
@@ -27,7 +27,7 @@ test('variant updates retain the selected row, focused reference and table readi
 test('drawing selection reveals its row and grouped rows keep each reference independently selectable',async()=>{
  const picks=[],part={kind:'symbol',reference:'R1',path:'root.kicad_sch',properties:{Value:'1k',Footprint:'0402'}},objects=[part,{...part,reference:'R2',path:'child.kicad_sch'},{...part,reference:'R3',populated:false},{...part,reference:'R4',excludeFromBom:true}],h=harness([],{loadDrawing:async()=>({objects}),onSelect:part=>picks.push(part)});await h.api.show();
  const group=walk(h.holder).find(n=>n['aria-label']==='Group parts by value, footprint and population');group.checked=true;group.listeners.change();
- const rows=walk(h.holder).filter(n=>n.tagName==='tr'&&n['data-group']!==undefined);assert.equal(rows.length,3);const combined=rows.find(n=>n['data-group']==='true');assert.equal(combined.children[1].textContent,'2');
+ const rows=walk(h.holder).filter(n=>n.tagName==='tr'&&n['data-group']!==undefined);assert.equal(rows.length,3);const combined=rows.find(n=>n['data-group']==='true');assert.equal(combined.children[1].children[0].textContent,'2');
  const r2=walk(combined).find(n=>n.textContent==='R2');r2.click();assert.equal(picks.at(-1).reference,'R2');assert.equal(picks.at(-1).path,'child.kicad_sch');assert.equal(combined['data-selected'],'true');
  assert.equal(h.api.select({reference:'R1',path:'root.kicad_sch'}),true);assert.deepEqual(combined.scrolled,{block:'nearest',inline:'nearest'});assert.equal(r2['aria-pressed'],'false');assert.equal(walk(combined).find(n=>n.textContent==='R1')['aria-pressed'],'true');
  group.checked=false;group.listeners.change();assert.equal(walk(h.holder).filter(n=>n.tagName==='tr'&&n['data-group']!==undefined).length,4);
@@ -82,4 +82,26 @@ test('BoM hover previews a grouped row or individual reference and receives draw
  api.hover(null);
  assert.equal(r2['data-hovered'],undefined);
  assert.deepEqual(clicks,[parts[0]]);
+});
+
+test('BoM displays the saved KiCad view, lists hidden fields and totals fitted entries',async()=>{
+ const {nativeViews}=require('../bom-field-table.js'),columns=[
+  {name:'Reference',show:true,label:'Designator'},{name:'Unit price',show:true,label:'Price each',group_by:true},
+  {name:'Note',show:false,label:'Comment'},{name:'Angle',show:true,label:'Do not add viewer metadata'}
+ ];
+ const views=nativeViews(JSON.stringify({schematic:{bom_settings:{fields_ordered:columns,include_excluded_from_bom:true},bom_presets:[{name:'Review notes',fields_ordered:[{name:'Note',label:'Notes',show:true}]}]}}));
+ const part={kind:'symbol',path:'root.kicad_sch',properties:{'Unit price':'2.50','Currency':'USD',Note:'Device note',Angle:'90'},saved:{properties:[{name:'Unit price',visible:false},{name:'Currency',visible:false},{name:'Note',visible:true}]}};
+ const objects=[{...part,reference:'R1'},{...part,reference:'R2'},{...part,reference:'R3',populated:false}];
+ const {api,holder}=harness([],{loadDrawing:async()=>({objects,views})});await api.show();
+ const host=holder.children[2].children[0],saved=()=>walk(host).find(node=>node['aria-label']==='Saved schematic or layout parts');
+ assert.deepEqual(saved().children[0].children.map(node=>node.textContent),['Designator','Price each']);
+ assert.ok(walk(host).some(node=>node.textContent==='Note · Comment'));
+ assert.ok(walk(host).some(node=>node.textContent==='1 hidden'||node.textContent==='3 hidden'));
+ const analysis=walk(host).find(node=>node.className==='bom-native-analytics');analysis.open=true;
+ const field=walk(analysis).find(node=>node['aria-label']==='Field to total');field.value='Unit price';field.listeners.change();
+ assert.ok(walk(analysis).some(node=>node.textContent==='USD'));
+ assert.ok(walk(analysis).some(node=>node.textContent==='5'));
+ assert.ok(walk(analysis).some(node=>node.textContent?.startsWith('2 of 2 fitted BoM parts totaled')));
+ const view=walk(host).find(node=>node['aria-label']==='Saved KiCad BoM view');view.value='preset-0';view.listeners.change();
+ assert.deepEqual(saved().children[0].children.map(node=>node.textContent),['Notes']);
 });

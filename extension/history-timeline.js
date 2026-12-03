@@ -28,12 +28,23 @@
     const invoke = (callback, ...args) => { if (disposed || typeof callback !== 'function') return; try { Promise.resolve(callback(...args)).catch(report); } catch (error) { report(error); } };
     function report(error) { if (!disposed) { status.textContent = error?.message || String(error); if (typeof options.onError === 'function') options.onError(error); } }
     const button = (value, action, cls) => { const n = make('button', value, cls); n.type = 'button'; n.onclick = () => { if (!disposed) action(); }; return n; };
-    function iconButton(label, icon, fallback, action) {
-      const control = button(fallback, action, 'history-icon-button');
-      control.title = label; control.setAttribute('aria-label', label);
-      if (root.KiCadUIIcons) control.replaceChildren(root.KiCadUIIcons.icon(icon));
+    const labelButton = (control, label) => {control.title = label; control.setAttribute('aria-label', label);};
+    function designButton(label, caption, icon, action, role) {
+      const control = button(caption, action, 'history-design-action');
+      labelButton(control, label);
+      control.dataset.action = role;
+      if (root.KiCadUIIcons) {
+        control.classList.add('has-icon');
+        control.replaceChildren(root.KiCadUIIcons.icon(icon), make('span', caption, 'history-action-caption'));
+      }
       return control;
     }
+    const drawingName = {pcb:'PCB layout', schematic:'schematic'}[options.drawingKind] || 'design';
+    const drawingIcon = options.drawingKind === 'pcb' ? 'board' : 'design-sheet';
+    const openLabel = 'Open ' + drawingName + ' at this revision';
+    const changesLabel = 'Review changes from this revision to the open design';
+    const baselineLabel = selected => selected ? 'Clear comparison baseline' : 'Use as comparison baseline';
+    const reviewLabel = selected => selected ? 'Clear revision under review' : 'Use as revision under review';
     const page = make('section', undefined, 'history-timeline'); page.setAttribute('aria-label', 'Commit timeline');
     const search = make('input', undefined, 'history-timeline-search');
     search.type = 'search'; search.placeholder = options.onSearchSubmit ? 'Search commits or open a revision' : 'Search commits';
@@ -43,11 +54,14 @@
     search.setAttribute('aria-keyshortcuts', 'Shift+F10');
     (options.searchHolder || page).append(search);
     const status = make('p', '', 'history-timeline-status'); status.setAttribute('role', 'status'); page.append(status);
+    const selectionStatus = make('p','','history-selection-status');
+    selectionStatus.hidden = true; selectionStatus.setAttribute('role','status'); page.append(selectionStatus);
     const scroll = make('div', undefined, 'history-timeline-scroll'), list = make('div', undefined, 'history-timeline-list'); list.setAttribute('role', 'list'); list.setAttribute('aria-label', 'Loaded commit history');
     const drawing = svg('svg', {'aria-hidden': 'true', focusable: 'false'}); drawing.setAttribute('class', 'history-timeline-graph'); list.append(drawing); scroll.append(list); page.append(scroll);
     const menu = make('div', undefined, 'history-timeline-menu');
     menu.hidden = true; menu.setAttribute('role', 'group'); menu.setAttribute('aria-label', 'History actions'); page.append(menu); holder.append(page);
-    const compareSelected = iconButton('Compare base and head', 'compare', '⇄', () => { if (base && head && base !== head) invoke(options.onCompare, base, head); });
+    const reviewSelected = () => { if (base && head && base !== head) invoke(options.onCompare, base, head); };
+    const compareSelected = designButton('Review design changes between the selected revisions', 'Review changes', 'design-delta', reviewSelected, 'compare-selected');
     (options.controlsHolder || page).append(compareSelected);
     const panelMenu = menuButton('History options');
     (options.controlsHolder || page).append(panelMenu);
@@ -63,16 +77,35 @@
       menu.hidden = true;
       menu.replaceChildren();
       if (menuTrigger?.hasAttribute('aria-expanded')) menuTrigger.setAttribute('aria-expanded', 'false');
-      if (restoreFocus) menuTrigger?.focus();
+      if (restoreFocus) menuTrigger?.focus({preventScroll:true});
       menuTrigger = null;
     }
+    function setBaseline(sha) {
+      base = base === sha ? '' : sha;
+      if (head === base) head = '';
+      refreshSelection();
+    }
+    function setReviewRevision(sha) {
+      head = head === sha ? '' : sha;
+      if (base === head) base = '';
+      refreshSelection();
+    }
     function refreshSelection() {
-      compareSelected.hidden = !base || !head || base === head;
+      compareSelected.hidden = !base || !head;
+      selectionStatus.hidden = !base && !head;
+      selectionStatus.textContent = base&&head?'Baseline '+base.slice(0,8)+' · Review '+head.slice(0,8):base?'Baseline '+base.slice(0,8)+' selected · choose a review revision':head?'Review '+head.slice(0,8)+' selected · choose a baseline revision':'';
+      if (base && head) labelButton(compareSelected, 'Review design changes from baseline ' + base.slice(0, 8) + ' to revision ' + head.slice(0, 8));
       for (const row of rows) {
-        for (const [control, sha] of [[row.setBase, base], [row.setHead, head]]) control?.setAttribute('aria-pressed', String(row.commit.sha === sha));
+        const isBaseline = row.commit.sha === base, isUnderReview = row.commit.sha === head;
+        if (row.setBase) {
+          row.setBase.setAttribute('aria-pressed', String(isBaseline));
+          row.setHead.setAttribute('aria-pressed', String(isUnderReview));
+          labelButton(row.setBase, baselineLabel(isBaseline));
+          labelButton(row.setHead, reviewLabel(isUnderReview));
+        }
         row.selection.replaceChildren();
-        if (row.commit.sha === base) row.selection.append(make('span', 'Base', 'history-timeline-badge'));
-        if (row.commit.sha === head) row.selection.append(make('span', 'Head', 'history-timeline-badge'));
+        if (isBaseline) row.selection.append(make('span', 'Baseline', 'history-timeline-badge history-baseline-badge'));
+        if (isUnderReview) row.selection.append(make('span', 'Under review', 'history-timeline-badge'));
       }
     }
     function openMenu(event, row) {
@@ -83,34 +116,47 @@
       closeMenu();
       menuTrigger = trigger;
       menu.replaceChildren();
-      const action = (label, callback) => menu.append(button(label, () => {closeMenu(true); callback();}));
+      const add = (control, label, icon) => {
+        control.className = 'history-menu-action';
+        if (root.KiCadUIIcons) control.append(root.KiCadUIIcons.icon(icon));
+        control.append(make('span', label));
+        menu.append(control);
+      };
+      const action = (label, icon, callback) => add(button('', () => {closeMenu(true); invoke(callback);}), label, icon);
       if (row) {
-        const sha = row.commit.sha;
-        if (options.onOpen) action('Open drawing at commit', () => invoke(options.onOpen, sha));
-        if (options.onCompareCurrent) action('Compare with displayed drawing', () => invoke(options.onCompareCurrent, sha));
-        if (options.onCompare) {
-          action(base === sha ? 'Clear base' : 'Set as base', () => {base = base === sha ? '' : sha; refreshSelection();});
-          action(head === sha ? 'Clear head' : 'Set as head', () => {head = head === sha ? '' : sha; refreshSelection();});
+        action('Copy commit SHA', 'copy', async () => {
+          const clipboard = (d.defaultView || root).navigator?.clipboard;
+          if (!clipboard?.writeText) throw Error('Clipboard unavailable. The full commit SHA is on the row.');
+          await clipboard.writeText(row.commit.sha);
+          if (!disposed) status.textContent = 'Commit SHA copied.';
+        });
+        const url = options.commitLink?.(row.commit.sha);
+        if (url) {
+          const link = make('a'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          link.onclick = () => closeMenu(true);
+          add(link, 'View on '+options.providerName, 'detach');
+        }
+      } else {
+        for (const [label, callback, icon] of options.actions || []) action(label, icon, callback);
+        if (base && head && base !== head) {
+          if (menu.children.length) menu.append(make('hr'));
+          action('Swap comparison revisions', 'compare', () => { [base, head] = [head, base]; refreshSelection(); });
         }
       }
-      if (base && head && base !== head) {
-        action('Compare base and head', () => invoke(options.onCompare, base, head));
-        action('Swap base and head', () => { [base, head] = [head, base]; refreshSelection(); });
-      }
-      if (options.actions?.length && menu.children.length) menu.append(make('hr'));
-      for (const [label, callback] of options.actions || []) action(label, () => invoke(callback));
       if (!menu.children.length) {menuTrigger = null; return;}
       menu.hidden = false;
       if (menuTrigger.hasAttribute('aria-expanded')) menuTrigger.setAttribute('aria-expanded', 'true');
       const frame = page.getBoundingClientRect(), anchor = menuTrigger.getBoundingClientRect();
       const pointer = event.type === 'contextmenu' && (event.clientX || event.clientY);
-      const x = (pointer ? event.clientX : anchor.left) - frame.left;
-      const y = (pointer ? event.clientY : anchor.bottom) - frame.top;
+      const x = (pointer ? event.clientX : anchor.right - menu.offsetWidth) - frame.left;
+      const below = (pointer ? event.clientY : anchor.bottom + 4) - frame.top;
+      const above = anchor.top - frame.top - menu.offsetHeight - 4;
+      const y = below + menu.offsetHeight <= frame.height || pointer || above < 0 ? below : above;
       menu.style.left = Math.max(0, Math.min(x, frame.width - menu.offsetWidth)) + 'px';
       menu.style.top = Math.max(0, Math.min(y, frame.height - menu.offsetHeight)) + 'px';
-      menu.firstElementChild?.focus();
+      menu.firstElementChild?.focus({preventScroll:true});
     }
-    const outside = event => { if (!menu.contains(event.target) && event.target !== menuTrigger) closeMenu(); };
+    const outside = event => { if (!menu.contains(event.target) && event.target !== menuTrigger && !menuTrigger?.contains?.(event.target)) closeMenu(); };
     const escapeMenu = event => {
       if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); event.stopPropagation(); closeMenu(true); }
     };
@@ -178,7 +224,7 @@
         }
         const badges = make('div', undefined, 'history-timeline-badges');
         for (const branch of branches.filter(b => b.sha === commit.sha)) badges.append(make('span', branch.name, 'history-timeline-branch'));
-        if (current === commit.sha) badges.append(make('span', 'Displayed', 'history-timeline-badge'));
+        if (current === commit.sha) badges.append(make('span', 'Open in viewer', 'history-timeline-badge'));
         const selected = make('span', undefined, 'history-timeline-selected-badges'); badges.append(selected);
         card.append(content);
         const meta = make('div', undefined, 'history-timeline-meta'), sha = make('code', commit.sha.slice(0, 8)); sha.title = commit.sha;
@@ -187,14 +233,25 @@
         meta.append(badges);
         if (commit.parents.length > 1) badges.append(make('span', 'Merge', 'history-timeline-branch'));
         const actions = make('div', undefined, 'history-timeline-actions');
-        const setBase = options.onCompare && iconButton('Set or clear base revision', 'back', '←', () => {base = base === commit.sha ? '' : commit.sha; refreshSelection();});
-        const setHead = options.onCompare && iconButton('Set or clear head revision', 'forward', '→', () => {head = head === commit.sha ? '' : commit.sha; refreshSelection();});
-        if (setBase) actions.append(setBase, setHead);
-        if (options.onOpen) actions.append(iconButton('Open drawing at commit', 'page', '↗', () => invoke(options.onOpen, commit.sha)));
-        if (options.onCompareCurrent) actions.append(iconButton('Compare with displayed drawing', 'compare', '⇄', () => invoke(options.onCompareCurrent, commit.sha)));
-        const more = menuButton('Commit options'); actions.append(more); card.append(actions);
+        const setBase = options.onCompare && designButton(baselineLabel(false), 'Baseline', 'revision-datum', () => setBaseline(commit.sha), 'baseline');
+        const setHead = options.onCompare && designButton(reviewLabel(false), 'Review rev.', 'revision-review', () => setReviewRevision(commit.sha), 'review-revision');
+        if (setBase) {
+          const roles = make('div', undefined, 'history-comparison-roles');
+          roles.setAttribute('role', 'group'); roles.setAttribute('aria-label', 'Comparison roles');
+          roles.append(setBase, setHead); actions.append(roles);
+        }
+        if (options.onOpen) actions.append(designButton(openLabel, 'Open', drawingIcon, () => invoke(options.onOpen, commit.sha), 'open-design'));
+        if (options.onCompareCurrent) {
+          const changes = designButton(changesLabel, 'Changes', 'design-delta', () => invoke(options.onCompareCurrent, commit.sha), 'review-current');
+          if (current === commit.sha) {
+            changes.disabled = true;
+            labelButton(changes, 'This revision is already open in the viewer');
+          }
+          actions.append(changes);
+        }
+        const more = menuButton('Design revision options'); actions.append(more); card.append(actions);
         item.append(card); list.append(item);
-        const row = {item, card, subject, commit, setBase, setHead, selection:selected, search:[options.repository, commit.message, commit.author, commit.sha, ...branches.filter(b => b.sha === commit.sha).map(b => b.name)].join(' ').toLowerCase()};
+        const row = {item, card, subject, commit, current:current===commit.sha, setBase, setHead, selection:selected, search:[options.repository, commit.message, commit.author, commit.sha, ...branches.filter(b => b.sha === commit.sha).map(b => b.name)].join(' ').toLowerCase()};
         more.onclick = event => openMenu(event, row);
         card.oncontextmenu = event => openMenu(event, row);
         card.onkeydown = event => openMenu(event, row);

@@ -14,7 +14,7 @@ ASSETS = ('analysis-emerge.js', 'analysis-data.js', 'analysis-viewer.html', 'ana
     'parsing.js', 'project-launch.js', 'project-viewer.html', 'project-viewer.css', 'project-viewer.js', 'project-settings.js', 'project-settings-ui.js', 'gerber-renderer.js',
     'revision-viewer.html', 'revision-viewer.css', 'revision-viewer.js', 'terms.html',
     'ui-icons.js', 'browser-data.js', 'legacy-kicad.js', 'design-diff.js', 'design-model.js',
-    'net-model.js', 'overview-connectivity.js', 'ratsnest.js', 'paired-review.js', 'project-search.js', 'workspace-search.js', 'rule-reports.js', 'review-navigation.js', 'view-state.js', 'review-comments.js', 'comment-compose.js', 'review-workspace.js', 'review-tools.js', 'project-download.js', 'interactive-pdf.js', 'repo-models.js',
+    'net-model.js', 'overview-connectivity.js', 'ratsnest.js', 'paired-review.js', 'project-search.js', 'workspace-search.js', 'rule-reports.js', 'review-navigation.js', 'view-state.js', 'review-comments.js', 'review-file-store.js', 'comment-compose.js', 'review-workspace.js', 'review-tools.js', 'project-download.js', 'interactive-pdf.js', 'repo-models.js',
     'worksheet.js', 'schematic-renderer.js', 'pcb-renderer.js', 'pad-labels.js', 'embedded-models.js', 'vendor/fzstd/fzstd.js', 'vendor/fzstd/LICENSE', 'owned-canvas.js', 'touch-canvas.js', 'motion-webgl.js',
     'vendor/spike-board3d.bundle.js', 'vendor/SPIKE-ENGINE-NOTICE.md', 'vendor/THREE-LICENSE',
 )
@@ -24,11 +24,12 @@ ASSETS += ('workspace-chrome.css','workspace-chrome.js','chat-content.js','chat-
 ASSETS += ('ui-foundation.css','tool-surfaces.css','gerber-camera.js')
 ASSETS += ('simulation-workbook.js', 'simulation-workspace.js')
 ASSETS += ('pdf-tools.js','pdf-viewer.html','pdf-viewer.css','pdf-viewer.js','vendor/pdfjs/FILES.json') + tuple('vendor/pdfjs/'+name for name in json.loads((ROOT/'extension/vendor/pdfjs/FILES.json').read_text())['files'])
+ASSETS += ('project-analytics.html', 'project-analytics.css', 'project-analytics.js', 'project-analytics-session.js', 'project-analytics-stackup.js', 'project-analytics-stackup.css', 'copper-coverage.js')
 ASSETS += ('chunked-replies.js','mention-users.js','repository-explorer.js','repository-explorer.css','layer-colors.js','load-worker-vscode.js')
 ASSETS += ('engineering-launcher.js', 'review-handoff.js', 'local-runtime.js')
 ASSETS += ('net-quick-view.js',)
 ASSETS += ('window-link.js','detached-view.js')
-ASSETS += ('fast-pi.js','fast-pi-worker.js','fast-pi-worker-vscode.js','fast-pi-field.js','fast-pi-workspace.js','fast-pi-workspace.css')
+ASSETS += ('fast-pi.js','fast-pi-worker.js','fast-pi-worker-vscode.js','fast-pi-field.js','fast-pi-workspace.js','fast-pi-workspace.css','trace-impedance.js','trace-impedance-panel.js')
 ASSETS += ('product-version.js', 'product-info.js')
 BUILD_INPUTS = ('github-review-api.js', 'gitlab-review-api.js', 'step-decoder.js', 'step-worker.js', 'vendor/occt/occt-import-js.js')
 ASSETS += ('history-timeline.js', 'history-timeline.css', 'local-runtime.js', 'local-project.js', 'unified-comparison.js', 'comparison-viewer.html', 'comparison-viewer.js', 'comparison-viewer.css', 'comparison-worker.js', 'variant-manager.js', 'bom-import.js', 'bom-browser.js', 'bom-browser.css', 'bom-viewer.html', 'bom-viewer.js','bom-workspace.js', 'bom-field-table.js', 'bom-viewer.css', 'calculator-tools.js', 'calculator-viewer.html', 'calculator-viewer.js', 'calculator-viewer.css', 'analysis-spatial.js', 'analysis-overlay.js', 'analysis-bom-link.js')

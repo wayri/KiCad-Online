@@ -102,8 +102,65 @@
    const paths=[];while(pending.length&&paths.length<Math.min(3,budget)){const path=pending.shift();if(seen.has(path))continue;seen.add(path);paths.push(path);}
    const results=await Promise.allSettled(paths.map(read));return results.map((value,index)=>({path:paths[index],...(value.status==='fulfilled'?{result:value.value}:{error:value.reason})}));
   }
-  async function inventory(repository,ref='HEAD',signal,{directory:preferredDirectory='',refresh=false,scoped=false,catalogue=false}={}){scope(repository,ref);const directoryLimit=catalogue?192:64,entryLimit=catalogue?8000:1000;pathCheck(preferredDirectory,true);await assertNetwork();const pinned=SHA.test(ref)&&!scoped?get(JSON.stringify(['resolve',repository,ref.toLowerCase()])):null,snapshot=SHA.test(ref)?pinned?tree(pinned,ref,''):{sha:ref.toLowerCase()}:await resolve(repository,ref,signal),key=JSON.stringify(['inventory',repository,snapshot.sha,...(catalogue?['catalogue']:[]),...(scoped?['scope',preferredDirectory]:[])]);if(refresh)remove(key);const cached=get(key);if(cached)return normalizeInventory(clone(cached),snapshot.sha,entryLimit);return clone(await shared(key,async own=>{const pending=scoped?[preferredDirectory]:['',...(preferredDirectory?[preferredDirectory]:[])],seen=new Set(),files=[],treeEntries=[],warnings=[];let directories=0,entries=0,readableDirectories=0,firstDirectoryError=null;const started=now();while(pending.length&&directories<directoryLimit&&entries<entryLimit){if(directories>1&&now()-started>15000){warnings.push('Repository website discovery reached its time budget; inventory is incomplete.');break;}const wave=await directoryWave(pending,seen,directoryLimit-directories,path=>path===''&&snapshot.items?snapshot:directory(repository,snapshot.sha,path,own));directories+=wave.length;for(const {path,result,error}of wave){if(error){if(own.aborted||/invalid|unsafe|different revision|mismatch/i.test(error.message))throw error;firstDirectoryError||=error;warnings.push('Repository directory '+path+' could not be read; inventory is incomplete ('+error.message+').');continue;}readableDirectories++;const priority=item=>item.type==='directory'&&/^(?:design|hardware|hw|kicad|pcb|boards?|schematics?)(?:$|[-_.])/i.test(item.path.split('/').pop())?0:1;for(const item of path===''?[...result.items].sort((a,b)=>priority(a)-priority(b)):result.items){if(entries++>=entryLimit)break;treeEntries.push({...item});if(item.type==='directory'){if(catalogue||item.path.split('/').length<=9)pending.push(item.path);else warnings.push('Repository directory depth limit reached; inventory is incomplete.');}else if(item.type==='file')files.push({path:item.path,size:0});}}}
-   if(!readableDirectories&&firstDirectoryError)throw firstDirectoryError;if(pending.length||entries>entryLimit)warnings.push('Repository discovery is limited to '+directoryLimit+' directories and '+entryLimit+' entries; inventory is incomplete.');warnings.push('Read through the GitHub website. Saved file sizes and API history are unavailable.');const result=normalizeInventory({files:files.sort((a,b)=>a.path.localeCompare(b.path)),entries:treeEntries,snapshotRef:snapshot.sha,warnings:[...new Set(warnings)]},snapshot.sha,entryLimit);return metadata(key,result,result.warnings.some(warning=>/incomplete|limited|limit reached/i.test(warning))?MUTABLE_TTL:IMMUTABLE_TTL,own);},signal));}
+  async function inventory(repository,ref='HEAD',signal,{directory:preferredDirectory='',refresh=false,scoped=false,catalogue=false,analysisOnly=false,sourceFile=''}={}){
+   scope(repository,ref);
+   const data=root.KiCadBrowserData,directoryLimit=catalogue?192:64,entryLimit=catalogue?8000:1000;
+   pathCheck(preferredDirectory,true);
+   if(analysisOnly)pathCheck(sourceFile);
+   await assertNetwork();
+   const pinned=SHA.test(ref)&&!scoped?get(JSON.stringify(['resolve',repository,ref.toLowerCase()])):null;
+   const snapshot=SHA.test(ref)?pinned?tree(pinned,ref,''):{sha:ref.toLowerCase()}:await resolve(repository,ref,signal);
+   const key=JSON.stringify(['inventory',repository,snapshot.sha,...(catalogue?['catalogue']:[]),...(analysisOnly?['analysis',sourceFile]:[]),...(scoped?['scope',preferredDirectory]:[])]);
+   if(refresh)remove(key);
+   const cached=get(key);
+   if(cached)return normalizeInventory(clone(cached),snapshot.sha,entryLimit);
+   return clone(await shared(key,async own=>{
+    const pending=scoped?[preferredDirectory]:['',...(preferredDirectory?[preferredDirectory]:[])];
+    if(analysisOnly&&preferredDirectory)pending.reverse();
+    const seen=new Set(),files=[],treeEntries=[],warnings=[];
+    const started=now();
+    let directories=0,entries=0,readableDirectories=0,firstDirectoryError=null;
+    const designDirectory=item=>item.type==='directory'&&/^(?:design|hardware|hw|kicad|pcb|boards?|schematics?)(?:$|[-_.])/i.test(item.path.split('/').pop());
+    while(pending.length&&directories<directoryLimit&&(analysisOnly||entries<entryLimit)){
+     if(directories>1&&now()-started>15000){warnings.push('Repository website discovery reached its time budget; inventory is incomplete.');break;}
+     const wave=await directoryWave(pending,seen,directoryLimit-directories,path=>path===''&&snapshot.items?snapshot:directory(repository,snapshot.sha,path,own));
+     directories+=wave.length;
+     for(const {path,result,error}of wave){
+      if(error){
+       if(own.aborted||/invalid|unsafe|different revision|mismatch/i.test(error.message))throw error;
+       firstDirectoryError||=error;
+       warnings.push('Repository directory '+path+' could not be read; inventory is incomplete ('+error.message+').');
+       continue;
+      }
+      readableDirectories++;
+      const items=path===''?[...result.items].sort((a,b)=>Number(designDirectory(b))-Number(designDirectory(a))):result.items;
+      const priorityDirectories=[];
+      for(const item of items){
+       if(!analysisOnly){
+        if(entries++>=entryLimit)break;
+        treeEntries.push({...item});
+       }
+       if(item.type==='directory'){
+        if(!catalogue&&item.path.split('/').length>9)warnings.push('Repository directory depth limit reached; inventory is incomplete.');
+        else if(analysisOnly&&data.analysisDirectory(item.path))priorityDirectories.push(item.path);
+        else pending.push(item.path);
+       }else if(item.type==='file'&&(!analysisOnly||data.analysisPath(item.path)))files.push({path:item.path,size:0});
+      }
+      pending.unshift(...priorityDirectories);
+     }
+    }
+    if(!readableDirectories&&firstDirectoryError)throw firstDirectoryError;
+    if(pending.length||entries>entryLimit){
+     warnings.push(analysisOnly?'Saved analysis discovery reached its directory limit; inventory is incomplete.':
+      'Repository discovery is limited to '+directoryLimit+' directories and '+entryLimit+' entries; inventory is incomplete.');
+    }
+    if(analysisOnly&&files.length>entryLimit)warnings.push('Saved analysis discovery reached 1000 candidate files; inventory is incomplete.');
+    warnings.push('Read through the GitHub website. Saved file sizes and API history are unavailable.');
+    const selected=analysisOnly?data.sortAnalysisFiles(files,sourceFile).slice(0,entryLimit):files;
+    const result=normalizeInventory({files:selected,entries:treeEntries,snapshotRef:snapshot.sha,warnings:[...new Set(warnings)]},snapshot.sha,entryLimit);
+    return metadata(key,result,result.warnings.some(warning=>/incomplete|limited|limit reached/i.test(warning))?MUTABLE_TTL:IMMUTABLE_TTL,own);
+   },signal));
+  }
   // Model lookup belongs to the opened board folder, not every historical
   // hardware revision in a large repository. Explicit saved paths outside this
   // discovery scope remain available through the separately validated asset read.
@@ -151,8 +208,9 @@
    const key=JSON.stringify(['history',repository,ref]),cached=get(key);if(cached)return clone(cached);
    return clone(await shared(key,async own=>{
     const parser=historyParser();if(!parser)throw Error('Reload the extension to enable website commit history.');
-    const result=await download(parser.MAX_BYTES,own,active=>readSession(repository,ref,'history','',parser.MAX_BYTES,active));if(!result)throw sessionRequired();if(result.ref!==ref||typeof result.content!=='string')throw Error('Invalid GitHub website history response.');
-    const history=parser.parseAtom(result.content,{repository,ref}),started=now();let cursor=0;
+    const result=await download(parser.MAX_BYTES,own,active=>readSession(repository,ref,'history','',parser.MAX_BYTES,active));if(!result)throw sessionRequired();if(result.ref!==ref)throw Error('Invalid GitHub website history response.');
+    const history=typeof result.content==='string'?parser.parseAtom(result.content,{repository,ref}):parser.validateHistoryPage(result,{repository,ref});
+    const started=now();let cursor=0;
     // Never infer edges from feed order. Three workers share the transport's
     // queue and abort signal; only thirty immutable commit pages can be read.
     await Promise.all(Array.from({length:Math.min(3,history.commits.length)},async()=>{

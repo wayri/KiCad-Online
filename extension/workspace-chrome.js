@@ -2,13 +2,18 @@
 ((root)=>{'use strict';
  const installations=new WeakMap();
  const detachInstallations=new WeakMap();
- const detachableModes=Object.freeze([['schematic','Schematic'],['layout','Layout'],['3d','3D']]);
+ const detachableModes=Object.freeze([['schematic','Schematic'],['layout','Layout'],['3d','3D'],['simulation','Simulation']]);
  function outsideWindow(event,host){const x=event.screenX,y=event.screenY,left=host.screenX,top=host.screenY,w=host.outerWidth,h=host.outerHeight;return [x,y,left,top,w,h].every(Number.isFinite)&&w>0&&h>0&&(x!==0||y!==0)&&(x<left||x>left+w||y<top||y>top+h)&&event.dataTransfer?.dropEffect==='none';}
  function installDetach(doc,host=root,holder){
   holder=holder||doc.getElementById('workspaceTabs');if(!holder||detachInstallations.has(holder))return detachInstallations.get(holder)||null;
-  const make=(tag,text)=>{const node=doc.createElement(tag);if(text)node.textContent=text;return node;},menu=make('details'),summary=make('summary'),panel=make('div');menu.className='workspace-detach-menu';summary.title='Open independent linked views';summary.setAttribute('aria-label','Detach schematic, layout or 3D view');if(host.KiCadUIIcons?.icon)summary.append(host.KiCadUIIcons.icon('detach'));summary.append(make('span','Detach'));menu.append(summary,panel);
+  const make=(tag,text)=>{const node=doc.createElement(tag);if(text)node.textContent=text;return node;},menu=make('details'),summary=make('summary'),panel=make('div');menu.className='workspace-detach-menu';summary.title='Open independent linked views';summary.setAttribute('aria-label','Detach schematic, layout, 3D or simulation view');if(host.KiCadUIIcons?.icon)summary.append(host.KiCadUIIcons.icon('detach'));summary.append(make('span','Detach'));menu.append(summary,panel);
   for(const [mode,label]of detachableModes){const action=make('button','Detach '+label);action.type='button';action.setAttribute('aria-label','Detach '+label+' view');action.onclick=()=>{menu.open=false;const parentMenu=menu.closest?.('#workspaceHelpers');if(parentMenu)parentMenu.open=false;host.dispatchEvent(new host.CustomEvent('kicad-review:detach-view',{detail:{mode}}));};panel.append(action);}
   const helperPanel=doc.getElementById('workspaceHelpers')?.lastElementChild;
+  if(helperPanel){
+   const workspace=make('button','Open workspace in another window');workspace.type='button';
+   workspace.onclick=()=>{menu.open=false;menu.closest('#workspaceHelpers').open=false;host.dispatchEvent(new host.CustomEvent('kicad-review:detach-view',{detail:{mode:'workspace'}}));};
+   panel.prepend(workspace);
+  }
   const label=make('label'),sync=make('input');sync.type='checkbox';sync.checked=true;sync.setAttribute('aria-label','Cross-select detached views');sync.onchange=()=>host.dispatchEvent(new host.CustomEvent('kicad-review:detach-sync',{detail:{enabled:sync.checked}}));label.append(sync,doc.createTextNode(' Cross-select linked views'));if(!helperPanel)panel.append(label);
   const hint=make('small','Drag a drawing tab outside the window, or choose a view above.');if(!helperPanel)panel.append(hint);if(helperPanel)helperPanel.append(menu);else holder.after(menu);
   const bound=new WeakSet(),bindings=[];
@@ -18,6 +23,58 @@
   const api={dispose(){observer?.disconnect();for(const {tab,start,end}of bindings){tab.draggable=false;tab.removeEventListener('dragstart',start);tab.removeEventListener('dragend',end);}doc.removeEventListener('pointerdown',outside,true);doc.removeEventListener('keydown',key);host.removeEventListener('kicad-review:detach-state',syncState);host.removeEventListener?.('kicad:outside-dismiss',dismiss);menu.remove();detachInstallations.delete(holder);}};detachInstallations.set(holder,api);return api;
  }
 
+ function positionHighlightSlot(doc,host,drawing,slot){
+  let observed=[],topInset,pending;
+  const sizes=host.ResizeObserver?new host.ResizeObserver(update):null;
+  const structure=host.MutationObserver?new host.MutationObserver(update):null;
+  function update(){
+   const three=doc.getElementById('threePane'),overview=doc.getElementById('sheetOverview');
+   const in3d=Boolean(three&&!three.hidden);
+   let viewer,toolbar3d;
+   if(in3d){
+    // A scene opened from a probe is mounted inside its original wrapper.
+    const candidates=[...(three.children||[])];
+    while(candidates.length){
+     const element=candidates.pop();
+     const toolbar=element.shadowRoot?.querySelector('[part~="drawing-toolbar"], .bar');
+     if(toolbar){viewer=element;toolbar3d=toolbar;break;}
+     candidates.push(...(element.children||[]));
+    }
+   }
+   const stage=viewer?.shadowRoot.querySelector('.stage');
+   const moreTools=toolbar3d?.querySelector?.('#more-3d-tools');
+   const overviewToolbar=overview?.querySelector('header');
+   const next=[three,overview,viewer,toolbar3d,stage,moreTools,overviewToolbar];
+   if(next.some((element,index)=>element!==observed[index])){
+    observed=next;
+    structure?.disconnect();sizes?.disconnect();
+    structure?.observe(drawing,{childList:true});sizes?.observe(drawing);
+    if(three)structure?.observe(three,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+    if(overview)structure?.observe(overview,{childList:true,attributes:true,attributeFilter:['hidden']});
+    if(viewer)structure?.observe(viewer,{attributes:true,attributeFilter:['data-compact']});
+    if(toolbar3d?.parentNode)structure?.observe(toolbar3d.parentNode,{childList:true});
+    if(moreTools)structure?.observe(moreTools,{attributes:true,attributeFilter:['hidden']});
+    for(const element of [toolbar3d,stage,moreTools,overviewToolbar])if(element)sizes?.observe(element);
+   }
+   const bounds=drawing.getBoundingClientRect?.();
+   if(!bounds)return;
+   const origin=bounds.top+(drawing.clientTop||0);
+   const toolbarBottom=toolbar3d?.getBoundingClientRect().bottom;
+   const awaiting3D=in3d&&!(toolbarBottom>origin);
+   if(pending!==awaiting3D){pending=awaiting3D;slot.toggleAttribute('data-awaiting-3d',pending);}
+   const moreBottom=viewer?.dataset?.compact==='true'&&moreTools&&!moreTools.hidden
+    ?moreTools.getBoundingClientRect().bottom:origin;
+   const bottom=Math.max(
+    toolbarBottom||origin,stage?.getBoundingClientRect().top||origin,moreBottom,
+    overview&&!overview.hidden?(overviewToolbar?.getBoundingClientRect().bottom??origin):origin
+   );
+   const inset=Math.max(0,Math.ceil(bottom-origin));
+   if(inset!==topInset){topInset=inset;slot.style.setProperty('--viewport-ribbon-inset',inset+'px');}
+  }
+  update();
+  return ()=>{sizes?.disconnect();structure?.disconnect();};
+ }
+
  // A derived view of controller-owned highlights; never owns selection state.
  const highlightBars=new WeakMap();
  function updateHighlights(doc,state){
@@ -25,29 +82,49 @@
   let view=highlightBars.get(holder);
   if(!view){
    const make=(tag,text)=>{const node=doc.createElement(tag);if(text)node.textContent=text;return node;};
-   const bar=make('section'),label=make('strong'),chips=make('div'),dp=make('button','Highlight DP'),commentBtn=make('button','+ Comment'),fit=make('button','Fit highlights'),clear=make('button','Clear highlights'),settings=make('button','Display');
+   const bar=make('section'),label=make('strong'),chips=make('div'),dp=make('button','Highlight DP'),commentBtn=make('button','+ Comment'),fit=make('button','Fit highlights'),clear=make('button','Clear highlights');
+   const multiControl=doc.getElementById('multiHighlight');
+   const multi=make('button','Multi-highlight');
+   const syncMulti=()=>multi.setAttribute('aria-pressed',String(Boolean(multiControl?.checked)));
+   multi.hidden=!multiControl;
+   multi.onclick=()=>{multiControl?.click();syncMulti();};
+   multiControl?.addEventListener('change',syncMulti);
+   multi.title='Keep multiple highlights when selecting nets or parts';
    dp.className='workspace-highlight-dp';dp.hidden=true;
    commentBtn.className='workspace-highlight-comment';
-   settings.className='workspace-highlight-display';
    bar.className='workspace-highlight-bar';bar.setAttribute('aria-label','Current highlights');chips.className='workspace-highlight-chips';
-   for(const node of [dp,commentBtn,fit,clear,settings])node.type='button';
-   commentBtn.title='Add review comment on highlighted selection';fit.title='Fit highlighted geometry';clear.title='Clear all highlights';settings.title='Highlight and display options';
-   commentBtn.onclick=()=>doc.getElementById('quickCommentButton')?.click()||doc.getElementById('commentSelected')?.click();
-   bar.append(label,chips,dp,commentBtn,fit,clear,settings);
+   for(const [node,icon,caption]of [[multi,'net','Multi-highlight'],[commentBtn,'comment-add','Add comment'],[fit,'fit','Fit highlights'],[clear,'close','Clear highlights']]){
+    node.classList?.add('icon-only');
+    node.setAttribute('data-icon',icon);
+    node.setAttribute('aria-label',caption);
+   }
+   for(const node of [dp,multi,commentBtn,fit,clear])node.type='button';
+   syncMulti();
+   commentBtn.title='Add review comment on highlighted selection';fit.title='Fit highlighted geometry';clear.title='Clear all highlights';
+   commentBtn.onclick=()=>{
+    const trigger=doc.getElementById('quickCommentButton')||doc.getElementById('commentSelected');
+    trigger?.click();
+   };
+   const actions=make('div');actions.className='workspace-highlight-actions';
+   actions.append(dp,multi,commentBtn,fit,clear);
+   bar.append(label,chips,actions);
    const slot=doc.getElementById('highlightBarSlot')||doc.getElementById('frameControls')||holder;
    slot.append(bar);
-   view={bar,label,chips,dp,fit,clear,settings,signature:null};highlightBars.set(holder,view);
+   root.KiCadUIIcons?.decorate?.(bar);
+   view={bar,label,chips,dp,multi,fit,clear,syncMulti,dispose:()=>multiControl?.removeEventListener('change',syncMulti),signature:null};
+   highlightBars.set(holder,view);
   }else{
    const slot=doc.getElementById('highlightBarSlot');
    if(slot&&view.bar.parentNode!==slot)slot.append(view.bar);
   }
   const nets=state.nets||[],count=state.objectCount||0;
   view.bar.hidden=!(nets.length||count);
-  view.label.textContent='Highlighted';
-  const signature=JSON.stringify([nets.map(n=>[n.id,n.name]),count]);
+  view.label.textContent=nets.length>1?nets.length+' nets':'Highlights';
+  view.syncMulti();
+  const signature=JSON.stringify([nets.map(n=>[n.id,n.name,n.badges]),count]);
   if(signature!==view.signature){
    view.signature=signature;view.chips.replaceChildren();
-   for(const net of nets){const chip=doc.createElement('span');chip.className='workspace-highlight-chip';chip.textContent=net.name;chip.title=net.name;const palette=root.KiCadSheetHierarchyLinks?.netColor;if(palette){chip.style?.setProperty('--highlight-chip-dark',palette(net.name,true));chip.style?.setProperty('--highlight-chip-light',palette(net.name,false));}view.chips.append(chip);}
+   for(const net of nets){const chip=doc.createElement('span');chip.className='workspace-highlight-chip';chip.textContent=net.name;chip.title=[net.name,...(net.badges||[]).map(badge=>badge.title)].join('\n');for(const badge of net.badges||[]){const marker=doc.createElement('span');marker.className='net-popup-badge net-popup-badge-'+badge.kind;marker.textContent=badge.label;marker.setAttribute('aria-label',badge.title);chip.append(marker);}const palette=root.KiCadSheetHierarchyLinks?.netColor;if(palette){chip.style?.setProperty('--highlight-chip-dark',palette(net.name,true));chip.style?.setProperty('--highlight-chip-light',palette(net.name,false));}view.chips.append(chip);}
    if(count){const chip=doc.createElement('span');chip.className='workspace-highlight-chip';chip.textContent=count+' object'+(count===1?'':'s');view.chips.append(chip);}
   }
   if(state.dpOffer){
@@ -56,24 +133,19 @@
    view.dp.hidden=true;view.dp.onclick=null;
   }
   view.fit.disabled=!state.canFit;view.fit.onclick=state.fit;view.clear.onclick=state.clear;
-  view.settings.onclick=()=>{
-   const dockSetup=doc.getElementById('rightTab-setup');
-   if(dockSetup){dockSetup.click();return;}
-   doc.getElementById('reviewToolsButton')?.click();
-  };
   view.onUpdate?.();
   return view;
  }
  function setFitAvailability(doc,enabled){const holder=doc.getElementById('reviewWorkspace'),view=holder&&highlightBars.get(holder);if(view)view.fit.disabled=!enabled;}
 
  // The host owns workspace navigation; a BoM companion only locates parts.
- const workspaceActions=new Set(['projectButton','openProjectDashboard','openBomManager','openDraftsman','openSavedReports','viewOppositeDrawing','navigationHelpButton','themeButton']);
+ const workspaceActions=new Set(['projectButton','openProjectDashboard','openBomManager','openSavedReports','openProjectAnalytics','viewOppositeDrawing','navigationHelpButton','themeButton']);
  function controlContext(host=root){const params=new URLSearchParams(host.KiCadVSCodeContext?.search||host.location?.search||'');return params.get('bomCompanion')==='1'?'bom-companion':params.get('headerViews')==='1'?'pane':'standalone';}
  function syncContextControls(doc,context){
   doc.body.setAttribute('data-workspace-context',context);
   for(const id of workspaceActions){const node=doc.getElementById(id);if(!node)continue;const hidden=context!=='standalone';if(node.dataset.contextHidden!==String(hidden))node.dataset.contextHidden=String(hidden);}
  }
- const secondary=['openTestpoints','filterTestpoints','highlightTestpoints','populationHighlight','toggleRuleMarkers','openBoardAnalytics','openRepositoryExplorer','openEngineeringTools','openReviewHandoff','settingsButton','themeButton','openSavedReports','openBomManager','viewRuleChecks'];
+ const secondary=['openTestpoints','filterTestpoints','highlightTestpoints','populationHighlight','toggleRuleMarkers','openRepositoryExplorer','openEngineeringTools','openReviewHandoff','settingsButton','themeButton','openSavedReports','openBomManager','viewRuleChecks'];
 
  function install(doc,host=root,controller=null){
   if(host.KiCadAndroidRuntime||doc.body.classList.contains('android-design'))return null;
@@ -102,18 +174,18 @@
   host.addEventListener('kicad-review:simulation-view',openSimulation);
 
   const embeddedHeader=context==='pane';
-  for(const [key,label,icon]of [['schematic','Schematic','sheet'],['layout','Layout','board'],['3d','3D','cube'],['draftsman','PrintView','draftsman'],['simulation','Simulation','analytics']]){
-   const node=create('button','',label);node.type='button';node.title=label+' view';node.setAttribute('aria-label',label+' view');node.setAttribute('data-icon',icon);viewButtons.set(key,node);viewNavigation.append(node);
+  for(const [key,label,icon]of [['schematic','Schematic','sheet'],['layout','Layout','board'],['3d','3D','cube'],['simulation','Simulation','analytics'],['analytics','Analytics','analytics']]){
+   const node=create('button','',label);node.type='button';node.title=label+' view';node.setAttribute('aria-label',label+' view');node.setAttribute('data-icon',icon);viewButtons.set(key,node);viewNavigation.append(node);if(key==='analytics')node.setAttribute('aria-haspopup','dialog');
    node.onclick=()=>{const mode=doc.getElementById('mode3d'),board=Boolean(mode&&!mode.hidden),in3d=mode?.getAttribute('aria-pressed')==='true';
+    if(key==='analytics'){doc.getElementById('openProjectAnalytics')?.click();return;}
     if(key==='3d'){if(board&&!in3d&&!mode.disabled)mode.click();return;}
     if((key==='layout'&&!board)||(key==='schematic'&&board)){doc.getElementById('viewOppositeDrawing')?.click();return;}
     if(in3d&&!mode.disabled)mode.click();
-    if(key==='draftsman')doc.getElementById('openDraftsman')?.click();
     if(key==='simulation')openSimulation();
    };
   }
 
-  let standaloneTopBar=null,standaloneBrandCluster=null,standaloneActionCluster=null,standaloneProjectName=null;
+  let standaloneTopBar=null,standaloneBrandCluster=null,standaloneActionCluster=null,standaloneProjectName=null,standaloneSearchSlot=null;
   if(!embeddedHeader&&fullWorkspace){
    standaloneTopBar=create('header','standalone-top-bar');
    standaloneTopBar.id='standaloneTopBar';
@@ -126,8 +198,9 @@
    standaloneBrandCluster.append(brand,standaloneProjectName);
    const standaloneNavCluster=create('div','standalone-nav-cluster');
    standaloneNavCluster.append(viewNavigation);
+   standaloneSearchSlot=create('div','standalone-search-slot');
    standaloneActionCluster=create('div','standalone-action-cluster');
-   standaloneTopBar.append(standaloneBrandCluster,standaloneNavCluster,standaloneActionCluster);
+   standaloneTopBar.append(standaloneBrandCluster,standaloneNavCluster,standaloneSearchSlot,standaloneActionCluster);
    toolbar.parentNode?.insertBefore?.(standaloneTopBar,toolbar);
   }else if(!embeddedHeader){
    toolbar.append(viewNavigation);
@@ -149,7 +222,7 @@
    standaloneProjectName.title=rawFile?`${stem} · ${rawFile}`:stem;
   }
 
-  function syncViewNavigation(){const mode=doc.getElementById('mode3d'),board=Boolean(mode&&!mode.hidden),three=mode?.getAttribute('aria-pressed')==='true';for(const [key,node]of viewButtons){const target=key==='3d'?mode:key==='draftsman'?doc.getElementById('openDraftsman'):key==='simulation'?doc.getElementById('openSavedReports'):null;node.disabled=key==='3d'?!board||Boolean(mode.disabled):target?target.disabled:false;const active=key===(three?'3d':board?'layout':'schematic');if(node.getAttribute('aria-pressed')!==String(active))node.setAttribute('aria-pressed',String(active));}}
+  function syncViewNavigation(){const mode=doc.getElementById('mode3d'),board=Boolean(mode&&!mode.hidden),three=mode?.getAttribute('aria-pressed')==='true';for(const [key,node]of viewButtons){const target=key==='3d'?mode:key==='simulation'?doc.getElementById('openSavedReports'):key==='analytics'?doc.getElementById('openProjectAnalytics'):null;node.disabled=key==='3d'?!board||Boolean(mode.disabled):key==='analytics'?!target||target.disabled:target?target.disabled:false;if(key==='analytics')continue;const active=key===(three?'3d':board?'layout':'schematic');if(node.getAttribute('aria-pressed')!==String(active))node.setAttribute('aria-pressed',String(active));}}
   const modeObserver=host.MutationObserver?new host.MutationObserver(syncViewNavigation):null;
   const observedMode=doc.getElementById('mode3d');if(observedMode)modeObserver?.observe(observedMode,{attributes:true,attributeFilter:['hidden','disabled','aria-pressed']});
 
@@ -162,12 +235,151 @@
    parent.insertBefore(node,ref);
   }
 
-  let rightDock=null,leftMinimapDock=null,topNetNamesBtn=null,quickCommentBtn=null,inspectGroup=null,contextGroup=null,setupToolsBox=null;
+  let rightDock=null,leftMinimapDock=null,panelCleanup=null,highlightPlacementCleanup=null,topNetNamesBtn=null,quickCommentBtn=null,inspectGroup=null,commentGroup=null,contextGroup=null;
   if(fullWorkspace){
    doc.body.setAttribute('data-unified-dock','true');
    const navigatorEl=doc.getElementById('designNavigator');
    const inspectorEl=doc.getElementById('designInspector');
    const commentsSidebar=doc.getElementById('commentsSidebar');
+   const workspace=doc.getElementById('reviewWorkspace');
+   const drawingHost=doc.getElementById('drawingHost');
+   const leftRail=create('nav','workspace-panel-rail workspace-panel-rail-left');
+   const rightRail=create('nav','workspace-panel-rail workspace-panel-rail-right');
+   leftRail.id='leftDrawingRibbon';
+   leftRail.setAttribute('aria-label','Drawing panels');
+   rightRail.setAttribute('aria-label','Review panels');
+   workspace.insertBefore(leftRail,navigatorEl);
+   workspace.append(rightRail);
+   const panelKey='kicad:unified-dock:v1';
+   let stored={};
+   try{stored=JSON.parse(host.localStorage.getItem(panelKey)||'{}')||{};}catch{}
+   const panelState={
+    left:{element:navigatorEl,label:'Sheets',open:false,pinned:stored.leftPinned===true},
+    right:{element:inspectorEl,label:'Review panels',open:false,pinned:stored.rightPinned===true}
+   };
+   const compactDock=host.matchMedia?.('(max-width: 700px)');
+   let preferredPanel='right';
+   const eligible=side=>panelState[side].open&&!panelState[side].unavailable;
+   const panelShown=side=>eligible(side)&&(!compactDock?.matches||side===preferredPanel||!eligible(preferredPanel));
+   const syncPanels=()=>{syncPanel('left');syncPanel('right');};
+   const onDockSizeChange=()=>{
+    const rightWasHidden=inspectorEl.hidden;
+    syncPanels();
+    if(!panelShown('right')){activeController?.deactivateComments?.();panelState.right.pauseFastPI?.();}
+    else if(rightWasHidden){panelState.right.resumeComments?.();panelState.right.resumeFastPI?.();}
+   };
+   compactDock?.addEventListener?.('change',onDockSizeChange);
+   const savePanels=()=>{
+    try{host.localStorage.setItem(panelKey,JSON.stringify({
+     leftPinned:panelState.left.pinned,
+     rightPinned:panelState.right.pinned
+    }));}catch{}
+   };
+   function panelAction(icon,label,action){
+    const btn=create('button','icon-only',label);
+    btn.type='button';btn.title=label;
+    btn.setAttribute('aria-label',label);btn.setAttribute('data-icon',icon);btn.onclick=action;
+    return btn;
+   }
+   function syncPanel(side){
+    const p=panelState[side],shown=panelShown(side);
+    p.element.hidden=!shown;
+    p.element.setAttribute('data-dock-floating',String(!p.pinned));
+    if(p.openButton){
+     p.openButton.hidden=Boolean(p.unavailable);
+     p.openButton.setAttribute('aria-expanded',String(shown));
+     p.openButton.setAttribute('aria-pressed',String(shown));
+     const showLabel=(shown?'Collapse ':'Show ')+p.label;
+     p.openButton.title=showLabel;p.openButton.setAttribute('aria-label',showLabel);
+    }
+    p.syncTabs?.();
+    const pinLabel=p.pinned?'Unpin '+p.label+' for auto-hide':'Pin '+p.label+' open';
+    p.pinButton.title=pinLabel;p.pinButton.setAttribute('aria-label',pinLabel);
+    p.pinButton.setAttribute('aria-pressed',String(p.pinned));
+   }
+   function togglePin(side){
+    const p=panelState[side];
+    p.pinned=!p.pinned;
+    savePanels();
+    setPanelOpen(side,true);
+   }
+   function setPanelOpen(side,open,{returnFocus=false}={}){
+    const rightWasHidden=inspectorEl.hidden;
+    const p=panelState[side];
+    p.cancelHide?.();
+    p.open=open;
+    if(open)preferredPanel=side;
+    syncPanels();
+    if(!panelShown('right')){activeController?.deactivateComments?.();panelState.right.pauseFastPI?.();}
+    else if(side==='left'&&rightWasHidden){panelState.right.resumeComments?.();panelState.right.resumeFastPI?.();}
+    if(returnFocus)(panelState[side].openButton||panelState[side].activeButton?.())?.focus?.();
+   }
+   for(const [side,p] of Object.entries(panelState)){
+    const controls=create('div','unified-panel-actions');
+    if(side==='right'){
+     p.caption=create('h2','','Properties');
+     controls.append(p.caption);
+    }else{
+     p.openButton=panelAction('sheets',p.label,()=>setPanelOpen(side,!panelShown(side)));
+     p.openButton.id='openSheetsPanel';
+     p.openButton.setAttribute('aria-controls',p.element.id);
+     leftRail.append(p.openButton);
+    }
+    p.pinButton=panelAction('pin','Pin '+p.label,()=>togglePin(side));
+    p.pinButton.id='workspacePin-'+side;
+    p.pinButton.setAttribute('aria-controls',p.element.id);
+    p.collapseButton=panelAction(side==='left'?'back':'forward','Collapse '+p.label,
+     ()=>setPanelOpen(side,false,{returnFocus:true}));
+    if(side==='left'&&navigatorEl.querySelector('.panel-heading')){
+     navigatorEl.querySelector('.panel-heading').append(controls);
+    }else p.element.insertBefore(controls,p.element.firstChild);
+    controls.append(p.pinButton,p.collapseButton);
+    p.controls=controls;
+    let hideTimer;
+    const cancelHide=()=>{clearTimeout(hideTimer);hideTimer=undefined;};
+    const hideOnLeave=event=>{
+     if(p.pinned||event.pointerType&&event.pointerType!=='mouse')return;
+     cancelHide();
+     hideTimer=setTimeout(()=>{
+      if(!p.pinned&&panelShown(side)&&!p.element.contains(doc.activeElement)&&!isCommentSurface(side,doc.activeElement)&&!keepsDrawingInteraction(side)){
+       setPanelOpen(side,false);
+      }
+     },350);
+    };
+    p.cancelHide=cancelHide;
+    p.element.addEventListener('pointerenter',cancelHide);
+    p.element.addEventListener('pointerleave',hideOnLeave);
+    p.disposeHide=()=>{
+     cancelHide();
+     p.element.removeEventListener('pointerenter',cancelHide);
+     p.element.removeEventListener('pointerleave',hideOnLeave);
+    };
+   }
+   function isCommentSurface(side,target){
+    return side==='right'&&activeTab==='comments'&&Boolean(target?.closest?.('dialog.comment-post-review[open],#reviewTermsDialog[open],.chat-portal-menu:not([hidden])'));
+   }
+   function keepsDrawingInteraction(side){
+    if(side!=='right')return false;
+    const tracePane=doc.getElementById('traceImpedancePane');
+    return activeController?.isFastPIPicking?.()||(tracePane&&!tracePane.hidden);
+   }
+   const dismissFloating=event=>{
+    for(const [side,p] of Object.entries(panelState)){
+     if(!panelShown(side)||p.pinned||p.element.contains(event.target)||(side==='left'?leftRail:rightRail).contains(event.target))continue;
+     if(isCommentSurface(side,event.target)){p.cancelHide?.();continue;}
+     if(drawingHost?.contains(event.target)&&keepsDrawingInteraction(side))continue;
+     setPanelOpen(side,false);
+    }
+   };
+   doc.addEventListener?.('pointerdown',dismissFloating,true);
+   panelCleanup=()=>{
+    doc.removeEventListener?.('pointerdown',dismissFloating,true);
+    compactDock?.removeEventListener?.('change',onDockSizeChange);
+    leftRail.remove();rightRail.remove();
+    for(const p of Object.values(panelState)){p.disposeHide();p.controls.remove();p.element.removeAttribute('data-dock-floating');}
+   };
+   host.KiCadUIIcons?.decorate?.(leftRail);
+   for(const p of Object.values(panelState))host.KiCadUIIcons?.decorate?.(p.controls);
 
    // 1. Left Side Panel: Sheet Hierarchy Tree on top + Block-Diagram Minimap Dock on bottom
    leftMinimapDock=create('section','left-minimap-dock');
@@ -179,7 +391,8 @@
    const syncLeftSidebar=()=>{
     const pcbActive=boardMode();
     const hasSheets=Boolean(activeController?.hasSheets?.())||!pcbActive;
-    navigatorEl.hidden=!hasSheets;
+    panelState.left.unavailable=!hasSheets;
+    syncPanels();
     if(hasSheets){
      const navHeading=doc.getElementById('navigatorHeading');
      if(navHeading)navHeading.textContent='Sheets';
@@ -192,14 +405,15 @@
     }
    };
 
-   // 2. Right Side Panel: Always-visible unified tabbed dock
-   inspectorEl.hidden=false;
+   // 2. Unified review dock
+   syncPanels();
    const dockTabs=create('div','right-dock-tabs');
    dockTabs.id='rightDockTabs';
    dockTabs.setAttribute('role','tablist');
    dockTabs.setAttribute('aria-label','Workspace panels');
+   dockTabs.setAttribute('aria-orientation','vertical');
 
-   const highlightBarSlot=create('div','right-dock-highlight-slot');
+   const highlightBarSlot=create('div','viewport-highlight-slot');
    highlightBarSlot.id='highlightBarSlot';
    const rulerDockSlot=create('div','right-dock-ruler-slot');
    rulerDockSlot.id='rulerDockSlot';
@@ -216,17 +430,12 @@
    layersContainer.id='layersContainer';
    layersContainer.hidden=true;
 
-   const setupContainer=create('section','right-dock-section right-dock-setup');
-   setupContainer.id='setupContainer';
-   setupContainer.hidden=true;
-   setupToolsBox=create('section','setup-bench-tools');
-   const setupToolsHeading=create('h3','','Tools & export');
-   const setupToolsGrid=create('div','setup-bench-grid');
-   const aboutBtn=create('button','setup-about-btn','About KiCad Online');
-   aboutBtn.type='button';aboutBtn.setAttribute('data-icon','info');
-   aboutBtn.onclick=()=>host.KiCadProductInfo?.showAbout?.();
-   setupToolsBox.append(setupToolsHeading,setupToolsGrid,aboutBtn);
-
+   const fastPIContainer=create('section','right-dock-section');fastPIContainer.id='fastPIContainer';fastPIContainer.hidden=true;
+   const fastPILayoutNotice=create('section','right-dock-section fast-pi-layout-notice');fastPILayoutNotice.id='fastPILayoutNotice';fastPILayoutNotice.hidden=true;
+   const openFastPILayout=create('button','','Open Layout');openFastPILayout.type='button';
+   openFastPILayout.setAttribute('data-icon','board');
+   openFastPILayout.onclick=()=>doc.getElementById('viewOppositeDrawing')?.click();
+   fastPILayoutNotice.append(create('p','hint','Fast DC drop uses saved PCB copper. Open the Layout to pick source and load contacts.'),openFastPILayout);
    // Move Explorer sub-panes into Right Side Panel
    const explorerDefs=[
     ['parts','Parts','parts','partsPane'],
@@ -234,7 +443,8 @@
     ['bom','BOM','assembly','bomPane'],
     ['search','Search','search','searchPane'],
     ['rules','Checks','rules','rulesPane'],
-    ['files','Files','folder','filesPane']
+    ['files','Files','folder','filesPane'],
+    ['power','Power tree','power','powerPane']
    ];
    const explorerButtons=new Map();
    let currentSubtab='parts';
@@ -252,6 +462,7 @@
     if(sub==='search')activeController?.renderSearch?.();
     if(sub==='rules')activeController?.renderRules?.();
     if(sub==='files')activeController?.loadProjectFiles?.();
+    if(sub==='power')activeController?.renderPowerTree?.();
    };
    for(const [id,label,icon,paneId]of explorerDefs){
     const btn=create('button','right-dock-subtab',label);
@@ -261,7 +472,7 @@
     explorerButtons.set(id,btn);
     explorerSubtabs.append(btn);
     const pane=doc.getElementById(paneId);
-    if(pane)move(pane,explorerContainer);
+    if(pane&&id!=='power')move(pane,explorerContainer);
    }
 
    // Move Layers & Object visibility into Layers tab
@@ -274,25 +485,6 @@
    const rulerControls=doc.getElementById('rulerControls');
    if(rulerControls)move(rulerControls,rulerDockSlot);
 
-   // Move Setup / Highlight / Variant / Diagnostics into Setup tab
-   const viewerSettings=doc.getElementById('viewerSettings');
-   if(viewerSettings){
-    viewerSettings.removeAttribute('role');
-    viewerSettings.hidden=false;
-    const presetSel=doc.getElementById('displayPreset');
-    const syncPreset=()=>{if(presetSel)viewerSettings.setAttribute('data-display-preset',presetSel.value||'');};
-    syncPreset();
-    presetSel?.addEventListener?.('change',syncPreset);
-    move(viewerSettings,setupContainer);
-   }
-   const highlightControls=doc.getElementById('highlightControls');
-   if(highlightControls){highlightControls.hidden=false;move(highlightControls,setupContainer);}
-   const variantBar=doc.getElementById('variantBar');
-   if(variantBar){variantBar.hidden=false;move(variantBar,setupContainer);}
-   const diagnostics=doc.getElementById('diagnostics');
-   if(diagnostics)move(diagnostics,setupContainer);
-   setupContainer.append(setupToolsBox);
-
    // Move Comments sidebar inside Right Side Panel (docked inline, never floating)
    if(commentsSidebar){
     commentsSidebar.classList.remove('floating-comments');
@@ -300,66 +492,106 @@
    }
 
    const propertiesPane=doc.getElementById('propertiesPane');
-   const powerPane=doc.getElementById('powerPane');
 
-   const tabDefs=[
-    ['inspect','Inspect','inspect'],
-    ['explorer','Explorer','explorer'],
-    ['layers','Layers','layers'],
-    ['power','Power','power'],
-    ['comments','Comments','comment'],
-    ['setup','Setup','settings']
+   const tabGroups=[
+    [['inspect','Inspect','inspect'],['explorer','Explorer','explorer'],['layers','Layers','layers']],
+    [['impedance','Trace impedance','calculator']],
+    [['comments','Comments','comment']],
+    [['power','Fast DC drop','power']]
    ];
    const tabButtons=new Map();
    let activeTab='inspect';
-   const activate=(tab,sub)=>{
+   panelState.right.resumeComments=()=>{
+    if(activeTab!=='comments')return;
+    if(activeController?.activateComments)activeController.activateComments();
+    else activeController?.renderComments?.();
+   };
+   const activate=(tab,sub,{reveal=true}={})=>{
     if(tab==='layers'&&!boardMode())tab='inspect';
+    const showFastPI=tab==='power'&&boardMode();
     if(!tabButtons.has(tab))tab='inspect';
     activeTab=tab;
-    inspectorEl.hidden=false;
-    for(const [id,btn]of tabButtons){
-     btn.setAttribute('aria-selected',String(id===tab));
-     if(id==='layers')btn.hidden=!boardMode();
-    }
+    if(reveal)setPanelOpen('right',true);
+    panelState.right.caption.textContent=tab==='inspect'?'Properties':tabButtons.get(tab).title;
+    for(const control of panelState.right.commentHeaderControls||[])control.hidden=tab!=='comments';
+    panelState.right.syncTabs();
     if(propertiesPane)propertiesPane.hidden=tab!=='inspect';
+    const impedancePane=doc.getElementById('traceImpedancePane');
+    if(impedancePane)impedancePane.hidden=tab!=='impedance';
     explorerContainer.hidden=tab!=='explorer';
     layersContainer.hidden=tab!=='layers';
     if(layersPane)layersPane.hidden=tab!=='layers';
     const layerPanel=doc.getElementById('layerPanel');
     if(layerPanel&&boardMode())layerPanel.hidden=false;
-    if(powerPane)powerPane.hidden=tab!=='power';
+    const powerTree=doc.getElementById('powerPane');
+    if(powerTree)powerTree.hidden=tab!=='explorer'||(sub||currentSubtab)!=='power';
     if(commentsSidebar){
      commentsSidebar.classList.remove('floating-comments');
      commentsSidebar.hidden=tab!=='comments';
      const commentsPane=doc.getElementById('commentsPane');
      if(commentsPane)commentsPane.hidden=tab!=='comments';
     }
-    setupContainer.hidden=tab!=='setup';
     if(tab==='explorer')activateSubtab(sub||currentSubtab);
-    if(tab==='power')activeController?.renderPowerTree?.();
-    if(tab==='comments'){
-     if(activeController?.activateComments)activeController.activateComments();
-     else activeController?.renderComments?.();
-    }else activeController?.deactivateComments?.();
+    fastPIContainer.hidden=!showFastPI;
+    fastPILayoutNotice.hidden=tab!=='power'||showFastPI;
+    openFastPILayout.hidden=!doc.getElementById('viewOppositeDrawing');
+    if(showFastPI&&panelShown('right'))activeController?.openFastPI?.(fastPIContainer);
+    else activeController?.closeFastPI?.();
+    if(tab==='comments'&&panelShown('right'))panelState.right.resumeComments();
+    else activeController?.deactivateComments?.();
    };
 
-   for(const [id,label,icon]of tabDefs){
-    const btn=create('button','right-dock-tab',label);
-    btn.type='button';btn.id='rightTab-'+id;btn.setAttribute('role','tab');btn.setAttribute('data-icon',icon);
-    btn.setAttribute('aria-selected',String(id==='inspect'));
-    btn.title=label;
-    btn.onclick=()=>activate(id);
-    tabButtons.set(id,btn);
-    dockTabs.append(btn);
+   for(const definitions of tabGroups){
+    const group=create('div','right-dock-tab-group');
+    group.setAttribute('role','presentation');
+    for(const [id,label,icon] of definitions){
+     const btn=create('button','right-dock-tab icon-only',label);
+     btn.type='button';btn.id='rightTab-'+id;btn.setAttribute('role','tab');btn.setAttribute('data-icon',icon);
+     btn.setAttribute('aria-controls',inspectorEl.id);
+     btn.setAttribute('aria-label',id==='inspect'?'Properties':label);
+     btn.title=id==='inspect'?'Properties':label;
+     btn.onclick=()=>{
+      if(panelShown('right')&&id===activeTab)setPanelOpen('right',false);
+      else if(id==='impedance')doc.getElementById('openTraceImpedance')?.click();
+      else activate(id);
+     };
+     btn.onkeydown=event=>{
+      const visible=[...tabButtons.values()].filter(item=>!item.hidden);
+      const index=visible.indexOf(btn);
+      const next={ArrowUp:(index+visible.length-1)%visible.length,ArrowDown:(index+1)%visible.length,Home:0,End:visible.length-1}[event.key];
+      if(next===undefined)return;
+      event.preventDefault();
+      const target=visible[next];
+      if(target){btn.tabIndex=-1;target.tabIndex=0;target.focus();}
+     };
+     tabButtons.set(id,btn);
+     group.append(btn);
+    }
+    dockTabs.append(group);
    }
 
-   const firstInspectorChild=inspectorEl.firstChild;
-   inspectorEl.insertBefore(dockTabs,firstInspectorChild);
-   inspectorEl.insertBefore(highlightBarSlot,firstInspectorChild);
+   panelState.right.pauseFastPI=()=>activeController?.closeFastPI?.();
+   panelState.right.resumeFastPI=()=>{if(activeTab==='power'&&boardMode())activeController?.openFastPI?.(fastPIContainer);};
+   panelState.right.activeButton=()=>tabButtons.get(activeTab);
+   panelState.right.syncTabs=()=>{
+    for(const [id,btn]of tabButtons){
+     const active=id===activeTab;
+     btn.setAttribute('aria-selected',String(active&&panelShown('right')));
+     btn.tabIndex=active?0:-1;
+     if(id==='layers')btn.hidden=!boardMode();
+     if(id==='impedance')btn.hidden=!boardMode()||!doc.getElementById('openTraceImpedance');
+    }
+   };
+   const firstInspectorChild=panelState.right.controls.nextSibling;
+   const railActions=create('div','workspace-panel-rail-actions');
+   rightRail.append(dockTabs,railActions);
+   drawingHost.append(highlightBarSlot);
+   highlightPlacementCleanup=positionHighlightSlot(doc,host,drawingHost,highlightBarSlot);
    inspectorEl.insertBefore(rulerDockSlot,firstInspectorChild);
-   inspectorEl.append(explorerContainer,layersContainer,setupContainer);
+   inspectorEl.append(explorerContainer,layersContainer,fastPIContainer,fastPILayoutNotice);
+   host.KiCadUIIcons?.decorate?.(fastPILayoutNotice);
 
-   // Relocate any already-built highlight bar into the right dock slot
+   // Move an existing highlight bar into the drawing viewport.
    const workspaceHolder=doc.getElementById('reviewWorkspace');
    const existingBar=workspaceHolder&&highlightBars.get(workspaceHolder);
    if(existingBar)highlightBarSlot.append(existingBar.bar);
@@ -392,15 +624,32 @@
    };
 
    inspectGroup=create('div','tool-group workspace-inspect-group');
+   commentGroup=create('div','tool-group workspace-comment-group');
+   commentGroup.setAttribute('role','group');
+   commentGroup.setAttribute('aria-label','Drawing comments');
    contextGroup=create('div','tool-group workspace-context-group');
    const frameActions=toolbar.querySelector('.frame-actions')||toolbar;
-   frameActions.append(inspectGroup,contextGroup);
+   frameActions.append(inspectGroup,commentGroup,contextGroup);
 
    rightDock={
     activate,
+    isOpen:()=>panelShown('right'),
+    isPinned:side=>panelState[side].pinned,
+    togglePin,
+    allowsAutomaticInspection:()=>panelShown('right')&&(!panelState.right.pinned||activeTab==='inspect'),
+    hide(tab){if(!tab||tab===activeTab)setPanelOpen('right',false);},
+    syncNavigator(open){setPanelOpen('left',open);},
     syncLeftSidebar,
     leftMinimapDock,
-    setupToolsGrid,
+    railActions,
+    setCommentHeaderControls(...controls){
+     const panel=panelState.right;
+     panel.commentHeaderControls=controls;
+     for(const control of controls){
+      control.hidden=activeTab!=='comments';
+      panel.controls.insertBefore(control,panel.pinButton);
+     }
+    },
     setCommentCount(count){
      const btn=tabButtons.get('comments');
      if(!btn)return;
@@ -415,7 +664,7 @@
      const in3d=doc.getElementById('mode3d')?.getAttribute('aria-pressed')==='true';
      const layersBtn=tabButtons.get('layers');
      if(layersBtn)layersBtn.hidden=!pcbNow;
-     if(!pcbNow&&activeTab==='layers')activate('inspect');
+     if(!pcbNow&&activeTab==='layers')activate('inspect',undefined,{reveal:false});
      if(topNetNamesBtn){
       topNetNamesBtn.hidden=false;
       topNetNamesBtn.disabled=!pcbNow;
@@ -438,14 +687,23 @@
      }
      const fastPi=doc.getElementById('openFastPI');
      if(fastPi)fastPi.hidden=!pcbNow;
+     const powerTree=doc.getElementById('powerPane');
+     const powerTab=explorerButtons.get('power');
+     powerTab.hidden=!pcbNow||!powerTree;
+     if(powerTree){
+      const parent=pcbNow?explorerContainer:inspectorEl;
+      if(powerTree.parentNode!==parent)move(powerTree,parent);
+     }
+     if(activeTab==='power'&&fastPIContainer.hidden===pcbNow)activate('power',undefined,{reveal:false});
+     if(!pcbNow&&currentSubtab==='power')activateSubtab('parts');
+     panelState.right.syncTabs();
     }
    };
    activeController?.setRightDock?.(rightDock);
    syncLeftSidebar();
-   activate('inspect');
+   activate('inspect',undefined,{reveal:false});
    host.KiCadUIIcons?.decorate?.(dockTabs);
    host.KiCadUIIcons?.decorate?.(explorerSubtabs);
-   host.KiCadUIIcons?.decorate?.(setupToolsBox);
    if(topNetNamesBtn)host.KiCadUIIcons?.decorate?.(topNetNamesBtn);
    if(quickCommentBtn)host.KiCadUIIcons?.decorate?.(quickCommentBtn);
   }
@@ -466,6 +724,10 @@
     if(fullWorkspace){
      // Keep standalone top-bar items in Row 1 (#standaloneTopBar), never shifting Row 2 (#frameControls)
      if(standaloneTopBar){
+      const projectSearch=toolbar.querySelector('.workspace-search-holder')||standaloneSearchSlot.querySelector('.workspace-search-holder');
+      const drawingSearch=toolbar.querySelector('.universal-search');
+      const search=projectSearch||drawingSearch;
+      if(search&&search.parentNode!==standaloneSearchSlot)move(search,standaloneSearchSlot);
       const dashBtn=doc.getElementById('openProjectDashboard');
       if(dashBtn&&dashBtn.parentNode!==standaloneBrandCluster)move(dashBtn,standaloneBrandCluster,standaloneProjectName);
       const altBadge=doc.getElementById('altiumExperimentalBadge');
@@ -491,30 +753,35 @@
       }
      }
 
-     // Cluster 2 (Fixed Selection & Inspection slots: Smart select, Measure, Grid, Numbers, Net names, DNP, Comments, Probe)
      if(inspectGroup){
-      for(const id of ['selectionMode','measureButton','gridButton','terminalNumbersButton']){
+      const frameActions=inspectGroup.parentNode;
+      const variants=toolbar.querySelector('.variant-ribbon');
+      const sheetNavigation=doc.getElementById('topSheetNavigation');
+      const sheetInstance=toolbar.querySelector('.sheet-instance-select');
+      move(variants,frameActions,inspectGroup);
+      move(sheetInstance,frameActions,variants||inspectGroup);
+      move(sheetNavigation,frameActions,sheetInstance||variants||inspectGroup);
+
+      // Smart selection and inspection tools follow sheet and assembly navigation.
+      for(const id of ['selectionMode','measureButton','gridButton','populationHighlight','netQuickViews']){
        const ctrl=doc.getElementById(id);
-       if(ctrl)move(ctrl,inspectGroup);
+       if(!ctrl)continue;
+       if(id==='populationHighlight'||id==='netQuickViews')ctrl.classList?.add?.('icon-only');
+       move(ctrl,inspectGroup);
       }
-      if(topNetNamesBtn)move(topNetNamesBtn,inspectGroup);
-      for(const id of ['populationHighlight','toggleCommentMarkers']){
-       const ctrl=doc.getElementById(id);
-       if(ctrl){
-        ctrl.classList?.add?.('icon-only');
-        move(ctrl,inspectGroup);
-       }
-      }
-      if(quickCommentBtn)move(quickCommentBtn,inspectGroup);
-      const probeBtn=doc.getElementById('netQuickViews');
-      if(probeBtn){probeBtn.classList?.add?.('icon-only');move(probeBtn,inspectGroup);}
+      move(topNetNamesBtn,inspectGroup);
+      move(doc.getElementById('terminalNumbersButton'),inspectGroup);
+      move(quickCommentBtn,commentGroup);
+      const markerToggle=doc.getElementById('toggleCommentMarkers');
+      markerToggle?.classList.add('icon-only');
+      move(markerToggle,commentGroup);
      }
 
-     // Keep #highlightDifferentialPair out of Row 2 (it lives in #highlightBarSlot in the right dock)
+     // The viewport bar presents the differential-pair action in the unified workspace.
      const dpBtn=doc.getElementById('highlightDifferentialPair');
      if(dpBtn&&dpBtn.parentNode!==rail)move(dpBtn,rail);
 
-     // Cluster 3 (Context tools AFTER fixed Clusters 1 & 2 so Clusters 1 & 2 never shift)
+     // Sheet overview and variables follow the inspection tools.
      if(contextGroup){
       for(const id of ['allSheetPagesButton','schematicVariablesButton','ratsnestToggle']){
        const ctrl=doc.getElementById(id);
@@ -538,18 +805,8 @@
      if(netColorsBtn&&netsPane&&netColorsBtn.parentNode!==netsPane){netColorsBtn.classList?.remove?.('icon-only');move(netColorsBtn,netsPane,doc.getElementById('netClassStatus'));}
      const repoExp=doc.getElementById('openRepositoryExplorer'),filesPaneEl=doc.getElementById('filesPane');
      if(repoExp&&filesPaneEl&&repoExp.parentNode!==filesPaneEl){repoExp.classList?.remove?.('icon-only');move(repoExp,filesPaneEl,filesPaneEl.firstChild);}
-     // Keep only non-redundant export & standalone engineering utilities in Setup -> Tools & export
-     if(rightDock?.setupToolsGrid){
-      for(const id of ['downloadDrawing','openEngineeringTools','openFastPI','openReviewHandoff']){
-       const ctrl=doc.getElementById(id);
-       if(ctrl&&ctrl.parentNode!==rightDock.setupToolsGrid){
-        ctrl.classList?.remove?.('icon-only');
-        move(ctrl,rightDock.setupToolsGrid);
-       }
-      }
-      const compat=toolbar.querySelector?.('.compatibility-button');
-      if(compat&&compat.parentNode!==rightDock.setupToolsGrid)move(compat,rightDock.setupToolsGrid);
-     }
+     const download=doc.getElementById('downloadDrawing');
+     if(download&&rightDock)move(download,rightDock.railActions);
      // Hide floating popups / obsolete sidebar toggles
      rail.hidden=true;
      const extra=doc.getElementById('extraReviewControls');if(extra)extra.hidden=true;
@@ -591,22 +848,26 @@
    dispose(){
     observer?.disconnect();modeObserver?.disconnect();detachUI?.dispose();
     viewNavigation.remove();host.removeEventListener('kicad-review:simulation-view',openSimulation);
-    topNetNamesBtn?.remove();quickCommentBtn?.remove();inspectGroup?.remove();contextGroup?.remove();setupToolsBox?.remove();
+    panelCleanup?.();highlightPlacementCleanup?.();topNetNamesBtn?.remove();quickCommentBtn?.remove();inspectGroup?.remove();commentGroup?.remove();contextGroup?.remove();
     leftMinimapDock?.remove();standaloneTopBar?.remove();
     doc.getElementById('rightDockTabs')?.remove();
+    const highlightHolder=doc.getElementById('reviewWorkspace');
+    const highlightView=highlightHolder&&highlightBars.get(highlightHolder);
+    if(highlightView){highlightView.dispose();highlightView.bar.remove();highlightBars.delete(highlightHolder);}
     doc.getElementById('highlightBarSlot')?.remove();
     doc.getElementById('rulerDockSlot')?.remove();
     for(const item of moved.reverse())if(item.parent)item.parent.insertBefore(item.node,item.next?.parentNode===item.parent?item.next:null);
     doc.getElementById('explorerContainer')?.remove();
     doc.getElementById('layersContainer')?.remove();
-    doc.getElementById('setupContainer')?.remove();
+    doc.getElementById('fastPIContainer')?.remove();
+    doc.getElementById('fastPILayoutNotice')?.remove();
     installations.delete(toolbar);
    }
   };
   installations.set(toolbar,instance);
   return instance;
  }
- if(typeof module==='object'&&module.exports){module.exports={install,controlContext,syncContextControls,secondary,installDetach,outsideWindow,detachableModes,updateHighlights,setFitAvailability};return;}
+ if(typeof module==='object'&&module.exports){module.exports={install,controlContext,syncContextControls,secondary,installDetach,outsideWindow,detachableModes,updateHighlights,setFitAvailability,positionHighlightSlot};return;}
  root.KiCadWorkspaceChrome={install,updateHighlights,setFitAvailability};
  if(root.document){const start=()=>install(root.document,root);if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',start,{once:true});else start();}
 })(globalThis);

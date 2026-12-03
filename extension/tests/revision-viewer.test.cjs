@@ -8,29 +8,59 @@ async function revision(query='',extraFiles=[],options={}){
  class Element{constructor(){this.attributes={};this.children=[];this.listeners=new Map();this.hidden=false;this.dataset={viewer:'auto'};this.isConnected=true;const classes=new Set();this.classList={add:n=>classes.add(n),remove:n=>classes.delete(n),contains:n=>classes.has(n),toggle(n,on){const next=on??!classes.has(n);if(next)classes.add(n);else classes.delete(n);return next;}};this.style={};}setAttribute(k,v){this.attributes[k]=String(v);}getAttribute(k){return this.attributes[k]??null;}append(...children){this.children.push(...children);}contains(node){return node===this||this.children.some(child=>child===node||child.contains?.(node));}addEventListener(type,fn){if(!this.listeners.has(type))this.listeners.set(type,new Set());this.listeners.get(type).add(fn);}removeEventListener(type,fn){this.listeners.get(type)?.delete(fn);}remove(){}replaceChildren(...children){this.children=[...children];}click(){const result=this.onclick?.();for(const listener of this.listeners.get('click')||[])listener();return result;}}
  Element.prototype.insertBefore=function(child,before){const index=this.children.indexOf(before);if(index<0)this.children.push(child);else this.children.splice(index,0,child);};
  const get=id=>{if(!controls.has(id)){const element=new Element();if(id==='viewerSettings')element.hidden=true;controls.set(id,element);}return controls.get(id);};
- const camera=new core.Camera(800,600),parent={postMessage:(data,origin)=>reports.push({data,origin})};
+ const camera=new core.Camera(800,600),parent={origin:options.parentOrigin??'chrome-extension://ours',postMessage:(data,origin)=>reports.push({data,origin})};
  const canvas={setNetHighlights(){},canvas:new Element(),viewport:{camera},document:null,visibleLayers:new Set(),addEventListener:(type,callback)=>canvasListeners.set(type,callback),resize(){},draw(){calls.draw++;},dispose(){calls.disposed++;},
-  setDocument(design,file){this.design=design;this.document={filename:file};this.zoom_to_board();this.draw();},
+  setDocument(design,file){this.design=design;this.document={filename:file};this.visibleLayers=new Set(design.layers);this.zoom_to_board();this.draw();},
   setWorksheetVisible(on){this.paperVisible=on;},zoom_to_board(){calls.board++;camera.bbox={x:92,y:192,w:16,h:16};},zoom_to_page(){calls.page++;camera.bbox={x:0,y:0,w:297,h:210};}};
  for(const name of ['focusLayer','restoreLayers','layerPreset'])canvas[name]=function(...args){if(name==='focusLayer'){if(!this.layerSnapshot)this.layerSnapshot=new Set(this.visibleLayers);this.focusedLayer=args[0];this.layerFocusMode=args[1];this.layerPresetName=null;this.visibleLayers.add(args[0]);}else if(name==='layerPreset'){if(!this.layerSnapshot)this.layerSnapshot=new Set(this.visibleLayers);this.focusedLayer=null;this.layerPresetName=args[0];this.visibleLayers=new Set(this.design.layers.filter(layer=>args[0]!=='overview'||(/\.Cu$|\.SilkS$/.test(layer)||layer==='Edge.Cuts')));}else{if(this.layerSnapshot)this.visibleLayers=new Set(this.layerSnapshot);this.layerSnapshot=null;this.focusedLayer=null;this.layerPresetName=null;}};
  const initialFile=options.file||(options.pcb?'board.kicad_pcb':'root.kicad_sch');
- const context={Map,AbortController,setTimeout:(fn,ms)=>{const timer=setTimeout(fn,ms);if(ms>100)timer.unref();return timer;},clearTimeout,URL,URLSearchParams,console,location:{search:'?repository=wayri/board&ref=main&file='+initialFile+query},parent,
+ const context={Map,localStorage:options.localStorage,AbortController,setTimeout:(fn,ms)=>{const timer=setTimeout(fn,ms);if(ms>100)timer.unref();return timer;},clearTimeout,URL,URLSearchParams,console,location:{search:'?repository=wayri/board&ref=main&file='+initialFile+query},parent,
   document:{getElementById:get,body:new Element(),createElement:()=>new Element(),createElementNS:()=>new Element(),head:new Element()},
   chrome:{runtime:{getURL:name=>'chrome-extension://ours/'+name,sendMessage:async message=>{(calls.requests||=[]).push(message);if(message.type==='project'&&options.projectReply)return options.projectReply(message);if(message.type==='revision-resolve')return{ok:true,result:{sha:'a'.repeat(40)}};if(message.type==='repo-model-index')return{ok:true,result:await options.modelIndex||{paths:[]}};if(message.type==='repo-asset'){(calls.assetRequests||=[]).push(message);return{ok:true,result:{base64:'AAAA'}};}return{ok:true,result:[{path:initialFile,content:options.pcb?'(kicad_pcb)':'(kicad_sch)'},...extraFiles]};}}},
   KiCadPairedReview:require('../paired-review.js'),KiCadOverviewConnectivity:require('../overview-connectivity.js'),KiCadReviewTools:require('../review-tools.js'),KiCadWorksheet:require('../worksheet.js'),KiCadBrowserData:require('../browser-data.js'),KiCadDesignModel:require('../design-model.js'),KiCadDesignDiff:require('../design-diff.js'),KiCadViewState:viewState,
   KiCadSchematicRenderer:{build:(_ast,file,metadata)=>{(calls.schematicBuilds||=[]).push({file,metadata});return {primitives:[],layers:[],page:{width:297,height:210},warnings:[]};}},
   KiCadPCBRenderer:{build:()=>({primitives:[],layers:options.layers||[],page:{width:297,height:210},warnings:[]})},
-  SpikeBoard3D:{mountBoard3D(_pane,_source,config){calls.sceneMounts=(calls.sceneMounts||0)+1;calls.modelOptions=config;return{createProbeViewport(holder,config){calls.probeOptions=config;return{setSelection(){},dispose(){}};},getProbeCount(){return calls.activeProbes||0;},dispose(){calls.sceneDisposed=(calls.sceneDisposed||0)+1;},setTheme(){},setTerminalLabels(visible){calls.terminalLabels=visible;}};}},
-  KiCadOwnedCanvas:{bounds:core.bounds,mount:()=>canvas},KiCadReviewWorkspace:{sheetOverviewEntries:require('../review-workspace.js').sheetOverviewEntries,composeSheetOverview:require('../review-workspace.js').composeSheetOverview,refreshSheetOverview:require('../review-workspace.js').refreshSheetOverview,sheetPageHighlights:require('../review-workspace.js').sheetPageHighlights,mount:options=>{calls.workspaceOptions=options;return {selectOverviewNet(...args){calls.overviewNetPick=args;return true;},selectOverviewObject(...args){calls.overviewObjectPick=args;return true;},draw(){},setScene(){},fitSelection(){if(!captureFits)return false;(calls.fitModes||=[]).push(get('threePane').hidden?'layout':'3d');return true;},attachCanvas(){calls.attach++;},dispose(){calls.disposed++;},highlightRelated(selection){calls.related=selection;calls.relatedLayoutVisible=get('threePane').hidden&&!canvas.canvas.hidden;options.onSelection?.(selection);return true;},refreshComments(){calls.refreshed=(calls.refreshed||0)+1;},options};}},
-  addEventListener:(type,callback)=>listeners.set(type,callback)};
+  SpikeBoard3D:{mountBoard3D(_pane,_source,config){calls.sceneMounts=(calls.sceneMounts||0)+1;calls.modelOptions=config;return{createProbeViewport(holder,config){calls.probeOptions=config;return{setSelection(){},dispose(){}};},getProbeCount(){return calls.activeProbes||0;},layerViewCapabilities(){const visibility=(options.layers||[]).filter(layer=>/\.(Cu|SilkS)$/.test(layer));return{visibility,focus:visibility.filter(layer=>layer.endsWith('.Cu'))};},setLayerView({visibleLayers,focusedLayer}){calls.layerView={visibleLayers:[...visibleLayers],focusedLayer};},dispose(){calls.sceneDisposed=(calls.sceneDisposed||0)+1;},setTheme(){},setTerminalLabels(visible){calls.terminalLabels=visible;}};}},
+  KiCadOwnedCanvas:{bounds:core.bounds,mount:()=>canvas},KiCadReviewWorkspace:{sheetOverviewEntries:require('../review-workspace.js').sheetOverviewEntries,composeSheetOverview:require('../review-workspace.js').composeSheetOverview,refreshSheetOverview:require('../review-workspace.js').refreshSheetOverview,sheetPageHighlights:require('../review-workspace.js').sheetPageHighlights,mount:options=>{calls.workspaceOptions=options;return {openRightTab(tab){calls.openedRightTab=tab;},selectOverviewNet(...args){calls.overviewNetPick=args;return true;},selectOverviewObject(...args){calls.overviewObjectPick=args;return true;},draw(){},setScene(){},fitSelection(){if(!captureFits)return false;(calls.fitModes||=[]).push(get('threePane').hidden?'layout':'3d');return true;},attachCanvas(){calls.attach++;},dispose(){calls.disposed++;},highlightRelated(selection){calls.related=selection;calls.relatedLayoutVisible=get('threePane').hidden&&!canvas.canvas.hidden;options.onSelection?.(selection);return true;},refreshComments(){calls.refreshed=(calls.refreshed||0)+1;},options};}},
+  addEventListener:(type,callback)=>listeners.set(type,callback),removeEventListener:(type,callback)=>{if(listeners.get(type)===callback)listeners.delete(type);}};
+ if(options.lazy3d){
+   calls.engine=context.SpikeBoard3D;delete context.SpikeBoard3D;
+   context.requestIdleCallback=callback=>callback();
+ }
+ if(options.leftRibbon)context.document.body.hasAttribute=name=>name==='data-workspace-chrome';
  if(options.windowLink)context.KiCadWindowLink={mount(config){calls.linkOptions=config;return{publishTheme(value){(calls.linkThemes||=[]).push(value);},dispose(){}};}};
  if(options.realRender){context.KiCadFileCompatibility={...require('../file-compatibility.js'),mountStatus:()=>({refresh(){},dispose(){}})};context.KiCadNetModel=require('../net-model.js');context.KiCadPCBRenderer=require('../pcb-renderer.js');context.KiCadSchematicRenderer=require('../schematic-renderer.js');}
  if(options.android){context.KiCadNetModel=require('../net-model.js');context.KiCadAndroidUI={};context.setTimeout=(fn,ms)=>{const timer=setTimeout(fn,ms);if(ms>100)timer.unref();return timer;};context.requestAnimationFrame=fn=>setTimeout(fn,0);context.cancelAnimationFrame=clearTimeout;context.IntersectionObserver=class{constructor(callback){this.callback=callback;calls.overviewObserver=this;this.observed=[];}observe(node){this.observed.push(node);}disconnect(){this.observed=[];}};const mount=context.KiCadReviewWorkspace.mount;context.KiCadReviewWorkspace.mount=opts=>({...mount(opts),overviewNetworks:()=>context.KiCadNetModel.build(opts.files,opts.getDesigns()).nets,overviewSheets:()=>[{sheet:{path:initialFile,label:'Root'},depth:0},...extraFiles.map(file=>({sheet:{path:file.path,label:'Power supply'},depth:1}))],overviewNetLinks:options.overviewNetLinks,overviewSelection:path=>options.overviewSelection?.(path)||({netIds:[],uuids:[],mode:'dim'})});}
  if(options.worker)context.KiCadLoading={indicator:(_host,config)=>{calls.stopLoading=config.onStop;return{show(){},hide(){},dispose(){}};},paint:async()=>{},run:async(_job,payload,prepare)=>{calls.workerPayload=payload;return {...prepare(),design:context.KiCadSchematicRenderer.build()};}};
- if(options.miniEntries){const mount=context.KiCadReviewWorkspace.mount;context.KiCadReviewWorkspace.mount=opts=>({...mount(opts),overviewSheets:()=>options.miniEntries,followSheet(path,netId,context){calls.followedSheet=path;calls.followedInstance=context?.instancePath;options.onFollowSheet?.(path,context);}});context.KiCadSheetHierarchyLinks=require('../sheet-hierarchy-links.js');}
+ if(options.sessionStorage)context.sessionStorage=options.sessionStorage;
+ if(options.miniEntries){const mount=context.KiCadReviewWorkspace.mount;context.KiCadReviewWorkspace.mount=opts=>({...mount(opts),overviewSheets:()=>options.miniEntries,...(options.blockActions?{selectBlockItems(sheet,selection){(calls.blocks||=[]).push({sheet,selection,mode:get('mode3d').getAttribute('aria-pressed')==='true'?'3d':'layout'});},getBlockInventory(){return{partCount:2,netCount:1};}}:{}),followSheet(path,netId,context){calls.followedSheet=path;calls.followedInstance=context?.instancePath;options.onFollowSheet?.(path,context);}});context.KiCadSheetHierarchyLinks=require('../sheet-hierarchy-links.js');}
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../revision-viewer.js'),'utf8'),context);await tick();
- return{canvas,camera,calls,get,reports,parent,context,selectOverview(hit,detail={}){canvas.selected=hit;canvasListeners.get('kicad:select')({detail});},viewframe(){canvasListeners.get('kicad:viewframe')();},message(data,source=parent,origin='chrome-extension://ours'){listeners.get('message')({source,origin,data});},key(key,nodes=[],modifiers={}){let prevented=false;listeners.get('keydown')({key,composedPath:()=>nodes,preventDefault(){prevented=true;},...modifiers});return prevented;},hide(){listeners.get('pagehide')();}};
+ return{canvas,camera,calls,get,reports,parent,context,storage(event){listeners.get('storage')?.(event);},selectOverview(hit,detail={}){canvas.selected=hit;canvasListeners.get('kicad:select')({detail});},viewframe(){canvasListeners.get('kicad:viewframe')();},message(data,source=parent,origin='chrome-extension://ours'){listeners.get('message')({source,origin,data});},key(key,nodes=[],modifiers={}){let prevented=false;listeners.get('keydown')({key,composedPath:()=>nodes,preventDefault(){prevented=true;},...modifiers});return prevented;},hide(){listeners.get('pagehide')();}};
 }
+
+test('Layout loads the engine on the first 3D request and can retry a failed script',async()=>{
+ const v=await revision('',[],{pcb:true,lazy3d:true}),head=v.context.document.head;
+ const requests=()=>head.children.filter(node=>node.src?.includes('spike-board3d'));
+ assert.equal(head.children.some(node=>node.rel==='preload'),false);
+ assert.equal(requests().length,0);
+ let opening=v.get('mode3d').onclick();assert.equal(requests().length,1);
+ requests()[0].onerror();await opening;
+ assert.match(v.get('engineNotice').textContent,/could not be loaded/);
+ opening=v.get('mode3d').onclick();assert.equal(requests().length,2);
+ v.context.SpikeBoard3D=v.calls.engine;requests().at(-1).onload();await opening;
+ assert.equal(v.calls.sceneMounts,1);
+ assert.equal(v.get('mode3d').getAttribute('aria-pressed'),'true');
+ v.hide();
+});
+
+test('an opaque parent receives no viewer messages and a live parent receives ready state',async()=>{
+ const v=await revision('',[],{parentOrigin:'null'});
+ assert.equal(v.reports.length,0);
+ v.parent.origin='chrome-extension://ours';
+ v.canvas.draw();
+ assert.ok(v.reports.some(({data})=>data.type==='kicad-review:view'&&data.phase==='ready'));
+ v.hide();
+});
 
 test('GPU gesture frames update viewport status and camera reports; Canvas2D-only mode is selectable',async()=>{
  const v=await revision();v.canvas.motionActive=true;v.camera.center.x+=10;v.viewframe();assert.equal(v.get('drawingHost').dataset.renderBackend,'webgl-motion');assert.equal(v.get('renderMode').textContent,'2D \u00b7 WebGL');assert.equal(v.reports.at(-1).data.view.x,v.camera.center.x);
@@ -180,6 +210,36 @@ test('layer eyes toggle visibility independently and the picker stays open until
  toggle.click();for(const listener of bar.listeners.get('keydown'))listener({key:'Escape',preventDefault(){},stopPropagation(){}});assert.equal(toggle.attributes['aria-expanded'],'false');
 });
 
+test('docked Layout has no floating Layers button and the shortcut opens the layer sidebar',async()=>{
+ const v=await revision('',[],{pcb:true,leftRibbon:true,layers:['F.Cu','In1.Cu','B.Cu']});
+ assert.equal(v.get('drawingHost').children.some(node=>node.id==='floatingLayerSelector'),false);
+ assert.equal(v.key('l'),true);
+ assert.equal(v.calls.openedRightTab,'layers');
+ assert.equal(v.key(']'),true);
+ assert.equal(v.canvas.focusedLayer,'F.Cu');
+ v.get('layerList').children[1].children[1].click();
+ assert.equal(v.canvas.focusedLayer,'In1.Cu');
+ v.hide();
+});
+
+test('3D uses the Layers sidebar state and retains it on return to Layout',async()=>{
+ const v=await revision('',[],{pcb:true,leftRibbon:true,layers:['F.Cu','In1.Cu','B.Cu','F.SilkS','F.Mask']});
+ await v.get('mode3d').click();
+ assert.deepEqual(plain(v.calls.layerView.visibleLayers),v.canvas.design.layers);
+ assert.equal(v.key('l'),true);assert.equal(v.calls.openedRightTab,'layers');
+ const row=i=>v.get('layerList').children[i],silk=row(3).children[0].children[0];
+ assert.equal(row(4).children[0].children[0].disabled,true);
+ assert.equal(silk.disabled,false);silk.checked=false;silk.onchange();
+ assert.equal(v.calls.layerView.visibleLayers.includes('F.SilkS'),false);
+ row(1).children[1].click();assert.equal(v.calls.layerView.focusedLayer,'In1.Cu');
+ v.get('layersRestore').click();assert.equal(v.calls.layerView.focusedLayer,null);
+ assert.equal(v.calls.layerView.visibleLayers.includes('F.SilkS'),false);
+ v.get('layersAll').click();assert.equal(v.calls.layerView.visibleLayers.includes('F.SilkS'),true);
+ await v.get('mode3d').click();assert.equal(row(4).children[0].children[0].disabled,false);
+ assert.ok(v.canvas.visibleLayers.has('F.SilkS'));
+ v.hide();
+});
+
 test('layer picker shortcuts open the controls, cycle copper and switch isolation',async()=>{
  const v=await revision('',[],{pcb:true,layers:['F.Cu','In1.Cu','B.Cu','Edge.Cuts']});
  const bar=v.get('drawingHost').children.find(child=>child.id==='floatingLayerSelector'),toggle=bar.children[0];
@@ -191,6 +251,25 @@ test('layer picker shortcuts open the controls, cycle copper and switch isolatio
  assert.equal(v.key('L',[],{shiftKey:true}),true);assert.equal(v.canvas.layerFocusMode,'isolate');
  assert.equal(v.key('Escape'),true);assert.equal(toggle.attributes['aria-expanded'],'false');
  assert.equal(v.key('Escape'),true);assert.equal(v.canvas.focusedLayer,null);
+});
+
+test('schematic opens the root on first visit, then restores the last sheet and repeated instance',async()=>{
+ const root={path:'root.kicad_sch',content:'(kicad_sch (uuid root) (sheet (uuid a) (property "Sheetname" "A") (property "Sheetfile" "child.kicad_sch")) (sheet (uuid b) (property "Sheetname" "B") (property "Sheetfile" "child.kicad_sch")))'};
+ const child={path:'child.kicad_sch',content:'(kicad_sch (uuid child))'};
+ const values=new Map(),localStorage={getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};
+ const options={localStorage,realRender:true,projectReply:()=>({ok:true,result:[root,child]})};
+ const first=await revision('',[],options);
+ assert.equal(first.canvas.document.filename,root.path);
+ first.calls.workspaceOptions.openSheet(child.path,null,{instancePath:'/root/b'});
+ assert.equal(first.canvas.document.filename,child.path);
+ first.hide();
+ const reopened=await revision('',[],options);
+ assert.equal(reopened.canvas.document.filename,child.path);
+ assert.equal(reopened.calls.workspaceOptions.getSheetInstance(child.path),'/root/b');
+ reopened.hide();
+ const missing=await revision('',[],{...options,projectReply:()=>({ok:true,result:[root]})});
+ assert.equal(missing.canvas.document.filename,root.path);
+ missing.hide();
 });
 
 test('sheet tree floats below the drawing, minimizes, closes, reopens from settings and focuses a page',async()=>{
@@ -230,9 +309,10 @@ test('Android all-sheet overview composes every loaded page on a single canvas',
  const desktop=await revision();assert.equal(typeof desktop.context.KiCadSheetOverview.open,'function');
 });
 
-test('sheet miniature zoom and drag pan preserve their view through highlight refresh and never navigate after dragging',async()=>{
+test('maximized sheet tree zoom and drag pan preserve their view through highlight refresh and never navigate after dragging',async()=>{
  const v=await revision('',[{path:'sub/power.kicad_sch',content:'(kicad_sch)'}],{android:true});await v.context.KiCadSheetOverview.open();
- const mini=v.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature'),body=mini.children[1],tools=mini.children[2];let svg=body.children[0];
+ const mini=v.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature'),body=mini.children[1],tools=mini.children[2];
+ mini.children[0].children.find(node=>node.id==='maximizeSheetTree').click();let svg=body.children[0];
  const box=()=>svg.attributes.viewBox.split(' ').map(Number),fire=(type,extra={})=>{for(const listener of svg.listeners.get(type)||[])listener({preventDefault(){},stopPropagation(){},...extra});};
  svg.getBoundingClientRect=()=>({left:10,top:50,width:280,height:160});const fit=box();tools.children[1].click();assert.ok(box()[2]<fit[2]);assert.equal(tools.children[3].textContent,'125%');
  fire('wheel',{deltaY:-100,clientX:150,clientY:130});assert.ok(box()[2]<fit[2]/1.25);const zoomed=box();
@@ -260,6 +340,8 @@ test('shared overview filters highlighted sheets by default and restores all she
  const v=await revision('',[{path:'sub/power.kicad_sch',content:'(kicad_sch)'},{path:'other.kicad_sch',content:'(kicad_sch)'}],{android:true,overviewSelection:path=>({netActive:active,netIds:active&&path!=='other.kicad_sch'?['VCC']:[],uuids:[],mode:'dim'})});
  await v.context.KiCadSheetOverview.open();
  assert.equal(v.canvas.design.primitives.filter(p=>p.type==='text').length,2);
+ const minimap=v.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature').children[1].children[0];
+ assert.equal(minimap.children.filter(node=>node.attributes.role==='button').length,3);
  const heading=v.get('drawingHost').children.find(node=>node.id==='sheetOverview').children[0],filter=heading.children.find(node=>node.textContent==='Connected sheets only');await filter.click();assert.equal(v.canvas.design.primitives.filter(p=>p.type==='text').length,3);await filter.click();
  active=false;await v.context.KiCadSheetOverview.refresh();
  assert.equal(v.canvas.design.primitives.filter(p=>p.type==='text').length,3);
@@ -434,25 +516,97 @@ test('small sheet trees fit every card with bounded distinct two-line labels and
  v.hide();
 });
 
-test('large sheet trees initially focus the current sheet while Fit reveals the complete tree and zoom preserves aspect',async()=>{
- const miniEntries=miniatureEntries(30),v=await revision('',miniEntries.slice(1).map(entry=>({path:entry.sheet.path,content:'(kicad_sch)'})),{android:true,miniEntries}),mini=v.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature'),svg=mini.children[1].children[0],tools=mini.children[2],box=()=>svg.attributes.viewBox.split(' ').map(Number),initial=box();
- assert.ok(initial[2]<=720&&initial[3]<=400);tools.children[1].click();const zoomed=box();assert.ok(zoomed[2]<initial[2]);assert.ok(Math.abs(zoomed[2]/zoomed[3]-initial[2]/initial[3])<1e-10);tools.children[2].click();assert.ok(box()[2]>initial[2]);assert.equal(tools.children[3].textContent,'100%');v.hide();
+test('large compact minimaps fit every sheet and support zoom, pan and Fit',async()=>{
+ const miniEntries=miniatureEntries(30),v=await revision('',miniEntries.slice(1).map(entry=>({path:entry.sheet.path,content:'(kicad_sch)'})),{android:true,miniEntries});
+ const mini=v.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature'),body=mini.children[1],tools=mini.children[2],box=()=>body.children[0].attributes.viewBox.split(' ').map(Number);
+ const initial=box(),[x,y,w,h]=initial,nodes=body.children[0].children.filter(node=>node.attributes.role==='button');
+ assert.equal(nodes.length,30);
+ for(const node of nodes){
+  const r=node.children[0].attributes;
+  assert.ok(Number(r.x)>=x&&Number(r.y)>=y&&Number(r.x)+Number(r.width)<=x+w&&Number(r.y)+Number(r.height)<=y+h);
+ }
+ const svg=body.children[0];
+ svg.getBoundingClientRect=()=>({left:0,top:0,width:250,height:156});
+ const fire=(type,extra)=>{for(const listener of svg.listeners.get(type)||[])listener({preventDefault(){},stopPropagation(){},...extra});};
+ assert.equal(tools.hidden,false);
+ for(const id of ['zoomSheetTreeOut','zoomSheetTreeIn','fitSheetTree'])assert.equal(tools.children.find(button=>button.id===id).hidden,false);
+ fire('pointerdown',{button:1,pointerId:2,clientX:125,clientY:78});
+ fire('pointermove',{pointerId:2,clientX:105,clientY:78});
+ fire('pointerup',{pointerId:2});
+ assert.ok(box()[0]>initial[0],'middle drag pans the compact map');
+ fire('keydown',{key:'Home'});assert.deepEqual(box(),initial);
+ fire('wheel',{deltaY:-100,clientX:125,clientY:78});assert.ok(box()[2]<initial[2]);
+ const zoomedCompact=box();
+ fire('pointerdown',{button:0,pointerId:1,clientX:125,clientY:78});
+ fire('pointermove',{pointerId:1,clientX:145,clientY:78});
+ fire('pointerup',{pointerId:1});assert.ok(box()[0]<zoomedCompact[0]);
+ v.context.KiCadSheetOverview.refreshTree();assert.notDeepEqual(box(),initial);
+ fire('keydown',{key:'Home'});assert.deepEqual(box(),initial);
+ const maximize=mini.children[0].children.find(node=>node.id==='maximizeSheetTree');maximize.click();assert.deepEqual(box(),initial);
+ tools.children[1].click();const zoomed=box();assert.ok(zoomed[2]<initial[2]);assert.ok(Math.abs(zoomed[2]/zoomed[3]-initial[2]/initial[3])<1e-10);
+ maximize.click();assert.deepEqual(box(),initial);v.hide();
 });
 
-test('any miniature sheet selection restores compact size before navigation without resetting its pan or zoom',async()=>{
+test('any miniature sheet selection restores compact size before navigation and fits the full map',async()=>{
  const miniEntries=miniatureEntries(2);let v;const observed=[];
  v=await revision('',[{path:miniEntries[1].sheet.path,content:'(kicad_sch)'}],{android:true,miniEntries,onFollowSheet:path=>observed.push([path,v.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature').classList.contains('maximized')])});
- const mini=v.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature'),header=mini.children[0],svg=mini.children[1].children[0],nodes=svg.children.filter(node=>node.attributes.role==='button'),maximize=header.children.find(node=>node.id==='maximizeSheetTree');mini.children[2].children[1].click();const camera=svg.attributes.viewBox;
- for(const [index,node]of nodes.entries()){maximize.click();assert.equal(mini.classList.contains('maximized'),true);if(index===0)node.click();else for(const listener of node.listeners.get('keydown'))listener({key:'Enter',preventDefault(){},stopPropagation(){}});assert.equal(mini.classList.contains('maximized'),false);assert.equal(maximize.attributes['aria-pressed'],'false');assert.equal(svg.attributes.viewBox,camera);}
+ const mini=v.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature'),header=mini.children[0],svg=()=>mini.children[1].children[0],nodes=()=>svg().children.filter(node=>node.attributes.role==='button'),maximize=header.children.find(node=>node.id==='maximizeSheetTree');const camera=svg().attributes.viewBox;
+ for(const [index]of miniEntries.entries()){maximize.click();const node=nodes()[index];mini.children[2].children[1].click();assert.notEqual(svg().attributes.viewBox,camera);assert.equal(mini.classList.contains('maximized'),true);if(index===0)node.click();else for(const listener of node.listeners.get('keydown'))listener({key:'Enter',preventDefault(){},stopPropagation(){}});assert.equal(mini.classList.contains('maximized'),false);assert.equal(maximize.attributes['aria-pressed'],'false');assert.equal(svg().attributes.viewBox,camera);}
  assert.deepEqual(observed,miniEntries.map(entry=>[entry.sheet.path,false]));assert.ok(header.children.slice(1).every(button=>button.className==='icon-only'));assert.equal(mini.children[2].children[0].className,'icon-only');assert.equal(mini.children[2].children[1].className,'icon-only');
- await v.context.KiCadSheetOverview.open();maximize.click();const before={...v.camera.bbox};nodes[1].click();assert.equal(mini.classList.contains('maximized'),false);assert.equal(mini.style.top,'','restoring clears the maximized top inset');assert.equal(v.context.KiCadSheetOverview.isOpen(),true);assert.notDeepEqual(v.camera.bbox,before);assert.equal(svg.attributes.viewBox,camera);v.hide();
+ await v.context.KiCadSheetOverview.open();maximize.click();const before={...v.camera.bbox};nodes()[1].click();assert.equal(mini.classList.contains('maximized'),false);assert.equal(mini.style.top,'','restoring clears the maximized top inset');assert.equal(v.context.KiCadSheetOverview.isOpen(),true);assert.notDeepEqual(v.camera.bbox,before);assert.equal(svg().attributes.viewBox,camera);v.hide();
+});
+
+test('Layout and 3D start with the minimap hidden and can open it from the left ribbon',async()=>{
+ for(const query of ['', '&initialView=3d']){
+  const view=await revision(query,[],{pcb:true,leftRibbon:true});
+  assert.equal(view.get('mode3d').getAttribute('aria-pressed')==='true',Boolean(query));
+  const map=view.get('drawingHost').children.find(node=>node.id==='blockMinimap');
+  const button=view.get('leftDrawingRibbon').children.find(node=>node.id==='reopenLeftMinimap');
+  assert.equal(map.hidden,true);
+  assert.equal(button.getAttribute('aria-expanded'),'false');
+  button.click();
+  assert.equal(map.hidden,false);
+  assert.equal(button.getAttribute('aria-expanded'),'true');
+  button.click();
+  assert.equal(map.hidden,true);
+  view.hide();
+ }
+});
+
+test('the left ribbon toggles the compact map even when the Sheets panel is closed',async()=>{
+ const v=await revision('',[],{android:true,leftRibbon:true});
+ const ribbon=v.get('leftDrawingRibbon'),button=ribbon.children.at(-1);
+ const map=v.get('drawingHost').children.find(node=>node.id==='blockMinimap');
+ assert.ok(map);
+ assert.equal(button.getAttribute('data-icon'),'sheet-map');
+ assert.equal(button.getAttribute('aria-controls'),map.id);
+ assert.equal(button.getAttribute('aria-expanded'),'true');
+ const svg=map.children[1].children[0],tools=map.children[2],fit=svg.attributes.viewBox;
+ tools.children[1].click();assert.notEqual(svg.attributes.viewBox,fit);
+ tools.children[2].click();assert.equal(svg.attributes.viewBox,fit);
+ button.click();
+ assert.equal(map.hidden,true);
+ assert.equal(button.getAttribute('aria-label'),'Open minimap');
+ v.get('designNavigator').hidden=true;
+ button.click();
+ assert.equal(map.hidden,false);
+ assert.equal(button.getAttribute('aria-expanded'),'true');
+ assert.equal(map.classList.contains('maximized'),false);
+ assert.ok(v.get('drawingHost').contains(map),'the minimap floats when the Sheets panel is closed');
+ const dock=map.children[0].children.find(node=>node.id==='floatSheetTree');
+ assert.equal(dock.hidden,false);
+ v.get('openSheetsPanel').onclick=()=>{v.get('designNavigator').hidden=false;};
+ dock.click();
+ assert.ok(v.get('leftMinimapDock').contains(map));
+ assert.equal(dock.getAttribute('aria-label'),'Float sheet tree');
+ v.hide();
 });
 
 test('maximized sheet tree restores its size, survives minimize/reopen and retains the drawing camera',async()=>{
  const v=await revision('',[{path:'sub/power.kicad_sch',content:'(kicad_sch)'}],{android:true});
  const tree=v.get('drawingHost').children.find(n=>n.className==='sheet-tree-miniature'),[heading,body]=tree.children;
  const control=label=>heading.children.find(n=>n.attributes['aria-label']===label),svg=body.children[0],before={...v.camera.bbox},draws=v.calls.draw;
- control('Maximize sheet tree').click();assert.equal(tree.classList.contains('maximized'),true);assert.equal(body.hidden,false);assert.equal(control('Restore sheet tree size').attributes['aria-pressed'],'true');assert.equal(body.children[0],svg);assert.deepEqual(v.camera.bbox,before);assert.equal(v.calls.draw,draws);
+ control('Maximize sheet tree').click();assert.equal(tree.classList.contains('maximized'),true);assert.equal(body.hidden,false);assert.equal(control('Restore sheet tree size').attributes['aria-pressed'],'true');assert.equal(body.children[0].attributes.viewBox,svg.attributes.viewBox);assert.deepEqual(v.camera.bbox,before);assert.equal(v.calls.draw,draws);
  control('Minimize sheet tree').click();assert.equal(body.hidden,true);assert.equal(tree.classList.contains('maximized'),false);control('Maximize sheet tree').click();assert.equal(body.hidden,false);assert.equal(tree.classList.contains('maximized'),true);
  control('Restore sheet tree size').click();assert.equal(tree.classList.contains('maximized'),false);assert.equal(control('Maximize sheet tree').attributes['aria-pressed'],'false');
  control('Maximize sheet tree').click();control('Close sheet tree').click();assert.equal(tree.hidden,true);v.get('viewerSettings').children.find(n=>n.id==='showSheetTree').click();assert.equal(tree.hidden,false);assert.equal(tree.classList.contains('maximized'),true);
@@ -539,13 +693,22 @@ test('large multi-level block diagrams fold levels and branches while keeping ev
  const v=await revision('',deepEntries.slice(1).map(e=>({path:e.sheet.path,content:'(kicad_sch)'})),{android:true,miniEntries:deepEntries});
  const mini=v.get('drawingHost').children.find(n=>n.className==='sheet-tree-miniature'),body=mini.children[1],foldBar=mini.children[2].children[4];
  assert.equal(foldBar.hidden,false);
+ const maximize=mini.children[0].children.find(node=>node.id==='maximizeSheetTree');
  const foldBtn=foldBar.children.find(n=>n.id==='foldSheetTree');assert.equal(foldBtn.textContent,'Fold');
  foldBtn.click();
  let svg=body.children[0];
  const foldedStubs=svg.children.filter(n=>n.attributes['data-folded-level']);
+ assert.ok(foldedStubs.some(stub=>stub.children.some(child=>child.getAttribute('class')==='sheet-tree-fold-preview'&&child.textContent.includes('Cal Trim'))));
+ assert.ok(foldedStubs.every(stub=>stub.getAttribute('role')==='button'));
  assert.deepEqual([...new Set(foldedStubs.map(n=>n.attributes['data-folded-level']))].sort(),['2','3','4'],'folding keeps L2 sibling summary as well as L3 and L4 level stubs visible');
- // Unfolding L3 via its stub reveals L3 cards while L4 remains visibly represented as a folded level stub
- foldedStubs.find(n=>n.attributes['data-folded-level']==='3').click();
+ // Maximize and restore without changing the folded hierarchy.
+ maximize.click();
+ assert.equal(foldBar.hidden,false);
+ maximize.click();
+ assert.equal(foldBar.hidden,false);
+ const compactStubs=body.children[0].children.filter(n=>n.attributes['data-folded-level']);
+ assert.deepEqual([...new Set(compactStubs.map(n=>n.attributes['data-folded-level']))].sort(),['2','3','4']);
+ compactStubs.find(n=>n.attributes['data-folded-level']==='3').click();
  svg=body.children[0];
  assert.ok(svg.children.some(n=>n.attributes.role==='button'&&n.attributes['aria-description']==='adc.kicad_sch'));
  assert.ok(svg.children.some(n=>n.attributes['data-folded-level']==='4'));
@@ -553,6 +716,12 @@ test('large multi-level block diagrams fold levels and branches while keeping ev
  foldBar.children.find(n=>n.id==='foldSheetTree').click();
  svg=body.children[0];
  assert.equal(svg.children.filter(n=>n.attributes.role==='button').length,7);
+ const level3=foldBar.children.find(n=>n.attributes['data-level']==='3');
+ assert.equal(level3.attributes['aria-pressed'],'true');
+ level3.click();
+ assert.ok(body.children[0].children.some(n=>n.attributes['data-folded-level']==='3'));
+ foldBar.children.find(n=>n.id==='foldSheetTree').click();
+ assert.equal(body.children[0].children.filter(n=>n.attributes.role==='button').length,7);
  v.hide();
 });
 
@@ -623,4 +792,62 @@ test('UI scale control updates preference, reports theme state, and ignores redu
  assert.equal(v.get('uiScale').value,'0.9');
  assert.equal(v.reports.filter(r=>r.data.type==='kicad-review:theme').length,count);
  v.hide();
+});
+
+test('Layout and 3D block activation uses recursive selection and shares minimap state with Schematic',async()=>{
+ const entries=miniatureEntries(3),[root,child]=entries;
+ const path=child.sheet.path,occurrences=[
+  {id:'a',nativePath:'/root/a',parentId:root.placements[0].id,path,label:'A'},
+  {id:'b',nativePath:'/root/b',parentId:root.placements[0].id,path,label:'B'}
+ ];
+ child.placements=occurrences;
+ child.instanceCount=occurrences.length;
+ const values=new Map(),sessionStorage={getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};
+ const query='&viewSession='+('a'.repeat(32)),options={miniEntries:entries,sessionStorage};
+ const board=await revision(query,[],{...options,pcb:true,blockActions:true});
+ const schematic=await revision(query,[],options);
+ const tree=view=>view.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature');
+ const controls=view=>tree(view).children[1].children[0].children;
+ const card=(view,path)=>controls(view).find(node=>node.attributes['aria-description']===path);
+ const occurrencesToggle=view=>controls(view).find(node=>node.attributes['data-toggle-instances']===path);
+ const occurrence=view=>controls(view).find(node=>node.attributes['data-instance-id']==='b');
+ card(board,path).click();
+ assert.equal(board.calls.blocks[0].mode,'layout');
+ assert.equal(board.calls.blocks[0].sheet,path);
+ assert.equal(board.calls.blocks[0].selection.recursive,true);
+ assert.equal(board.calls.blocks[0].selection.occurrence,null);
+ assert.equal(occurrencesToggle(board).getAttribute('aria-expanded'),'false');
+ const boardTools=tree(board).children[2],boardBox=()=>tree(board).children[1].children[0].attributes.viewBox;
+ const layoutFit=boardBox();boardTools.children[1].click();assert.notEqual(boardBox(),layoutFit);
+ boardTools.children[2].click();assert.equal(boardBox(),layoutFit);
+ occurrencesToggle(board).click();
+ await board.get('mode3d').click();
+ const threeDFit=boardBox();boardTools.children[1].click();assert.notEqual(boardBox(),threeDFit);
+ boardTools.children[2].click();assert.equal(boardBox(),threeDFit);
+ occurrence(board).click();
+ assert.equal(board.calls.blocks[1].mode,'3d');
+ assert.equal(board.calls.blocks[1].selection.occurrence.id,'b');
+ assert.equal(board.calls.blocks[1].selection.recursive,true);
+ assert.equal(board.canvas.document.filename,'board.kicad_pcb');
+ assert.equal(board.calls.followedSheet,undefined);
+ const [key,newValue]=[...values][0];
+ schematic.storage({key,newValue,storageArea:sessionStorage});
+ assert.equal(card(schematic,path).getAttribute('aria-current'),'page');
+ assert.equal(occurrencesToggle(schematic).getAttribute('aria-expanded'),'true');
+ assert.equal(schematic.canvas.document.filename,'root.kicad_sch');
+ occurrence(schematic).click();
+ assert.equal(schematic.calls.followedSheet,path);
+ assert.equal(schematic.calls.followedInstance,'/root/b');
+ const bulk=boardTools.children.find(node=>node.className==='sheet-tree-bulk-bar');
+ assert.equal(bulk.hidden,false);
+ for(const [button,target] of bulk.children.map((button,index)=>[button,index?'nets':'parts'])){
+  assert.equal(button.disabled,false);
+  button.click();
+  assert.equal(board.calls.blocks.at(-1).mode,'3d');
+  assert.equal(board.calls.blocks.at(-1).selection.target,target);
+ }
+ const reopened=await revision(query,[],{...options,pcb:true,blockActions:true});
+ assert.equal(card(reopened,path).getAttribute('aria-current'),'page');
+ assert.equal(occurrencesToggle(reopened).getAttribute('aria-expanded'),'true');
+ board.hide();schematic.hide();reopened.hide();
 });

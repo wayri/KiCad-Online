@@ -20,6 +20,45 @@ function csv(result){
  const cell=x=>{let s=String(x??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
  const rows=[['Reference','Value','Footprint','Population','File']];for(const group of result.groups)for(const o of group.parts)rows.push([o.reference||'',group.value,group.footprint,group.populated?'Fitted':'DNP',o.path]);return rows.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
 }
+const METRIC_NUMBER='[+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+|(?=\\.))(?:\\.\\d+)?';
+const MONEY_UNIT='[A-Za-z]{3}|US\\$|CA\\$|AU\\$|HK\\$|NZ\\$|[\\$€£¥₹]';
+const moneyPattern=new RegExp('^\\s*(?:('+MONEY_UNIT+')\\s*)?('+METRIC_NUMBER+')(?:\\s*('+MONEY_UNIT+'))?\\s*$');
+const powerPattern=new RegExp('^\\s*('+METRIC_NUMBER+')\\s*(W|mW|[uµμ]W|nW|kW)?\\s*$','i');
+const numberPattern=new RegExp('^'+METRIC_NUMBER+'$');
+const currencyCode=Object.freeze({'€':'EUR','£':'GBP','₹':'INR','US$':'USD','CA$':'CAD','AU$':'AUD','HK$':'HKD','NZ$':'NZD'});
+const powerScale={w:1,mw:1e-3,uw:1e-6,'µw':1e-6,'μw':1e-6,nw:1e-9,kw:1000};
+const currencyPattern=new RegExp('^(?:'+MONEY_UNIT+')$');
+const symbolCurrencies={'$':new Set(['USD','CAD','AUD','NZD','HKD','SGD','TWD','MXN','ARS','CLP','COP','BMD','BSD','XCD','FJD','BBD','BZD','JMD','SBD','SRD','GYD']), '¥':new Set(['JPY','CNY'])};
+const toCurrency=value=>{const key=String(value||'').trim().toUpperCase();return Object.hasOwn(currencyCode,key)?currencyCode[key]:currencyPattern.test(key)?key:'';};
+function fieldMetric(parts,field,mode,currencyField='Currency'){
+ const totals=new Map();let missing=0,invalid=0,used=0,eligible=0;
+ const headerUnit=field.match(/[([]([^()[\]]+)[)\]]\s*$/)?.[1];
+ for(const part of parts){
+  if(part.populated===false||part.excludeFromBom)continue;
+  eligible++;
+  const props=part.properties,raw=Object.hasOwn(props||{},field)?String(props[field]??'').trim():'';
+  if(!raw){missing++;continue;}
+  let parsed=null,unit='';
+  if(mode==='currency'){
+   const match=moneyPattern.exec(raw),declared=toCurrency(props&&Object.hasOwn(props,currencyField)?props[currencyField]:'')||toCurrency(headerUnit);
+   if(match){
+    const prefix=toCurrency(match[1]),suffix=toCurrency(match[3]);
+    const labeled=[prefix,suffix,declared].filter(code=>code&&code!=='$'&&code!=='¥');
+    const symbols=[prefix,suffix,declared].filter(code=>Object.hasOwn(symbolCurrencies,code));
+    if(new Set(labeled).size<=1&&new Set(symbols).size<=1&&(!labeled.length||symbols.every(symbol=>symbolCurrencies[symbol].has(labeled[0])))){
+     parsed=match[2];unit=labeled[0]||symbols[0]||'Unspecified currency';
+    }
+   }
+  }else if(mode==='power'){
+   const match=powerPattern.exec(raw);
+   if(match){const symbol=match[2]||headerUnit||'W',scale=symbol==='MW'?1e6:powerScale[symbol.toLowerCase()];if(scale)parsed=Number(match[1].replace(/,/g,''))*scale;unit='W';}
+  }else if(numberPattern.test(raw))parsed=raw;
+  const amount=parsed===null?NaN:Number(typeof parsed==='string'?parsed.replace(/,/g,''):parsed);
+  if(!Number.isFinite(amount)||Math.abs(amount)>1e12){invalid++;continue;}
+  totals.set(unit,(totals.get(unit)||0)+amount);used++;
+ }
+ return {totals:[...totals].map(([unit,amount])=>({unit,amount})),eligible,used,missing,invalid};
+}
 function polygonArea(points){if(!Array.isArray(points)||points.length<3)return null;let area=0;for(let i=0;i<points.length;i++){const a=points[i],b=points[(i+1)%points.length];if(![a.x,a.y,b.x,b.y].every(Number.isFinite)||[a.x,a.y,b.x,b.y].some(v=>Math.abs(v)>100000))return null;area+=a.x*b.y-b.x*a.y;}return Math.abs(area)/2;}
 const xy=(node,k)=>{const n=child(node,k);return{x:Number(value(n?.[1])),y:Number(value(n?.[2]))};};
 const point=p=>p&&[p.x,p.y].every(v=>Number.isFinite(v)&&Math.abs(v)<=100000);
@@ -39,7 +78,7 @@ function board(content){
  const count=k=>children(ast,k).length,footprints=children(ast,'footprint');let pads=0,holes=0,smd=0,thru=0,length=0;
  for(const fp of footprints)for(const pad of children(fp,'pad')){pads++;if(child(pad,'drill'))holes++;const type=String(value(pad[2]));if(type==='smd')smd++;if(type==='thru_hole'||type==='np_thru_hole')thru++;}
  let pointCount=0;const warnings=[],layers=new Map(),zones=[];
- const netNames=new Map(children(ast,'net').map(n=>[String(value(n[1])),String(value(n[2])||'')])),netTracks=new Map(),layerTracks=new Map();let curvedLength=0,omittedTracks=0;
+ const netNames=new Map(children(ast,'net').map(n=>[String(value(n[1])),String(value(n[2])||'')])),netTracks=new Map(),layerTracks=new Map(),trackArea=new Map(),narrowestTracks=new Map();let curvedLength=0,omittedTracks=0;
  for(const type of ['segment','arc'])for(const track of children(ast,type)){
   const a=xy(track,'start'),b=xy(track,'end'),n=type==='arc'?arcLength(a,xy(track,'mid'),b):point(a)&&point(b)?Math.hypot(b.x-a.x,b.y-a.y):null;
   if(n===null){omittedTracks++;continue;}if(type==='arc')curvedLength+=n;else length+=n;
@@ -47,6 +86,11 @@ function board(content){
   if(!netTracks.has(code))netTracks.set(code,{code,name:named?(rawNet||'Unassigned'):netNames.get(code)|| (code==='0'?'Unassigned':`Net ${code}`),lengthMm:0,segments:0,arcs:0});
   const net=netTracks.get(code);net.lengthMm+=n;net[type==='arc'?'arcs':'segments']++;
   layerTracks.set(layer,(layerTracks.get(layer)||0)+n);
+  const width=Number(field(track,'width'));
+  if(width>0&&Number.isFinite(width)){
+   trackArea.set(layer,(trackArea.get(layer)||0)+n*width);
+   if(!narrowestTracks.has(layer)||width<narrowestTracks.get(layer).widthMm)narrowestTracks.set(layer,{layer,widthMm:width,net:net.name});
+  }
  }
  if(omittedTracks)warnings.push(`${omittedTracks} malformed or unsupported tracks omitted from lengths.`);
  // Only a supported straight-edge envelope is used. It is not an outline union or inside-board test.
@@ -70,10 +114,11 @@ function board(content){
    const area=polygonArea(pts);if(area===null){record.valid=false;warnings.push(`Zone ${index+1}: invalid polygon omitted.`);continue;}record[total]+=area;
    if(type==='filled_polygon'){const layer=String(field(poly,'layer')||field(zone,'layer')||'Unspecified');if(!record.layers.includes(layer))record.layers.push(layer);layers.set(layer,(layers.get(layer)||0)+area);}
   }
-  if(!children(zone,'filled_polygon').length)warnings.push(`Zone ${index+1}: no saved filled polygons.`);
+  record.missingSavedFill=!child(zone,'keepout')&&!child(zone,'rule_area')&&!children(zone,'filled_polygon').length;
+  if(record.missingSavedFill)warnings.push(`Zone ${index+1}: no saved filled polygons.`);
   zones.push(record);
  }
- return {footprints:footprints.length,pads,drilledPads:holes,smdPads:smd,throughHolePads:thru,segments:count('segment'),arcs:count('arc'),vias:count('via'),zones,straightTrackLengthMm:length,arcTrackLengthMm:curvedLength,totalTrackLengthMm:length+curvedLength,omittedTracks,netTracks:[...netTracks.values()].sort((a,b)=>b.lengthMm-a.lengthMm),layerTracks:[...layerTracks].map(([layer,lengthMm])=>({layer,lengthMm})),edgeBounds,placementCandidates,boardThicknessMm:Number(field(child(ast,'general'),'thickness'))||null,layerFill:[...layers].map(([layer,areaMm2])=>({layer,areaMm2})),warnings,limits:'Areas are sums of absolute shoelace areas of saved straight-edge polygons; overlaps are counted repeatedly and hole contours are not subtracted. They are not copper union, material mass, clearance checks or a fresh zone fill. Track lengths are saved segment and circular-arc centreline sums, not point-to-point electrical lengths; vias add no length. Placement candidates require review, not confirmed unplaced components; coordinates and envelope do not prove placement intent or containment. BOM counts saved file/reference identities; reused sheet instances are not expanded.'};
+ return {copperLayers:(child(ast,'layers')||[]).slice(1).map(n=>String(value(n?.[1])||'')).filter(layer=>layer.endsWith('.Cu')),footprints:footprints.length,pads,drilledPads:holes,smdPads:smd,throughHolePads:thru,segments:count('segment'),arcs:count('arc'),vias:count('via'),zones,straightTrackLengthMm:length,arcTrackLengthMm:curvedLength,totalTrackLengthMm:length+curvedLength,omittedTracks,netTracks:[...netTracks.values()].sort((a,b)=>b.lengthMm-a.lengthMm),layerTracks:[...layerTracks].map(([layer,lengthMm])=>({layer,lengthMm})),edgeBounds,placementCandidates,narrowestTracks:[...narrowestTracks.values()],trackArea:[...trackArea].map(([layer,areaMm2])=>({layer,areaMm2})),boardThicknessMm:Number(field(child(ast,'general'),'thickness'))||null,layerFill:[...layers].map(([layer,areaMm2])=>({layer,areaMm2})),warnings,limits:'Areas are sums of absolute shoelace areas of saved straight-edge polygons; overlaps are counted repeatedly and hole contours are not subtracted. They are not copper union, material mass, clearance checks or a fresh zone fill. Track lengths are saved segment and circular-arc centreline sums, not point-to-point electrical lengths; vias add no length. Placement candidates require review, not confirmed unplaced components; coordinates and envelope do not prove placement intent or containment. BOM counts saved file/reference identities; reused sheet instances are not expanded.'};
 }
-root.KiCadBomAnalytics={bom,board,polygonArea,arcLength,csv};if(typeof module==='object'&&module.exports)module.exports=root.KiCadBomAnalytics;
+root.KiCadBomAnalytics={bom,board,polygonArea,arcLength,csv,fieldMetric};if(typeof module==='object'&&module.exports)module.exports=root.KiCadBomAnalytics;
 })(typeof globalThis!=='undefined'?globalThis:this);

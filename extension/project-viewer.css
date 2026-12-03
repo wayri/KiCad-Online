@@ -11,7 +11,7 @@
 body[data-ui-theme=light] .project-warnings{color:#8c551b}
 
 .tree-actions{display:flex;gap:4px;margin:8px 0}.project-tree .tree-actions button{width:auto;font-size:10px;min-height:24px;padding:3px 6px;margin:0}.project-tree details>div{padding-left:10px;border-left:1px solid var(--line);margin-left:5px}
-.project-app.has-drawing #overviewPanel{display:flex;flex-direction:column;overflow:hidden;padding:6px;gap:4px}.project-app.has-drawing #overviewContent{display:none}.project-app.has-drawing #drawingPreview{flex:1;min-height:0;display:flex;flex-direction:column}.project-app.has-drawing #drawingPreview iframe{flex:1;height:100%;min-height:0;margin:0}.preview-actions{display:flex;gap:6px;flex-shrink:0;padding:2px 0}.preview-actions button{min-height:28px}.tree-collapsed .project-tree,.focus-drawing .project-tree{display:none}.focus-drawing .project-active,.focus-drawing .project-tabs,.focus-drawing #projectStatus,.focus-drawing #projectWarnings{display:none}.project-app #projectStatus:empty,.project-app #projectWarnings:empty{display:none}.project-tree{resize:horizontal;min-width:190px;max-width:40vw;width:260px;flex-basis:auto}
+.project-app.has-drawing #overviewPanel{display:flex;flex-direction:column;overflow:hidden;padding:6px;gap:4px}.project-app.has-drawing #overviewContent{display:none}.project-app.has-drawing #drawingPreview{flex:1;min-height:0;display:flex;flex-direction:column}.project-app.has-drawing #drawingPreview iframe{flex:1;height:100%;min-height:0;margin:0}.preview-actions{display:flex;gap:6px;flex-shrink:0;padding:2px 0}.preview-actions button{min-height:28px}.preview-actions>.preview-close{margin-inline-start:auto;min-width:28px}.tree-collapsed .project-tree,.focus-drawing .project-tree{display:none}.focus-drawing .project-active,.focus-drawing .project-tabs,.focus-drawing #projectStatus,.focus-drawing #projectWarnings{display:none}.project-app #projectStatus:empty,.project-app #projectWarnings:empty{display:none}.project-tree{resize:horizontal;min-width:190px;max-width:40vw;width:260px;flex-basis:auto}
 
 /* Drawing-first project mode keeps only the return and close controls outside the viewer. */
 .focus-drawing .project-header{display:none}.project-app.focus-drawing #overviewPanel{padding:0;gap:0}.focus-drawing .preview-actions{padding:2px 6px;gap:6px}.focus-drawing .preview-actions button{min-height:20px;line-height:16px;padding:1px 7px;font-size:11px}
@@ -54,4 +54,18 @@ body[data-ui-theme=light] .project-warnings{color:#8c551b}
 .project-app.focus-drawing .project-details-menu{display:none}.project-app.project-home #overviewContent{display:block}.project-app #drawingPreview[hidden]{display:none!important}
 
 .project-app.project-home .project-active{display:none}.project-app.project-home #projectStatus:empty{display:none}.project-app.project-home #overviewContent>h2{font-size:18px;margin:4px 0 8px}.project-app.project-home .project-home-tools{margin:8px 0 14px}.project-home-files button{display:flex;align-items:center;gap:8px}.project-home-files button::before{content:"";width:7px;height:7px;border-radius:2px;background:var(--accent);opacity:.75}
-.repository-local-help{display:block;margin:.5rem 0;max-width:70ch;font-size:.85em;opacity:.85}
+#projectRecovery[hidden]{display:none}
+.project-app.project-load-failed :is(.project-details-menu,.project-active>label,#loadBoardSetup,.project-panel){display:none}
+#projectRecovery{width:min(36rem,calc(100% - 2rem));box-sizing:border-box;margin:clamp(16px,6vh,64px) auto;padding:clamp(16px,3vw,28px);border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text)}
+#projectRecovery h2{margin:0 0 8px;font-size:1.2rem}
+#projectRecovery p{margin:0 0 12px;line-height:1.5;color:var(--muted)}
+#projectRecovery .project-recovery-file{overflow-wrap:anywhere;font-size:.85em}
+.project-recovery-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:16px 0}
+.project-recovery-actions a,.project-recovery-actions button{display:inline-flex;align-items:center;min-height:32px;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;background:var(--raised);padding:5px 10px;color:var(--text);font:inherit;text-decoration:none}
+.project-recovery-actions .project-recovery-primary{border-color:var(--accent);color:var(--accent)}
+.project-recovery-actions :is(a,button):hover{background:var(--hover)}
+.project-recovery-actions :is(a,button):focus-visible,#projectRecovery summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#projectRecovery details{border-top:1px solid var(--line);padding-top:10px;color:var(--muted)}
+#projectRecovery details p{margin:8px 0 0;overflow-wrap:anywhere}
+#projectRecovery summary{cursor:pointer;width:fit-content}
+#inventoryNote button{margin-top:6px}

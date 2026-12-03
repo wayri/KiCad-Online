@@ -2,6 +2,27 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const core=require('../owned-canvas.js');
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} ≈ ${b}`);
+test('DNP symbols use distinct ink even in dimmed context and preserve fitted colors',()=>{
+ const {canvas}=runtime(),painted=[];
+ const part=(uuid,y,kind='symbol')=>({type:'polygon',kind,uuid,points:[{x:0,y},{x:3,y},{x:3,y:y+1}],fill:'background',color:'#840000'});
+ const dnp=part('dnp',0),fitted=part('fitted',3),selected=part('selected',6,'wire');
+ canvas.pcb=false;
+ canvas.setDocument({primitives:[dnp,fitted,selected],layers:[]},'root.kicad_sch');
+ canvas.dnpSymbolsByFile=new Map([['root.kicad_sch',new Set(['dnp'])]]);
+ canvas.paint=(p,style)=>painted.push({p,style});
+ for(const dark of [false,true]){
+  canvas.dark=dark;painted.length=0;
+  canvas.setNetHighlight({primitives:[selected]});canvas.draw();
+  const dnpStyle=painted.find(row=>row.p===dnp).style;
+  assert.equal(dnpStyle.color,dark?'#c0a5dd':'#73538b');
+  assert.equal(dnpStyle.fillColor,dark?'#32322a':'#ffffc2');
+  assert.notEqual(painted.find(row=>row.p===fitted).style.color,dnpStyle.color);
+  assert.notEqual(painted.find(row=>row.p===selected).style.color,dnpStyle.color);
+ }
+ canvas.setDocument({primitives:[dnp],layers:[]},'different.kicad_sch');
+ assert.notEqual(painted.at(-1).style.color,'#c0a5dd');
+ canvas.dispose();
+});
 test('camera round-trips mm and preserves coordinates with back-side flip',()=>{
   const c=new core.Camera(800,600);c.bbox={x:10,y:20,w:100,h:80};
   for(const flip of [false,true]){c.flipped=flip;const p={x:42,y:71};const result=c.screen_to_world(c.world_to_screen(p));near(result.x,p.x);near(result.y,p.y);}

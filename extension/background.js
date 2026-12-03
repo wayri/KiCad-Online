@@ -1,6 +1,6 @@
 "use strict";
 
-importScripts("chunked-replies.js", "gerber-renderer.js", "altium-importer.js", "repository-sessions.js", "github-website-reviews.js", "gitlab-website-reviews.js", "github-website-history.js", "github-website-pulls.js", "github-session-reader.js", "github-project-buffer.js", "github-project-view.js", "draftsman-model.js", "draftsman-export.js", "draftsman-repository.js", "managed-policy.js", "parsing.js", "project-launch.js", "legacy-kicad.js", "browser-data.js", "review-comments.js", "review-file-store.js", "credential-vault.js", "provider-oauth.js", "revision-fork.js", "github-review-api.js", "gitlab-provider.js", "gitlab-review-api.js", "gitlab-hosts.js", "mention-users.js", "environment-diagnostics.js", "project-recents.js", "native-kicad.js");
+importScripts("chunked-replies.js", "gerber-renderer.js", "altium-importer.js", "repository-sessions.js", "github-website-reviews.js", "gitlab-website-reviews.js", "github-website-history.js", "github-website-pulls.js", "github-session-reader.js", "github-project-buffer.js", "github-project-view.js", "draftsman-model.js", "draftsman-export.js", "draftsman-repository.js", "managed-policy.js", "parsing.js", "project-launch.js", "legacy-kicad.js", "browser-data.js", "review-comments.js", "review-file-store.js", "credential-vault.js", "provider-oauth.js", "revision-fork.js", "github-review-api.js", "gitlab-provider.js", "gitlab-review-api.js", "gitlab-hosts.js", "mention-users.js", "environment-diagnostics.js", "project-recents.js", "native-kicad.js", "local-project.js", "local-import.js", "drive-snapshot.js", "git-snapshot.js");
 globalThis.KiCadManagedPolicy?.installFetch();
 
 let mentionService=null;
@@ -10,7 +10,7 @@ function mentionUsers(message){
 }
 const SHA = /^[0-9a-f]{40}$/i;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-let projectRecentStore=null;
+let projectRecentStore=null,snapshotImportActive=false;
 function recents(){const api=globalThis.KiCadProjectRecents||(typeof require==='function'?require('./project-recents.js'):null);if(!api)throw Error('Project history is unavailable. Reload the extension.');return projectRecentStore||=(api.createStore(chrome.storage.local));}
 function recentSnapshot(result,sha){if(Array.isArray(result)&&SHA.test(sha||''))Object.defineProperty(result,'recentSnapshotRef',{value:sha.toLowerCase()});return result;}
 function dashboardSender(sender){return sender?.id===chrome.runtime.id&&(sender.frameId??0)===0&&sender.url?.split(/[?#]/,1)[0]===chrome.runtime.getURL('dashboard.html');}
@@ -72,6 +72,19 @@ async function dashboardDispatch(message,sender){
  if(message.type==='project-recents-list'){const policy=await globalThis.KiCadManagedPolicy?.read();return{entries:await recents().list(),networkEnabled:policy?policy.valid===true&&policy.networkEnabled===true:true};}
  if(message.type==='project-recents-remove')return{entries:await recents().remove(message.id)};
  if(message.type==='project-recents-clear'){if(message.confirmed!==true)throw Error('Confirm clearing local project history.');await recents().clear();return{cleared:true};}
+ if(message.type==='dashboard-import-snapshot'){
+  await globalThis.KiCadManagedPolicy?.assertNetwork();
+  const {sourceKind,url,driveKey}=message;
+  const provider=sourceKind==='drive'?globalThis.KiCadDriveSnapshot:
+   ['bitbucket','gitea'].includes(sourceKind)?globalThis.KiCadGitSnapshot:null;
+  const source=provider?.parse(url,sourceKind);
+  if(!source)throw Error('Use a public project link for the chosen source.');
+  if(!await chrome.permissions?.contains?.({origins:[source.origin+'/*']}))throw Error('Allow read access to the source host before importing.');
+  if(snapshotImportActive)throw Error('Another project import is running.');
+  snapshotImportActive=true;
+  try{return await provider.load(source,sourceKind==='drive'?{key:driveKey}:{});}
+  finally{snapshotImportActive=false;}
+ }
  if(message.type==='dashboard-open-project'){
   let entered;try{entered=new URL(message.url);}catch{throw Error('Enter a complete HTTPS repository URL.');}if(typeof message.url!=='string'||message.url.length>1000||entered.search||entered.hash)throw Error('Use a repository or folder URL without query parameters.');
   await globalThis.KiCadManagedPolicy?.assertNetwork();
@@ -165,7 +178,12 @@ async function githubSessionRead(repository,ref,action,path='',limit=8*1024*1024
     }else if(action==='commit') {
       return KiCadGitHubWebsiteHistory.validateCommit(result,repository,ref);
     }else if(action==='history') {
-      if(result?.ref!==ref||typeof result.content!=='string'||new TextEncoder().encode(result.content).byteLength>4*1024*1024)throw Error('Invalid GitHub website history response.');
+      if(result?.ref!==ref)throw Error('Invalid GitHub website history response.');
+      if(result.content===undefined){
+        const {commits}=KiCadGitHubWebsiteHistory.validateHistoryPage(result,{repository,ref});
+        return {ref,commits};
+      }
+      if(result.commits!==undefined||typeof result.content!=='string'||new TextEncoder().encode(result.content).byteLength>KiCadGitHubWebsiteHistory.MAX_BYTES)throw Error('Invalid GitHub website history response.');
     }else if(action==='asset') {
       if(result===null)return null;
       if(result?.sha?.toLowerCase()!==ref.toLowerCase()||typeof result.base64!=='string'||result.base64.length>Math.ceil(limit*4/3)+4||!/^[A-Za-z0-9+/]*={0,2}$/.test(result.base64))throw Error('Invalid GitHub session asset response.');
@@ -254,21 +272,23 @@ async function githubReadHeaders(headers = {}) {
   Object.assign(result, await KiCadGitHubReviewApi.authorizationHeaders());
   return result;
 }
-function githubReadError(response) {
+function githubReadError(response, authenticated = false) {
   const remaining = response.headers.get('x-ratelimit-remaining');
   const retry = response.headers.get('retry-after');
   if ((response.status === 403 || response.status === 429) && (remaining === '0' || retry || response.status === 429)) {
-    const reset = Number(response.headers.get('x-ratelimit-reset'));
-    const when = retry ? ` Retry after ${retry} seconds.` : Number.isFinite(reset) && reset > 0 ? ` Retry after ${new Date(reset * 1000).toISOString()}.` : ' Wait before retrying.';
-    return new Error('GitHub API rate limit reached.' + when + ' Connect your GitHub account in extension settings for authenticated reads.');
-  }
-  const ssoHeader = response.headers.get('x-github-sso') || '';
-  const ssoMatch = /url=([^\s;]+)/i.exec(ssoHeader);
-  if (ssoMatch && (response.status === 401 || response.status === 403)) {
-    return new Error(`GitHub organization SAML SSO authorization is required (HTTP ${response.status}). Authorize your token at ${ssoMatch[1]} or use Browser Session mode with your signed-in repository tab open.`);
+    const reset = new Date(Number(response.headers.get('x-ratelimit-reset')) * 1000);
+    const when = /^\d{1,9}$/.test(retry || '') ? ` Retry after ${Number(retry)} seconds.` :
+      Number.isFinite(reset.getTime()) && reset.getTime() > 0 ? ` Retry after ${reset.toISOString()}.` : ' Wait before retrying.';
+    return new Error('GitHub API rate limit reached.' + when +
+      (authenticated ? '' : ' Connect your GitHub account in extension settings for authenticated reads.'));
   }
   if (response.status === 401) return new Error('GitHub authentication failed (HTTP 401). Reconnect your account in extension settings.');
-  if (response.status === 403) return new Error('GitHub denied this request (HTTP 403). Check repository access and account permissions, or for private organization repositories with OAuth App restrictions configure a Fine-Grained Token (Contents: Read, Issues: Read & Write) in Settings or switch to Browser Session mode.');
+  if (response.status === 403) {
+    if (/^required\b/i.test(response.headers.get('x-github-sso') || '')) {
+      return new Error('GitHub requires SAML SSO authorization for the connected credential (HTTP 403). Authorize the credential for the organization in GitHub and retry, or use Browser Session mode with your signed-in repository tab open.');
+    }
+    return new Error('GitHub denied this request (HTTP 403). If the repository opens on GitHub, check the connected extension account, its repository permissions, and any required organization approval. The exact cause of this denial is unconfirmed. If the repository opens in your signed-in tab, Browser Session mode is also available.');
+  }
   return new Error(`GitHub returned HTTP ${response.status}.`);
 }
 
@@ -276,12 +296,13 @@ async function githubResponse(url, headers = {}, signal) {
   const {controller,dispose} = linkedReadController(signal);
   const timeout = setTimeout(() => controller.abort(), 30000);
   try {
+    const requestHeaders = await githubReadHeaders(headers);
     const response = await fetch(url, {
-      headers: await githubReadHeaders(headers),
+      headers: requestHeaders,
       credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal
     });
     if (response.status === 404) return null;
-    if (!response.ok) throw githubReadError(response);
+    if (!response.ok) throw githubReadError(response, Boolean(requestHeaders.Authorization));
     return response;
   } catch (error) {
     if (error.name === "AbortError") throw new Error("GitHub file retrieval timed out.");
@@ -296,33 +317,39 @@ async function githubJson(url,signal) {
   return response.json();
 }
 
-async function githubFile(repository, ref, path, signal) {
+async function githubFile(repository, ref, path, signal, previewOnly=false) {
   if (!KiCadBrowserData.validRepository(repository) || !KiCadBrowserData.validRef(ref) ||
       typeof path !== "string" || !path || path.startsWith("/") || path.split("/").some(part => !part || part === "." || part === ".." || /[\\:\x00-\x1f\x7f]/.test(part))) throw new Error("Invalid GitHub file location.");
-  const limit = KiCadBrowserData.fileByteLimit(path);
+  const limit = previewOnly?KiCadBrowserData.PREVIEW_BYTE_LIMIT:KiCadBrowserData.fileByteLimit(path);
   const encoded = path.split("/").map(encodeURIComponent).join("/");
   const url = `https://api.github.com/repos/${repository}/contents/${encoded}?ref=${encodeURIComponent(ref)}`;
   const {controller,dispose} = linkedReadController(signal), timeout = setTimeout(() => controller.abort(), 60000);
   try {
-    let response = await fetch(url, { headers: await githubReadHeaders({ Accept: "application/vnd.github.raw+json" }), credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal });
+    const requestHeaders = await githubReadHeaders({ Accept: "application/vnd.github.raw+json" });
+    let response = await fetch(url, { headers: requestHeaders, credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal });
     // Public raw content is a separate, anonymous transport. Never send a token
     // to the asset host or follow a redirect with authorization attached.
     if ((response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') || response.status === 429) {
-      const apiError = githubReadError(response);
+      const apiError = githubReadError(response, Boolean(requestHeaders.Authorization));
       response = await fetch(`https://raw.githubusercontent.com/${repository}/${encodeURIComponent(ref)}/${encoded}`, { credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal });
       if (!response.ok) throw apiError;
     }
     if ([401,403,404].includes(response.status)) {
       const pinned=SHA.test(ref)?{sha:ref}:await githubSessionRead(repository,ref,'resolve','',8*1024*1024,signal);
-      const session=pinned&&await githubSessionRead(repository,pinned.sha,'file',path,limit,signal);
-      if(session)return session.content;
+      const session=pinned&&await githubSessionRead(repository,pinned.sha,previewOnly?'asset':'file',path,limit,signal);
+      if(session){
+        if(!previewOnly)return session.content;
+        const bytes=Uint8Array.from(atob(session.base64),character=>character.charCodeAt(0));
+        if(bytes.byteLength>limit)throw Error('Project preview exceeds 512 KiB.');
+        return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+      }
     }
     if (response.status === 404) return null;
-    if (!response.ok) throw githubReadError(response);
+    if (!response.ok) throw githubReadError(response, Boolean(requestHeaders.Authorization));
     // Raw media avoids the Contents JSON endpoint's empty content above 1 MiB.
     // Still accept bounded base64 envelopes from compatible mocks/proxies.
     const json = response.headers.get("content-type")?.includes("json");
-    const responseLimit = json ? Math.ceil(limit * 4 / 3) + 65536 : limit;
+    const responseLimit = json && !previewOnly ? Math.ceil(limit * 4 / 3) + 65536 : limit;
     if (Number(response.headers.get("content-length")) > responseLimit) throw new Error("KiCad file exceeds the browser preview size limit.");
     const reader = response.body.getReader(), chunks = []; let count = 0;
     const cancelBody=()=>reader.cancel().catch(()=>{});controller.signal.addEventListener('abort',cancelBody,{once:true});if(controller.signal.aborted)cancelBody();
@@ -595,17 +622,18 @@ async function projectSearchFiles(repository, ref, file) {
   return {files,settings,inventory:inventory.slice(0,1000).map(({path,size})=>({path,size})),warnings,snapshotRef:commit.sha,totalDrawings:candidates.length};
 }
 
-async function projectInventory(repository,ref,file,signal){
+async function projectInventory(repository,ref,file,signal,analysisOnly=false){
   if(!KiCadBrowserData.validRepository(repository)||!KiCadBrowserData.validRef(ref)||!KiCadGitHub.filePath(file))throw new Error('Invalid project location.');
   try {
   const commit=await githubJson(`https://api.github.com/repos/${repository}/commits/${encodeURIComponent(ref)}`,signal);
   if(!SHA.test(commit?.sha)||!SHA.test(commit?.commit?.tree?.sha))throw new Error('No stable project revision.');
   const tree=await githubJson(`https://api.github.com/repos/${repository}/git/trees/${commit.commit.tree.sha}?recursive=1`,signal);
   if(!Array.isArray(tree.tree)||tree.tree.length>100000)throw new Error('Repository tree exceeds project discovery limit.');
-  const entries=tree.tree.filter(item=>item?.type==='blob'&&item.mode!=='120000'&&KiCadGitHub.filePath(item.path)).sort((a,b)=>a.path.localeCompare(b.path));
+  const entries=tree.tree.filter(item=>item?.type==='blob'&&item.mode!=='120000'&&KiCadGitHub.filePath(item.path)&&(!analysisOnly||KiCadBrowserData.analysisPath(item.path)));
+  if(analysisOnly)KiCadBrowserData.sortAnalysisFiles(entries,file);else entries.sort((a,b)=>a.path.localeCompare(b.path));
   const warnings=[];if(tree.truncated)warnings.push('GitHub truncated the repository tree; project structure is incomplete.');if(entries.length>1000)warnings.push('First 1000 supported project files shown.');
-  return {files:entries.slice(0,1000).map(item=>({path:item.path,size:Number(item.size)||0})),snapshotRef:commit.sha,warnings};
-  } catch(error){checkLoad(signal);if(!/HTTP (401|403|404)|rate limit/i.test(error.message))throw error;return githubSessionInventory(repository,ref,error,KiCadGitHub.filePath,signal);}
+  return {files:entries.slice(0,1000).map(item=>({path:item.path,size:Number(item.size)||0})),snapshotRef:commit.sha,warnings,...(analysisOnly?{truncated:Boolean(tree.truncated)||entries.length>1000}:{})};
+  } catch(error){checkLoad(signal);if(!/HTTP (401|403|404)|rate limit/i.test(error.message))throw error;if(analysisOnly)return projectView().read({type:'project-inventory',repository,ref,file,analysisOnly},signal);return githubSessionInventory(repository,ref,error,KiCadGitHub.filePath,signal);}
 }
 async function repositoryModelIndex(repository,ref){
   if(!validRepository(repository)||!SHA.test(ref||''))throw Error('Model discovery requires a repository and immutable revision.');
@@ -625,9 +653,15 @@ async function repositoryModelIndex(repository,ref){
     return {paths:listing.files.map(item=>item.path),snapshotRef:ref,warnings:listing.warnings};
   }
 }
-async function projectFile(repository,ref,file,signal){
+async function projectFile(repository,ref,file,signal,previewOnly=false){
   if(!KiCadBrowserData.validRepository(repository)||!KiCadBrowserData.validRef(ref)||!KiCadGitHub.filePath(file))throw new Error('Invalid project file.');
-  const content=await githubFile(repository,ref,file,signal);if(content===null)throw new Error('Project file unavailable.');if(new TextEncoder().encode(content).byteLength>KiCadBrowserData.fileByteLimit(file))throw new Error('Project file exceeds its size limit.');return {path:file,content};
+  if(previewOnly&&/\.(?:schdoc|pcbdoc)$/i.test(file))throw Error('Converted Altium drawings do not support a bounded text preview.');
+  const pinned=previewOnly&&!SHA.test(ref)?(await githubJson('https://api.github.com/repos/'+repository+'/commits/'+encodeURIComponent(ref),signal)).sha:ref;
+  if(previewOnly&&!SHA.test(pinned||''))throw Error('No stable project revision.');
+  const content=await githubFile(repository,pinned,file,signal,previewOnly);
+  if(content===null)throw Error('Project file unavailable.');
+  if(new TextEncoder().encode(content).byteLength>(previewOnly?KiCadBrowserData.PREVIEW_BYTE_LIMIT:KiCadBrowserData.fileByteLimit(file)))throw Error('Project file exceeds its size limit.');
+  return {path:file,content,...(previewOnly?{snapshotRef:pinned}:{})};
 }
 async function openProjectWindow(repository,ref,file){
   if(!KiCadBrowserData.validRepository(repository)||!KiCadBrowserData.validRef(ref)||!KiCadGitHub.filePath(file))throw new Error('Invalid project location.');
@@ -682,10 +716,11 @@ async function githubAsset(repository, ref, file, pdf = false) {
   const timeout = setTimeout(() => controller.abort(), 30000);
   let response;
   try {
-    response = await fetch(url, { headers: await githubReadHeaders({ Accept: "application/vnd.github.raw+json" }), credentials: "omit", cache: "no-store",
+    const requestHeaders = await githubReadHeaders({ Accept: "application/vnd.github.raw+json" });
+    response = await fetch(url, { headers: requestHeaders, credentials: "omit", cache: "no-store",
     redirect: "error", signal: controller.signal });
     if (response.status === 404) throw new Error("GitHub 3D model retrieval returned HTTP 404: the model may be absent or your extension account lacks access to this private repository. Check the saved model path and token repository permissions.");
-    if (!response.ok) throw githubReadError(response);
+    if (!response.ok) throw githubReadError(response, Boolean(requestHeaders.Authorization));
     const jsonBody = response.headers.get("content-type")?.includes("json");
     const responseLimit = jsonBody ? Math.ceil(assetMax * 1.5) : assetMax;
     if (Number(response.headers.get("content-length")) > responseLimit) {
@@ -1057,7 +1092,7 @@ async function openCommentDraft(value, options = {}) {
     if(options.targetType&&!validNumber(number)||destination==='pull-request'&&!validNumber(number)||number!==undefined&&!validNumber(number))throw Error('Enter a positive website thread number.');
     if(options.targetNumber!==undefined&&!options.targetType)throw Error('Existing thread type is required.');
     const {attachments,capture,...metadata}=note;
-    const body=KiCadReviewComments.toMarkdown({...metadata,...(capture?{capture}:{} )})+(attachments?.length?'\n\nAttachments are saved locally. Attach them manually on the provider website.':'');
+    const body=KiCadReviewComments.toMarkdown({...metadata,...(capture?{capture}:{})},{localAttachments:Boolean(attachments?.length)});
     const title='KiCad review: '+note.text.split(/\r?\n/)[0].slice(0,180);
     let url=host+'/'+repository+(number?(provider==='gitlab'?'/-/issues/':destination==='discussion'?'/discussions/':destination==='pull-request'?'/pull/':'/issues/')+number:provider==='gitlab'?'/-/work_items/new':destination==='discussion'?'/discussions/new':'/issues/new');
     let classicIssueUrl=provider==='gitlab'&&!number&&destination==='issue'?host+'/'+repository+'/-/issues/new':null;
@@ -1407,9 +1442,9 @@ async function gitlabDispatch(message, sender,signal) {
       const snapshot=await api.resolve(repository,ref,file);
       return recentSnapshot(await KiCadBrowserData.loadProject(repository,snapshot.sha,file,api.file,api.directory,'gitlab',api.schematics),snapshot.sha);
     }
-    case 'project-inventory': return api.inventory(repository,ref,file);
+    case 'project-inventory': return api.inventory(repository,ref,file,{analysisOnly:message.analysisOnly===true});
     case 'repo-model-index': return api.modelIndex(repository,ref);
-    case 'project-file': return api.projectFile(repository,ref,file);
+    case 'project-file': return api.projectFile(repository,ref,file,{previewOnly:message.previewOnly===true});
     case 'project-search-files': return api.search(repository,ref,file);
     case 'revision-resolve': return api.resolve(repository,ref,file);
     case 'revision-branches': return api.branches(repository,ref,file);
@@ -1850,9 +1885,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!optionsSender(sender)) throw new Error('Only extension options can test account access.');
         if (!validRepository(message.repository)) throw new Error('Enter owner/repository or its GitHub URL.');
         if (!(await KiCadGitHubReviewApi.tokenStatus()).configured) throw new Error('The extension session is signed out or expired. Sign in again before testing access.');
-        const user = await githubJson('https://api.github.com/user');
-        const repository = await githubJson(`https://api.github.com/repos/${message.repository}`);
-        if (typeof user.login !== 'string' || !validRepository(repository.full_name)) throw new Error('GitHub returned an unexpected account or repository response.');
+        let user, repository;
+        try {
+          user = await githubJson('https://api.github.com/user');
+        } catch (error) {
+          throw new Error('Connected account check failed. ' + error.message);
+        }
+        if (!/^[a-z0-9][a-z0-9-]{0,38}$/i.test(user.login || '')) throw new Error('GitHub returned an unexpected account response.');
+        try {
+          repository = await githubJson(`https://api.github.com/repos/${message.repository}`);
+        } catch (error) {
+          throw new Error(`Signed in as @${user.login}. Repository access check failed. ` + error.message);
+        }
+        if (!validRepository(repository.full_name)) throw new Error('GitHub returned an unexpected repository response.');
         return { login: user.login, repository: repository.full_name, private: Boolean(repository.private),
           organization: repository.owner?.type === 'Organization', issuesEnabled: repository.has_issues !== false,
           defaultBranch: repository.default_branch, readable: repository.permissions?.pull !== false };
@@ -1954,7 +1999,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const content=await githubFile(message.repository,message.ref,path);if(content===null)throw new Error("Report was not found at this revision.");if(new TextEncoder().encode(content).byteLength>4*1024*1024)throw new Error("Rule report exceeds 4 MiB.");return {content,path};
       }
       case "project-inventory":
-        if(!viewerSender(sender)&&!pdfSender(sender)&&!analysisSender(sender)&&!fabricationSender(sender)&&!bomSender(sender))throw new Error('Only extension viewers can inspect project files.');return projectInventory(message.repository,message.ref,message.file);
+        if(!viewerSender(sender)&&!pdfSender(sender)&&!analysisSender(sender)&&!fabricationSender(sender)&&!bomSender(sender))throw new Error('Only extension viewers can inspect project files.');return projectInventory(message.repository,message.ref,message.file,undefined,message.analysisOnly===true);
       case 'repository-branches':
         if(!viewerSender(sender))throw Error('Only extension viewers can browse repository branches.');return repositoryBranches(message.repository,message.ref);
       case 'repository-tree':
@@ -1968,7 +2013,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'revision-resolve':
         if(!viewerSender(sender))throw new Error('Only extension viewers can resolve revisions.');return revisionResolve(message.repository,message.ref,message.file);
       case "project-file":
-        if(!viewerSender(sender)&&!pdfSender(sender)&&!analysisSender(sender)&&!fabricationSender(sender)&&!bomSender(sender))throw new Error('Only extension viewers can read project settings.');return projectFile(message.repository,message.ref,message.file);
+        if(!viewerSender(sender)&&!pdfSender(sender)&&!analysisSender(sender)&&!fabricationSender(sender)&&!bomSender(sender))throw new Error('Only extension viewers can read project settings.');return projectFile(message.repository,message.ref,message.file,undefined,message.previewOnly===true);
       case "open-project-overview":
         if(!viewerSender(sender))throw new Error('Only extension viewers can open projects.');return openProjectWindow(message.repository,message.ref,message.file);
       case "project-search-files":

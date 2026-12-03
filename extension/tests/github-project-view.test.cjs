@@ -73,3 +73,20 @@ test('companion discovery retains nested drawings and widens to sibling folders 
  const onlyLocal=create({data,paths,buffer:{inventory:async(repository,sha,signal,options)=>{assert.equal(options.scoped,true,'do not widen a usable local project inventory');return {snapshotRef:sha,files:wide,warnings:[]};}}});
  assert.deepEqual((await onlyLocal.read({type:'drawing-files',repository:'public/hierarchy',ref:fixture.sha,file:'design/sch/root.kicad_sch'})).files,result.files);
 });
+
+test('preview uses bounded raw GitHub bytes and never falls back to text retrieval',async()=>{
+ const file='sim/wave.txt',request={type:'project-file',repository:'public/board',ref:fixture.sha,file,previewOnly:true};
+ let content=Buffer.from('time voltage');
+ const api=create({data,paths,buffer:{
+  file:async()=>assert.fail('Preview cannot use GitHub JSON blob fallback.'),
+  asset:async(repository,sha,path,limit)=>{
+   assert.deepEqual([repository,sha,path,limit],[request.repository,fixture.sha,file,512*1024]);
+   return content&&{base64:content.toString('base64')};
+  }
+ }});
+ assert.deepEqual(await api.read(request),{path:file,content:'time voltage',snapshotRef:fixture.sha});
+ content=Buffer.alloc(512*1024+1,65);
+ await assert.rejects(api.read(request),/512 KiB/);
+ content=null;
+ await assert.rejects(api.read(request),/preview is unavailable/);
+});

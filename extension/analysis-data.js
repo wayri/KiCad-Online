@@ -3,8 +3,11 @@
  'use strict';
  const MAX_BYTES=64*1024*1024,MAX_ROWS=200000,MAX_FIELDS=4000,MAX_CELLS=4000000;
  const emerge=root.KiCadAnalysisEMerge||(typeof require==='function'?require('./analysis-emerge.js'):null);
- const candidate=path=>emerge?.candidate(path)||/\.(wbk|raw|csv|tsv|html?|json|txt)$/i.test(path);
- const familyLabels={kicad:'KiCad / SPICE simulation',wayricad:'wayriCAD analysis',emerge:'EMerge results',other:'Other / unclassified exports'};
+ const waveformPath=path=>/\.(raw|fft|prn|csv|tsv)$/i.test(path);
+ const spiceSourcePath=path=>/\.(asc|cir|net|sp|spi|spice|ckt|scs|plt)$/i.test(path);
+ const rawPath=path=>/\.(raw|fft)$/i.test(path);
+ const candidate=path=>emerge?.candidate(path)||waveformPath(path)||spiceSourcePath(path)||/\.(wbk|html?|json|txt)$/i.test(path);
+ const familyLabels={kicad:'KiCad / SPICE simulation',spice:'SPICE files and results',wayricad:'wayriCAD analysis',emerge:'EMerge results',other:'Other / unclassified exports'};
  // Classification is a presentation hint, never proof of producer or source identity.
  // Only source hashes and saved coordinate bindings authorize PCB overlay placement.
  function family(path,report){
@@ -14,6 +17,7 @@
    const producer=['schema','generator','tool'].map(key=>typeof source[key]==='string'?source[key].slice(0,512):'').join(' ');
    if(/(?:wayricad|quick[_. -]?(?:pi|si|therm)|mechanical[_. -]?check)/i.test(producer)||source.quick_therm||source.thermal_network||source.mesh?.triangles&&Array.isArray(source.result?.potential_V))return 'wayricad';
   }
+  if(report?.spice||spiceSourcePath(path)||/\.(fft|prn)$/i.test(path))return 'spice';
   if(/\.(wbk|raw)$/i.test(path))return 'kicad';
   if(/\.pocket-kivi\.json$/i.test(path))return 'wayricad';
   if(/(?:^|[/_. -])(?:wayricad|quick[_. -]?(?:pi|si|therm)|mechanical[_. -]?check)(?:[/_. -]|$)/i.test(path))return 'wayricad';
@@ -166,6 +170,7 @@
  // Keep the source spelling: case folding or stripping sheet paths can bind
  // equal local names from unrelated sheets. Expressions are not single nets.
  function signalMetadata(name,type){
+  if(type==='device_current')type='current';
   const voltage=/^v\(([^(),]+)\)(\d+)?$/i.exec(name),current=/^i\(([^(),]+)\)$/i.exec(name);
   if(voltage&&(!type||type==='voltage'))return {expression:name,quantity:'voltage',unit:'V',net:voltage[1],...(voltage[2]?{run:voltage[2]}:{})};
   if(current&&(!type||type==='current'))return {expression:name,quantity:'current',unit:'A',device:current[1]};
@@ -175,31 +180,148 @@
  function* nonemptyLines(text,start=0,end=text.length){
   while(start<end){let next=text.indexOf('\n',start);if(next<0||next>end)next=end;const line=text.slice(start,next).trim();start=next+1;if(line)yield line;}
  }
- function raw(text){
-  if(/(?:^|\n)Binary:/i.test(text))throw Error('Binary SPICE raw data is not supported. Export ASCII raw data or KiCad CSV.');
-  const variableStart=text.search(/^Variables:[ \t]*\r?$/im),valuesStart=text.search(/^Values:[ \t]*\r?$/im);
-  if(variableStart<0||valuesStart<=variableStart)throw Error('Expected an ASCII SPICE raw file with Variables and Values sections.');
-  if(variableStart>1024*1024||valuesStart-variableStart>1024*1024)throw Error('SPICE header exceeds the 1 MiB metadata budget.');
-  const header=text.slice(0,variableStart),field=name=>{const matches=[...header.matchAll(new RegExp('^'+name+':[ \\t]*(.*)\\r?$','gim'))];if(matches.length!==1)throw Error('Missing or duplicate SPICE '+name+' header.');return matches[0][1].trim();};
+ function fileBytes(value){
+  if(ArrayBuffer.isView(value))return new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+  return value instanceof ArrayBuffer?new Uint8Array(value):null;
+ }
+ function encoding(bytes){
+  if(bytes[0]===0xff&&bytes[1]===0xfe||bytes[0]>0&&bytes[1]===0&&bytes[3]===0)return 'utf-16le';
+  if(bytes[0]===0xfe&&bytes[1]===0xff||bytes[0]===0&&bytes[2]===0)return 'utf-16be';
+  return 'utf-8';
+ }
+ function decodeText(bytes){
+  const name=encoding(bytes);
+  try{return new TextDecoder(name,{fatal:true}).decode(bytes);}
+  catch(error){if(name!=='utf-8')throw Error('Invalid SPICE text encoding.');return new TextDecoder('windows-1252').decode(bytes);}
+ }
+ function rawHeader(input){
+  const bytes=fileBytes(input);
+  const decoder=bytes?new TextDecoder(encoding(bytes)):null;
+  const limit=2*1024*1024;
+  const head=bytes?decoder.decode(bytes.subarray(0,limit)):input.slice(0,limit);
+  const marker=/^(Values|Binary):[ \t]*\r?$/im.exec(head);
+  if(!marker||marker.index>=limit)throw Error('Expected SPICE Variables and Values or Binary sections within the header budget.');
+  const binary=marker[1].toLowerCase()==='binary';
+  if(binary&&!bytes)throw Error('Binary SPICE data requires the original file bytes. Open the .raw or .fft file from disk.');
+  const bodyAt=marker.index+marker[0].length+1;
+  let offset=0;
+  if(binary){
+   const prefix=head.slice(0,bodyAt);
+   const width=decoder.encoding.startsWith('utf-16')?2:1;
+   const low=decoder.encoding==='utf-16be'?1:0;
+   let lines=prefix.split('\n').length-1;
+   while(lines&&offset+width<=Math.min(bytes.length,limit)){
+    if(bytes[offset+low]===10&&(width===1||bytes[offset+1-low]===0))lines--;
+    offset+=width;
+   }
+   if(lines||!prefix.endsWith('\n'))throw Error('Incomplete binary SPICE header.');
+  }
+  return {metadata:head.slice(0,marker.index),binary,
+   data:binary?bytes.subarray(offset):bytes?decodeText(bytes).slice(bodyAt):input.slice(bodyAt)};
+ }
+ function binaryRows(bytes,{count,points,complex,fast,ltspice,ltTime,operatingPoint}){
+  const samples=bytes.byteLength/points;
+  const precision=complex?16:8;
+  const mixed=ltspice&&!complex&&samples===8+(count-1)*4;
+  const width=column=>mixed&&column!==0?4:precision;
+  if(samples!==(mixed?8+(count-1)*4:count*precision))
+   throw Error('Unsupported binary SPICE payload size. The file may contain multiple plots, unsupported precision, or incomplete data.');
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),rows=[];
+  for(let point=0;point<points;point++){
+   const row=[];let before=0;
+   for(let column=0;column<count;column++){
+    const n=width(column),offset=fast?before*points+point*n:point*samples+before;
+    const value=n===4?view.getFloat32(offset,true):view.getFloat64(offset,true);
+    const imaginary=complex?view.getFloat64(offset+8,true):0;
+    if(!Number.isFinite(value)||!Number.isFinite(imaginary))throw Error('Invalid binary SPICE sample.');
+    if(column===0&&!operatingPoint&&imaginary!==0)throw Error('Complex SPICE sweep axes are not supported.');
+    row.push(column===0&&ltTime?Math.abs(value):value);
+    if(complex&&(column!==0||operatingPoint))row.push(imaginary);
+    before+=n;
+   }
+   rows.push(row);
+  }
+  return rows;
+ }
+ function raw(input){
+  const {metadata,data,binary}=rawHeader(input);
+  const variableStart=metadata.search(/^Variables:[ \t]*\r?$/im);
+  if(variableStart<0)throw Error('Missing SPICE variable header.');
+  if(variableStart>1024*1024||metadata.length-variableStart>1024*1024)throw Error('SPICE header exceeds the 1 MiB metadata budget.');
+  const header=metadata.slice(0,variableStart),field=name=>{const matches=[...header.matchAll(new RegExp('^'+name+':[ \\t]*(.*)\\r?$','gim'))];if(matches.length!==1)throw Error('Missing or duplicate SPICE '+name+' header.');return matches[0][1].trim();};
   const dimensions=[field('No\\. Variables'),field('No\\. Points')];
   const count=Number(dimensions[0]),points=Number(dimensions[1]),flags=field('Flags').toLowerCase().split(/\s+/),complex=flags.includes('complex');
-  if(flags.length!==1||!['real','complex'].includes(flags[0]))throw Error('Unsupported SPICE flags; export one padded real or complex plot.');
+  if(flags.includes('real')===complex||flags.some(flag=>!['real','complex','forward','log','stepped','fastaccess','double','padded'].includes(flag)))
+   throw Error('Unsupported SPICE flags; open a padded real or complex waveform.');
   if(!dimensions.every(v=>/^\d+$/.test(v))||!count||count>256||!Number.isSafeInteger(points)||points<1||points>MAX_ROWS||points*count*(complex?2:1)>MAX_CELLS)throw Error('Invalid or excessive SPICE dimensions.');
-  const variables=[];for(const line of nonemptyLines(text,text.indexOf('\n',variableStart)+1,valuesStart)){const m=line.match(/^(\d+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/);if(variables.length>=count||!m||Number(m[1])!==variables.length)throw Error('Invalid SPICE variable declaration or index.');if(/\bdims=/.test(m[4]||''))throw Error('Variable-specific SPICE dimensions are not supported.');variables.push({name:m[2],unit:m[3],attributes:m[4]||'',signal:signalMetadata(m[2],m[3])});}
+  const variables=[];for(const line of nonemptyLines(metadata,metadata.indexOf('\n',variableStart)+1)){const m=line.match(/^(\d+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/);if(variables.length>=count||!m||Number(m[1])!==variables.length)throw Error('Invalid SPICE variable declaration or index.');if(/\bdims=/.test(m[4]||''))throw Error('Variable-specific SPICE dimensions are not supported.');variables.push({name:m[2],unit:m[3],signal:signalMetadata(m[2],m[3])});}
   if(count!==variables.length||new Set(variables.map(v=>v.name)).size!==count)throw Error('Invalid or duplicate SPICE variables.');
-  const lines=nonemptyLines(text,text.indexOf('\n',valuesStart)+1);
-  const rows=[];for(let p=0;p<points;p++){const row=[];for(let v=0;v<count;v++){
-   const next=lines.next();if(next.done)throw Error('Incomplete SPICE raw samples.');let value=next.value;if(v===0){const m=value.match(/^(\d+)\s+(.*)$/);if(!m||Number(m[1])!==p)throw Error('Invalid SPICE sample index.');value=m[2];}
-   const pair=value.split(',').map(numeric);if(pair.some(n=>n===null)||pair.length!==(complex?2:1))throw Error('Invalid SPICE sample value.');if(v===0&&complex&&pair[1]!==0)throw Error('Complex SPICE sweep axes are not supported; their imaginary values cannot be discarded.');if(v===0)row.push(pair[0]);else row.push(...pair);
-  }rows.push(row);}
-  if(!lines.next().done)throw Error('Incomplete SPICE raw samples or trailing concatenated plots.');
+  const fields=[];for(const line of nonemptyLines(header)){if(fields.length>=MAX_FIELDS)throw Error('Too many SPICE metadata fields.');const colon=line.indexOf(':');fields.push({path:colon<0?'Header':line.slice(0,colon),value:colon<0?line:line.slice(colon+1).trim()});}
+  const title=fields.find(f=>f.path.toLowerCase()==='plotname')?.value||'SPICE waveform samples';
+  const ltspice=/^Command:.*LTspice/im.test(header),ltTime=ltspice&&variables[0].unit==='time';
+  const operatingPoint=points===1&&/operating point/i.test(title);
+  const rows=binary?binaryRows(data,{count,points,complex,fast:flags.includes('fastaccess'),ltspice,ltTime,operatingPoint}):[];
+  if(!binary){
+   const lines=nonemptyLines(data);
+   for(let p=0;p<points;p++){
+    const row=[];
+    for(let v=0;v<count;v++){
+     const next=lines.next();if(next.done)throw Error('Incomplete SPICE raw samples.');let value=next.value;
+     if(v===0){const m=value.match(/^(\d+)\s+(.*)$/);if(!m||Number(m[1])!==p)throw Error('Invalid SPICE sample index.');value=m[2];}
+     const pair=value.split(',').map(numeric);
+     if(pair.some(n=>n===null)||pair.length!==(complex?2:1))throw Error('Invalid SPICE sample value.');
+     if(v===0&&!operatingPoint){if(complex&&pair[1]!==0)throw Error('Complex SPICE sweep axes are not supported.');row.push(ltTime?Math.abs(pair[0]):pair[0]);}
+     else row.push(...pair);
+    }
+    rows.push(row);
+   }
+   if(!lines.next().done)throw Error('Incomplete SPICE samples or trailing concatenated plots.');
+  }
+  const kind=(binary?'Binary':'ASCII')+' SPICE simulation',spice=ltspice||binary;
+  const warnings=complex?['Complex traces are displayed as real and imaginary components in their saved units.']:[];
+  if(operatingPoint)return {kind,spice,fields,warnings,plots:[],tables:[{title,columns:complex?['Signal','Quantity','Real','Imaginary']:['Signal','Quantity','Value'],rows:variables.map((v,i)=>[v.name,v.signal.unit||v.unit,...rows[0].slice(i*(complex?2:1),(i+1)*(complex?2:1))])}]};
   const columns=[variables[0].name+' ('+variables[0].unit+')',...variables.slice(1).flatMap(v=>complex?[v.name+' real ('+v.unit+')',v.name+' imaginary ('+v.unit+')']:[v.name+' ('+v.unit+')'])];
   const table={title:'SPICE waveform samples',columns,rows},series=[];
-  // All declared variables remain available; tablePlot's generic preview limit
-  // is inappropriate for explicitly named simulator signals.
-  for(let v=1;v<count;v++)for(let part=0;part<(complex?2:1);part++){const column=1+(v-1)*(complex?2:1)+part;series.push({name:columns[column],signal:{...variables[v].signal,component:complex?part?'imaginary':'real':'real'},points:rows.map(row=>({x:row[0],y:row[column]}))});}
-  const fields=[];for(const line of nonemptyLines(header)){if(fields.length>=MAX_FIELDS)throw Error('Too many SPICE metadata fields.');const colon=line.indexOf(':');fields.push({path:colon<0?'Header':line.slice(0,colon),value:colon<0?line:line.slice(colon+1).trim()});}
-  return{kind:'ASCII SPICE simulation',tables:[table],plots:series.length?[{title:fields.find(f=>f.path.toLowerCase()==='plotname')?.value||table.title,xLabel:columns[0],series}]:[],fields,warnings:complex?['Complex traces are displayed as real and imaginary components in their saved units.']:[]};
+  for(let v=1;v<count;v++)for(let part=0;part<(complex?2:1);part++){
+   const column=1+(v-1)*(complex?2:1)+part;
+   series.push({name:columns[column],signal:{...variables[v].signal,component:part?'imaginary':'real'},points:rows.map(row=>({x:row[0],y:row[column]}))});
+  }
+  return {kind,spice,tables:[table],plots:series.length?[{title,xLabel:columns[0],series}]:[],fields,warnings};
+ }
+ function printTable(text,path){
+  const lines=nonemptyLines(text),heading=lines.next().value;
+  if(!heading)throw Error('The SPICE table is empty.');
+  if(/[,\t]/.test(heading)&&!/^\s*index\s/i.test(heading))return {...csv(text,path),spice:true};
+  const columns=heading.split(/\s+/),indexed=/^index$/i.test(columns[0]);
+  if(columns.length>256||columns.length<(indexed?3:2))throw Error('Invalid SPICE table columns.');
+  if(indexed)columns.shift();
+  const rows=[];
+  for(const line of lines){
+   if(/^End of (?:Xyce|SPICE)\b/i.test(line))break;
+   if(rows.length>=MAX_ROWS||(rows.length+1)*columns.length>MAX_CELLS)throw Error('SPICE table exceeds its sample budget.');
+   const values=line.split(/\s+/).map(numeric);
+   if(indexed){const index=values.shift();if(!Number.isSafeInteger(index)||index<0)throw Error('Invalid SPICE print row index.');}
+   if(values.length!==columns.length||values.some(value=>value===null))throw Error('Invalid SPICE table row.');
+   rows.push(values);
+  }
+  if(!rows.length)throw Error('The SPICE table has no saved samples.');
+  const table={title:path.split('/').at(-1),columns,rows},plot=tablePlot(table,256);
+  if(plot)for(const trace of plot.series)trace.signal=signalMetadata(trace.name);
+  return {kind:'SPICE print table',spice:true,tables:[table],plots:plot?[plot]:[],fields:[],warnings:[]};
+ }
+ function spiceSource(text,path){
+  const schematic=/\.asc$/i.test(path),settings=/\.plt$/i.test(path);
+  if(schematic&&!/^Version[ \t]+\d+[ \t]*\r?$/im.test(text))throw Error('Expected an LTspice .asc schematic.');
+  const fields=[];
+  for(const line of nonemptyLines(text)){
+   const directive=schematic?/^TEXT\s+\S+\s+\S+\s+\S+\s+\S+\s+!(.+)$/i.exec(line)?.[1]:line;
+   if(directive&&/^\.(tran|ac|dc|op|step|noise|tf|four|meas(?:ure)?|param|inc(?:lude)?|lib|options?)\b/i.test(directive)){
+    if(fields.length>=MAX_FIELDS)break;
+    fields.push({path:'Directive',value:directive.slice(0,8192)});
+   }
+  }
+  return {kind:schematic?'LTspice schematic source':settings?'LTspice plot settings':'SPICE netlist',
+   spice:true,fields,tables:[],plots:[],warnings:[settings?'Saved plot settings contain no samples.': 'Source is displayed as text. Run the circuit in your simulator, then open its saved result here.']};
  }
  function uncomment(text){let output='',quoted=false,escaped=false;for(let i=0;i<text.length;i++){const c=text[i];if(quoted){output+=c;if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')quoted=false;continue;}if(c==='"'){quoted=true;output+=c;}else if(c==='/'&&text[i+1]==='/'){while(i<text.length&&text[i]!=='\n')i++;output+='\n';}else if(c==='/'&&text[i+1]==='*'){const end=text.indexOf('*/',i+2);if(end<0)throw Error('Incomplete workbook comment.');i=end+1;output+=' ';}else output+=c;}return output;}
  function workbook(text){
@@ -260,15 +382,20 @@
   if(table)endTable();return {text:clean(text),tables};
  }
  function parse(path,content){
-  if(typeof content!=='string'||new TextEncoder().encode(content).length>MAX_BYTES)throw Error('Analysis file exceeds the 64 MiB viewer budget.');
-  content=content.replace(/^\uFEFF/,'');let result;
+  const bytes=fileBytes(content);
+  if((!bytes&&typeof content!=='string')||(bytes?.byteLength??new TextEncoder().encode(content).length)>MAX_BYTES)throw Error('Analysis file exceeds the 64 MiB viewer budget.');
+  if(!rawPath(path))content=(bytes?decodeText(bytes):content).replace(/^\uFEFF/,'');
+  let result;
   if(emerge?.candidate(path))return emerge.parse(path,content);
   if(/\.(csv|tsv)$/i.test(path))result=csv(content,path);
-  else if(/\.raw$/i.test(path))result=raw(content);
+  else if(rawPath(path))result=raw(content);
+  else if(/\.prn$/i.test(path))result=printTable(content,path);
+  else if(spiceSourcePath(path))result=spiceSource(content,path);
+  else if(/\.txt$/i.test(path)&&/^(?:time|frequency|freq\.|v-sweep)\t[^\r\n]+/i.test(content))result={...csv(content,path),spice:true};
   else if(/\.(json|wbk)$/i.test(path)){try{const saved=/\.wbk$/i.test(path)?workbook(content):JSON.parse(content);if(/\.json$/i.test(path)&&emerge?.recognizes(saved))return emerge.parse(path,saved);result=json(saved,path);}catch(e){if(e instanceof SyntaxError)throw Error('Unsupported or incomplete JSON workbook/report.');throw e;}}
   else if(/\.html?$/i.test(path)){const saved=htmlReport(content);result={kind:'Saved HTML report',fields:[{path:'Report text',value:saved.text}],tables:saved.tables,plots:[],warnings:['Report scripts and external resources are never executed. HTML is read as plain text and tables; styling and nested table layout are not preserved.'],html:content};}
   else if(/\.txt$/i.test(path))result={kind:'Saved text report',fields:[{path:'Report text',value:content.slice(0,512000)}],tables:[],plots:[],warnings:[]};
-  else throw Error('Open a JSON report, KiCad .wbk, CSV/TSV export, HTML report or ASCII SPICE .raw file.');
+  else throw Error('Open a saved simulation result, SPICE source, KiCad workbook or analysis report.');
   const sourceFamily=family(path,result);
   return {...result,path,title:path.split('/').at(-1),family:sourceFamily,familyLabel:familyLabels[sourceFamily]};
  }
@@ -307,5 +434,5 @@
   if(!a||!b||a.name!==b.name||a.unit!==b.unit||a.axis!==b.axis)return null;
   return {dx:b.x-a.x,...(Number.isFinite(a.y)&&Number.isFinite(b.y)?{dy:b.y-a.y,distance:Math.hypot(b.x-a.x,b.y-a.y)}:{}),delta:a.value===null||b.value===null?null:b.value-a.value};
  }
- const API={htmlReport,parse,candidate,family,familyLabels,numeric,delimited,tablePlot,cellBounds,frameValues,probe,probeDifference,MAX_BYTES};root.KiCadAnalysisData=API;if(typeof module==='object'&&module.exports)module.exports=API;
+ const API={htmlReport,parse,candidate,waveformPath,spiceSourcePath,rawPath,fileBytes,decodeText,family,familyLabels,numeric,delimited,tablePlot,cellBounds,frameValues,probe,probeDifference,MAX_BYTES};root.KiCadAnalysisData=API;if(typeof module==='object'&&module.exports)module.exports=API;
 })(globalThis);

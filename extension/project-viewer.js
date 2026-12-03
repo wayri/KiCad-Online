@@ -2,28 +2,64 @@
 (()=>{'use strict';
  const runtimeSend=(message,options)=>globalThis.KiCadChunkedReplies?globalThis.KiCadChunkedReplies.send(chrome.runtime,message,options):chrome.runtime.sendMessage(message);
  const params=new URLSearchParams(globalThis.KiCadVSCodeContext?.search??location.search),repository=params.get('repository'),rootFile=params.get('file');const provider=params.get('provider')||'github',providerContext=provider==='gitlab'?{provider,host:params.get('host')||'https://gitlab.com'}:{};const initialRef=params.get('ref')||params.get('head');let ref=initialRef,active=rootFile,inventory=[],settings=null,source='',tab='overview',canvas=null,epoch=0,disposed=false,totalGerberBytes=0,measure=false,start=null,end=null;
+ const namedBranch=globalThis.KiCadProjectLaunch?.branchName(params.get('historyBranch')||initialRef)||'';
  const pullNumber=params.get('pullNumber'),pullRepository=params.get('pullRepository'),reviewContext=pullNumber?{headRepository:repository,pullNumber,pullRepository,...(params.get('base')?{base:params.get('base')}:{})}:{};
  const comparisonWarning=pullNumber&&!params.get('base')?'PR head loaded; merge-base comparison unavailable. ':'';
  const $=id=>document.getElementById(id),node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;},layers=new Map(),colors=['#e67c6b','#6199ef','#e4c066','#78cbb0','#d599de','#b4cf78'];
  const drawing=path=>/\.(kicad_(sch|pcb)|sch|brd|schdoc|pcbdoc)$/i.test(path),gerber=path=>KiCadGerberRenderer.isFabricationPath(path);
  const status=text=>$('projectStatus').textContent=text,warning=text=>$('projectWarnings').textContent=comparisonWarning+text;
- function localAlternative(){
-  if(globalThis.KiCadVSCodeContext||globalThis.KiCadLocalRuntime)return;
-  const help=node('span','Viewing needs no GitHub/GitLab app authorization. If your organization permits local downloads, download ZIP from its repository website, extract it and open that folder. Rendering stays on this device.');help.className='repository-local-help';
-  const local=node('a','Open downloaded project folder');local.href=chrome.runtime.getURL('local-viewer.html');local.target='_blank';local.rel='noopener noreferrer';$('projectStatus').append(help,local);
+ let inventoryFailure=null;
+ function clearRecovery(){
+  const card=$('projectRecovery');
+  card.hidden=true;
+  card.replaceChildren();
+  document.body.classList.remove('project-load-failed');
+ }
+ function showRecovery(path,error){
+  const local=Boolean(globalThis.KiCadLocalRuntime||(globalThis.KiCadVSCodeContext&&!globalThis.KiCadAndroidOnline));
+  const providerName=provider==='gitlab'?'GitLab':'GitHub';
+  const card=$('projectRecovery'),heading=node('h2','Couldn’t open this project file');
+  heading.id='projectRecoveryHeading';
+  const summary=node('p',inventoryFailure?'The file list and the requested file couldn’t be loaded.':'The requested file couldn’t be loaded. You can still choose another file from the project tree.');
+  const locationLabel=node('p',path+(ref?' · '+ref:''));
+  locationLabel.className='project-recovery-file';
+  const actions=node('div');
+  actions.className='project-recovery-actions';
+  const retry=button(inventoryFailure?'Retry project':'Retry file',()=>retryLoad());
+  retry.className='project-recovery-primary';
+  actions.append(retry);
+  const link=(label,href)=>{
+   const anchor=node('a',label);
+   anchor.href=href;anchor.target='_blank';anchor.rel='noopener noreferrer';
+   return anchor;
+  };
+  if(!local){
+   const projectURL=globalThis.KiCadProjectLaunch?.repositoryProjectsURL({repository,ref,file:path,...providerContext},name=>chrome.runtime.getURL(name));
+   const repositoryURL=projectURL&&new URL(projectURL,location.href).searchParams.get('source');
+   if(repositoryURL)actions.append(link('Open on '+providerName,repositoryURL));
+   actions.append(link('Open local workspace',chrome.runtime.getURL('local-viewer.html')));
+  }
+  const help=!local&&inventoryFailure?node('p','If your browser session expired, sign in on '+providerName+' in this profile, then retry. To work from a downloaded ZIP, extract it and open the folder in the local workspace.'):null;
+  const details=node('details');
+  details.append(node('summary','Error details'),node('p',error.accessIssue?.message||error.message));
+  if(error.accessIssue?.action)details.append(node('p',error.accessIssue.action));
+  if(inventoryFailure&&inventoryFailure.message!==error.message)details.append(node('p',inventoryFailure.accessIssue?.message||inventoryFailure.message));
+  card.replaceChildren(heading,summary,locationLabel,actions,...(help?[help]:[]),details);
+  card.hidden=false;
+  document.body.classList.add('project-load-failed');
+  status('');
  }
  async function request(type,extra={},signal){
   const scoped=Boolean(signal&&['project-file','project-inventory'].includes(type)&&!globalThis.KiCadLocalRuntime&&(!globalThis.KiCadVSCodeContext||globalThis.KiCadAndroidRuntime)),loadId=globalThis.crypto?.randomUUID?.()||('project-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
   if(signal?.aborted)throw signal.reason||Error('Loading stopped.');
   const pending=runtimeSend({type,repository,ref,...extra,...providerContext,...(scoped?{loadId}:{})},{signal});
   const result=signal?await new Promise((resolve,reject)=>{let settled=false;const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);signal.removeEventListener('abort',abort);error?reject(error):resolve(value);};const abort=()=>{if(scoped)void runtimeSend({type:'load-cancel',loadId,...providerContext}).catch(()=>{});finish(signal.reason||Object.assign(Error('Loading stopped.'),{name:'AbortError'}));};const timer=setTimeout(()=>{if(scoped)void runtimeSend({type:'load-cancel',loadId,...providerContext}).catch(()=>{});finish(Error('Loading stopped after 5 minutes. Retry this file.'));},300000);signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();Promise.resolve(pending).then(value=>finish(null,value),error=>finish(error));}):await pending;
-  if(result?.accessIssue)globalThis.KiCadStartupHealth?.showAccessIssue(result.accessIssue);
-  if(!result?.ok)throw Error(result?.error||'Project request failed.');return result.result;
+  if(!result?.ok){const error=Error(result?.error||'Project request failed.');error.accessIssue=result?.accessIssue;if(!['project-inventory','project-file'].includes(type)&&error.accessIssue)globalThis.KiCadStartupHealth?.showAccessIssue(error.accessIssue);throw error;}return result.result;
  }
  function button(label,fn){const n=node('button',label);n.type='button';n.onclick=fn;return n;}
  if(params.get('projectOnly')!=='1'&&!globalThis.KiCadVSCodeContext&&!globalThis.KiCadAndroidRuntime&&['chrome-extension:','moz-extension:'].includes(location.protocol)){
   const projects=button('Projects',()=>{
-   const url=globalThis.KiCadProjectLaunch?.repositoryProjectsURL({repository,ref,file:rootFile,...providerContext},p=>chrome.runtime.getURL(p));
+   const url=globalThis.KiCadProjectLaunch?.repositoryProjectsURL({repository,ref,file:rootFile,branch:namedBranch,...providerContext},p=>chrome.runtime.getURL(p));
    globalThis.open(url||chrome.runtime.getURL('dashboard.html'),'_blank','noopener');
   });
   projects.title='Projects in this repository';
@@ -31,7 +67,7 @@
  }
  let setupReturnTab='overview',settingsPainted=null;
  function activate(name){if(settings&&['settings','constraints','stackup'].includes(name)&&settingsPainted!==settings){settingsPainted=settings;renderSettings();stackup();}document.body.classList.toggle('focus-drawing',name==='overview'&&Boolean(previewFrame)&&!homeVisible);if(name==='constraints'&&tab!=='constraints')setupReturnTab=tab;document.body.classList.toggle('board-setup-active',name==='constraints');tab=name;for(const id of ['overview','settings','constraints','stackup','gerber','analysis','html','source']){$(id+'Panel').hidden=id!==name;$(id+'Tab').setAttribute('aria-pressed',String(id===name));}if(name==='analysis')showAnalysis();if(name==='gerber'){ensureCanvas();canvas.resize();canvas.draw();}}
- const analysisFile=path=>/\.(json|csv|tsv|wbk|raw|html?|egres|s[1-9][0-9]?p)$/i.test(path)||/\.txt$/i.test(path)&&/(report|analysis|sim|thermal|mechanic)/i.test(path);
+ const analysisFile=path=>/\.(json|csv|tsv|wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|html?|egres|s[1-9][0-9]?p)$/i.test(path)||/\.txt$/i.test(path)&&/(report|analysis|sim|thermal|mechanic)/i.test(path);
  function showAnalysis(){
   const list=$('analysisReportList'),host=$('analysisPreviewHost');list.replaceChildren();for(const file of inventory.filter(f=>analysisFile(f.path)))list.append(button(file.path,()=>load(file.path)));
   if(globalThis.KiCadVSCodeContext&&!globalThis.KiCadAndroidRuntime){const info=node('p','Saved analysis, simulation and KiCad Monkey reports open in their own Results tab.');host.replaceChildren(info);if(analysisFile(active))host.append(button('Open saved report',async()=>{try{await KiCadEngineeringLauncher.open('analysis-viewer.html',{repository,ref,file:active,...providerContext});}catch(error){info.textContent=error.message;}}));return;}
@@ -107,6 +143,7 @@
  }
  function associateBoard(path){const select=$('boardSetup');if(/\.kicad_(pro|pcb)$/i.test(path)){const candidate=path.replace(/\.kicad_pro$/i,'.kicad_pcb');select.value=inventory.some(f=>f.path===candidate)?candidate:'';$('loadBoardSetup').disabled=!select.value;}}
  async function load(path,preferredTab=null){
+  clearRecovery();
   if(KiCadGerberRenderer.isJobPath(path)){active=path;activate('overview');$('overviewContent').replaceChildren();const fabrication=node('iframe');fabrication.title='Fabrication job: '+path;fabrication.src=chrome.runtime.getURL('gerber-viewer.html')+'?'+new URLSearchParams({repository,ref,file:path,...providerContext});fabrication.style.cssText='width:100%;height:75vh;border:0';$('drawingPreview').replaceChildren(fabrication);$('projectFile').textContent=path;renderTree();status('Viewing fabrication job · '+ref);return;}
 
   if(/\.pdf$/i.test(path)){active=path;activate('overview');$('overviewContent').replaceChildren();const pdf=node('iframe');pdf.title='PDF document: '+path;pdf.src=chrome.runtime.getURL('pdf-viewer.html')+'?'+new URLSearchParams({repository,ref,file:path,...providerContext});pdf.style.cssText='width:100%;height:75vh;border:0';$('drawingPreview').replaceChildren(pdf);$('projectFile').textContent=path;renderTree();status('Viewing PDF · '+ref);return;}
@@ -126,10 +163,19 @@
      const bytes=content.length*2;if(bytes<=96*1024*1024){if(cached){parsedBytes-=cached.bytes;parsedSettings.delete(path);}while(parsedSettings.size&&(parsedBytes+bytes>96*1024*1024||parsedSettings.size>=3)){const [key,item]=parsedSettings.entries().next().value;parsedBytes-=item.bytes;parsedSettings.delete(key);}parsedSettings.set(path,{ref,source:content,settings,bytes});parsedBytes+=bytes;}
     }loading?.show('Displaying saved settings…');await globalThis.KiCadLoading?.paint();if(disposed||ticket!==epoch)return;warning(settings.warnings.filter(message=>!/^PCB geometry,|^This board has no saved physical stackup\./.test(message)).join('\n'));settingsPainted=null;if(/\.kicad_pcb$/i.test(path)){activate(preferredTab||'overview');if(!preferredTab)previewDrawing(path);}else activate(preferredTab||'overview');}
    overview();renderTree();status('Viewing saved source · '+ref);
-  }catch(error){if(!disposed&&ticket===epoch){$('projectFile').textContent=path.split('/').at(-1);status('Unable to load '+path+': '+error.message);localAlternative();}}finally{if(ticket===epoch)loading?.hide();}
+  }catch(error){if(!disposed&&ticket===epoch){
+    active=path;hierarchy=previewFrame=settings=null;source='';settingsPainted=null;
+    $('openDesign').hidden=true;$('loadBoardSetup').disabled=true;
+    for(const id of ['drawingPreview','overviewContent','analysisPreviewHost','htmlPreviewHost','projectSource','settingSections','constraintSections','stackupContent','settingValue'])$(id).replaceChildren();
+    $('projectFile').textContent=path.split('/').at(-1);$('projectFile').title=path;
+    $('projectBreadcrumb').textContent=path.includes('/')?path.slice(0,path.lastIndexOf('/')):'Project root';
+    warning('');activate('overview');renderTree();
+    if(inventoryFailure)retryLoad=()=>discover();
+    showRecovery(path,error);
+   }}finally{if(ticket===epoch)loading?.hide();}
  }
  function showHome(){homeVisible=true;document.body.classList.add('project-home');$('drawingPreview').hidden=true;activate('overview');overview();}
- function previewDrawing(path){homeVisible=false;document.body.classList.remove('project-home');$('drawingPreview').hidden=false;if(params.get('projectOnly')==='1'){overview();return;}hierarchy=null;previewFrame=null;renderTree();$('drawingPreview').replaceChildren();if(globalThis.KiCadVSCodeContext){$('drawingPreview').append(button('Open '+path.split('/').at(-1)+' drawing',openDrawing));return;}const frame=node('iframe');previewFrame=frame;frame.title='Read-only '+path;frame.src=chrome.runtime.getURL('browser-viewer.html')+'?'+new URLSearchParams({repository:pullRepository||repository,head:ref,file:path,projectShell:'1',...reviewContext,...providerContext});document.body.classList.add('has-drawing','focus-drawing');const controls=node('div');controls.className='preview-actions';const focusControl=button('Focus drawing',()=>{const focused=document.body.classList.toggle('focus-drawing');focusControl.textContent=focused?'Show project controls':'Focus drawing';focusControl.setAttribute('aria-pressed',String(focused));focusControl.title=focused?'Restore project files and setup controls without closing the drawing':'Hide project files and setup controls to maximize the drawing';});focusControl.textContent='Show project controls';focusControl.setAttribute('aria-pressed','true');focusControl.title='Hide project files and setup controls to maximize the drawing';controls.append(focusControl,button('Close preview',()=>{hierarchy=null;previewFrame=null;renderTree();$('drawingPreview').replaceChildren();document.body.classList.remove('has-drawing','focus-drawing');}));$('drawingPreview').append(controls,frame);}
+ function previewDrawing(path){homeVisible=false;document.body.classList.remove('project-home');$('drawingPreview').hidden=false;if(params.get('projectOnly')==='1'){overview();return;}hierarchy=null;previewFrame=null;renderTree();$('drawingPreview').replaceChildren();if(globalThis.KiCadVSCodeContext){$('drawingPreview').append(button('Open '+path.split('/').at(-1)+' drawing',openDrawing));return;}const frame=node('iframe');previewFrame=frame;frame.title='Read-only '+path;frame.src=chrome.runtime.getURL('browser-viewer.html')+'?'+new URLSearchParams({repository:pullRepository||repository,head:ref,file:path,projectShell:'1',...(namedBranch?{historyBranch:namedBranch}:{}),...(/\.kicad_pro$/i.test(rootFile)?{variantProject:rootFile}:{}),...reviewContext,...providerContext});document.body.classList.add('has-drawing','focus-drawing');const controls=node('div');controls.className='preview-actions';const focusControl=button('Focus drawing',()=>{const focused=document.body.classList.toggle('focus-drawing');focusControl.textContent=focused?'Show project controls':'Focus drawing';focusControl.setAttribute('aria-pressed',String(focused));focusControl.title=focused?'Restore project files and setup controls without closing the drawing':'Hide project files and setup controls to maximize the drawing';});focusControl.textContent='Show project controls';focusControl.setAttribute('aria-pressed','true');focusControl.title='Hide project files and setup controls to maximize the drawing';const close=button('×',()=>{hierarchy=null;previewFrame=null;renderTree();$('drawingPreview').replaceChildren();document.body.classList.remove('has-drawing','focus-drawing');});close.className='preview-close';close.title='Close preview';close.setAttribute('aria-label',close.title);controls.append(focusControl,close);$('drawingPreview').append(controls,frame);}
  async function openDrawing(){try{if(!drawing(active))return;if(params.get('projectOnly')==='1'){parent.postMessage({type:'kicad-review:project-drawing',file:active},location.origin);return;}if(globalThis.KiCadVSCodeContext)await request('open-project-file',{file:active});else{activate('overview');previewDrawing(active);}}catch(error){status(error.message);}}
  function ensureCanvas(){if(canvas)return;canvas=KiCadOwnedCanvas.mount($('gerberHost'),{pcb:true,dark:(document.body.dataset.drawingTheme||document.body.dataset.uiTheme)!=='light'});canvas.paperVisible=false;canvas.renderPrimitives=(ctx,camera,view)=>{
    for(const layer of layers.values()){if(!layer.visible)continue;const film=layer.film||(layer.film=document.createElement('canvas'));if(film.width!==view.canvas.width)film.width=view.canvas.width;if(film.height!==view.canvas.height)film.height=view.canvas.height;const paint=film.getContext('2d'),dpr=globalThis.devicePixelRatio||1;paint.setTransform(1,0,0,1,0,0);paint.clearRect(0,0,film.width,film.height);paint.setTransform(dpr,0,0,dpr,0,0);KiCadGerberRenderer.paint(paint,camera,layer.design.primitives,layer.color);ctx.save();ctx.globalAlpha=layer.opacity;ctx.drawImage(film,0,0,film.width,film.height,0,0,camera.width,camera.height);ctx.restore();}drawRuler();
@@ -149,6 +195,8 @@
  // Automatic entry is limited to an unambiguous companion of the requested project.
  function initialDrawing(){
   if(params.get('projectOnly')==='1'||globalThis.KiCadVSCodeContext||!/\.(kicad_pro|pro|prjpcb)$/i.test(rootFile||''))return null;
+  const requested=params.get('drawing');
+  if(drawing(requested)&&inventory.some(file=>file.path===requested))return requested;
   const stem=rootFile.replace(/\.(kicad_pro|pro|prjpcb)$/i,''),name=stem.split('/').at(-1).toLowerCase(),directory=rootFile.slice(0,rootFile.lastIndexOf('/')+1),projects=inventory.filter(f=>/\.(kicad_pro|pro|prjpcb)$/i.test(f.path));
   for(const pattern of [/\.(kicad_sch|sch|schdoc)$/i,/\.(kicad_pcb|brd|pcbdoc)$/i]){
    const candidates=inventory.filter(f=>pattern.test(f.path)),same=candidates.filter(f=>f.path.replace(pattern,'').toLowerCase()===stem.toLowerCase());
@@ -161,7 +209,7 @@
   }
   return null;
  }
- async function discover(){loadController?.abort();loadController=typeof AbortController==='function'?new AbortController():null;const controller=loadController;retryLoad=()=>discover();const ticket=++epoch;hierarchy=null;previewFrame=null;loading?.show('Discovering saved project files…');status('Discovering saved project files…');try{const result=await request('project-inventory',{file:rootFile,ref:initialRef},controller?.signal);if(disposed||ticket!==epoch)return;inventory=result.files;ref=result.snapshotRef||ref;$('projectRevision').textContent=ref;$('inventoryNote').textContent=comparisonWarning+result.warnings.join(' ');renderTree();const select=$('boardSetup');select.replaceChildren();const placeholder=node('option','Choose PCB file…');placeholder.value='';select.append(placeholder);select.value='';for(const file of inventory.filter(f=>/\.kicad_pcb$/i.test(f.path))){const option=node('option',file.path.split('/').at(-1));option.value=file.path;option.title=file.path;select.append(option);}$('loadBoardSetup').disabled=true;await load(active===rootFile?(initialDrawing()||active):active);if(params.get('projectOnly')==='1')parent.postMessage({type:'kicad-review:project-ready'},location.origin);}catch(error){if(disposed||ticket!==epoch)return;inventory=[{path:rootFile}];ref=initialRef;$('projectRevision').textContent=ref||'';$('inventoryNote').textContent='Project structure unavailable: '+error.message+' Only the requested file is shown; '+(/^[a-f0-9]{40}$/i.test(initialRef||'')?'the requested commit is retained, but its repository inventory is unavailable.':'its branch has not been pinned to a commit.');renderTree();$('boardSetup').replaceChildren();$('loadBoardSetup').disabled=true;await load(rootFile);}}
+ async function discover(){clearRecovery();loadController?.abort();loadController=typeof AbortController==='function'?new AbortController():null;const controller=loadController;retryLoad=()=>discover();const ticket=++epoch;hierarchy=null;previewFrame=null;loading?.show('Discovering saved project files…');status('Discovering saved project files…');try{const result=await request('project-inventory',{file:rootFile,ref:initialRef},controller?.signal);if(disposed||ticket!==epoch)return;inventoryFailure=null;inventory=result.files;ref=result.snapshotRef||ref;$('projectRevision').textContent=ref;$('inventoryNote').textContent=comparisonWarning+result.warnings.join(' ');renderTree();const select=$('boardSetup');select.replaceChildren();const placeholder=node('option','Choose PCB file…');placeholder.value='';select.append(placeholder);select.value='';for(const file of inventory.filter(f=>/\.kicad_pcb$/i.test(f.path))){const option=node('option',file.path.split('/').at(-1));option.value=file.path;option.title=file.path;select.append(option);}$('loadBoardSetup').disabled=true;await load(active===rootFile?(initialDrawing()||active):active);if(params.get('projectOnly')==='1')parent.postMessage({type:'kicad-review:project-ready'},location.origin);}catch(error){if(disposed||ticket!==epoch)return;inventoryFailure=error;inventory=[{path:rootFile}];ref=initialRef;$('projectRevision').textContent=ref||'';$('inventoryNote').replaceChildren(node('span','File list unavailable. Showing the requested file only.'+(/^[a-f0-9]{40}$/i.test(ref||'')?'':' Branch revision unverified.')),button('Retry file list',()=>discover()));renderTree();$('boardSetup').replaceChildren();$('loadBoardSetup').disabled=true;await load(rootFile);}}
  const advancedMenu=node('details');advancedMenu.className='project-details-menu';advancedMenu.append(node('summary','Project settings & details'));const tabs=document.querySelector('.project-tabs');if(tabs){tabs.parentElement.insertBefore(advancedMenu,tabs);advancedMenu.append(tabs);}const home=button('Home',showHome);home.setAttribute('data-icon','folder');document.querySelector('.project-header')?.append(home);
  for(const id of ['overview','settings','constraints','stackup','gerber','analysis','html','source'])$(id+'Tab').onclick=()=>activate(id);
  $('boardSetupBack').onclick=()=>activate(setupReturnTab);$('boardSetupSearch').oninput=()=>{$('settingSearch').value=$('boardSetupSearch').value;renderSettings();};
@@ -170,6 +218,18 @@
  $('stopHTML').onclick=()=>{$('htmlPreviewHost').replaceChildren();status('HTML preview stopped.');};
  $('collapseProjectTree').onclick=()=>{for(const sheet of hierarchy?.sheets||[])collapsedSheets.add(sheet.path);for(const file of inventory){const parts=file.path.split('/');parts.pop();for(let i=1;i<=parts.length;i++)folderState.set(parts.slice(0,i).join('/')+'/',false);}$('fileSearch').value='';renderTree();};$('expandProjectTree').onclick=()=>{collapsedSheets.clear();for(const file of inventory){const parts=file.path.split('/');parts.pop();for(let i=1;i<=parts.length;i++)folderState.set(parts.slice(0,i).join('/')+'/',true);}renderTree();};$('fileSearch').oninput=renderTree;$('settingSearch').oninput=renderSettings;$('refreshProject').onclick=discover;$('boardSetup').onchange=()=>{$('loadBoardSetup').disabled=!$('boardSetup').value;};$('loadBoardSetup').onclick=()=>{if($('boardSetup').value)return load($('boardSetup').value,'stackup');};$('openDesign').onclick=openDrawing;
  function applyTheme(uiTheme,drawingTheme,uiScale){if(uiScale!==undefined&&['0.9','1','1.1','1.25'].includes(String(uiScale))){document.documentElement?.style?.setProperty?.('--ui-scale',String(uiScale));document.body?.style?.setProperty?.('--ui-scale',String(uiScale));}if(!['light','dark'].includes(uiTheme)||!['light','dark'].includes(drawingTheme))return;document.body.dataset.uiTheme=uiTheme;document.body.dataset.drawingTheme=drawingTheme;document.documentElement.style.colorScheme=uiTheme;$('projectTheme').setAttribute('aria-pressed',String(drawingTheme==='dark'));if(canvas){canvas.dark=drawingTheme==='dark';canvas.draw();}}
+ if(params.get('projectOnly')!=='1'&&!globalThis.KiCadLocalRuntime&&!globalThis.KiCadVSCodeContext&&!globalThis.KiCadAndroidRuntime){
+  globalThis.KiCadProjectLaunch?.mountBranchPicker($('workspaceBranchHost'),{
+   current:namedBranch,ref:initialRef,
+   load:()=>request('revision-branches',{file:rootFile}),
+   resolve:name=>request('revision-resolve',{ref:name,file:rootFile}),
+   navigate:(name,sha)=>{
+    const query=new URLSearchParams({repository,ref:sha,head:sha,file:rootFile,historyBranch:name,...providerContext});
+    if(drawing(active))query.set('drawing',active);
+    location.assign(chrome.runtime.getURL('project-viewer.html')+'?'+query);
+   },
+  });
+ }
  $('projectTheme').onclick=()=>{const next=document.body.dataset.uiTheme==='light'?'dark':'light';applyTheme(next,next);if(params.get('projectOnly')==='1')parent.postMessage({type:'kicad-review:theme',repository,ref:initialRef,file:rootFile,uiTheme:next,drawingTheme:next},location.origin);};
  try{const ws=JSON.parse(globalThis.localStorage?.getItem('kicad:workspace-theme:v1')||'null');if(ws?.uiScale&&['0.9','1','1.1','1.25'].includes(String(ws.uiScale))){document.documentElement?.style?.setProperty?.('--ui-scale',String(ws.uiScale));document.body?.style?.setProperty?.('--ui-scale',String(ws.uiScale));}}catch{}
  const treeToggle=$('projectTreeToggle');treeToggle.onclick=()=>{const hidden=document.body.classList.toggle('tree-collapsed');treeToggle.textContent=hidden?'Show project files':'Hide project files';treeToggle.setAttribute('aria-expanded',String(!hidden));};treeToggle.setAttribute('aria-expanded','true');

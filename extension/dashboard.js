@@ -1,6 +1,6 @@
 /* Dashboard transport is limited to local metadata and explicit project opens. */
  (()=>{'use strict';
-  const $=id=>document.getElementById(id),node=(tag,text)=>{const value=document.createElement(tag);if(text!==undefined)value.textContent=text;return value;};let entries=[],networkEnabled=true,loading=0;
+  const $=id=>document.getElementById(id),node=(tag,text)=>{const value=document.createElement(tag);if(text!==undefined)value.textContent=text;return value;};let entries=[],networkEnabled=false,loading=0;
   const themeKey='kiview:dashboard-theme:v1',scaleKey='kicad:workspace-theme:v1';let currentTheme='dark';
   function applyUiScale(value){
    const scale=['0.9','1','1.1','1.25'].includes(String(value??''))?String(value):'1';
@@ -27,12 +27,27 @@
     if(origin.startsWith('https://'))await chrome.permissions.request({origins:[origin+'/*']});
    }catch{}
   }
-  async function importAndOpenLocal(load){
+  const sourcePicker=$('onlineSource'),urlInput=$('projectUrl'),driveKeyInput=$('driveApiKey');
+  function sourceKind(){
+   if(sourcePicker.value&&sourcePicker.value!=='auto')return sourcePicker.value;
+   let hostname;try{hostname=new URL(urlInput.value.trim()).hostname;}catch{}
+   return hostname==='drive.google.com'?'drive':hostname==='bitbucket.org'?'bitbucket':'repository';
+  }
+  function syncSource(){
+   const kind=sourceKind(),drive=kind==='drive';
+   $('driveSettings').hidden=!drive;
+   sourcePicker.disabled=urlInput.disabled=driveKeyInput.disabled=!networkEnabled;
+   driveKeyInput.required=drive;
+   if(!drive)driveKeyInput.value='';
+   urlInput.placeholder=kind==='gitea'?'https://git.example.com/owner/repository':kind==='bitbucket'?'https://bitbucket.org/workspace/repository':drive?'Public Google Drive file or folder link':'Paste a project link';
+  }
+  sourcePicker.onchange=urlInput.oninput=syncSource;
+  async function importAndOpenLocal(load,progress='Opening selected files…'){
    if(!globalThis.KiCadLocalImport||!globalThis.KiCadLocalHandoff){
     if(typeof location!=='undefined'&&location.assign)location.assign('local-viewer.html');
     return;
    }
-   status('Opening selected files…');
+   status(progress);
    try{
     const result=await load();
     const token=await KiCadLocalHandoff.save(result);
@@ -52,6 +67,7 @@
    document.addEventListener?.('drop',event=>{if([...(event.dataTransfer?.types||[])].includes('Files')){event.preventDefault();document.body?.classList?.remove?.('dropping');void importAndOpenLocal(()=>KiCadLocalImport.dropped(event.dataTransfer));}});
   }
   wireLocalPickers();
+  globalThis.KiCadUIIcons?.decorate(document);
   const dateLabel=value=>new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
   function render(){
    syncFilterPills();
@@ -64,10 +80,38 @@
   }
   if(entries.length&&!matching.length){const empty=node('p','No projects match these filters.');empty.className='status';container.append(empty);}
  }
- async function refresh(){const ticket=++loading;try{const result=await request('project-recents-list');if(ticket!==loading)return;entries=result.entries;networkEnabled=result.networkEnabled===true;$('openOnline').disabled=!networkEnabled;$('projectUrl').disabled=!networkEnabled;status(!networkEnabled?'Online projects are disabled by administrator policy. Local files and history controls remain available.':'');render();}catch(error){if(ticket===loading){status(error.message,true);$('clearHistory').disabled=false;}}}
+ async function refresh(){const ticket=++loading;try{const result=await request('project-recents-list');if(ticket!==loading)return;entries=result.entries;networkEnabled=result.networkEnabled===true;$('openOnline').disabled=!networkEnabled;syncSource();status(!networkEnabled?'Online projects are disabled by administrator policy. Local files and history controls remain available.':'');render();}catch(error){if(ticket===loading){status(error.message,true);$('clearHistory').disabled=false;}}}
  $('searchProjects').oninput=render;$('projectFilter').onchange=render;
  for(const btn of $('projectFilterPills')?.children||[])btn.onclick=()=>{$('projectFilter').value=btn.dataset?.source||'all';render();};
- $('openProject').onsubmit=async event=>{event.preventDefault();const button=$('openOnline'),rawUrl=$('projectUrl').value.trim();button.disabled=true;status('Opening repository…');try{await ensureHostAccess(rawUrl);await request('dashboard-open-project',{url:rawUrl,...(typeof chrome?.permissions?.request==='function'?{ensureSession:true}:{})});status('Project workspace opened in a new tab.');}catch(error){status(error.message,true);}finally{button.disabled=!networkEnabled;}};
+ $('openProject').onsubmit=async event=>{
+  event.preventDefault();
+  if(!networkEnabled)return;
+  const button=$('openOnline'),rawUrl=urlInput.value.trim(),kind=sourceKind();
+  button.disabled=true;
+  try{
+   if(kind==='repository'){
+    status('Opening repository…');
+    await ensureHostAccess(rawUrl);
+    await request('dashboard-open-project',{url:rawUrl,...(typeof chrome?.permissions?.request==='function'?{ensureSession:true}:{})});
+    status('Project workspace opened in a new tab.');
+    return;
+   }
+   const adapter=kind==='drive'?globalThis.KiCadDriveSnapshot:globalThis.KiCadGitSnapshot;
+   const source=adapter?.parse(rawUrl,kind);
+   if(!source)throw Error('Enter a public project link for the chosen source.');
+   const driveKey=kind==='drive'?driveKeyInput.value.trim():undefined;
+   if(kind==='drive'&&!/^[A-Za-z0-9_-]{20,128}$/.test(driveKey))throw Error('Enter a Google Drive API key.');
+   driveKeyInput.value='';
+   const granted=await chrome.permissions?.request?.({origins:[source.origin+'/*']});
+   if(!granted)throw Error('Allow read access to the source host to import this project.');
+   await importAndOpenLocal(async()=>{
+    const reply=await KiCadChunkedReplies.send(chrome.runtime,{type:'dashboard-import-snapshot',sourceKind:kind,url:rawUrl,...(driveKey?{driveKey}:{})});
+    if(!reply?.ok)throw Error(reply?.error||'Could not import the project.');
+    return reply.result;
+   },'Importing a read-only project snapshot…');
+  }catch(error){status(error.message,true);}
+  finally{button.disabled=!networkEnabled;}
+ };
  $('clearHistory').onclick=()=>{$('clearDialog').showModal();$('cancelClear').focus();};$('cancelClear').onclick=()=>$('clearDialog').close();$('confirmClear').onclick=async()=>{const button=$('confirmClear');button.disabled=true;try{await request('project-recents-clear',{confirmed:true});$('clearDialog').close();await refresh();status('Recent project history cleared from this browser.');}catch(error){status(error.message,true);}finally{button.disabled=false;}};
  chrome.storage?.onChanged?.addListener((changes,area)=>{if(area==='local'&&Object.hasOwn(changes,KiCadProjectRecents.KEY))void refresh();});void refresh();
 })();

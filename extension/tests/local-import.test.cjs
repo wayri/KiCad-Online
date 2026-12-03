@@ -19,6 +19,14 @@ test('source scope fingerprints are stable for file ordering and change with sav
  assert.equal((await transport.send({type:'project-file',repository:transport.scope,ref:c.ref,file:'root.kicad_sch'})).ok,false);
  assert.equal((await transport.send({type:'github-publish-comment',repository:transport.scope,ref:a.ref})).ok,false);
 });
+test('shared comment file does not affect the imported design or its revision',async()=>{
+ const drawing=file('root.kicad_sch','(kicad_sch)');
+ const a=await api.identify((await api.readFiles([drawing])).project);
+ const b=await api.identify((await api.readFiles([drawing,file('.kicad-review.json','new comments')])).project);
+ const c=await api.identify({...a.project,files:[...a.project.files,{path:'.kicad-review.json',content:'different comments'}]});
+ assert.deepEqual([b.ref,c.ref],[a.ref,a.ref]);
+ assert.deepEqual(c.project.files,a.project.files);
+});
 test('folder drop consumes paginated directory entries and normalizes a single folder root',async()=>{
  const leaf=(name,text)=>({name,isFile:true,file:ok=>ok(file(name,text))});let reads=0;const directory={name:'project',isDirectory:true,createReader:()=>({readEntries:ok=>ok(++reads===1?[leaf('root.kicad_sch','(kicad_sch)')]:reads===2?[leaf('board.kicad_pcb','(kicad_pcb)')]:[])})};
  const result=await api.dropped({items:[{kind:'file',webkitGetAsEntry:()=>directory}]});assert.equal(reads,3);assert.deepEqual(result.project.files.map(f=>f.path),['root.kicad_sch','board.kicad_pcb']);
@@ -37,4 +45,18 @@ test('real file selection imports a PCB above32MiB using its format budget and l
  const content='(kicad_pcb)'+ ' '.repeat(33*1024*1024),result=await api.readFiles([file('large.kicad_pcb',content),file('root.sch','EESchema Schematic File Version 2\n$EndSCHEMATC'),file('root.pro','[general]'),file('root-cache.lib','EESchema-LIBRARY Version 2.4')]);
  assert.equal(result.project.files[0].content,content);assert.equal(result.project.files.length,4);assert.equal(result.ignored,0);
  for(const [name,size]of [['small.sch',8*1024*1024+1],['model.step',32*1024*1024+1],['manual.pdf',32*1024*1024+1]]){let read=false;await assert.rejects(api.readFiles([{name,size,arrayBuffer:async()=>{read=true;}}]),/MiB/);assert.equal(read,false);}
+});
+
+test('folder opening excludes Git internals without reading or counting them against the project', async()=>{
+ const board=file('root.kicad_sch','(kicad_sch)');
+ const internals=Array.from({length:2100},(_,index)=>({path:'clone/.git/objects/'+index,file:{arrayBuffer(){throw Error('must not read Git metadata');}}}));
+ const result=await api.readFiles([...internals,{path:'clone/root.kicad_sch',file:board}],{stripFolder:true});
+ assert.deepEqual(result.project.repositoryTree.entries,[{path:'root.kicad_sch',type:'blob'}]);
+ let page=0;
+ const directory={name:'clone',isDirectory:true,createReader:()=>({readEntries:ok=>ok(page++?[]:[
+  {name:'.git',isDirectory:true,createReader(){throw Error('must not traverse Git metadata');}},
+  {name:'root.kicad_sch',isFile:true,file:ok=>ok(board)}
+ ])})};
+ const drop=await api.dropped({items:[{kind:'file',webkitGetAsEntry:()=>directory}]});
+ assert.equal(drop.project.files[0].path,'root.kicad_sch');
 });

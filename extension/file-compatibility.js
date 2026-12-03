@@ -233,18 +233,23 @@
   const button=doc.createElement('button');button.type='button';button.className='compatibility-button';button.title='Saved-file compatibility and feature availability';host.append(button);
   const dialog=doc.createElement('dialog');dialog.className='compatibility-dialog';dialog.setAttribute('aria-label','Saved-file compatibility');doc.body.append(dialog);
   const make=(tag,text)=>{const node=doc.createElement(tag);node.textContent=text;return node;};
+  function setHeading(label){
+   const heading=make('header','');heading.className='surface-close-heading';
+   const close=make('button','×');close.type='button';close.title='Close file compatibility';close.setAttribute('aria-label',close.title);close.className='surface-dismiss';close.onclick=()=>dialog.close();
+   heading.append(make('h2',label),close);dialog.replaceChildren(heading);
+  }
   function explain(feature){
    const result=capability(read(),feature.id);if(result.available)return true;
-   dialog.replaceChildren(make('h2',feature.label),make('p',result.reason));
+   setHeading(feature.label);dialog.append(make('p',result.reason));
    if(result.upgrade){const link=make('a','Get the latest stable KiCad');link.href='https://www.kicad.org/download/';link.target='_blank';link.rel='noopener noreferrer';dialog.append(link);}
-   const close=make('button','Close');close.type='button';close.onclick=()=>dialog.close();dialog.append(close);if(!dialog.open)dialog.showModal();return false;
+   if(!dialog.open)dialog.showModal();return false;
   }
   function show(){
-   const info=read();dialog.replaceChildren(make('h2','Saved-file compatibility'),make('p',info?.generatorVersion?`KiCad ${info.generatorVersion} · saved format ${info.formatVersion??'unknown'}`:'Generator version unknown; no major version inferred from the format date.'));
+   const info=read();setHeading('Saved-file compatibility');dialog.append(make('p',info?.generatorVersion?`KiCad ${info.generatorVersion} · saved format ${info.formatVersion??'unknown'}`:'Generator version unknown; no major version inferred from the format date.'));
    if(info?.restrictedPreview)dialog.append(make('p','Restricted legacy preview. Missing libraries, unsupported saved graphics and connectivity limits are reported by the drawing; feature availability does not imply complete format coverage.'));
    for(const feature of features){const result=capability(info,feature.id),row=make('button',`${result.available?'Available':'Blocked'} · ${feature.label}${result.available?'':' · Why?'}`);row.type='button';row.className='compatibility-feature';row.setAttribute('data-blocked',String(!result.available));row.title=result.reason;row.onclick=()=>result.available?undefined:explain(feature);dialog.append(row);}
    if(info?.unknown?.length)dialog.append(make('p','Omitted saved constructs: '+info.unknown.join(', ')+'. These are renderer limitations; upgrading alone is not a remedy.'));
-   const close=make('button','Close');close.type='button';close.onclick=()=>dialog.close();dialog.append(close);if(!dialog.open)dialog.showModal();
+   if(!dialog.open)dialog.showModal();
   }
   dialog.addEventListener('click',event=>{if(event.target===dialog){const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close();}});
   button.onclick=show;

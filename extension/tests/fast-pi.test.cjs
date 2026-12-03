@@ -8,7 +8,7 @@ test('trace strip matches zone strip independent reference',()=>{const o=options
 test('unrelated copper net is not included',()=>{const o=options(),result=solveBoard(board(copper('F.Cu')+' (segment (net 2) (start .5 .5) (end 9.5 .5) (width 20) (layer "F.Cu"))'),o);near(result.resistanceOhm,.009/(58000000*.001*.000035));});
 test('source voltage offset changes absolute voltage but not drop or loss',()=>{const o=options(),a=solveBoard(board(copper('F.Cu')),o),b=solveBoard(board(copper('F.Cu')),{...o,sourceVoltageV:-12});near(a.dropV,b.dropV);near(a.lossW,b.lossW);near(b.voltageV,a.voltageV-17);});
 test('disconnected islands do not acquire made-up voltages',()=>{const o=options(),a=solveBoard(board(copper('F.Cu')+copper('F.Cu',5)),o);assert.equal(a.unconnectedCells,10);assert.equal(a.nodes.filter(n=>n.voltageV===null).length,10);assert.throws(()=>solveBoard(board(copper('F.Cu')+copper('F.Cu',5)),{...o,sink:{x:.5,y:5.5,layer:'F.Cu'}}),/disconnected/);});
-test('missing material, stackup and unsupported selected geometry are rejected',()=>{const ast=board(copper('F.Cu')),o=options();assert.throws(()=>solveBoard(ast,{...o,conductivitySm:undefined}),/conductivity/);assert.throws(()=>solveBoard(ast,{...o,layers:[]}),/stackup/);assert.throws(()=>solveBoard(board('(arc (net 1) (start 0 0) (mid 1 1) (end 2 0) (layer "F.Cu"))'),o),/arc tracks/);assert.throws(()=>solveBoard(board('(zone (net 1) (layer "F.Cu"))'),o),/unfilled zone/);assert.throws(()=>solveBoard(ast,{...o,cellSizeMm:.00001}),/budget/);});
+test('missing material, stackup and unsupported selected geometry are rejected',()=>{const ast=board(copper('F.Cu')),o=options();assert.throws(()=>solveBoard(ast,{...o,conductivitySm:undefined}),/conductivity/);assert.throws(()=>solveBoard(ast,{...o,layers:[]}),/stackup/);assert.throws(()=>solveBoard(board('(arc (net 1) (start 0 0) (mid 1 0) (end 2 0) (width .2) (layer "F.Cu"))'),o),/Degenerate routed arc/);assert.throws(()=>solveBoard(board('(zone (net 1) (layer "F.Cu"))'),o),/unfilled zone/);assert.throws(()=>solveBoard(ast,{...o,cellSizeMm:.00001}),/budget/);});
 test('two layers connected by explicit barrel obey Ohm law and positive loss',()=>{const o={...options(),layers:[{name:'F.Cu',zMm:0,thicknessMm:.035},{name:'B.Cu',zMm:1.6,thicknessMm:.035}],viaPlatingMm:.025,source:{x:.5,y:.5,layer:'F.Cu'},sink:{x:.5,y:.5,layer:'B.Cu'}},ast=board(copper('F.Cu')+copper('B.Cu')+' (via (net 1) (at .5 .5) (size 2) (drill .2) (layers "F.Cu" "B.Cu"))'),r=solveBoard(ast,o),edge=r.edges.find(e=>e.kind==='via');near(edge.currentA,2,1e-6);const expected=.0016/(58000000*Math.PI*(.125**2-.1**2)*1e-6);near(1/edge.g,expected);near(r.lossW,r.dropV*2,1e-6);assert.throws(()=>solveBoard(ast,{...o,viaPlatingMm:undefined}),/plating/);});
 
 test('Kirchhoff current balance holds at every solved nonterminal node',()=>{const o=options(),ast=board('(zone (net 1) (layer "F.Cu") (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 10 0) (xy 10 4) (xy 0 4))))'),r=solveBoard(ast,o),balance=r.nodes.map(()=>0);for(const e of r.edges){balance[e.a]+=e.currentA;balance[e.b]-=e.currentA;}for(let i=0;i<balance.length;i++){const expected=i===r.sourceIndex?2:i===r.sinkIndex?-2:0;assert.ok(Math.abs(balance[i]-expected)<1e-7);}near(r.lossW,r.dropV*2);});
@@ -62,9 +62,43 @@ test('adaptive solve refines unresolved terminals without changing electrical in
  assert.equal(result.meshAttempts,2);assert.equal(result.cellSizeMm,.5);assert.equal(result.requestedCellSizeMm,1);
  const reference=solveBoard(ast,{...o,cellSizeMm:.5});near(result.dropV,reference.dropV);near(result.lossW,result.dropV*o.currentA);assert.equal(o.cellSizeMm,1);assert.match(result.warnings[0],/automatic mesh refinement/);
 });
+test('automatic mesh coarsens a large filled plane without a user-supplied size',()=>{
+ const {solveAdaptive}=require('../fast-pi.js'),{cellSizeMm,...inputs}=options();
+ const ast=board('(zone (net 1) (layer "F.Cu") (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 45 0) (xy 45 40) (xy 0 40))))');
+ assert.throws(()=>solveBoard(ast,{...inputs,cellSizeMm:.1}),/Mesh budget exceeded/);
+ const result=solveAdaptive(ast,inputs);
+ assert.ok(result.meshAttempts<=8);
+ assert.ok(result.cellSizeMm>.1);
+ assert.match(result.warnings[0],/automatic mesh coarsening/);
+ assert.ok(result.residualA<=inputs.currentA*1e-8);
+ near(result.lossW,result.dropV*inputs.currentA);
+});
+test('Fast PI follows the saved major arc, its round ends and its joined straight trace',()=>{
+ const {createContactValidator,solveAdaptive}=require('../fast-pi.js');
+ const {cellSizeMm,...inputs}=options();
+ const ast=board('(arc (net 1) (start 12 10) (mid 8 10) (end 10 12) (width .4) (layer "F.Cu"))'+
+  '(segment (net 1) (start 10 12) (end 13 12) (width .4) (layer "F.Cu"))');
+ const point=(x,y)=>({x,y,layer:'F.Cu'});
+ const accepts=createContactValidator(ast,1,inputs.layers);
+ assert.equal(accepts(point(8,10)),true,'major sweep includes the saved midpoint');
+ assert.equal(accepts(point(12.15,10)),true,'the saved start has a round end cap');
+ assert.equal(accepts(point(10+Math.SQRT2,10+Math.SQRT2)),false,'excluded sweep is not copper');
+ assert.equal(accepts(point(10,10)),false,'arc interior is not filled');
+ const result=solveAdaptive(ast,{...inputs,source:point(12,10),sink:point(13,12)});
+ assert.ok(result.dropV>0&&result.residualA<=inputs.currentA*1e-8);
+ near(result.lossW,result.dropV*inputs.currentA);
+ assert.ok(result.nodes.some(n=>n.x<8.2&&n.voltageV!==null));
+});
+test('adaptive solve retries a seed that exceeds the mesh budget',()=>{
+ const {solveAdaptive}=require('../fast-pi.js'),ast=board(copper('F.Cu')),inputs={...options(),cellSizeMm:.00001};
+ const result=solveAdaptive(ast,inputs);
+ assert.ok(result.meshAttempts>1&&result.meshAttempts<=8);
+ assert.match(result.warnings[0],/automatic mesh coarsening/);
+ near(result.lossW,result.dropV*inputs.currentA);
+});
 test('adaptive solve still rejects disconnected islands, off-copper contacts and missing physical inputs',()=>{
  const {solveAdaptive}=require('../fast-pi.js'),ast=board(copper('F.Cu')+copper('F.Cu',5));
- assert.throws(()=>solveAdaptive(ast,{...options(),sink:{x:.5,y:5.5,layer:'F.Cu'}}),/three mesh resolutions.*No result accepted/);
+ assert.throws(()=>solveAdaptive(ast,{...options(),sink:{x:.5,y:5.5,layer:'F.Cu'}}),/automatic mesh resolutions.*No result accepted/);
  assert.throws(()=>solveAdaptive(ast,{...options(),conductivitySm:undefined}),/conductivity/);
  assert.throws(()=>solveAdaptive(ast,{...options(),source:{x:.5,y:-.1,layer:'F.Cu'}}),/selected net copper/);
 });
@@ -93,7 +127,7 @@ test('constant power retains mesh recovery, island isolation and contact rejecti
  const {solveAdaptive}=require('../fast-pi.js'),{currentA,...o}=options(),ast=board(copper('F.Cu')+copper('F.Cu',5));
  const r=solveAdaptive(ast,{...o,loadPowerW:10,source:{x:.4,y:.5,layer:'F.Cu'},sink:{x:.6,y:.5,layer:'F.Cu'}});
  assert.equal(r.meshAttempts,2);assert.equal(r.cellSizeMm,.5);near(r.voltageV*r.currentA,10);assert.ok(r.nodes.some(node=>node.voltageV===null));assert.match(r.warnings[0],/automatic mesh refinement/);
- assert.throws(()=>solveAdaptive(ast,{...o,loadPowerW:10,sink:{x:.5,y:5.5,layer:'F.Cu'}}),/three mesh resolutions/);
+ assert.throws(()=>solveAdaptive(ast,{...o,loadPowerW:10,sink:{x:.5,y:5.5,layer:'F.Cu'}}),/automatic mesh resolutions/);
  assert.throws(()=>solveAdaptive(ast,{...o,loadPowerW:10,source:{x:.5,y:-.1,layer:'F.Cu'}}),/selected net copper/);
 });
 test('constant power handles negligible resistance and large finite voltages without squaring source voltage',()=>{

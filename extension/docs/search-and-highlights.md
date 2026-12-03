@@ -20,7 +20,7 @@ Matching ignores case and uses Unicode NFKC normalization. The regex subset supp
 
 Patterns run through a finite-state matcher, never the browser's backtracking RegExp engine. Patterns are limited to 128 characters and 64 atoms, and a search has a five-million-step pattern budget. Literal terms run first to narrow candidates. Malformed patterns or exhausted budgets show an actionable error and return no partial matches. Complex Unicode normalization can expand characters; use literal search for such values.
 
-Enable **Multihighlight** to toggle multiple result rows, components, nets and net classes. Disable it to replace the highlight with each selection. **Highlight matches in this drawing** adds active-drawing matches when enabled, or selects the first active-drawing match when disabled. Different sheets remain separate identities. Choose Dim context, Bright only or Isolate, then Fit highlights. Previous/Next connection visits saved pad and pin locations. Clear or Escape removes highlights. These tools apply to 2D; SPIKE 3D retains its existing part inspection.
+Enable **Multihighlight** to toggle multiple result rows, components, nets and net classes. Disable it to replace the highlight with each selection. **Highlight matches in this drawing** adds active-drawing matches when enabled, or selects the first active-drawing match when disabled. Different sheets remain separate identities. Highlights dim the surrounding drawing. Use **Fit highlights** to frame the selection. Previous/Next connection visits saved pad and pin locations. Clear or Escape removes highlights. These tools apply to 2D; SPIKE 3D retains its existing part inspection.
 
 One discovered `.kicad_pro` applies net classes automatically; when several exist, import the desired settings file. Explorer → Nets also has a class selector and Highlight class button. Selected classes compose; removing one keeps shared nets selected by another. Saved explicit assignments and case-sensitive whole-name `*`/`?` wildcard patterns are supported. Native regex matching, buses, rule areas, derived assignments and cross-sheet schematic netlist resolution are not implemented; warnings remain visible.
 
@@ -48,7 +48,7 @@ Up to four probes can be open, including two interactive 3D probes alongside the
 
 ## Net highlight colors (development)
 
-In the PCB highlight controls, choose **Net color → Layer colors** to keep each selected track, arc, pad and copper fill in its layer's color instead of the single accent. The selection glow and existing Bright, Dim context and Isolate options still apply. The choice is remembered and shared with other viewer windows on the same host. **Accent** restores the single highlight color. Schematic highlights retain their contrasting schematic accent.
+In the PCB highlight controls, choose **Net color → Layer colors** to keep each selected track, arc, pad and copper fill in its layer's color instead of the single accent. The surrounding drawing stays dimmed in either color mode. The choice is remembered and shared with other viewer windows on the same host. **Accent** restores the single highlight color. Schematic highlights retain their contrasting schematic accent.
 
 The choice also applies to 2D and 3D probe windows and the full-net 3D overlay, including saved internal copper and via annuli. Via barrels use their saved entry-layer color. Switching colors reuses the existing 3D overlay geometry and does not fetch or parse the project again.
 
@@ -59,3 +59,7 @@ Use **View → Top** (or **Z**) and enable **Ortho** beside the 3D view selector
 ### Layer focus
 
 Open **Layers** and choose **Highlight layer**, then select a copper layer. The chosen layer remains prominent while other visible layers stay dimmed; hidden layers remain hidden. Scroll or use arrow keys over the selector to cycle layers with the same style. Choose **Isolate layer** to hide the other layers, or **Overview** to restore the saved visibility from before focusing. This is a layer-wide PCB layout focus, separate from the selected-net color preference.
+
+PCB hover popups and highlighted-net chips show **DP** when a matching differential partner is detected. A saved KiCad 10+ tuning profile shows its impedance target or a profile badge. KiCad Online looks for the PCB's same-name project settings file at the opened revision. For a differently named project, load the matching project settings using **Net colors** or import it in **Project search**. A saved target describes the routing intent; it does not measure the trace or prove impedance compliance.
+
+In Layout or 3D, open **Trace impedance** from the right ribbon, or use **Trace impedance…** on a routed trace. The estimate runs when the panel opens and updates when an input changes. It starts with the current net and any usable picked tracks, or the first routed net if none is selected. A detected partner is selected automatically. **Advanced inputs** contains reference-plane overrides, phase frequency and pair gap. Reference planes are prefilled only where the saved profiles agree with the supported stackup.

@@ -17,8 +17,8 @@
   const text=(value,max=500)=>String(value??'').slice(0,max);
   const normalizedScope=scope=>({repository:scope?.repository||'',ref:scope?.ref||'',provider:scope?.provider||'github',host:scope?.host||'https://github.com'});
   const scopeKey=scope=>JSON.stringify(Object.values(normalizedScope(scope)));
-  const reportPath=path=>/\.(wbk|raw|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||(/\.json$/i.test(path)&&/draftsman|simulat|spice|emerge|report|analysis|(?:^|[._/-])(?:erc|drc)(?:[._/-]|$)/i.test(path));
-  const viewFor=path=>/draftsman/i.test(path)?'draftsman':/\.(wbk|raw|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||/simulat|spice|emerge/i.test(path)?'simulation':undefined;
+  const reportPath=path=>/\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||(/\.json$/i.test(path)&&/draftsman|simulat|spice|emerge|report|analysis|(?:^|[._/-])(?:erc|drc)(?:[._/-]|$)/i.test(path));
+  const viewFor=path=>/draftsman/i.test(path)?'draftsman':/\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||/simulat|spice|emerge/i.test(path)?'simulation':undefined;
   function sameScope(source,scope){return source&&scopeKey(source)===scopeKey(scope);}
   function scopedDrafts(storage,scope){
     const drafts=[];let total=0;
@@ -208,7 +208,7 @@
   const projectStem=path=>path.replace(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|prjpcb|schdoc|pcbdoc)$/i,'');
   const folder=path=>path.split('/').slice(0,-1).join('/');
   function relatedInventory(inventory,paths,anchors){
-    const supported=/\.(?:kicad_pro|pro|prjpcb|wbk|raw|csv|tsv|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl|kicad_wks|kicad_dru|kicad_sym|kicad_mod|step|stp|wrl|glb|svg|png|bmp|jpe?g)$/i;
+    const supported=/\.(?:kicad_pro|pro|prjpcb|wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl|kicad_wks|kicad_dru|kicad_sym|kicad_mod|step|stp|wrl|glb|svg|png|bmp|jpe?g)$/i;
     const entries=inventory.slice(0,LIMITS.inventory);
     const valid=entries.filter(item=>safePath(item?.path));
     const projectFile=/\.(?:kicad_pro|pro|prjpcb)$/i;
@@ -386,7 +386,7 @@
     const input=make('input');input.type='search';input.placeholder='Search open KiCad project';input.autocomplete='off';input.maxLength=2048;
     input.setAttribute('aria-label','Search open KiCad project');input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-expanded','false');
     const popover=make('div');popover.className='workspace-project-search-popup';popover.hidden=true;
-    const status=make('p','Search saved objects, files, simulations and PrintView. Ctrl+K to focus.');status.className='workspace-search-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    const status=make('p','Search saved objects, files and simulations. Ctrl+K to focus.');status.className='workspace-search-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     const list=make('div');list.id='workspace-search-results-'+(++nextId);list.setAttribute('role','listbox');input.setAttribute('aria-controls',list.id);
     const coverage=make('details'),warnings=make('p');
     coverage.className='workspace-search-coverage';coverage.hidden=true;
@@ -405,16 +405,17 @@
       if(rows[active]){input.setAttribute('aria-activedescendant',rows[active].id);rows[active].scrollIntoView?.({block:'nearest'});}
     }
     function render(result,pending=false){
+      const results=result.results.filter(item=>item.kind!=='draft'&&item.view!=='draftsman'&&!/\.kivi-draft\.json$/i.test(item.path||''));
       const previous=rows[active]?.result;
       const sameResult=item=>previous&&item.kind===previous.kind&&item.path===previous.path&&
         (item.uuid||item.id||item.label)===(previous.uuid||previous.id||previous.label);
       status.textContent=result.error||(
-        `${result.results.length} result${result.results.length===1?'':'s'}${pending?' · Indexing related files…':result.truncated?' · More matches available':''}`
+        `${results.length} result${results.length===1?'':'s'}${pending?' · Indexing related files…':result.truncated?' · More matches available':''}`
       );
       warnings.textContent=pending?'':result.warnings.filter(w=>!w.startsWith('Coverage:')).join(' ');
       coverage.hidden=!warnings.textContent;
       list.replaceChildren();rows=[];active=-1;input.removeAttribute('aria-activedescendant');
-      for(const [i,item]of result.results.entries()){
+      for(const [i,item]of results.entries()){
         const row=make('div');row.className='workspace-search-result';row.id=list.id+'-'+i;row.setAttribute('role','option');row.setAttribute('aria-selected','false');
         const button=make('button');button.type='button';button.className='workspace-search-open';
         const matched=item.detail&&item.detail!==item.label?make('small',item.detail):null;
@@ -426,7 +427,7 @@
         if(item.canShow3D){const three=make('button','Show in 3D');three.type='button';three.className='workspace-search-3d';three.addEventListener('click',()=>open({...item,view:'3d'}));row.append(three);}
         row.result=item;list.append(row);rows.push(row);
       }
-      const selected=result.results.findIndex(sameResult);
+      const selected=results.findIndex(sameResult);
       if(selected>=0)activate(selected);
     }
     async function run(){

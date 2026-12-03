@@ -90,6 +90,23 @@ test('text and property budgets disclose omitted values instead of silently clai
  assert.ok(large.count<2200);assert.ok(large.warnings.some(w=>w.includes('text budget')));
  assert.ok(search(large,'').warnings.length);
 });
+test('saved KiCad tuning profiles follow net-class priority and retain only valid layer geometry',()=>{
+ const api=require('../project-search.js');
+ const source={net_settings:{
+  classes:[{name:'Default',tuning_profile:'Single'},{name:'Routing',priority:0},{name:'USB',priority:1,tuning_profile:'USB90'},{name:'Broken',priority:0,tuning_profile:'Missing'}],
+  netclass_assignments:{'USB_P':['USB','Routing'],'Missing_P':['Broken']},netclass_patterns:[{pattern:'USB_*',netclass:'USB'}]},
+  tuning_profiles:{tuning_profiles_impedance_geometric:[
+   {profile_name:'USB90',type:1,target_impedance:90,layer_entries:[{signal_layer:'F.Cu',width:150000,diff_pair_gap:160000},{signal_layer:'B.Cu',width:0}]},
+   {profile_name:'Single',type:0,target_impedance:50,layer_entries:[{signal_layer:'In1.Cu',width:125000}]}
+  ]}};
+ const config=api.parseNetClasses(JSON.stringify(source));
+ assert.equal(api.netTuningProfile('USB_P',config).kind,'differential');
+ assert.deepEqual(api.netTuningProfile('USB_N',config).layers.get('F.Cu'),{widthMm:0.15,gapMm:0.16,references:[]});
+ assert.equal(api.netTuningProfile('USB_N',config).layers.has('B.Cu'),false);
+ assert.equal(api.netTuningProfile('SCLK',config).targetOhms,50);
+ assert.equal(api.netTuningProfile('Missing_P',config),null);
+ assert.equal(api.netTuningProfile('',config),null);
+});
 const classConfig=(overrides={})=>parseNetClasses(JSON.stringify({net_settings:{classes:[{name:'Default'},{name:'Power',priority:1},{name:'Fast',priority:0}],netclass_assignments:{VCC:['Power'],USB_D:'Power'},netclass_patterns:[{pattern:'USB_*',netclass:'Fast'}],...overrides}}));
 test('saved net class assignments and matching patterns compose in KiCad priority order',()=>{
  const config=classConfig();assert.deepEqual(netClasses('VCC',config),['Power']);

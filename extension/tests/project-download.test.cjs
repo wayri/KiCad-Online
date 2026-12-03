@@ -12,7 +12,7 @@ test('source fetching preserves exact text and fails closed on missing, oversize
  await assert.rejects(api.sources(['x'],async()=>({content:'x'.repeat(8*1024*1024+1)})),/exceeds/);
  let read=false;await assert.rejects(api.sources(['x'],async()=>{read=true;},()=>false),/cancelled/);assert.equal(read,false);
 });
-function harness(read){
+function harness(read,options={}){
  const nodes=[],downloads=[],requests=[];
  class Node{
   constructor(tag,text){this.tag=tag;this.textContent=text||'';this.children=[];this.handlers={};this.isConnected=true;this.value='';}
@@ -25,7 +25,7 @@ function harness(read){
  }
  const doc={createElement(tag){const n=new Node(tag);nodes.push(n);return n;},createTextNode:text=>new Node('#text',text),querySelector:()=>null,body:new Node('body')};
  global.document=doc;global.KiCadRevisionActions={archiveURL:(scope,sha)=>'https://example.test/'+sha+'.zip'};
- const dialog=api.open({scope:{repository:'a/b',ref:'main',file:'a.kicad_sch'},remote:true,request:async(type,args)=>{requests.push({type,args});if(type==='project-file')return {content:read?read(args.file):'(source)'};return {files:['a.kicad_sch','sub/b.kicad_sch','board.kicad_pcb'],snapshotRef:'f'.repeat(40),warnings:[]};},onBom(){},focus(){}});
+ const dialog=api.open({scope:{repository:'a/b',ref:'main',file:'a.kicad_sch'},remote:true,request:async(type,args)=>{requests.push({type,args});if(type==='project-file')return {content:read?read(args.file):'(source)'};return {files:['a.kicad_sch','sub/b.kicad_sch','board.kicad_pcb'],snapshotRef:'f'.repeat(40),warnings:[]};},onBom(){},focus(){},...options});
  return {nodes,downloads,requests,dialog,format:nodes.find(n=>n['aria-label']==='Download format'),extent:nodes.find(n=>n['aria-label']==='PDF drawings'),go:nodes.find(n=>n.tag==='button'&&n.textContent==='Download')};
 }
 test('whole-project download pins the revision and never invokes a desktop launch',async()=>{
@@ -47,4 +47,23 @@ test('full-project PDF includes nested schematic sheets and PCB from one pinned 
   assert.ok(h.requests.filter(r=>r.type==='project-file').every(r=>r.args.ref==='f'.repeat(40)));
   assert.equal(h.downloads[0].download,'kicad-project.pdf');assert.equal(h.requests.some(r=>r.type==='native-kicad-open'),false);
  }finally{for(const [key,value]of before){if(value===undefined)delete global[key];else global[key]=value;}}
+});
+
+test('current viewport PNG uses the live capture and skips full drawing and repository reads',async()=>{
+ const original=setTimeout;
+ global.setTimeout=(fn,ms)=>{const timer=original(fn,ms);timer.unref();return timer;};
+ try {
+  let captured=0;
+  const h=harness(null,{
+   getCanvas(){assert.fail('PNG viewport should not enter the full drawing renderer');},
+   captureViewport:async()=>{captured++;return {canvas:{toBlob(cb,type){assert.equal(type,'image/png');cb(new Blob(['png'],{type}));}}};},
+  });
+  h.format.value='png';
+  await h.format.onchange();
+  assert.equal(h.nodes.find(n=>n['aria-label']==='PNG drawing extent').value,'viewport');
+  await h.go.click();
+  assert.equal(captured,1);
+  assert.equal(h.downloads[0].download,'drawing.png');
+  assert.deepEqual(h.requests,[]);
+ } finally {global.setTimeout=original;}
 });

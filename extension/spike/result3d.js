@@ -113,7 +113,7 @@ export function mountResultScene(container, options = {}) {
   renderer.domElement.setAttribute('role', 'img'); renderer.domElement.setAttribute('aria-label', '3D saved result surface'); stage.append(renderer.domElement);
   const scene = new THREE.Scene(); scene.background = new THREE.Color(0x101d28);
   const camera = new THREE.PerspectiveCamera(45, 1, .001, 1000000); camera.up.set(0, 0, 1);
-  const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+  const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = false;
   let overlay = null, active = true, frame = 0, opacity = .85, probes = [];
   const pointer = new THREE.Vector2(), raycaster = new THREE.Raycaster();
   function fit(top = false) {

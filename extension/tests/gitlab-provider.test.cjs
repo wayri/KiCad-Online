@@ -236,3 +236,28 @@ test('GitLab Stop releases a stalled session callback without making a public re
  let calls=0;transport(t,async()=>{calls++;return json([]);});const controller=new AbortController(),scoped=api.forHost('https://gitlab.com',{signal:controller.signal,sessionRead:()=>new Promise(()=>{})});
  const pending=scoped.file('group/board',sha,'main.kicad_pcb');await new Promise(r=>setImmediate(r));controller.abort();await assert.rejects(pending,/cancelled/);assert.equal(calls,0);
 });
+
+test('saved analysis discovery retains pinned candidates beyond ordinary GitLab inventory pages',async t=>{
+ const file='board.kicad_sch';
+ transport(t,async url=>{
+  const target=new URL(url);
+  if(target.pathname.endsWith('/commits/main'))return json({id:sha});
+  assert.equal(target.searchParams.get('ref'),sha);
+  const page=Number(target.searchParams.get('page'));
+  const paths=page<=10?Array.from({length:100},(_,i)=>'docs/index-'+page+'-'+i+'.json'):[file,'sim/test.raw','notes.txt'];
+  return json(paths.map(path=>({path,type:'blob',mode:'100644'})));
+ });
+ const result=await api.inventory('org/board','main',file,{analysisOnly:true});
+ assert.deepEqual(result.files.map(item=>item.path),[file,'sim/test.raw']);
+ assert.equal(result.snapshotRef,sha);
+ assert.equal(result.truncated,false);
+});
+test('GitLab previews reject a headerless source over 512 KiB and abort the stream',async t=>{
+ let cancelled=false;
+ transport(t,async()=>new Response(new ReadableStream({
+  start(stream){stream.enqueue(new Uint8Array(512*1024));stream.enqueue(new Uint8Array(1));},
+  cancel(){cancelled=true;}
+ })));
+ await assert.rejects(api.projectFile('org/board',sha,'sim/test.txt',{previewOnly:true}),/size limit/);
+ assert.equal(cancelled,true);
+});
