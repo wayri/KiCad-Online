@@ -71,10 +71,13 @@ const KiCadCommentFocus = (() => {
     ring.textContent = '•';
     const chip = make('section', 'comment-focus-chip', {position: 'absolute', pointerEvents: 'auto'});
     chip.setAttribute('role', 'dialog');
-    chip.setAttribute('aria-label', 'Drawing comment');
+    chip.setAttribute('aria-labelledby', 'drawingCommentTitle');
     const header = make('header', 'comment-focus-header', {});
-    const label = make('div', 'comment-focus-label', {});
-    const back = make('button', 'comment-focus-return', {}); back.type = 'button'; back.textContent = 'Open in sidebar';
+    const label = make('h2', 'comment-focus-label', {}); label.id = 'drawingCommentTitle';
+    const back = make('button', 'comment-focus-return', {}); back.type = 'button'; back.textContent = 'Sidebar';
+    back.title = 'Open in sidebar'; back.setAttribute('aria-label', back.title);
+    const dockIcon = globalThis.KiCadUIIcons?.icon('split-view');
+    if (dockIcon) back.replaceChildren(dockIcon, Object.assign(doc.createElement('span'), {textContent:'Sidebar'}));
     const close = make('button', 'comment-focus-close', {}); close.type = 'button'; close.textContent = '×';
     close.title = 'Close comment'; close.setAttribute('aria-label', close.title);
     const body = make('div', 'comment-focus-body', {});
@@ -110,7 +113,7 @@ const KiCadCommentFocus = (() => {
       ring.style.left = pixel.x + 'px'; ring.style.top = pixel.y + 'px';
       const edge = 8, gap = 18, cardWidth = Math.min(380, (width || 396) - 2 * edge);
       const narrow = width > 0 && width < 450;
-      const cardHeight = Math.min(440, narrow ? Math.floor(height * .44) : (height || 456) - 2 * edge);
+      const cardHeight = Math.max(0, Math.min(440, narrow ? Math.floor(height * .61) : height - 2 * edge));
       const right = width - pixel.x, left = pixel.x, below = height - pixel.y;
       const preferredX = narrow ? pixel.x - cardWidth / 2
         : right >= cardWidth + gap || right >= left ? pixel.x + gap : pixel.x - gap - cardWidth;
@@ -125,6 +128,7 @@ const KiCadCommentFocus = (() => {
       if (disposed || !value || typeof value !== 'object') {hide(); return false;}
       anchor = value;
       label.textContent = typeof caption === 'string' && caption.trim() ? caption.trim().slice(0, 200) : 'Comment location';
+      label.title = label.textContent;
       ring.setAttribute('aria-label', label.textContent);
       return refresh();
     }

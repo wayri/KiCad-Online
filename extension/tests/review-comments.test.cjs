@@ -302,6 +302,15 @@ test('property and BoM review targets survive provider Markdown and local export
   assert.equal(valid.anchor.uuid,'component-uuid');assert.deepEqual(valid.anchor.position,{x:23.5,y:-4.25});
  }
 });
+test('drawing views and area targets keep distinct labels after Markdown round-trip',()=>{
+ const base=sample();
+ const anchor={...base.anchor,file:'review.kicad_pcb',view:'3d',area:{x:1,y:2,width:3,height:4}};
+ const [note]=comments.fromMarkdown(comments.toMarkdown({...base,anchor}));
+ assert.equal(note.anchor.view,'3d');
+ assert.match(comments.anchorContext(note.anchor),/^3D · Area/);
+ assert.match(comments.anchorContext({...anchor,view:undefined}),/^PCB · Area/);
+ assert.match(comments.anchorContext({...anchor,view:'layout',reviewTarget:{surface:'property',field:'Value',value:'22k'}}),/^Layout · Property · Value/);
+});
 test('review field context is bounded and cannot introduce arbitrary target kinds',()=>{
  for(const target of [{surface:'url',field:'Value',value:'x'},{surface:'bom',field:'',value:'x'},{surface:'property',field:'Value',value:'x'.repeat(4001)},{surface:'bom',field:'Value',value:'x',references:Array(101).fill('R1')}]){
   assert.throws(()=>comments.normalizeAnchor({...sample().anchor,reviewTarget:target}),/comment/);

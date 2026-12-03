@@ -93,6 +93,20 @@ test('focus marker projects host pixels, keeps source text literal and reproject
   h.setPixel({x: 70, y: 80}); assert.equal(h.controller.refresh(), true);
 });
 
+test('narrow popup gives the thread space while keeping the controls in the viewport',()=>{
+ const h=fixture();
+ h.host.clientWidth=340;
+ h.host.clientHeight=400;
+ h.setPixel({x:320,y:380});
+ assert.equal(h.controller.show({position:{x:1,y:2}},'Review trace'),true);
+ assert.equal(h.chip.style.width,'324px');
+ assert.equal(h.chip.style.height,'244px');
+ assert.equal(h.chip.style.left,'8px');
+ assert.ok(parseInt(h.chip.style.top,10)+244<=392);
+ assert.equal(h.chip.attributes['aria-labelledby'],'drawingCommentTitle');
+ assert.equal(h.chip.children[0].children[1].attributes['aria-label'],'Open in sidebar');
+});
+
 test('return and close controls hide the marker; disposal removes DOM and owned listeners', () => {
   const h = fixture(), [label, back, close] = h.chip.children[0].children;
   const thread = new h.host.constructor('thread');

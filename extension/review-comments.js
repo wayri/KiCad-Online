@@ -119,6 +119,10 @@ const KiCadReviewComments = (() => {
   }
   function normalizeAnchor(anchor) {
     const result = normalizeScope(anchor);
+    if(anchor.view!==undefined){
+      if(!['schematic','layout','3d'].includes(anchor.view))throw new Error('Invalid comment view.');
+      result.view=anchor.view;
+    }
     if(anchor.side!==undefined){if(!['front','back'].includes(anchor.side))throw new Error('Invalid comment board side.');result.side=anchor.side;}
     for (const [name, limit] of [["uuid", 200], ["objectId", 200], ["reference", 100], ["netName", 500], ["kind", 80], ["variant", typeof anchor.variant === "string" && anchor.variant.startsWith("native:") ? 207 : 100], ["sheetUuid", 200], ["sheetName", 500], ["instancePath", 2000]]) {
       const value = optional(anchor[name], name, limit);
@@ -140,6 +144,16 @@ const KiCadReviewComments = (() => {
     }
     if(anchor.area!==undefined){const {x,y,width,height}=anchor.area||{};if(![x,y,width,height].every(Number.isFinite)||width<=0||height<=0||width>1e6||height>1e6||[x,y,x+width,y+height].some(n=>Math.abs(n)>1e6))throw new Error('Invalid comment area.');result.area={x,y,width,height};}
     return result;
+  }
+  function anchorContext(anchor){
+    const view=anchor.view||(anchor.file?.toLowerCase().endsWith('.kicad_sch')?'schematic':
+      anchor.file?.toLowerCase().endsWith('.kicad_pcb')?'pcb':undefined);
+    const label={schematic:'Schematic',layout:'Layout','3d':'3D',pcb:'PCB'}[view];
+    const field=anchor.reviewTarget;
+    const target=field?(field.surface==='bom'?'BoM':'Property')+' · '+field.field:
+      anchor.area?'Area':anchor.netName?'Net':anchor.position&&!anchor.reference&&!anchor.kind?'Point':null;
+    const reference=field?.references?.length===1?field.references[0]:anchor.reference||anchor.netName;
+    return [label,target,reference].filter(Boolean).join(' · ')||'Drawing';
   }
   function forWorkspace(localScope, remoteScope) {
     const local=normalizeScope(localScope),remote=normalizeScope(remoteScope);
@@ -256,7 +270,7 @@ const KiCadReviewComments = (() => {
       m:note.mentions.length?note.mentions:undefined,
       r:note.remoteRefs.length?note.remoteRefs:undefined,b:note.attachments,
       a:{
-        r:a.repository,c:a.ref,f:a.file,h:a.host,b:a.side,
+        r:a.repository,c:a.ref,f:a.file,h:a.host,b:a.side,w:a.view,
         u:a.uuid,o:a.objectId,l:a.reference,n:a.netName,k:a.kind,
         v:a.variant,s:a.sheetUuid,t:a.sheetName,i:a.instancePath,x:a.reviewTarget,
         p:a.position?[a.position.x,a.position.y]:undefined,
@@ -274,7 +288,7 @@ const KiCadReviewComments = (() => {
       mentions:value.m,remoteRefs:value.r,attachments:value.b,
       anchor:{
         repository:a.r,ref:a.c,file:a.f,
-        ...(a.h!==undefined?{provider:'gitlab',host:a.h}:{}),side:a.b,
+        ...(a.h!==undefined?{provider:'gitlab',host:a.h}:{}),side:a.b,view:a.w,
         uuid:a.u,objectId:a.o,reference:a.l,netName:a.n,kind:a.k,variant:a.v,
         sheetUuid:a.s,sheetName:a.t,instancePath:a.i,reviewTarget:a.x,
         position:a.p&&{x:a.p[0],y:a.p[1]},
@@ -501,7 +515,7 @@ const KiCadReviewComments = (() => {
     publicationReservations.set(key,work);
     try { await work; } finally { if (publicationReservations.get(key) === work) publicationReservations.delete(key); }
   }
-  return { stateOptions, stateInfo, isState, issueState, effectiveState, stateMatches, threadLinks, createThreadStateCache, mergeAnnotations, severityOptions, severityInfo, isSeverity, forWorkspace, sourceSheetUuid, threadAnnotations, normalizeScope, normalizeAnchor, validateComment, validateAttachment, toMarkdown, metadataFooter, fromMarkdown, parseSidecar, serializeSidecar,
+  return { stateOptions, stateInfo, isState, issueState, effectiveState, stateMatches, threadLinks, createThreadStateCache, mergeAnnotations, severityOptions, severityInfo, isSeverity, forWorkspace, sourceSheetUuid, threadAnnotations, normalizeScope, normalizeAnchor, anchorContext, validateComment, validateAttachment, toMarkdown, metadataFooter, fromMarkdown, parseSidecar, serializeSidecar,
     reservePublication, exportComments, parseComments, receiptKey, isUnread, commentType, createdDateRange, sortAndFilter };
   }
   return create();

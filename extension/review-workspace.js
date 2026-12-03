@@ -3202,7 +3202,8 @@
       const net=!object?selectedNet:null;
       const file=object?.path||net?.path||currentFile(),sheet=model.sheets.find(s=>s.path===file),instancePath=root.KiCadPairedReview?.tstampPath?.(object);
       const sourceFile=files.find(entry=>entry.path===file);if(sourceFile&&!commentSheetIds.has(sourceFile))commentSheetIds.set(sourceFile,KiCadReviewComments.sourceSheetUuid(sourceFile.content));const sheetUuid=sourceFile?commentSheetIds.get(sourceFile):null;
-      const value = {...scope(file),...(sheetUuid?{sheetUuid}:{}),sheetName:sheet?.label||file.split('/').at(-1),...(instancePath?{instancePath}:{}), variant, ...(net?{kind:"net",netName:net.name,...(net.id?.length<=200?{objectId:net.id}:{})}:{}), ...(object?.uuid ? {uuid:object.uuid} : {}),
+      const view=/\.kicad_sch$/i.test(file)?'schematic':/\.kicad_pcb$/i.test(file)?(scene?'3d':'layout'):undefined;
+      const value = {...scope(file),view,...(sheetUuid?{sheetUuid}:{}),sheetName:sheet?.label||file.split('/').at(-1),...(instancePath?{instancePath}:{}), variant, ...(net?{kind:"net",netName:net.name,...(net.id?.length<=200?{objectId:net.id}:{})}:{}), ...(object?.uuid ? {uuid:object.uuid} : {}),
         ...(object?.id && object.id.length <= 200 ? {objectId:object.id} : {}), ...(object?.reference ? {reference:object.reference} : {}),
         ...(object?.kind ? {kind:object.kind} : {}), ...(pcb?{side:String(object?.layer||object?.properties?.Layer||'').startsWith('B.')?'back':'front'}:{}), ...(position || object?.position ? {position:position || object.position} : {})};
       return KiCadReviewComments.normalizeAnchor(value);
@@ -3436,6 +3437,8 @@
         if(rightDockApi){
           const header=make('header');header.className='review-card-heading';
           header.append(heading,badge);card.append(header);
+          const context=make('div',KiCadReviewComments.anchorContext(note.anchor));
+          context.className='review-anchor-context';context.title=anchorLabel(note.anchor);card.append(context);
         }else card.append(heading);
         const [firstLine,...remaining]=note.text.split(/\r\n|\r|\n/);
         const message=firstLine.trim()===title?remaining.join('\n').trim():note.text.trim();

@@ -1,4 +1,11 @@
 /* Shared conversation surface: browser, VS Code and Android WebView. */
+.review-anchor-context{
+  width:fit-content;max-width:100%;box-sizing:border-box;padding:1px 6px;
+  background:var(--raised);border:1px solid var(--line);border-radius:4px;
+  color:var(--muted);font-size:10px;line-height:1.5;overflow-wrap:anywhere;
+}
+.chat-message .review-anchor-context{margin-top:4px}
+
 .chat-panel,.chat-catalog{min-width:0;color:var(--text);font:calc(12px * var(--ui-scale,1))/1.5 system-ui,sans-serif}
 .chat-panel select,.chat-catalog select,#commentsSidebar select{appearance:none;-webkit-appearance:none;padding-right:24px;background-color:var(--control,var(--surface));background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%239da5b0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 7px center;background-size:12px 12px}
 body[data-ui-theme=light] :is(.chat-panel,.chat-catalog,#commentsSidebar) select,[data-theme=light] :is(.chat-panel,.chat-catalog,#commentsSidebar) select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%235a6573' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
@@ -359,7 +366,17 @@ body[data-ui-theme=light] #commentsPane .note-actions-popup .note-action-destruc
 #commentPostRow{flex-wrap:wrap}
 #commentPostRow .publication-recovery{flex-basis:100%;padding:4px 0;border:0;background:transparent;font-size:11px}
 #commentPostRow .publication-recovery summary{cursor:pointer;color:var(--muted)}
-.chat-compose-tools .chat-mention-source{flex:0 1 auto;margin-left:auto}
+.chat-mention-options{margin-inline-start:auto;min-width:0;flex:none}
+.chat-mention-options[open]{flex:1 0 100%;display:flex;align-items:center;justify-content:flex-end;gap:5px}
+.chat-mention-options>summary{
+  display:grid;place-items:center;min-width:26px;min-height:26px;padding:2px 4px;
+  color:var(--muted);border:1px solid transparent;border-radius:5px;list-style:none;cursor:pointer;
+}
+.chat-mention-options>summary::-webkit-details-marker{display:none}
+.chat-mention-options>summary:hover,.chat-mention-options[open]>summary{color:var(--text);background:var(--hover);border-color:var(--line)}
+.chat-mention-options>summary:focus-visible{outline:2px solid var(--accent)}
+.chat-mention-options .chat-mention-source{margin:0;width:auto}
+.chat-thread-identifier{display:none}
 
 /* Comment navigation pills, live sync badge, dual-transport mode, people tracker, and clean thread rails. */
 body #commentsSidebar>.comment-navigation{flex-wrap:wrap;gap:3px;padding:5px 8px;border-bottom:1px solid var(--line);background:var(--panel)}
@@ -426,7 +443,12 @@ body #commentsSidebar>.comment-navigation .comment-transport-pill[data-transport
   display:flex;align-items:center;gap:6px;flex:none;padding:5px 8px 5px 11px;
   background:var(--raised);border-bottom:1px solid var(--focus-line);border-radius:10px 10px 0 0;
 }
-.comment-focus-label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}
+.comment-focus-label{
+  flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font:inherit;font-weight:700;
+}
+.comment-focus-return{display:inline-flex;align-items:center;gap:4px}
+.comment-focus-return .ui-icon{width:14px;height:14px}
 .comment-focus-header button{
   flex:none;min-height:var(--focus-control-height);padding:2px 6px;font-size:.9em;
   background:transparent;color:var(--text);border:1px solid transparent;border-radius:5px;
@@ -445,6 +467,9 @@ body #commentsSidebar>.comment-navigation .comment-transport-pill[data-transport
 .comment-focus-body .chat-header :is(.chat-back,.chat-close){display:none}
 .comment-focus-body .chat-heading h2{position:absolute;clip-path:inset(50%);width:1px;height:1px}
 .comment-focus-body .chat-header-detail{flex-wrap:wrap;column-gap:5px;row-gap:1px}
+.comment-focus-body .chat-thread-identifier{display:inline;color:var(--text);font-weight:600}
+.comment-focus-body .chat-participant-summary{display:none}
+.comment-focus-body .chat-header .chat-state-badge{white-space:nowrap}
 .comment-focus-body .chat-header-detail .chat-sync-status::before{margin-right:5px}
 .comment-focus-body :is(.chat-header-detail,.chat-time,.chat-edited,.chat-date-divider,.chat-keyboard-hint){color:var(--focus-muted)}
 .comment-focus-body .chat-messages{flex:1;min-height:0;max-height:none;padding:3px 4px 4px 0;scrollbar-color:var(--focus-line) transparent}
@@ -461,9 +486,18 @@ body #commentsSidebar>.comment-navigation .comment-transport-pill[data-transport
 .comment-focus-body .chat-composer:focus-within{border-color:var(--accent)}
 .comment-focus-body .chat-composer-body{grid-column:1/-1;gap:4px}
 .comment-focus-body .chat-compose-actions{grid-area:2/2;justify-content:flex-end}
-.comment-focus-body .chat-composer > .chat-keyboard-hint{grid-area:2/1;padding:0 2px;line-height:1.25}
+.comment-focus-body .chat-composer > .chat-keyboard-hint{
+  grid-area:2/1;min-width:0;padding:0 2px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
 .comment-focus-body .chat-composer > .chat-status{grid-column:1/-1}
-.comment-focus-body .chat-compose-tools{gap:2px;padding-bottom:3px;border-color:var(--line)}
+.comment-focus-body .chat-compose-tools{gap:3px;padding-bottom:3px;border-color:var(--line)}
+.comment-focus-body .chat-compose-tools .comment-markdown-tabs{gap:0;border:1px solid var(--focus-line);border-radius:5px}
+.comment-focus-body .chat-compose-tools .comment-markdown-tabs button{border:0;border-radius:4px;background:transparent}
+.comment-focus-body .chat-compose-tools .comment-markdown-tabs button[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text))}
+.comment-focus-body .chat-mention-options>summary{min-height:var(--focus-control-height)}
+.comment-focus-body .chat-composer-body .chat-format-tools{padding:2px 0}
+.comment-focus-body .chat-composer .comment-send-control{flex-wrap:nowrap}
+.comment-focus-body .chat-byline{row-gap:2px}
 .comment-focus-body .chat-compose-tools button{
   min-height:var(--focus-control-height);gap:2px;padding:2px 5px;line-height:1.25;
 }
