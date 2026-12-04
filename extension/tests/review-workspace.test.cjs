@@ -1887,6 +1887,49 @@ test('Explorer shares DNP, field-value, fuzzy, wildcard and regex query syntax',
  results('ref:R11');assert.equal(input.getAttribute('aria-invalid'),'false');
  view.workspace.dispose();
 });
+for(const provider of ['github','gitlab'])test(provider+' falls back from unavailable issue #1 and lets users pin an alternative',async()=>{
+ const host=provider==='gitlab'?'https://gitlab.example.com':'https://github.com',repository='group/project';
+ const issue=(number)=>({kind:'issue',number,title:'Issue '+number,state:'open',url:host+'/'+repository+(provider==='gitlab'? '/-/issues/':'/issues/')+number,comments:[{id:'42',body:'Linked review note',author:'reviewer'}],warnings:[]});
+ const key=JSON.stringify(['kivi-review-issue',provider,host,repository]),calls=[],chat=captureChat();
+ let missing=true;
+ const view=workspaceRuntime(async request=>{
+  calls.push(request);
+  if(request.type==='github-thread-read'){
+   if(missing&&request.number===1&&provider==='gitlab')throw Error('Issue unavailable (404)');
+   if(missing&&request.number===1)return {...issue(1),isPullRequest:true,state:'closed'};
+   return issue(request.number);
+  }
+  if(request.type==='chat-thread-list')return {threads:[issue(7),issue(8)],hasMore:false};
+  return [];
+ },{provider,host,repository,chatPanel:chat.panel,useDefaultReviewIssue:true});
+ view.load();view.get('commentsButton').click();await new Promise(setImmediate);
+ assert.equal(calls.find(request=>request.type==='github-thread-read').number,1);
+ assert.match(view.get('commentLoadNotice').textContent,/Couldn’t open review issue #1/);
+ assert.equal(view.get('browseIssuesNotice').hidden,false);
+ await view.get('browseIssuesNotice').click();await new Promise(setImmediate);
+ assert.equal(view.receipts.has(key),false);
+ assert.ok(calls.some(request=>request.type==='chat-thread-list'&&request.kind==='issue'));
+ assert.equal(chat.options.isFixedIssue(),false);
+ assert.equal(view.get('returnToReviewIssue').hidden,false);
+ await chat.options.onRead('issue',7);
+ assert.equal(chat.calls.at(-1).number,7);
+ assert.equal(chat.calls.at(-1).comments[0].body,'Linked review note');
+ await chat.options.onRead('issue',8);
+ assert.equal(chat.calls.at(-1).number,8);
+ missing=false;
+ await view.get('returnToReviewIssue').click();
+ assert.equal(chat.calls.at(-1).number,1);
+ await chat.options.onBrowseIssues();
+ await chat.options.onRead('issue',7);
+ await chat.options.onUseReviewIssue({...chat.calls.at(-1)});
+ assert.equal(view.receipts.get(key),'7');
+ assert.equal(view.get('singleReviewIssue').value,'7');
+ assert.equal(chat.options.isFixedIssue(),true);
+ assert.equal(await chat.options.onRead('issue',8),false);
+ assert.equal(chat.calls.at(-1).number,7);
+ view.workspace.dispose();
+});
+
 test('fresh projects open in issue #1 and keep per-message review state through refresh',async()=>{
  const calls=[],chat=captureChat(),url='https://github.com/wayri/fixture/issues/1';
  const row={id:'73',url:url+'#issuecomment-73',body:'Check connector',author:'reviewer'};

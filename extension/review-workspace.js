@@ -487,6 +487,7 @@
       const savedIssue=root.localStorage?.getItem(singleIssueKey);
       if(savedIssue!=null)singleReviewIssue=issueNumber(savedIssue);
     }catch{}
+    let preferredReviewIssue=singleReviewIssue;
     const browserSessionEligible=['github','gitlab'].includes(provider)&&!root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime&&!root.KiCadLocalRuntime;
     let activeReviewTransport=browserSessionEligible?'website-session':null,tokenConfigured=false,transportManuallySet=false;
     const directTransportTypes=new Set(['github-auth-status','gitlab-auth-status','connect-repository-session','open-options','work-board-list','work-board-read','work-board-move','work-board-add']);
@@ -724,35 +725,21 @@
     const publishing=collapsible('Publishing access',[checkPublishing,$('commentPolicyStatus')],false,'comment-settings-card');
     publishing.id='commentPublishingAccess';publishing.hidden=!remoteAvailable;
     commentSettings.append(publishing);
+    let saveReviewIssueStatus,reviewIssueField;
     if(remoteAvailable){
       const issueField=make('input');issueField.id='singleReviewIssue';issueField.type='text';
       issueField.inputMode='numeric';issueField.value=singleReviewIssue?String(singleReviewIssue):'';
       issueField.placeholder='Issue number';
       const issueLabel=make('label','Existing issue');issueLabel.append(issueField);
       const issueStatus=make('p');issueStatus.className='hint';issueStatus.setAttribute('role','status');
-      const applyIssue=button('Save',()=>{
+      const applyIssue=button('Save',async()=>{
         const value=issueField.value.trim(),number=issueNumber(value);
         if(value&&!number){issueStatus.textContent='Enter a positive issue number.';return;}
-        try{root.localStorage.setItem(singleIssueKey,number?String(number):'');}
-        catch{issueStatus.textContent='Could not save the review issue in this browser.';return;}
-        if(singleReviewIssue===number){issueStatus.textContent='Review issue setting saved.';return;}
-        singleReviewIssue=number;
-        threadTicket++;conversationTicket++;remoteLoad++;
-        closeLocatedComment();loadedThread=null;remoteNotes=[];conversationItems=[];conversationLoaded=false;conversationHasMore=false;
-        threadLoad.disabled=browseConversations.disabled=moreConversations.disabled=false;
-        conversationPagination.clear();commentNavigation.reset();syncCommentNavigation();
-        configureEditorDestination(true);renderComments();renderConversations();draw();
-        issueStatus.textContent=number?`Comments will go to issue #${number}.`:'Comments can use any available destination.';
-        if(number){
-          setCommentCategory('issue',false);
-          void loadConversations(false,true).then(loaded=>{
-            if(singleReviewIssue===number&&!loaded&&!loadedThread){
-              issueStatus.textContent=`Review issue #${number} is saved. Open Comments to retry access.`;
-            }
-          });
-        }
+        await changeReviewIssue(number,{remember:true});
       });
       const issueActions=make('div');issueActions.className='comment-settings-actions';issueActions.append(issueLabel,applyIssue);
+      saveReviewIssueStatus=issueStatus;
+      reviewIssueField=issueField;
       const issueSettings=collapsible('Default review issue',[issueActions,issueStatus],Boolean(singleReviewIssue),'single-review-issue');
       commentSettings.append(issueSettings);
     }
@@ -1006,7 +993,33 @@
     const threadLoad=button('Open');threadLoad.id='commentThreadLoad';threadLoad.setAttribute('aria-label','Open selected thread');
     threadControls.append(threadKind,threadNumber,threadLoad);threadReader.append(threadControls,threadStatus,threadMessages);viewPane.insertBefore(threadReader,$('commentList'));
     let threadTicket=0,loadedThread=null,chatPanel=null,commentMarkerFilter=null;const commentNavigation=root.KiCadCommentCompose.createNavigation();
-    function syncCommentNavigation(){commentBack.disabled=Boolean(singleReviewIssue)||!commentNavigation.canBack();commentForward.disabled=Boolean(singleReviewIssue)||!commentNavigation.canForward();$('commentsPane').setAttribute('data-review-issue',singleReviewIssue||'');}
+    const returnToReviewIssue=button('Review issue',()=>{catalogMore.open=false;return changeReviewIssue(preferredReviewIssue);});
+    returnToReviewIssue.id='returnToReviewIssue';
+    function syncCommentNavigation(){if(remoteAvailable){const label=singleReviewIssue?`Review issue #${singleReviewIssue}`:'Issues';commentHome.title=label;commentHome.setAttribute('aria-label',label);returnToReviewIssue.hidden=Boolean(singleReviewIssue)||!preferredReviewIssue;returnToReviewIssue.title=preferredReviewIssue?`Open review issue #${preferredReviewIssue}`:'';}commentBack.disabled=Boolean(singleReviewIssue)||!commentNavigation.canBack();commentForward.disabled=Boolean(singleReviewIssue)||!commentNavigation.canForward();$('commentsPane').setAttribute('data-review-issue',singleReviewIssue||'');}
+    async function changeReviewIssue(number,{remember=false}={}){
+      if(remember){
+        try{root.localStorage.setItem(singleIssueKey,number?String(number):'');}
+        catch{saveReviewIssueStatus.textContent='Could not save the review issue in this browser.';return false;}
+        preferredReviewIssue=number;
+        reviewIssueField.value=number?String(number):'';
+        saveReviewIssueStatus.textContent=number? `Review issue #${number} saved.`:'Open Comments in the issues list.';
+      }
+      if(singleReviewIssue!==number){
+        singleReviewIssue=number;
+        threadTicket++;conversationTicket++;remoteLoad++;
+        loadedThread=null;remoteNotes=[];conversationItems=[];conversationLoaded=false;conversationHasMore=false;
+        threadLoad.disabled=browseConversations.disabled=moreConversations.disabled=false;
+        conversationPagination.clear();commentNavigation.reset();syncCommentNavigation();
+        configureEditorDestination(true);renderComments();renderThread();renderConversations();draw();
+      }
+      showThreadNotice();
+      return navigateComments({page:'catalog',category:'issue'});
+    }
+    const browseIssues=()=>changeReviewIssue(null);
+    function useReviewIssue(issue){
+      if(issue?.kind!=='issue'||loadedThread?.kind!==issue.kind||loadedThread.number!==issue.number||loadedThread.isPullRequest)return false;
+      return changeReviewIssue(issue.number,{remember:true});
+    }
     function navigateComments(route,push=true){
       if(singleReviewIssue&&route.page==='catalog'){
         closeLocatedComment();commentMarkerFilter=null;commentSettings.hidden=true;
@@ -1053,6 +1066,8 @@
     const catalogFilters=catalogGroup('Conversation filters'),catalogConversations=catalogGroup('Conversation actions'),catalogTools=catalogGroup('Review tools');
     catalogFilters.classList.add('chat-catalog-filters');catalogFilters.append(conversationSearch);
     catalogConversations.append(catalogAction(browseConversations,'refresh'));
+
+    if(remoteAvailable)catalogConversations.append(catalogAction(returnToReviewIssue,'comment'));
     const catalogSettings=catalogAction(button('Comment settings',()=>{catalogMore.open=false;commentGear.click();}),'gear');
     catalogTools.append(catalogSettings);catalogMore.append(catalogSummary,catalogMenu);
     if(remoteAvailable&&provider==='github'&&!root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime&&!root.KiCadLocalRuntime){
@@ -1096,9 +1111,11 @@
       }catch(error){threadStatus.textContent=error.message;showThreadNotice('Reconnect the repository tab.',error.message);}
     });switchSsoSessionButton.hidden=true;
     const threadNoticeDetails=button('Details',()=>{commentSettings.hidden=false;commentGear.setAttribute('aria-expanded','true');commentDiagnostics.open=true;threadStatus.focus?.();});
-    threadNotice.append(threadNoticeText,reconnectTabButton,switchSsoSessionButton,threadNoticeDetails);threadReader.insertBefore(threadNotice,threadMessages);
+    const browseIssuesNotice=button('Browse issues',browseIssues);browseIssuesNotice.id='browseIssuesNotice';browseIssuesNotice.hidden=true;
+    threadNotice.append(threadNoticeText,browseIssuesNotice,reconnectTabButton,switchSsoSessionButton,threadNoticeDetails);threadReader.insertBefore(threadNotice,threadMessages);
     function showThreadNotice(message='',detailText=threadStatus.textContent||''){
       threadNoticeText.textContent=message;threadNotice.hidden=!message;
+      browseIssuesNotice.hidden=!message||!singleReviewIssue;
       const combined=(message+' '+detailText);
       switchSsoSessionButton.hidden=!message||!browserSessionEligible||activeReviewTransport!=='api'||!restrictedCommentAccess(combined);
       reconnectTabButton.hidden=!message||!websiteHandoffAvailable||!switchSsoSessionButton.hidden||!/no longer connected|Reopen this repository|Keep the matching|Open this GitLab|Open https:\/\/|website session/i.test(combined);
@@ -1569,7 +1586,7 @@
         localStorage.setItem(messageReviewKey(row,thread),state);
         renderComments();draw();
       },
-      isFixedIssue:()=>Boolean(singleReviewIssue),onCompareRevision:root.KiCadRevisionActions&&remoteAvailable?compareCommentRevision:undefined,onHighlightChange:root.KiCadCommentChangeDelta?highlightCommentChange:undefined,onRead:(kind,number,{refresh=false,background=false}={})=>readThread(kind,number,{refresh,history:!refresh,background}),onSaveDraft:saveChatDraft,
+      isFixedIssue:()=>Boolean(singleReviewIssue),onBrowseIssues:browseIssues,onUseReviewIssue:useReviewIssue,onCompareRevision:root.KiCadRevisionActions&&remoteAvailable?compareCommentRevision:undefined,onHighlightChange:root.KiCadCommentChangeDelta?highlightCommentChange:undefined,onRead:(kind,number,{refresh=false,background=false}={})=>readThread(kind,number,{refresh,history:!refresh,background}),onSaveDraft:saveChatDraft,
       confirmThreadState,
       onThreadState:activeReviewTransport==='website-session'?undefined:apiThreadStateHandler,
       onSaveTextDraft:({text,severity,thread,id,scope:snapshot})=>{if(text.length>4000)throw Error('Local review notes hold 4,000 characters. Shorten or copy this message before leaving; your chat draft is still here.');const source=scope(snapshot.file);if(snapshot.ref!==source.ref||snapshot.repository!==source.repository&&snapshot.repository!==options.pullRepository)throw Error('Return to the source project before saving this draft.');return saveChatDraft({id,createdAt:new Date().toISOString(),text,threadType:thread.kind,severity,state:'open',tags:['chat-draft',provider+'-'+thread.kind+'-'+thread.number],anchor:{...source,commit:KiCadReviewComments.commitSHA(snapshot.commit)||undefined,kind:'drawing'}});},
@@ -1589,14 +1606,14 @@
     }
     async function readThread(kind,number,{refresh=false,history=true,background=false,atMarker=false}={}){if(!remoteAvailable)return;if(!refresh&&!atMarker){closeLocatedComment();commentMarkerFilter=null;}if(provider==='gitlab')kind='issue';if(singleReviewIssue&&(kind!=='issue'||number!==singleReviewIssue)){
       threadStatus.textContent=`This repository uses review issue #${singleReviewIssue}.`;return false;
-    }if(!['issue','discussion'].includes(kind)||!Number.isSafeInteger(number)||number<1){threadStatus.textContent='Enter a positive Issue or Discussion number.';showThreadNotice('Enter an issue or discussion number.');return;}if(refresh){const route=commentNavigation.current();if(route.page!=='thread'||route.kind!==kind||route.number!==number||!loadedThread||loadedThread.kind!==kind||loadedThread.number!==number)return false;}if(!refresh){if(history)commentNavigation.push({page:'thread',kind,number,category:kind});syncCommentNavigation();if(loadedThread&&(loadedThread.kind!==kind||loadedThread.number!==number)){loadedThread=null;renderThread();}}const ticket=++threadTicket,file=currentFile();if(!background){threadKind.value=kind;threadNumber.value=String(number);threadLoad.disabled=true;}if(!chatPanel){loadedThread=null;threadMessages.replaceChildren();}if(!background)threadStatus.classList.toggle('error',false);if(!refresh&&!background){threadStatus.textContent='Loading '+providerName+' thread…';if(!atMarker)inspector('comments','view');}try{let result=await requestComment('github-thread-read',{...scope(),repository:options.pullRepository||repository,kind,number,includeCapabilities:true,...(!refresh&&singleReviewIssue||!background&&(atMarker||refresh&&commentMarkerFilter)?{largeHistory:true}:{})});if(ticket!==threadTicket||file!==currentFile())return;if(result?.kind!==kind||result.number!==number||!Array.isArray(result.comments))throw Error("The provider returned a different or incomplete conversation. Your draft is kept.");const messageList=threadMessages.querySelector?.('.chat-messages');if(background&&messageList&&readingIn(messageList))return true;const hadThread=Boolean(loadedThread);
+    }if(!['issue','discussion'].includes(kind)||!Number.isSafeInteger(number)||number<1){threadStatus.textContent='Enter a positive Issue or Discussion number.';showThreadNotice('Enter an issue or discussion number.');return;}if(refresh){const route=commentNavigation.current();if(route.page!=='thread'||route.kind!==kind||route.number!==number||!loadedThread||loadedThread.kind!==kind||loadedThread.number!==number)return false;}if(!refresh){if(history)commentNavigation.push({page:'thread',kind,number,category:kind});syncCommentNavigation();if(loadedThread&&(loadedThread.kind!==kind||loadedThread.number!==number)){loadedThread=null;renderThread();}}const ticket=++threadTicket,file=currentFile();if(!background){threadKind.value=kind;threadNumber.value=String(number);threadLoad.disabled=true;}if(!chatPanel){loadedThread=null;threadMessages.replaceChildren();}if(!background)threadStatus.classList.toggle('error',false);if(!refresh&&!background){showThreadNotice();threadStatus.textContent='Loading '+providerName+' thread…';if(!atMarker)inspector('comments','view');}try{let result=await requestComment('github-thread-read',{...scope(),repository:options.pullRepository||repository,kind,number,includeCapabilities:true,...(!refresh&&singleReviewIssue||!background&&(atMarker||refresh&&commentMarkerFilter)?{largeHistory:true}:{})});if(ticket!==threadTicket||file!==currentFile())return;if(result?.kind!==kind||result.number!==number||!Array.isArray(result.comments))throw Error("The provider returned a different or incomplete conversation. Your draft is kept.");if(singleReviewIssue&&result.isPullRequest)throw Error("This number belongs to a pull request. Select an issue for design comments.");const messageList=threadMessages.querySelector?.('.chat-messages');if(background&&messageList&&readingIn(messageList))return true;const hadThread=Boolean(loadedThread);
       if((background&&commentMarkerFilter||singleReviewIssue&&refresh)&&loadedThread?.number===number&&loadedThread?.kind===kind&&
          (result.warnings||[]).some(warning=>/truncat|pagination|incomplete|omitted|missing|not included/i.test(warning))){
         const messages=new Map(loadedThread.comments.map(message=>[message.id,message]));
         for(const message of result.comments)messages.set(message.id,message);
         result={...result,comments:[...messages.values()].slice(-KiCadReviewComments.threadCommentLimit)};
       }
-      loadedThread=result;if(!hadThread)annotationSync?.visibilityChanged();markThreadSeen(kind,number,result.updatedAt||new Date().toISOString());rememberPeople([result.author,...result.comments.map(c=>c.author)].filter(Boolean).map(login=>({login,role:'Thread participant'})));if(!background)showThreadNotice();if(repository!=='local/workspace'){const target=scope(),imported=KiCadReviewComments.threadAnnotations(result,target,{repository:options.pullRepository||repository}),prefix=result.url,complete=!(result.warnings||[]).some(w=>/truncat|pagination|incomplete|omitted|missing|not included/i.test(w));remoteNotes=KiCadReviewComments.mergeAnnotations(remoteNotes.filter(note=>!complete||note.anchor?.repository!==target.repository||note.anchor?.ref!==target.ref||note.anchor?.file!==target.file||note.github?.url!==prefix&&!note.github?.url?.startsWith(prefix+'#')),imported); }reviewThreadStates.remember(providerStateScope(),result);if(!background&&!refresh)setCommentCategory(kind,false);if(!background)renderConversations();renderComments();draw();if(!background)threadStatus.textContent=[`${result.comments.length} comments loaded.`,...(result.warnings||[])].join(' ');return result;}catch(error){if(!background&&ticket===threadTicket){threadStatus.classList.toggle('error',true);threadStatus.textContent=error.message;showThreadNotice(refresh?'Couldn’t refresh this thread.':'Couldn’t load this thread.',error.message);}return false;}finally{if(!background&&ticket===threadTicket)threadLoad.disabled=false;}}
+      loadedThread=result;if(!hadThread)annotationSync?.visibilityChanged();markThreadSeen(kind,number,result.updatedAt||new Date().toISOString());rememberPeople([result.author,...result.comments.map(c=>c.author)].filter(Boolean).map(login=>({login,role:'Thread participant'})));if(!background)showThreadNotice();if(repository!=='local/workspace'){const target=scope(),imported=KiCadReviewComments.threadAnnotations(result,target,{repository:options.pullRepository||repository}),prefix=result.url,complete=!(result.warnings||[]).some(w=>/truncat|pagination|incomplete|omitted|missing|not included/i.test(w));remoteNotes=KiCadReviewComments.mergeAnnotations(remoteNotes.filter(note=>!complete||note.anchor?.repository!==target.repository||note.anchor?.ref!==target.ref||note.anchor?.file!==target.file||note.github?.url!==prefix&&!note.github?.url?.startsWith(prefix+'#')),imported); }reviewThreadStates.remember(providerStateScope(),result);if(!background&&!refresh)setCommentCategory(kind,false);if(!background)renderConversations();renderComments();draw();if(!background)threadStatus.textContent=[`${result.comments.length} comments loaded.`,...(result.warnings||[])].join(' ');return result;}catch(error){if(!background&&ticket===threadTicket){threadStatus.classList.toggle('error',true);threadStatus.textContent=error.message;showThreadNotice(refresh?'Couldn’t refresh this thread.':singleReviewIssue?`Couldn’t open review issue #${number}.`:'Couldn’t load this thread.',error.message);}return false;}finally{if(!background&&ticket===threadTicket)threadLoad.disabled=false;}}
     let inlineToken=null,inlineIndex=-1,pasteGeneration=0,pasteBusy=false,pastePreviewUrl=null;
     function releasePastePreview(){if(pastePreviewUrl){root.URL?.revokeObjectURL?.(pastePreviewUrl);pastePreviewUrl=null;}}
     function closeInlineMentions(){inlineMentions.hidden=true;inlineToken=null;inlineIndex=-1;$('commentText').setAttribute('aria-expanded','false');$('commentText').removeAttribute?.('aria-activedescendant');}

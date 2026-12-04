@@ -24,6 +24,9 @@
   const threadBadge=make('span','review-state-badge chat-thread-badge');
   const threadState=button('Close issue',()=>changeThreadState(),'chat-thread-state');threadState.hidden=true;
   const settings=button('Filters & dates',()=>{closeOptions();options.onSettings?.();},'chat-settings');settings.hidden=!options.onSettings;
+  const browseIssues=button('Browse issues',()=>{closeOptions();return options.onBrowseIssues?.();},'chat-browse-issues');
+  const useReviewIssue=button('Use as review issue',()=>{closeOptions();return options.onUseReviewIssue?.(thread);},'chat-use-review-issue');
+  browseIssues.hidden=useReviewIssue.hidden=true;
   const pin=button('Pin pane',()=>{if(pin.hidden)return;options.onPin();syncPin();closeOptions();},'chat-pin');pin.hidden=typeof options.onPin!=='function'||typeof options.isPinned!=='function';
   function setActionLabel(control,label){
    const copy=control.querySelector?.('.button-label');
@@ -131,9 +134,9 @@
   const peopleBar=make('div','chat-people-bar');peopleBar.hidden=true;peopleBar.setAttribute('aria-label','Quick participant filter');
   const messageTools=append(make('div','chat-options-group'),searchToggle,refresh,autoLabel);
   const conversationTools=append(make('div','chat-options-group'),threadState,addToProjectButton,pin);
-  const preferences=append(make('div','chat-options-group'),settings,account);
+  const preferences=append(make('div','chat-options-group'),settings,browseIssues,useReviewIssue,account);
   searchToggle.textContent='Search messages';
-  for(const [control,icon] of [[searchToggle,'search'],[refresh,'refresh'],[threadState,'revision-review'],[addToProjectButton,'dashboard'],[pin,'pin'],[settings,'settings'],[account,'gear'],[providerLink,'detach']]){
+  for(const [control,icon] of [[searchToggle,'search'],[refresh,'refresh'],[threadState,'revision-review'],[addToProjectButton,'dashboard'],[pin,'pin'],[settings,'settings'],[browseIssues,'comment'],[useReviewIssue,'pin'],[account,'gear'],[providerLink,'detach']]){
    control.setAttribute('data-icon',icon);
   }
   append(optionsMenu,meta,messageTools,conversationTools,preferences);const composerBody=make('div','chat-composer-body');append(composerBody,target,contextHint,annotationLevels,composeTools,formatTools,input,markdownEditor.preview,mentionList,metadata,captureStrip);append(composer,composerBody,actions,status);append(shell,header,peopleBar,messageToolsBar,optionsMenu,markerScope,list,jump,composer);container.replaceChildren(shell);
@@ -517,7 +520,10 @@
    const previousCapabilities=thread?.capabilities;
    if(switching||JSON.stringify(filters.anchor)!==JSON.stringify(nextFilters.anchor))visibleLimit=100;
    if(switching||filters.state!==nextFilters.state)messageFilter.value=nextFilters.state||'all';
-   back.hidden=options.isFixedIssue?.()===true;
+   const fixedIssue=options.isFixedIssue?.()===true;
+   back.hidden=fixedIssue||!options.onBack;
+   browseIssues.hidden=!fixedIssue||typeof options.onBrowseIssues!=='function';
+   useReviewIssue.hidden=fixedIssue||value.kind!=='issue'||Boolean(value.isPullRequest)||typeof options.onUseReviewIssue!=='function';
    key=nextKey;thread=mergeAccepted(value);filters=nextFilters;markerScope.hidden=scopeHint.hidden=!filters.anchor;showAll.hidden=typeof options.onShowAll!=='function';if(!drafts.has(key))drafts.set(key,blank());
    try{const url=new URL(value.url),scope=options.getScope(),origin=options.provider==='gitlab'?scope.host:'https://github.com';providerLink.hidden=url.origin!==origin||url.protocol!=='https:'||!!url.username||!!url.password;if(!providerLink.hidden)providerLink.href=url.href;}catch{providerLink.hidden=true;providerLink.removeAttribute('href');}
    title.textContent=String(thread.title||'Conversation').slice(0,1024);title.title=title.textContent;threadIdentifier.textContent=(thread.kind==='discussion'?'Discussion':'Issue')+' #'+thread.number;meta.textContent=(options.provider==='gitlab'?'GitLab':'GitHub')+' · '+(thread.kind==='discussion'?'Discussion':'Issue')+' #'+thread.number+' · '+(thread.state||'open');drawMessages();
