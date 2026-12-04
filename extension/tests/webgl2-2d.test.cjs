@@ -20,7 +20,7 @@ function createMockWebGL2() {
     getShaderParameter: () => true, getShaderInfoLog: () => '', deleteShader() {},
     createProgram: () => ({}), attachShader() {}, linkProgram() {},
     getProgramParameter: () => true, getProgramInfoLog: () => '', deleteProgram() {},
-    getUniformLocation: (_p, name) => ({ name }),
+    getUniformLocation: (_p, name) => ({ name }), getParameter: () => 8192,
     createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, deleteBuffer() {},
     createVertexArray: () => ({}), bindVertexArray() {}, deleteVertexArray() {},
     enableVertexAttribArray() {}, vertexAttribPointer() {}, vertexAttribIPointer() {}, vertexAttribDivisor() {},
@@ -65,8 +65,11 @@ test('KiCadWebGL2 compiles instanced SDF geometry and updates selection masks in
     style: {}, width: 0, height: 0, setAttribute() {}, addEventListener() {}, removeEventListener() {},
     getContext: type => (type === 'webgl2' ? gl : null), remove() {},
   };
-  const host = { firstChild: null, style: {}, ownerDocument: { createElement: () => canvas }, insertBefore() {}, append() {} };
+  const children = [];
+  const surface = { style: {}, append: child => children.push(child), remove() {} };
+  const host = { firstChild: null, style: {}, ownerDocument: { createElement: tag => tag === 'div' ? surface : canvas }, insertBefore() {}, append() {} };
   const scene = new WebGL2Scene(host, () => {});
+  assert.deepEqual(children, [canvas]);
   const seg = { type: 'line', kind: 'track', layer: 'F.Cu', points: [{ x: 0, y: 0 }, { x: 8, y: 0 }], width: 0.2, color: '#c83434' };
   const pad = { type: 'pad', kind: 'pad', layer: 'F.Cu', padCenter: { x: 8, y: 0 }, padWidth: 1.2, padHeight: 1.2, padShape: 'oval', padAngle: 0, fill: true };
   const hole = { type: 'circle', kind: 'drill', layer: 'F.Cu', x: 8, y: 0, r: 0.3, fill: true, hole: true };
