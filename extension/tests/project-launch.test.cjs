@@ -29,6 +29,13 @@ test('launcher rejects credential-bearing locations and unsafe project paths',()
  const url=launch.viewerURL({repository:'owner/repo',sha:'a'.repeat(40)},'design/board.kicad_pro',p=>'chrome-extension://test/'+p);assert.equal(new URL(url).pathname,'/project-viewer.html');
 });
 
+test('fresh launches discard incoming named branches while explicit historical URLs remain pinned',()=>{
+ const getURL=p=>'chrome-extension://test/'+p,commit='a'.repeat(40),file='design/board.kicad_pcb';
+ const named=launch.context('https://github.com/owner/repo/blob/feature/models/'+file,{ref:'feature/models',head:commit,file});
+ let url=new URL(launch.firstOpenURL(named,getURL));assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('ref'),'HEAD');assert.equal(url.searchParams.get('current'),file);
+ const historical=launch.context('https://github.com/owner/repo/blob/'+commit+'/'+file);
+ url=new URL(launch.firstOpenURL(historical,getURL));assert.equal(url.pathname,'/browser-viewer.html');assert.equal(url.searchParams.get('head'),commit);
+});
 test('direct commit and PR launches retain exact website revision context',()=>{
  const sha='a'.repeat(40);for(const suffix of ['commit/'+sha,'pull/12/commits/'+sha]){const info=launch.context('https://github.com/owner/repo/'+suffix);assert.equal(info.ref,sha);assert.equal(info.revisionKind,'commit');}
  for(const suffix of ['pull/12','pull/12/files','pull/12/checks']){const info=launch.context('https://github.com/owner/repo/'+suffix);assert.equal(info.ref,null);assert.equal(info.pullNumber,12);}

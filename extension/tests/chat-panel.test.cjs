@@ -90,10 +90,32 @@ test('suggestions win over Enter sending and expose keyboard selection without t
  h.type('Ask @rev');h.events.get('keydown')(event('Escape'));assert.equal(list.hidden,true);assert.equal(h.requests.length,0);h.api.dispose();
 });
 
+test('issue filters use independent message states and the compact control cycles through them',()=>{
+ const states=new Map(),h=harness({
+  isFixedIssue:()=>true,
+  getMessageState:row=>states.get(row.id),
+  onMessageState:(row,_thread,state)=>states.set(row.id,state)
+ });
+ const issue=thread(1);
+ h.api.render(issue);
+ assert.equal(h.find('chat-back').hidden,true);
+ const stateButton=()=>h.find('chat-message-state-control'),filter=h.find('chat-message-filter');
+ assert.equal(stateButton().getAttribute('data-state'),'open');
+ stateButton().click();assert.equal(stateButton().getAttribute('data-state'),'resolved');
+ filter.value='open';filter.onchange();assert.equal(stateButton(),undefined);
+ filter.value='closed';filter.onchange();assert.equal(stateButton().getAttribute('data-state'),'resolved');
+ stateButton().click();assert.equal(stateButton(),undefined);
+ filter.value='skipped';filter.onchange();assert.equal(stateButton().getAttribute('data-state'),'skipped');
+ h.api.render(issue);assert.equal(filter.value,'skipped');
+ stateButton().click();filter.value='open';filter.onchange();
+ assert.equal(stateButton().getAttribute('data-state'),'open');
+ assert.equal(issue.state,'open');assert.equal(h.requests.length,0);h.api.dispose();
+});
+
 test('compact metadata preserves full dates and discoverable participant filters',()=>{
  const h=harness();h.api.render(thread());const stamp=h.find('chat-time');assert.equal(stamp.dateTime,thread().createdAt);assert.equal(stamp.title,new Date(thread().createdAt).toLocaleString());assert.equal(stamp.getAttribute('aria-label'),stamp.title);
  assert.equal(stamp.textContent,new Date(thread().createdAt).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}));assert.equal(walk(h.container).filter(n=>n.className==='chat-date-divider').length,1);
- assert.equal(h.find('chat-participants').parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-provider-link').parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-participant-summary').textContent,'2 participants');
+ assert.equal(h.find('chat-participants').parentElement.parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-provider-link').parentElement.parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-participant-summary').textContent,'2 participants');
  const participant=h.find('chat-participant');participant.focus();participant.onclick();assert.equal(h.doc.activeElement.textContent,participant.textContent);assert.equal(h.doc.activeElement.getAttribute('aria-pressed'),'true');h.api.dispose();
 });
 
@@ -235,7 +257,7 @@ test('each anchored comment locates its own source from the card and accessible 
  const notes=[note('first-note','U1'),note('second-note','U2')],value=thread(1,{comments:notes.map((n,i)=>({id:String(i),author:'reviewer',body:comments.toMarkdown(n),createdAt:'2026-10-27T04:10:00.000Z'}))});h.api.render(value);
  const cards=walk(h.container).filter(n=>n.className?.split(' ').includes('chat-message-anchored'));assert.equal(cards.length,2);assert.equal(h.find('chat-design-context'),undefined);
  cards.forEach(card=>card.onclick({target:walk(card).find(n=>n.className==='chat-rich-content'),button:0}));assert.deepEqual(located.map(a=>a.uuid),['U1','U2']);
- const icons=walk(h.container).filter(n=>n.className?.split(' ').includes('chat-message-goto'));assert.equal(icons.length,2);assert.ok(icons.every(n=>n.tagName==='BUTTON'&&n.type==='button'&&n.textContent==='↗'&&/Go to U/.test(n.attributes['aria-label'])));icons[1].onclick();assert.equal(located.at(-1).uuid,'U2');
+ const icons=walk(h.container).filter(n=>n.className?.split(' ').includes('chat-message-goto'));assert.equal(icons.length,2);assert.ok(icons.every(n=>n.tagName==='BUTTON'&&n.type==='button'&&n.textContent==='Pin'&&/Go to U/.test(n.attributes['aria-label'])));icons[1].onclick();assert.equal(located.at(-1).uuid,'U2');
  assert.ok(h.find('chat-source-link').parentElement.className==='chat-message-menu');assert.deepEqual(value.comments.map(row=>row.body),notes.map(n=>comments.toMarkdown(n)));h.api.dispose();
 });
 test('anchored card clicks preserve links, nested controls, selected text and modified clicks',()=>{
@@ -315,7 +337,7 @@ test('an old failed refresh cannot overwrite a newly enabled polling schedule',a
 test('compact chat groups send and draft actions and keeps attachment tools above the message',()=>{
  let back=0,settings=0,close=0;const h=harness({onBack:()=>back++,onSettings:()=>settings++,onClose:()=>close++,onAccount:()=>{}});h.api.render(thread());
  assert.equal(h.byId('chatMessageText').rows,2);assert.equal(h.find('chat-search').hidden,true);assert.equal(h.find('chat-options-menu').hidden,true);assert.equal(h.find('chat-composer-options'),undefined);
- assert.deepEqual(h.find('chat-compose-actions').children.map(node=>node.className),['comment-send-control']);
+ assert.deepEqual(h.find('chat-compose-actions').children.map(node=>node.className),['chat-severity','comment-send-control']);
  const send=h.find('chat-send'),options=h.find('comment-send-options');
  assert.equal(send.parentElement,options.parentElement);
  assert.equal(send.getAttribute('data-icon'),'send');
@@ -323,8 +345,8 @@ test('compact chat groups send and draft actions and keeps attachment tools abov
  send.oncontextmenu({preventDefault(){}});assert.equal(options.open,true);
  const toolbar=h.find('chat-compose-tools'),body=h.find('chat-composer-body');assert.ok(body.children.indexOf(toolbar)<body.children.indexOf(h.byId('chatMessageText')));assert.equal(h.find('chat-attach-image').parentElement,toolbar);assert.equal(h.find('chat-format-toggle').parentElement,toolbar);
  assert.deepEqual(h.find('chat-header').children.map(node=>node.className),['chat-back','chat-heading','review-state-badge chat-thread-badge','chat-options-toggle','chat-close']);
- assert.equal(h.find('chat-thread-meta').parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-search-toggle').parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-close').parentElement,h.find('chat-header'));assert.equal(h.find('chat-header').children.at(-1),h.find('chat-close'));assert.equal(h.find('chat-format-tools').hidden,true);assert.equal(h.find('chat-mention-options').children[0].getAttribute('aria-label'),'Mention settings');assert.notEqual(h.find('chat-mention-options').open,true);assert.equal(h.find('chat-send').getAttribute('aria-label'),'Send message');
- assert.equal(h.find('chat-refresh').parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-account').parentElement,h.find('chat-options-menu'));assert.equal(h.byId('chatAutoRefresh').parentElement.parentElement,h.find('chat-options-menu'));
+ assert.equal(h.find('chat-thread-meta').parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-search-toggle').parentElement.parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-close').parentElement,h.find('chat-header'));assert.equal(h.find('chat-header').children.at(-1),h.find('chat-close'));assert.equal(h.find('chat-format-tools').hidden,true);assert.equal(h.find('chat-mention-options').children[0].getAttribute('aria-label'),'Mention settings');assert.notEqual(h.find('chat-mention-options').open,true);assert.equal(h.find('chat-send').getAttribute('aria-label'),'Send message');
+ assert.equal(h.find('chat-refresh').parentElement.parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-account').parentElement.parentElement,h.find('chat-options-menu'));assert.equal(h.byId('chatAutoRefresh').parentElement.parentElement.parentElement,h.find('chat-options-menu'));
  assert.equal(h.find('chat-save-draft').parentElement,h.find('comment-send-menu'));assert.equal(h.find('chat-attach-context').parentElement.parentElement,toolbar);
  assert.equal(h.find('chat-back').textContent,'‹');assert.equal(h.find('chat-back').getAttribute('aria-label'),'Conversations');assert.equal(h.find('chat-close').getAttribute('aria-label'),'Close conversation pane');
  h.find('chat-back').onclick();h.find('chat-close').onclick();assert.equal(back,1);assert.equal(close,1);
@@ -341,7 +363,7 @@ test('formatting is optional, edits the selected text, preserves focus and never
 test('optional pane pin action stays in More, follows host state and never sends requests',()=>{
  const standalone=harness();standalone.api.render(thread());assert.equal(standalone.find('chat-pin').hidden,true);
  let pinned=false,calls=0;const h=harness({onPin:()=>{pinned=!pinned;calls++;},isPinned:()=>pinned});h.api.render(thread());
- const pin=h.find('chat-pin');assert.equal(pin.parentElement,h.find('chat-options-menu'));h.find('chat-options-toggle').onclick();assert.equal(pin.textContent,'Pin pane');pin.onclick();assert.equal(pinned,true);assert.equal(pin.textContent,'Unpin pane');assert.equal(pin.getAttribute('aria-pressed'),'true');assert.equal(h.find('chat-options-menu').hidden,true);
+ const pin=h.find('chat-pin');assert.equal(pin.parentElement.parentElement,h.find('chat-options-menu'));h.find('chat-options-toggle').onclick();assert.equal(pin.textContent,'Pin pane');pin.onclick();assert.equal(pinned,true);assert.equal(pin.textContent,'Unpin pane');assert.equal(pin.getAttribute('aria-pressed'),'true');assert.equal(h.find('chat-options-menu').hidden,true);
  h.find('chat-options-toggle').onclick();pin.onclick();assert.equal(pinned,false);assert.equal(pin.textContent,'Pin pane');assert.equal(calls,2);assert.equal(h.requests.length,0);
  pinned=true;h.find('chat-options-toggle').onclick();assert.equal(pin.textContent,'Unpin pane');assert.equal(h.find('chat-header').children.includes(pin),false);
 });
@@ -376,7 +398,7 @@ test('typing a new draft clears the previous send status without posting again',
 
 test('Close/Reopen stays in More, requires verified capability and explicit confirmation, preserves drafts',async()=>{
  const calls=[],confirmations=[],h=harness({onThreadState:async value=>calls.push(value),confirmThreadState:async value=>{confirmations.push(value);return false;}}),action=h.find('chat-thread-state');
- h.api.render(thread());assert.equal(action.hidden,true);h.api.render(thread(1,{capabilities:{create:true,canClose:true}}));assert.equal(action.hidden,false);assert.equal(action.parentElement.hidden,true);assert.equal(action.textContent,'Close issue');h.type('Keep my draft');await action.onclick();assert.equal(calls.length,0);
+ h.api.render(thread());assert.equal(action.hidden,true);h.api.render(thread(1,{capabilities:{create:true,canClose:true}}));assert.equal(action.hidden,false);assert.equal(action.parentElement.parentElement.hidden,true);assert.equal(action.textContent,'Close issue');h.type('Keep my draft');await action.onclick();assert.equal(calls.length,0);
  h.options.confirmThreadState=async()=>true;await action.onclick();assert.equal(calls.length,1);assert.equal(calls[0].confirmed,true);assert.equal(calls[0].state,'closed');assert.equal(calls[0].expectedUpdatedAt,thread().updatedAt);assert.equal(h.byId('chatMessageText').value,'Keep my draft');assert.equal(h.requests.length,0);assert.equal(h.reads.length,1);
  h.api.render(thread(1,{state:'closed',capabilities:{canReopen:true}}));assert.equal(action.textContent,'Reopen issue');await action.onclick();assert.equal(calls[1].state,'open');
 });
@@ -441,9 +463,9 @@ test('mixed clipboard text and image are retained and an image alone can be sent
 });
 
 
-test('attached review severity is selectable above the message and survives publication and compact thread rendering',async()=>{
- const h=harness();h.api.render(thread());h.type('Review U3');await h.find('chat-attach-context').onclick();const row=h.find('chat-annotation-level');assert.equal(row.hidden,false);assert.equal(row.parentElement,h.byId('chatMessageText').parentElement);assert.ok(row.parentElement.children.indexOf(row)<row.parentElement.children.indexOf(h.byId('chatMessageText')));assert.equal(row.parentElement.contains(h.find('chat-compose-actions')),false);assert.equal(h.find('chat-compose-actions').parentElement,h.find('chat-composer'));const severity=row.children[0];assert.deepEqual(severity.children.map(n=>n.value),['info','level-1','minor','major','critical']);severity.value='level-1';severity.onchange();assert.equal(severity.style.borderLeftColor,comments.severityInfo('level-1').color);
- await h.find('chat-send').onclick();assert.equal(h.requests[0].payload.annotation.severity,'level-1');
+test('attached review severity uses the reply selector and legacy levels remain readable',async()=>{
+ const h=harness();h.api.render(thread());h.type('Review U3');await h.find('chat-attach-context').onclick();const row=h.find('chat-annotation-level');assert.equal(row.hidden,false);assert.equal(row.parentElement,h.byId('chatMessageText').parentElement);assert.ok(row.parentElement.children.indexOf(row)<row.parentElement.children.indexOf(h.byId('chatMessageText')));assert.equal(row.parentElement.contains(h.find('chat-compose-actions')),false);assert.equal(h.find('chat-compose-actions').parentElement,h.find('chat-composer'));const severity=h.byId('chatSeverity');assert.equal(severity.parentElement,h.find('chat-compose-actions'));assert.deepEqual(severity.children.map(n=>n.value),['info','minor','major','critical']);severity.value='minor';severity.onchange();assert.equal(severity.style.borderInlineStartColor,comments.severityInfo('minor').color);
+ await h.find('chat-send').onclick();assert.equal(h.requests[0].payload.annotation.severity,'minor');
  const note={id:'remote-level',text:'Inspect this part',createdAt:'2026-10-27T05:00:00Z',severity:'level-1',anchor:{repository:'owner/board',ref:'a'.repeat(40),file:'board.kicad_pcb'}};
  h.api.render(thread(2,{comments:[{id:'13',author:'reviewer',body:comments.toMarkdown(note),createdAt:'2026-10-27T05:00:00Z'}]}));const badge=h.find('chat-review-severity');assert.equal(badge.textContent,'🟢 Level 1');assert.equal(badge.style.borderColor,comments.severityInfo('level-1').color);assert.doesNotMatch(h.find('chat-messages').textContent,/Design context/);h.api.dispose();
 });
@@ -521,5 +543,80 @@ test('thread screenshot metadata renders as a thumbnail with a link fallback',()
  assert.equal(image.hidden,true);
  assert.equal(fallback.hidden,false);
  assert.equal(link.href,url);
+ h.api.dispose();
+});
+
+test('four reply levels persist with a plain message and stay out of the message text',async()=>{
+ const h=harness();h.api.render(thread());
+ const severity=h.byId('chatSeverity');
+ assert.deepEqual(severity.children.map(option=>option.textContent),['Info','Minor','Major','Critical']);
+ assert.equal(severity.value,'info');
+ assert.equal(severity.hidden,false);
+ severity.value='major';severity.onchange();h.type('Check the clearance');
+ h.api.render(thread());
+ assert.equal(severity.value,'major');
+ await h.find('chat-send').onclick();
+ const payload=h.requests.find(req=>req.type==='chat-message-write').payload;
+ assert.equal(payload.annotation,undefined);
+ assert.match(payload.body,/kicad-online-severity:major/);
+ h.api.render(thread(1,{comments:[{...thread().comments[0],body:payload.body}]}));
+ assert.match(h.find('chat-review-severity').textContent,/Major/);
+ assert.doesNotMatch(h.find('chat-messages').textContent,/kicad-online-severity/);
+ h.api.dispose();
+});
+
+test('marker history keeps only matching anchors and their unanchored replies',()=>{
+ const h=harness(),scope=h.options.getScope();
+ const anchor={...scope,view:'layout',side:'front',kind:'pad',objectId:'pad-1',position:{x:3,y:5}};
+ const other={...anchor,position:{x:4,y:5}};
+ const body=(text,id,at)=>comments.toMarkdown({id,createdAt:'2026-10-27T04:10:00.000Z',text,severity:'info',anchor:at});
+ const sample=thread().comments[0];
+ const rows=[
+  {...sample,id:'101',body:body('Only this pad','first-pad',anchor)},
+  {...sample,id:'102',body:'Reply to this pad',replyTo:'101'},
+  {...sample,id:'103',body:body('Different pad','other-pad',other),replyTo:'101'},
+  {...sample,id:'104',body:'Reply to the different pad',replyTo:'103'},
+  {...sample,id:'105',body:body('Different view','other-view',{...anchor,view:'3d'})},
+  ...Array.from({length:5995},(_,i)=>({...sample,id:String(200+i),body:'Ordinary conversation message'}))
+ ];
+ const value=thread(1,{comments:rows});
+ h.api.render(value,{anchor,anchorNoteId:'first-pad'});
+ const list=h.find('chat-messages');
+ assert.match(list.textContent,/Only this pad/);assert.match(list.textContent,/Reply to this pad/);
+ assert.doesNotMatch(list.textContent,/Root description|Different pad|different pad|Different view|Ordinary conversation/);
+ h.api.render(value);
+ assert.match(list.textContent,/Ordinary conversation message/);
+ assert.ok(h.find('chat-show-earlier'));
+ h.api.dispose();
+});
+
+test('an area matches saved points inside its bounds and rejects a different board side or sheet instance',()=>{
+ const anchor={repository:'owner/board',ref:'main',file:'board.kicad_pcb',view:'layout',side:'front'};
+ const area={...anchor,area:{x:10,y:20,width:5,height:6}};
+ assert.equal(comments.anchorsRelated(area,{...anchor,position:{x:13,y:23}}),true);
+ assert.equal(comments.anchorsRelated(area,{...anchor,position:{x:15.01,y:24}}),false);
+ assert.equal(comments.anchorsRelated(area,{...anchor,side:'back',position:{x:13,y:23}}),false);
+ assert.equal(comments.anchorsRelated({...anchor,instancePath:'/A',position:{x:13,y:23}},
+  {...anchor,instancePath:'/B',position:{x:13,y:23}}),false);
+});
+
+test('an area comment exposes its marker number, click target, and saved-commit comparison',()=>{
+ const opened=[],located=[],sha='a'.repeat(40);
+ const h=harness({getMarkerNumbers:()=>new Map([['area-note',7]]),onLocate:(...args)=>located.push(args),onCompareRevision:note=>opened.push(note)});
+ const note={id:'area-note',text:'Look here',createdAt:'2026-10-27T04:10:00Z',anchor:{...h.options.getScope(),commit:sha,area:{x:1,y:2,width:3,height:4}}};
+ h.api.render(thread(1,{body:comments.toMarkdown(note)}));
+ const marker=h.find('chat-marker-link');assert.equal(marker.textContent,'#7');assert.equal(marker.getAttribute('data-icon'),'area');
+ marker.click();assert.equal(located[0][2],'area-note');assert.equal(located[0][0].commit,sha);
+ h.find('chat-compare-revision').click();assert.equal(opened[0].anchor.commit,sha);
+ h.api.dispose();
+});
+
+test('plain provider replies keep the displayed commit in hidden metadata',async()=>{
+ const h=harness(),commit='a'.repeat(40);h.setScope({...h.options.getScope(),commit});
+ h.api.render(thread());h.type('Please review the saved design');await h.find('chat-send').onclick();
+ const body=h.requests.find(req=>req.type==='chat-message-write').payload.body;
+ const parsed=require('../chat-content.js').content(body);
+ assert.equal(parsed.commit,commit);assert.equal(parsed.text,'Please review the saved design');
+ assert.equal(parsed.anchors.length,0);
  h.api.dispose();
 });

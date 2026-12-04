@@ -1152,9 +1152,10 @@ body[data-workspace-chrome][data-unified-dock=true] #designInspector:has(>#comme
   justify-content:flex-start;
   flex-wrap:wrap;
 }
-#designInspector:has(>#commentsSidebar:not([hidden]))>.unified-panel-actions>button:not(#commentSyncButton){
+#designInspector:has(>#commentsSidebar:not([hidden]))>.unified-panel-actions>button:not(#commentSyncButton,#workspacePin-right){
   display:none!important;
 }
+#designInspector:has(>#commentsSidebar:not([hidden]))>.unified-panel-actions>#workspacePin-right,
 #designInspector>.unified-panel-actions>#commentPanelWidth{
   margin-inline-start:auto;
 }
@@ -1175,14 +1176,6 @@ body[data-workspace-chrome] #designInspector .comment-header-navigation>#comment
 body[data-workspace-chrome] #designInspector .comment-header-navigation>button:not(:disabled):hover{
   background:var(--hover);border-color:var(--line);
 }
-@container comments-dock (width < 345px){
-  #designInspector>.unified-panel-actions>#commentSyncButton .comment-sync-label{display:none}
-}
-@container comments-dock (width < 270px){
-  #designInspector>.unified-panel-actions>.comment-header-navigation{
-    order:1;flex:1 0 100%;padding-inline-start:0;border-inline-start:0;margin-inline-end:0;
-  }
-}
 body[data-workspace-chrome] #designInspector>.unified-panel-actions>#commentSyncButton{
   display:inline-flex;align-items:center;justify-content:center;gap:4px;
   width:auto;min-width:24px;height:26px;min-height:26px;margin:0;padding:0 4px;
@@ -1197,6 +1190,35 @@ body[data-workspace-chrome] #designInspector>.unified-panel-actions>#commentSync
 body[data-workspace-chrome] #designInspector>.unified-panel-actions>#commentSyncButton[data-sync-state="error"]{color:#e65b69}
 body[data-ui-theme=light] #designInspector>.unified-panel-actions>#commentSyncButton[data-sync-state="synced"]{color:#187347}
 body[data-ui-theme=light] #designInspector>.unified-panel-actions>#commentSyncButton[data-sync-state="error"]{color:#b62f4a}
+@container comments-dock (width < 345px){
+  body[data-workspace-chrome][data-unified-dock=true]
+    #designInspector:has(>#commentsSidebar:not([hidden]))>.unified-panel-actions{
+    --comments-icon:clamp(11px,4.7cqi,15px);
+    --comments-control:clamp(19px,7.8cqi,26px);
+    flex-wrap:nowrap;gap:3px;padding-inline:5px;
+  }
+  #designInspector>.unified-panel-actions>#commentSyncButton .comment-sync-label{display:none}
+  #designInspector>.unified-panel-actions>#commentSyncButton .comment-sync-icon{font-size:var(--comments-icon)}
+  body[data-workspace-chrome] #designInspector .comment-header-navigation>button,
+  body[data-workspace-chrome] #designInspector>.unified-panel-actions>:is(#commentSyncButton,#workspacePin-right){
+    flex:none;width:var(--comments-control);min-width:var(--comments-control);
+    height:var(--comments-control);min-height:var(--comments-control);padding:2px;
+  }
+  body[data-workspace-chrome] #designInspector .comment-header-navigation>#commentHome[aria-label="Issues"]{
+    width:auto;padding-inline:3px;gap:2px;font-size:11px;
+  }
+  #designInspector>.unified-panel-actions :is(#commentSyncButton,#workspacePin-right,.comment-header-navigation) .ui-icon{
+    width:var(--comments-icon);height:var(--comments-icon);flex-basis:var(--comments-icon);
+  }
+  #designInspector>.unified-panel-actions>h2:has(+.comment-header-navigation:not([hidden])){
+    font-size:clamp(10px,4.6cqi,12px);
+  }
+}
+@media(pointer:coarse){
+  #designInspector>.unified-panel-actions :is(#workspacePin-right,#commentSyncButton,.comment-header-navigation>button){
+    min-width:32px;min-height:36px;
+  }
+}
 /* Docked Comments inside Right Side Panel */
 body[data-workspace-chrome][data-unified-dock=true] #designInspector>#commentsSidebar:not([hidden]){
   position:static!important;
@@ -1227,7 +1249,7 @@ body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar>.sidebar-re
 body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar>.sidebar-resizer.left:is(:hover,:focus-visible,.resizing)::after{
   background:var(--accent);opacity:1;
 }
-body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commentList,.chat-conversation-notes) .note{
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note{
   border:1px solid var(--line);
   border-inline-start:2px solid var(--line);
   border-radius:8px;
@@ -1237,47 +1259,35 @@ body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commen
   display:grid;
   gap:5px;
 }
-body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commentList,.chat-conversation-notes) .note.severity-critical{border-left-color:#ef4444}
-body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commentList,.chat-conversation-notes) .note.severity-major{border-left-color:#f97316}
-body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commentList,.chat-conversation-notes) .note.severity-minor{border-left-color:#eab308}
-:is(#commentList,.chat-conversation-notes) .note .review-card-heading{
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note.severity-critical{border-left-color:#ef4444}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note.severity-major{border-left-color:#f97316}
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note.severity-minor{border-left-color:#eab308}
+#commentList .note .review-card-heading{
   display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;align-items:start;
 }
-:is(#commentList,.chat-conversation-notes) .note .review-card-heading h3{
+#commentList .note .review-card-heading h3{
   margin:0;padding-block:1px;font-size:12.5px;font-weight:650;line-height:1.35;
   overflow-wrap:anywhere;
 }
-:is(#commentList,.chat-conversation-notes) .note .review-card-heading .review-state-badge{
+#commentList .note .review-card-heading .review-state-badge{
   justify-self:end;padding:0 6px;font-size:10px;font-weight:550;line-height:1.6;
 }
-body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar :is(#commentList,.chat-conversation-notes) .note p{
+body[data-workspace-chrome][data-unified-dock=true] #commentsSidebar #commentList .note p{
   margin:0;font-size:12px;line-height:1.45;color:var(--text);
   white-space:pre-wrap;overflow-wrap:anywhere;
 }
-#commentsPane :is(#commentList,.chat-conversation-notes) .note:has(.review-card-heading) .inspector-actions{
+#commentsPane #commentList .note:has(.review-card-heading) .inspector-actions{
   gap:3px;margin:1px 0 0;padding-block-start:4px;
 }
-#commentsPane :is(#commentList,.chat-conversation-notes) .note:has(.review-card-heading) .inspector-actions>button{
+#commentsPane #commentList .note:has(.review-card-heading) .inspector-actions>button{
   min-height:26px;padding:3px 6px;border-color:transparent;border-radius:5px;
 }
-#commentsPane :is(#commentList,.chat-conversation-notes) .note:has(.review-card-heading) .inspector-actions>.github-publish-action{
+#commentsPane #commentList .note:has(.review-card-heading) .inspector-actions>.github-publish-action{
   background:var(--selected);color:var(--selected-ink,var(--text));
 }
-#commentsPane :is(#commentList,.chat-conversation-notes) .note:has(.review-card-heading) .inspector-actions>button:not(:disabled):hover{
+#commentsPane #commentList .note:has(.review-card-heading) .inspector-actions>button:not(:disabled):hover{
   border-color:var(--line);background:var(--hover);color:var(--text);
 }
-
-.chat-conversation-group{min-width:0;border-bottom:1px solid var(--line)}
-.chat-conversation-list .chat-conversation-group>.chat-conversation{border-bottom:0}
-.chat-conversation-fold{margin:0 7px 5px 10px}
-.chat-conversation-fold>summary{
-  padding:4px 6px;border-radius:5px;color:var(--muted);cursor:pointer;font-size:11px;
-}
-.chat-conversation-fold>summary:is(:hover,:focus-visible){background:var(--hover);color:var(--text)}
-.chat-conversation-notes{
-  min-width:0;margin:3px 0 0 7px;padding-inline-start:8px;border-inline-start:1px solid var(--line);
-}
-.chat-conversation-notes .note:last-child{margin-bottom:3px}
 
 /* Bus Unfold & Power Tree */
 .bus-highlight-all-btn{width:100%;margin-bottom:6px;min-height:28px;font-size:11.5px;border-color:var(--accent)!important;background:var(--selected)!important;color:var(--selected-ink)!important}

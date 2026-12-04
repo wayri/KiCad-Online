@@ -3590,7 +3590,7 @@
 ;
 /* Bounded, file-scoped search. Patterns use a finite-state matcher, never JS RegExp.
  * compile(query): AND terms, OR/| alternatives, -/NOT exclusions, field:value,
- * quoted phrases and quoted property names ("Manufacturer Part":"ABC 123").
+ * quoted phrases, globs, bounded regex, fuzzy terms and positive -DNP / -10k shortcuts.
  * createIndex(objects,{nets,sheets}): saved design-model records and net-model nets.
  * search(index,query,{limit}): results with object, file-scoped identity and snippets.
  * Limits and incompleteness are returned as warnings; malformed queries return error.
@@ -3599,7 +3599,7 @@
   "use strict";
   const LIMITS = Object.freeze({query:2048, terms:64, groups:16, objects:50000,
     fields:128, fieldChars:4096, indexChars:16*1024*1024, results:1000,
-    patternChars:128, patternAtoms:64, patternSteps:5000000});
+    patternChars:128, patternAtoms:64, patternSteps:5000000, fuzzyChars:48});
   const fold = (text) => String(text ?? "").normalize("NFKC").toLowerCase();
   const order = (a,b) => a < b ? -1 : a > b ? 1 : 0;
   // Saved schema: KiCad common/project/net_settings.cpp (schema 3/4/5).
@@ -3752,6 +3752,33 @@
     }
     if(!pattern.start)current.add(0);closure(current);return current.has(atoms.length);
   }
+  const isPart=object=>object.kind==="symbol"||object.kind==="footprint";
+  function fuzzyMatch(term,text,budget){
+    const distance=term.length<6?1:2;
+    const word=/[\p{L}\p{N}_-]+/gu;
+    let token;
+    while((token=word.exec(text))){
+      if(--budget.steps<0)throw Error("Fuzzy search reached its work budget. Narrow the query with type:, sheet: or ref:.");
+      if(Math.abs(token[0].length-term.length)>distance)continue;
+      const candidate=token[0],width=candidate.length;
+      let older=null,previous=Uint8Array.from({length:width+1},(_,j)=>j),current=new Uint8Array(width+1),spare=new Uint8Array(width+1);
+      budget.steps-=term.length*width;
+      if(budget.steps<0)throw Error("Fuzzy search reached its work budget. Narrow the query with type:, sheet: or ref:.");
+      for(let i=1;i<=term.length;i++){
+        current[0]=i;
+        for(let j=1;j<=width;j++){
+          const cost=term[i-1]===candidate[j-1]?0:1;
+          current[j]=Math.min(previous[j]+1,current[j-1]+1,previous[j-1]+cost);
+          if(i>1&&j>1&&term[i-1]===candidate[j-2]&&term[i-2]===candidate[j-1])
+            current[j]=Math.min(current[j],older[j-2]+1);
+        }
+        const next=older||spare;
+        older=previous;previous=current;current=next;
+      }
+      if(previous[width]<=distance)return token.index;
+    }
+    return -1;
+  }
   function compile(query) {
     if (typeof query !== "string") return {groups:[],error:"Search must be text."};
     if (query.length > LIMITS.query) return {groups:[],error:`Search exceeds ${LIMITS.query} characters.`};
@@ -3760,10 +3787,10 @@
     while (i < query.length) {
       if (/\s/.test(query[i])) {i++;continue;}
       if (query[i] === "|") {tokens.push({operator:"OR"});i++;continue;}
-      let value="",colon=-1,quoted=false,inQuote=false,start=i;
+      let value="",colon=-1,quoted=false,quotedValue=false,inQuote=false,start=i;
       while (i < query.length && (inQuote || (!/\s/.test(query[i]) && query[i]!=="|"))) {
         const c=query[i++];
-        if(c==='"') {inQuote=!inQuote;quoted=true;continue;}
+        if(c==='"') {if(!inQuote&&(colon>=0||!value||value==="-"))quotedValue=true;inQuote=!inQuote;quoted=true;continue;}
         if(c==="\\" && inQuote && (query[i]==='"' || query[i]==="\\")) {value+=query[i++];continue;}
         if(c===':' && !inQuote && colon<0) colon=value.length;
         if((c==='(' || c===')') && !inQuote) return {groups:[],error:"Parentheses are unsupported; separate AND groups with OR."};
@@ -3771,7 +3798,7 @@
       }
       if(inQuote) return {groups:[],error:`Unclosed quote at character ${start+1}.`};
       if(!quoted && ["AND","OR","NOT"].includes(value)) tokens.push({operator:value});
-      else tokens.push({value,colon,leadingMinus:query[start]==="-"});
+      else tokens.push({value,colon,quotedValue,leadingMinus:query[start]==="-"});
       if(tokens.length > LIMITS.terms*2) return {groups:[],error:"Too many search terms."};
     }
     const groups=[[]];let pending=false,negate=false,total=0;
@@ -3791,15 +3818,29 @@
         negate=true;continue;
       }
       let text=token.value,colon=token.colon,excluded=negate;
-      if(token.leadingMinus) {excluded=!excluded;text=text.slice(1);if(colon>=0)colon--;}
+      const shortcut=token.leadingMinus&&colon<0&&!token.quotedValue;
+      const population=shortcut&&fold(text)==="-dnp";
+      const partValue=shortcut&&/^-[0-9]+(?:\.[0-9]+)?(?:[a-zµμΩω]+[0-9]*)?$/i.test(text);
+      if(token.leadingMinus) {
+        if(!population&&!partValue)excluded=!excluded;
+        text=text.slice(1);if(colon>=0)colon--;
+      }
       let field=colon>=0?fold(text.slice(0,colon)):null;
       let raw=colon>=0?text.slice(colon+1):text,mode='literal',pattern=null;
-      if(field==='regex'||field==='glob'){raw=`${field}:${raw}`;field=null;}
-      if(/^(regex|glob):/i.test(raw)){mode=raw.slice(0,raw.indexOf(':')).toLowerCase();raw=raw.slice(raw.indexOf(':')+1);try{pattern=patternCompile(raw,mode);}catch(error){return {groups:[],error:error.message};}}
+      if(['regex','glob','fuzzy'].includes(field)){raw=field+':'+raw;field=null;}
+      const prefix=/^(regex|glob|fuzzy):/i.exec(raw);
+      if(prefix){mode=prefix[1].toLowerCase();raw=raw.slice(prefix[0].length);}
+      else if(!token.quotedValue&&!partValue){
+        if(raw.startsWith('~')){mode='fuzzy';raw=raw.slice(1);}
+        else if(/[*?]/.test(raw))mode='glob';
+      }
+      if(mode==='regex'||mode==='glob')try{pattern=patternCompile(raw,mode);}catch(error){return {groups:[],error:error.message};}
       const term=fold(raw);
       if(!term || field==="") return {groups:[],error:"Each search term and field must have a value."};
+      if(mode==='fuzzy'&&(!/^[\p{L}\p{N}_-]+$/u.test(term)||term.length<3||term.length>LIMITS.fuzzyChars))
+        return {groups:[],error:"Fuzzy terms need 3–48 letters or digits and may include hyphens or underscores."};
       if(++total > LIMITS.terms) return {groups:[],error:`Search exceeds ${LIMITS.terms} terms.`};
-      group.push({field,term,excluded,mode,pattern});pending=negate=false;
+      group.push({field,term,excluded,mode,pattern,population,partValue});pending=negate=false;
     }
     if(pending || negate) return {groups:[],error:"Search ends with an incomplete operator."};
     return {groups:tokens.length?groups:[],error:null};
@@ -3961,6 +4002,7 @@
     for(const object of objects.slice(0,LIMITS.objects)) {
       if(!object || typeof object.path!=="string" || typeof object.id!=="string")continue;
       const names=new Set([...objectNets.get(object),...(netNames.get(`id:${object.path}:${object.id}`)||[])]);
+      for(const name of options.netNamesFor?.(object)||[])names.add(name);
       const fields=new Map();
       const put=(key,value)=> {
         if(value===undefined || value===null || typeof value==="object")return;
@@ -3979,9 +4021,11 @@
         }
       }
       if(Object.keys(object.properties||{}).length>LIMITS.fields)warnings.add(`Only ${LIMITS.fields} saved properties per object are indexed.`);
+      // Dashed values refer to saved part fields, separate from generated aliases.
+      const partFields=isPart(object)?[...fields]:null;
       // Canonical aliases never disappear behind a custom property with the same name.
       put("ref",object.reference||object.properties?.Reference||"");put("value",object.properties?.Value||object.varValue||"");
-      put("type",object.kind);put("sheet",`${object.path} ${sheetNames.get(object.path)||""}`);
+      put("path",object.path);put("type",object.kind);put("sheet",`${object.path} ${sheetNames.get(object.path)||""}`);
       put("uuid",object.uuid);put("footprint",object.properties?.Footprint||object.properties?.["Library ID"]||"");
       put("net",[...names].join(" "));put("label",object.label);
       if(propPairs.length){put("prop",propPairs.join(" "));put("property",propPairs.join(" "));}
@@ -3994,7 +4038,7 @@
       }
       const size=[...fields.values()].reduce((sum,f)=>sum+f.display.length+f.folded.length,0);
       if(chars+size>LIMITS.indexChars){warnings.add("Search index reached its text budget; remaining objects were not indexed.");break;}
-      chars+=size;entries.push({object,fields});
+      chars+=size;entries.push({object,fields,partFields});
     }
     return {entries,warnings:[...warnings],count:entries.length};
   }
@@ -4007,22 +4051,30 @@
       (preferredPath?Number(b.object.path===preferredPath)-Number(a.object.path===preferredPath):0)||
       order(a.object.path,b.object.path)||order(a.object.id,b.object.id);
     let total=0,cutoff=null;
-    const groups=(parsed.groups.length?parsed.groups:[[]]).map(group=>group.slice().sort((a,b)=>Number(Boolean(a.pattern))-Number(Boolean(b.pattern))));
+    const cost=token=>Number(token.pattern||token.mode==='fuzzy'?2:token.field?0:1);
+    const groups=(parsed.groups.length?parsed.groups:[[]]).map(group=>group.slice().sort((a,b)=>cost(a)-cost(b)));
     try {
       for(const entry of index?.entries||[]) {
         let best=null;
         for(const group of groups) {
           const matches=[];let score=0,valid=true;
           for(const token of group) {
-            const fields=token.field?[[token.field,entry.fields.get(token.field)]]:entry.fields;
+            if(token.population){
+              if((isPart(entry.object)&&entry.object.populated===false)===token.excluded){valid=false;break;}
+              continue;
+            }
+            const fields=token.partValue?(entry.partFields||[]):token.field?[[token.field,entry.fields.get(token.field)]]:entry.fields;
             let found=false;
             for(const [name,field] of fields) {
-              if(!field||!(token.pattern?patternMatch(token.pattern,field.folded,budget):field.folded.includes(token.term)))continue;
+              if(!field)continue;
+              const offset=field.folded.indexOf(token.term);
+              const fuzzyOffset=token.mode==='fuzzy'&&offset<0?fuzzyMatch(token.term,field.folded,budget):-1;
+              if(!(token.pattern?patternMatch(token.pattern,field.folded,budget):offset>=0||fuzzyOffset>=0))continue;
               found=true;
               if(token.excluded)break;
-              const strength=field.folded===token.term?10:field.folded.startsWith(token.term)?5:1;
+              const strength=field.folded===token.term?10:offset===0?5:offset>=0||token.pattern?1:0;
               score+=strength+(name==='ref'?3:0);
-              matches.push({field:name,text:field.display,folded:field.folded,term:token.term});
+              matches.push({field:name,text:field.display,offset:Math.max(offset,fuzzyOffset)});
             }
             if(found===token.excluded){valid=false;break;}
           }
@@ -4046,7 +4098,7 @@
       for(const match of matches){
         if(seen.has(match.field))continue;
         seen.add(match.field);
-        const at=match.folded.indexOf(match.term),start=Math.max(0,at-36),end=Math.min(match.text.length,start+140);
+        const start=Math.max(0,match.offset-36),end=Math.min(match.text.length,start+140);
         snippets.push({field:match.field,text:`${start?'...':''}${match.text.slice(start,end)}${end<match.text.length?'...':''}`});
         if(snippets.length===6)break;
       }
@@ -4055,7 +4107,8 @@
     return {results,total,truncated:total>limit,error:null,warnings};
   }
 
-  const api={LIMITS,compile,createIndex,search,parseNetClasses,netClasses,savedColor,netClassColor,netTuningProfile,expandBusExpression,extractBuses,extractTextVariables};root.KiCadProjectSearch=api;
+  const queryHint='-DNP finds unfitted parts. -10k finds 10k across part fields. Try ref:R*, fuzzy:resitor or ref:regex:^R[0-9]+$. Use NOT to exclude.';
+  const api={LIMITS,queryHint,compile,createIndex,search,parseNetClasses,netClasses,savedColor,netClassColor,netTuningProfile,expandBusExpression,extractBuses,extractTextVariables};root.KiCadProjectSearch=api;
   if(typeof module==="object" && module.exports)module.exports=api;
 })(typeof globalThis==="object"?globalThis:this);
 
@@ -4238,7 +4291,7 @@
     const add=(result,properties={},object=null)=>{
       if(records.length>=LIMITS.records){warnings.add('Workspace search reached its 50000-record budget.');return;}
       const id='workspace:'+records.length;
-      const entry=object?{...object,id,properties:{...object.properties,path:result.path}}:
+      const entry=object?{...object,id}:
         {id,path:result.path,kind:result.kind,label:result.label,properties:{...properties,path:result.path}};
       entry.workspaceResult=result;objects.push(entry);records.push(result);
     };
@@ -4569,7 +4622,9 @@
     const coverage=make('details'),warnings=make('p');
     coverage.className='workspace-search-coverage';coverage.hidden=true;
     warnings.className='workspace-search-warnings';coverage.append(make('summary','Search coverage'),warnings);
-    popover.append(status,list,coverage);
+    const syntax=make('details');syntax.className='workspace-search-coverage';
+    syntax.append(make('summary','Search syntax'),make('p',Search.queryHint));
+    popover.append(status,list,syntax,coverage);
     if(root.KiCadUIIcons)host.append(root.KiCadUIIcons.icon('search'));
     host.append(input,popover);holder.append(host);
     const controller=createController(options);if(options.project)void controller.preload().catch(()=>{});let timer=null,epoch=0,rows=[],active=-1,disposed=false;
@@ -4624,6 +4679,7 @@
     }
     function onGlobalKey(event){if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&!event.altKey){event.preventDefault();input.focus();input.select?.();reveal();}}
     function onOutside(event){if(!host.contains(event.target))dismiss();}
+    input.addEventListener('focus',()=>{if(!input.value.trim())reveal();});
     input.addEventListener('input',onInput);input.addEventListener('keydown',onKey);document.addEventListener('keydown',onGlobalKey);document.addEventListener('pointerdown',onOutside,true);options.host?.addEventListener?.('kicad:outside-dismiss',dismiss);
     return {input,popover,controller,dismiss,setCompanion(path){dismiss();controller.setCompanion(path);},destroy(){disposed=true;dismiss();controller.destroy();document.removeEventListener('keydown',onGlobalKey);document.removeEventListener('pointerdown',onOutside,true);options.host?.removeEventListener?.('kicad:outside-dismiss',dismiss);host.remove();}};
   }

@@ -59,14 +59,17 @@ function workspaceRuntime(respond=async()=>[], hooks={}){
   if(hooks.source)file.content=hooks.source;
   const diff=require('../design-diff.js'),design=require(hooks.pcb===false?'../schematic-renderer.js':'../pcb-renderer.js').build(diff.parse(file.content),file.path),designs=new Map();
   const canvas=new EventTarget();canvas.canvas=new Element();canvas.visibleLayers=new Set(['F.Cu']);canvas.viewport={camera:new(require('../owned-canvas.js').Camera)(hooks.width||800,hooks.frameHeight||600)};canvas.setNetHighlight=net=>canvas.netHighlight=net;canvas.resize=()=>{};canvas.draw=()=>workspace.draw();
-  const receipts=new Map([...(hooks.unacceptedRules?[]:[['kivi:content-rules','2026-10-10-terms-1']]),...Object.entries(hooks.savedPreferences||{})]),localStorage={getItem:key=>receipts.get(key)||null,setItem:(key,value)=>receipts.set(key,value),removeItem:key=>receipts.delete(key)};
+  const remote=hooks.vscode?.collaboration,commentProvider=remote?.provider||hooks.provider||'github';
+  const issuePreference=JSON.stringify(['kivi-review-issue',commentProvider,commentProvider==='gitlab'?(remote?.host||hooks.host||'https://gitlab.com'):'https://github.com',(remote?.repository||hooks.pullRepository||hooks.repository||'wayri/fixture').toLowerCase()]);
+  const receipts=new Map([...(hooks.useDefaultReviewIssue?[]:[[issuePreference,'']]),...(hooks.unacceptedRules?[]:[['kivi:content-rules','2026-10-10-terms-1']]),...Object.entries(hooks.savedPreferences||{})]),localStorage={getItem:key=>receipts.get(key)??null,setItem:(key,value)=>receipts.set(key,value),removeItem:key=>receipts.delete(key)};
   const keyHandlers=new Set(),documentEvents=new EventTarget();
   const resizeCallbacks=new Set();
   const context={URL,URLSearchParams,innerWidth:hooks.width||800,innerHeight:hooks.frameHeight||600,EventTarget,CustomEvent,TextEncoder,Map,Set,console,crypto:require('node:crypto').webcrypto,localStorage,document:{hidden:hooks.hidden===true,body,addEventListener:documentEvents.addEventListener.bind(documentEvents),removeEventListener:documentEvents.removeEventListener.bind(documentEvents),querySelectorAll:selector=>{const found=[];const visit=n=>{if(selector==='dialog[open]'&&n.tagName==='DIALOG'&&n.open)found.push(n);for(const c of n.children)visit(c);};visit(body);return found;},getElementById:id=>{const node=elements.get(id);return node&&body.contains(node)?node:null;},createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag)},addEventListener:(type,fn)=>{if(type==='keydown')keyHandlers.add(fn);if(type==='resize')resizeCallbacks.add(fn);},removeEventListener:(type,fn)=>{if(type==='keydown')keyHandlers.delete(fn);},matchMedia:()=>({matches:true}),
     KiCadWorkspaceSearch:hooks.workspaceSearchAPI,KiCadFileCompatibility:require('../file-compatibility.js'),KiCadDesignDiff:diff,KiCadCommentFocus:require('../comment-focus.js'),KiCadCommentChangeDelta:require('../comment-change-delta.js'),KiCadPCBRenderer:require('../pcb-renderer.js'),KiCadSchematicRenderer:require('../schematic-renderer.js'),KiCadAnalysisData:require('../analysis-data.js'),KiCadSimulationResults:{...require('../analysis-simulation.js'),mount:()=>null,mountHover:hooks.simulationHover},KiCadViewState:require('../view-state.js'),KiCadBomManager:require('../bom-manager.js'),KiCadReviewHandoff:hooks.handoff,KiCadEngineeringLauncher:hooks.engineeringLauncher,KiCadCommentCompose:{...require('../comment-compose.js'),...(hooks.compose||{})},KiCadReviewTools:require('../review-tools.js'),KiCadDesignModel:require('../design-model.js'),KiCadNetModel:hooks.netModelAPI||require('../net-model.js'),KiCadReviewComments:require('../review-comments.js'),KiCadBrowserData:require('../browser-data.js'),KiCadOwnedCanvas:require('../owned-canvas.js'),
-    top:hooks.top||{},KiCadRevisionActions:require('../revision-actions.js'),KiCadRepositoryExplorer:hooks.repositoryExplorer,KiCadRatsnest:require('../ratsnest.js'),KiCadTestpointTools:hooks.testpointTools,KiCadPhotoReview:hooks.photoReview,KiCadComponentLinks:require('../component-links.js'),KiCadPairedReview:require('../paired-review.js'),KiCadBomAnalytics:require('../bom-analytics.js'),KiCadProjectSettings:require('../project-settings.js'),KiCadProjectAnalyticsSession:hooks.analyticsSession,
+    top:hooks.top||{},KiCadRevisionActions:require('../revision-actions.js'),KiCadRepositoryExplorer:hooks.repositoryExplorer,KiCadRatsnest:require('../ratsnest.js'),KiCadTestpointTools:hooks.testpointTools,KiCadPhotoReview:hooks.photoReview,KiCadComponentLinks:require('../component-links.js'),KiCadPairedReview:require('../paired-review.js'),KiCadBomAnalytics:require('../bom-analytics.js'),KiCadProjectSettings:require('../project-settings.js'),KiCadProjectAnalyticsSession:hooks.analyticsSession,KiCadProjectSearch:require('../project-search.js'),
     chrome:{storage:{local:hooks.chromeStorage||{get:async()=>({}),set:async()=>{}}},runtime:{sendMessage:async message=>({ok:true,result:await respond(message)})}},setTimeout,clearTimeout,URL,Blob};
   if(hooks.android){context.KiCadAndroidRuntime=true;context.KiCadAndroidOnline=hooks.androidOnline!==false;}
+  if(hooks.openWindow){context.open=hooks.openWindow;context.chrome.runtime.getURL=page=>'chrome-extension://fixture/'+page;}
   if(hooks.runtimeReply)context.chrome.runtime.sendMessage=message=>hooks.runtimeReply(message,respond);
   if(hooks.onAccessIssue)context.KiCadStartupHealth={showAccessIssue:hooks.onAccessIssue};
   if(hooks.localRuntime)context.KiCadLocalRuntime=true;
@@ -316,7 +319,7 @@ test('comment cards prioritize the message and keep paths and timestamps in More
  assert.equal(more.open,false);assert.ok(metadata);assert.match(metadata.textContent,/board.kicad_pcb/);assert.match(metadata.textContent,/Created/);
  assert.ok(!card.children.some(child=>['SMALL','STRONG'].includes(child.tagName)));
  assert.match(card.children.find(child=>child.tagName==='P').textContent,/Allow room for the cable/);
- assert.ok(action(card,'Go to'));view.workspace.dispose();
+ assert.ok(descendants(card).some(node=>node.tagName==='BUTTON'&&/^Go to (pin|area) [0-9]+$/.test(node.getAttribute('aria-label')||'')));view.workspace.dispose();
 });
 
 test('comment options expose a read-only publishing check without sending or altering the draft',async()=>{
@@ -1157,7 +1160,7 @@ test('compact Comments keeps search and primary actions together and routes seco
   const history=header.querySelector('.comment-header-navigation');
   assert.deepEqual(history.children,['commentBack','commentForward','commentHome'].map(view.get));
   const sync=view.get('commentSyncButton');
-  assert.equal(sync.parentNode.getAttribute('aria-label'),'Review tools');
+  assert.equal(sync.parentNode,header);
   assert.equal(view.get('commentHome').getAttribute('aria-label'),'Issues');
   assert.equal(sync.hidden,false);
   assert.deepEqual(options.children.map(group=>group.getAttribute('aria-label')),['Conversation filters','Conversation actions','Review tools']);
@@ -1244,14 +1247,14 @@ test('compact Comments keeps search and primary actions together and routes seco
  }finally{view.workspace.dispose();}
 });
 
-test('Comments toolbar folds published drawing comments into issues and filters them together',async()=>{
+test('Comments Home lists provider titles without embedding their messages',async()=>{
  const repository='wayri/fixture',anchor={repository,ref:'main',file:'board.kicad_pcb'};
  const rows=[
   {number:7,title:'Older severe issue',state:'open',severity:'critical',createdAt:'2026-10-28T00:00:00Z'},
   {number:8,title:'Newer minor issue',state:'closed',severity:'minor',createdAt:'2026-10-29T00:00:00Z'}
  ];
  const notes=rows.map(({number,title,state,severity,createdAt})=>({
-  id:'rank-'+number,text:title,severity,state,createdAt,anchor,
+  id:'rank-'+number,text:title+'\nPrivate message preview',severity,state,createdAt,anchor,
   remoteRefs:[{kind:'issue',repository,number,url:'https://github.com/'+repository+'/issues/'+number,publishedAt:createdAt}]
  }));
  notes.push({id:'unsent-draft',text:'Unsent draft',severity:'info',state:'open',createdAt:'2026-10-30T00:00:00Z',anchor});
@@ -1265,23 +1268,18 @@ test('Comments toolbar folds published drawing comments into issues and filters 
   await view.workspace.refreshComments();
   await new Promise(setImmediate);
   const catalog=view.get('commentConversationCatalog');
-  const notesInOrder=()=>descendants(catalog).filter(card=>card.getAttribute('data-note-id')).map(card=>card.getAttribute('data-note-id'));
   const threadsInOrder=()=>catalog.querySelector('.chat-conversation-list').children.map(row=>row.getAttribute('data-thread-key'));
-  const fold=catalog.querySelector('.chat-conversation-fold');
-  assert.equal(fold.open,false);
-  assert.equal(fold.querySelector('summary').textContent,'1 drawing comment');
-  assert.equal(fold.querySelector('.chat-conversation-notes').children[0].getAttribute('data-note-id'),'rank-7');
-  assert.equal(view.get('commentList').children[0].getAttribute('data-note-id'),'unsent-draft');
-  fold.open=true;fold.dispatchEvent(uiEvent('toggle'));
+  assert.equal(catalog.querySelector('.chat-conversation-fold'),null);
+  const commentList=view.get('commentList');
+  assert.equal(commentList.children.find(node=>node.getAttribute('data-note-id'))?.getAttribute('data-note-id'),'unsent-draft');
+  assert.ok(commentList.children.filter(node=>node.className==='comment-thread-fallback').every(node=>node.hidden));
+  assert.doesNotMatch(commentList.textContent+catalog.textContent,/Private message preview/);
   const sort=view.get('commentSort'),state=view.get('commentConversationState');
-  assert.deepEqual(notesInOrder(),['rank-7','rank-8']);
   assert.deepEqual(threadsInOrder(),['issue:7','issue:8']);
+  assert.equal(catalog.querySelector('.chat-conversation').querySelector('strong').textContent,'Older severe issue');
   sort.value='newest';sort.onchange();
-  assert.deepEqual(notesInOrder(),['rank-8','rank-7']);
   assert.deepEqual(threadsInOrder(),['issue:8','issue:7']);
-  assert.equal(catalog.querySelector('.chat-conversation-list').children[1].querySelector('.chat-conversation-fold').open,true);
   state.value='closed';state.onchange();
-  assert.deepEqual(notesInOrder(),['rank-8']);
   assert.deepEqual(threadsInOrder(),['issue:8']);
   view.get('resetCommentFilters').click();
   assert.equal(sort.value,'severity');
@@ -1292,7 +1290,7 @@ test('Comments toolbar folds published drawing comments into issues and filters 
 test('both unified docks start closed and remembered pins hold panels open after manual reveal',async()=>{
  const panelKey='kicad:unified-dock:v1';
  const hooks={unifiedDock:true,width:1440,pcb:false,files:[{path:'root.kicad_sch',content:'(kicad_sch)'}]};
- const sides=[['left','openSheetsPanel','designNavigator'],['right','rightTab-inspect','designInspector']];
+ const sides=[['left','openSheetsPanel','designNavigator'],['right','rightTab-comments','designInspector']];
  const view=workspaceRuntime(undefined,hooks);
  let saved;
  try{
@@ -1302,6 +1300,10 @@ test('both unified docks start closed and remembered pins hold panels open after
    const panel=view.get(panelId),pin=view.get('workspacePin-'+side);
    assert.equal(panel.hidden,false);
    assert.equal(pin.getAttribute('aria-pressed'),'false');
+   if(side==='right'){
+    assert.equal(pin.parentElement,panel.querySelector('.unified-panel-actions'));
+    assert.equal(pin.getAttribute('aria-label'),'Pin Comments open');
+   }
    panel.dispatchEvent(new Event('pointerleave'));
    pin.click();
    assert.equal(pin.getAttribute('aria-pressed'),'true');
@@ -1312,6 +1314,7 @@ test('both unified docks start closed and remembered pins hold panels open after
   view.outsidePointer(view.get('drawingHost'));
   await new Promise(resolve=>setTimeout(resolve,380));
   for(const [, ,panelId] of sides)assert.equal(view.get(panelId).hidden,false);
+  assert.equal(view.get('commentsSidebar').hidden,false);
   view.get('focusView').click();
   view.get('focusView').click();
   for(const [, ,panelId] of sides)assert.equal(view.get(panelId).hidden,false);
@@ -1870,6 +1873,43 @@ test('unselect retains net highlights, while clearing highlights resets 2D and 3
  view.canvas.selected={uuid:'track'};view.get('unselect').click();assert.equal(view.canvas.selected,null);assert.equal(view.canvas.netHighlight.name,'SIGNAL');
  let state;view.workspace.setScene({setPopulation(){},setSelection:value=>state=value});view.get('clearHighlights').click();
  assert.equal(view.canvas.selected,null);assert.equal(view.canvas.netHighlight,null);assert.deepEqual(Array.from(state.references),[]);assert.deepEqual(Array.from(state.netCodes),[]);
+});
+
+test('Explorer shares DNP, field-value, fuzzy, wildcard and regex query syntax',()=>{
+ const source='(kicad_pcb (footprint "Part:R" (at 0 0) (attr smd dnp) (property "Reference" "R10") (property "Value" "1k") (property "Notes" "Alternate 10K resistor")) (footprint "Part:R" (at 2 2) (property "Reference" "R11") (property "Value" "10k")) (footprint "Part:C" (at 4 4) (property "Reference" "C20") (property "Value" "100n")))';
+ const view=workspaceRuntime(undefined,{source});view.load();
+ const input=view.get('partSearch'),results=query=>{input.value=query;input.oninput();return view.get('objectList').textContent;};
+ assert.match(results('-DNP'),/R10/);assert.doesNotMatch(results('-DNP'),/R11/);
+ assert.match(results('-10K'),/R10/);assert.match(results('-10K'),/R11/);assert.doesNotMatch(results('-10K'),/C20/);
+ assert.match(results('notes:~resitor'),/R10/);assert.match(results('ref:R1?'),/R11/);
+ assert.match(results('ref:regex:^R1[01]$ NOT -DNP'),/R11/);assert.doesNotMatch(results('ref:regex:^R1[01]$ NOT -DNP'),/R10/);
+ results('ref:regex:[');assert.equal(input.getAttribute('aria-invalid'),'true');assert.match(view.get('objectCount').textContent,/unclosed/);
+ results('ref:R11');assert.equal(input.getAttribute('aria-invalid'),'false');
+ view.workspace.dispose();
+});
+test('fresh projects open in issue #1 and keep per-message review state through refresh',async()=>{
+ const calls=[],chat=captureChat(),url='https://github.com/wayri/fixture/issues/1';
+ const row={id:'73',url:url+'#issuecomment-73',body:'Check connector',author:'reviewer'};
+ const thread={kind:'issue',number:1,state:'open',url,comments:[row],warnings:[]};
+ const view=workspaceRuntime(async request=>{
+  calls.push(request);
+  return request.type==='github-thread-read'?thread:[];
+ },{chatPanel:chat.panel,useDefaultReviewIssue:true});
+ view.load();view.get('commentsButton').click();await new Promise(setImmediate);
+ assert.equal(chat.calls.at(-1).number,1);
+ assert.equal(calls.find(call=>call.type==='github-thread-read').largeHistory,true);
+ assert.equal(view.get('singleReviewIssue').value,'1');
+ const anchor={...chat.options.getScope(),kind:'point',position:{x:30,y:40}};
+ assert.equal(chat.options.onLocate(anchor,'Check connector','connector-note'),true);
+ assert.equal(view.get('commentThreadMessages').hidden,false);
+ assert.equal(view.get('drawingHost').querySelector('.comment-focus-overlay').hidden,true);
+ chat.options.onMessageState(row,thread,'resolved');
+ assert.equal(chat.options.getMessageState({...row,body:'Edited message'},thread),'resolved');
+ assert.equal(chat.options.getMessageState({...row,id:'74',url:url+'#issuecomment-74'},thread),null);
+ await view.get('commentSyncButton').click();
+ assert.equal(chat.options.getMessageState(row,thread),'resolved');
+ assert.equal(calls.some(call=>['chat-thread-list','chat-thread-state','chat-message-write'].includes(call.type)),false);
+ view.workspace.dispose();
 });
 
 test('single review issue is saved per repository and forces annotations into the existing issue',async()=>{
@@ -2926,7 +2966,7 @@ test('locating a saved comment reuses its marker and Hide removes it after redra
 
 test('linked markers show the existing thread at the marker and return it to the sidebar',async()=>{
  const calls=[],note={id:'linked-bubble',text:'Review here',severity:'major',createdAt:'2026-10-01T00:00:00Z',anchor:{repository:'wayri/fixture',ref:'main',file:'board.kicad_pcb',kind:'point',position:{x:0,y:0}},remoteRefs:[{kind:'issue',repository:'wayri/fixture',number:12,url:'https://github.com/wayri/fixture/issues/12',publishedAt:'2026-10-01T00:00:00Z'}]};
- const view=workspaceRuntime(async m=>{calls.push(m);if(m.type==='comment-list')return[note];if(m.type==='github-thread-read')return{kind:'issue',number:12,title:'Review',url:note.remoteRefs[0].url,state:'open',author:'wayri',createdAt:note.createdAt,body:'Review',comments:[],warnings:[]};return[];});view.load();await view.workspace.refreshComments();
+ const view=workspaceRuntime(async m=>{calls.push(m);if(m.type==='comment-list')return[note];if(m.type==='github-thread-read')return{kind:'issue',number:12,title:'Review',url:note.remoteRefs[0].url,state:'open',author:'wayri',createdAt:note.createdAt,body:'Unrelated ticket description',comments:[{id:'27',author:'wayri',createdAt:note.createdAt,body:require('../review-comments.js').toMarkdown({...note,remoteRefs:[]})},{id:'28',author:'wayri',createdAt:note.createdAt,body:'Unrelated message'}],warnings:[]};return[];});view.load();await view.workspace.refreshComments();
  const toggle=view.get('frameControls').children.find(node=>node.id==='toggleCommentMarkers');
  assert.equal(toggle.attributes['aria-pressed'],'true');
  await toggle.click();
@@ -2938,10 +2978,11 @@ test('linked markers show the existing thread at the marker and return it to the
  const overlay=view.get('drawingHost').querySelector('.comment-focus-overlay'),thread=view.get('commentThreadMessages');
  assert.equal(thread.parentNode,overlay.querySelector('.comment-focus-body'));
  assert.equal(view.get('commentsSidebar').hidden,true);
- assert.match(thread.textContent,/Review/);
+ assert.match(thread.textContent,/Review here/);
+ assert.doesNotMatch(thread.textContent,/Unrelated/);
  overlay.querySelector('.comment-focus-return').dispatchEvent(new Event('click'));
  assert.equal(thread.parentNode,view.get('commentThreadReader'));
- assert.equal(view.get('commentsSidebar').hidden,false);view.workspace.dispose();
+ assert.equal(view.get('commentsSidebar').hidden,false);assert.doesNotMatch(thread.textContent,/Unrelated/);view.workspace.dispose();
 });
 
 
@@ -3367,5 +3408,41 @@ test('comment attachment thumbnails can remove one image independently',async()=
   await view.get('saveComment').click();
   assert.equal(saved.length,1);
   assert.deepEqual(Array.from(saved[0].attachments,a=>a.url),[attachments[0].url]);
+ }finally{view.workspace.dispose();}
+});
+
+test('2,000 saved markers per board view stay separate and reuse their DOM nodes across redraws',async()=>{
+ const base={repository:'wayri/fixture',ref:'main',file:'board.kicad_pcb',kind:'point'};
+ const notes=['layout','3d'].flatMap(view=>Array.from({length:2000},(_,i)=>({
+  id:view+'-'+i,text:'Marker '+i,severity:'info',state:'open',createdAt:'2026-10-01T00:00:00Z',
+  anchor:{...base,view,position:{x:i%50,y:Math.floor(i/50)}}
+ })));
+ const view=workspaceRuntime(async message=>message.type==='comment-list'?notes:[]);
+ try{
+  view.load();await view.workspace.refreshComments();
+  const markers=()=>view.get('commentPins').children.filter(node=>node.getAttribute('data-note-id'));
+  assert.equal(markers().length,2000);
+  assert.ok(markers().every(node=>node.getAttribute('data-note-id').startsWith('layout-')));
+  view.workspace.setScene({setPopulation(){},setSelection(){},projectAnchor(){return {x:200,y:200};}});
+  assert.equal(markers().length,2000);
+  assert.ok(markers().every(node=>node.getAttribute('data-note-id').startsWith('3d-')));
+  const first=markers()[0];view.workspace.sceneViewChanged();
+  assert.equal(markers()[0],first);
+ }finally{view.workspace.dispose();}
+});
+
+test('comment comparison opens the History slider at the saved area and exact commits',()=>{
+ const opened=[],chat=captureChat(),head='f'.repeat(40),base='d'.repeat(40);
+ const view=workspaceRuntime(undefined,{chatPanel:chat.panel,ref:head,openWindow:(...args)=>opened.push(args)});
+ try{
+  const note={anchor:{repository:'wayri/fixture',ref:base,commit:base,file:'board.kicad_pcb',area:{x:20,y:30,width:8,height:6}}};
+  chat.options.onCompareRevision(note);
+  const params=new URL(opened[0][0]).searchParams;
+  assert.equal(params.get('base'),base);assert.equal(params.get('head'),head);
+  assert.equal(params.get('comparisonView'),'slider');assert.equal(params.get('file'),'board.kicad_pcb');
+  assert.equal(params.get('focusX'),'24');assert.equal(params.get('focusY'),'33');
+  assert.equal(params.get('focusW'),'8');assert.equal(params.get('focusH'),'6');
+  assert.equal(opened[0][1],'_blank');
+  assert.throws(()=>chat.options.onCompareRevision({anchor:{...note.anchor,repository:'other/project'}}),/same|this repository/);
  }finally{view.workspace.dispose();}
 });

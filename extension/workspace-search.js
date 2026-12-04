@@ -60,7 +60,7 @@
     const add=(result,properties={},object=null)=>{
       if(records.length>=LIMITS.records){warnings.add('Workspace search reached its 50000-record budget.');return;}
       const id='workspace:'+records.length;
-      const entry=object?{...object,id,properties:{...object.properties,path:result.path}}:
+      const entry=object?{...object,id}:
         {id,path:result.path,kind:result.kind,label:result.label,properties:{...properties,path:result.path}};
       entry.workspaceResult=result;objects.push(entry);records.push(result);
     };
@@ -391,7 +391,9 @@
     const coverage=make('details'),warnings=make('p');
     coverage.className='workspace-search-coverage';coverage.hidden=true;
     warnings.className='workspace-search-warnings';coverage.append(make('summary','Search coverage'),warnings);
-    popover.append(status,list,coverage);
+    const syntax=make('details');syntax.className='workspace-search-coverage';
+    syntax.append(make('summary','Search syntax'),make('p',Search.queryHint));
+    popover.append(status,list,syntax,coverage);
     if(root.KiCadUIIcons)host.append(root.KiCadUIIcons.icon('search'));
     host.append(input,popover);holder.append(host);
     const controller=createController(options);if(options.project)void controller.preload().catch(()=>{});let timer=null,epoch=0,rows=[],active=-1,disposed=false;
@@ -446,6 +448,7 @@
     }
     function onGlobalKey(event){if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&!event.altKey){event.preventDefault();input.focus();input.select?.();reveal();}}
     function onOutside(event){if(!host.contains(event.target))dismiss();}
+    input.addEventListener('focus',()=>{if(!input.value.trim())reveal();});
     input.addEventListener('input',onInput);input.addEventListener('keydown',onKey);document.addEventListener('keydown',onGlobalKey);document.addEventListener('pointerdown',onOutside,true);options.host?.addEventListener?.('kicad:outside-dismiss',dismiss);
     return {input,popover,controller,dismiss,setCompanion(path){dismiss();controller.setCompanion(path);},destroy(){disposed=true;dismiss();controller.destroy();document.removeEventListener('keydown',onGlobalKey);document.removeEventListener('pointerdown',onOutside,true);options.host?.removeEventListener?.('kicad:outside-dismiss',dismiss);host.remove();}};
   }

@@ -13,6 +13,16 @@ test('sheet-browser aliases expose a local reopen command without reading reposi
 });
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};};
 
+test('main search finds saved DNP and custom field values with the advanced grammar',()=>{
+ const file={path:'10k/advanced.kicad_pcb',content:'(kicad_pcb (footprint "Part:R" (at 0 0) (attr smd dnp) (property "Reference" "R10") (property "Value" "1k") (property "Notes" "Alternate 10K resistor")) (footprint "Part:R" (at 2 2) (property "Reference" "R11") (property "Value" "10k")) (footprint "Part:C" (at 4 4) (property "Reference" "C22") (property "Value" "22n"))) '};
+ const index=buildRecords({files:[file],inventory:[{path:'docs/10k.md'}]});
+ const refs=query=>searchRecords(index,query).results.map(result=>result.reference).sort();
+ assert.deepEqual(refs('-DNP'),['R10']);
+ assert.deepEqual(refs('-10k'),['R10','R11']);
+ assert.deepEqual(refs('notes:fuzzy:resitor'),['R10']);
+ assert.deepEqual(refs('ref:R1?'),['R10','R11']);
+ assert.deepEqual(refs('ref:regex:^R1[01]$ NOT -DNP'),['R11']);
+});
 test('saved schematic/layout objects preserve file identity, location and explicit PCB 3D action',()=>{
  const result=search({files:[board,sheet],inventory:[{path:'mechanical/model.step'},{path:'analysis/run.wbk'}]},'ref:U1');
  assert.equal(result.results.length,2);

@@ -341,7 +341,11 @@
      p.openButton.title=showLabel;p.openButton.setAttribute('aria-label',showLabel);
     }
     p.syncTabs?.();
-    const pinLabel=p.pinned?'Unpin '+p.label+' for auto-hide':'Pin '+p.label+' open';
+    syncPinButton(p);
+   }
+   function syncPinButton(p){
+    const label=p.pinLabel||p.label;
+    const pinLabel=p.pinned?'Unpin '+label+' for auto-hide':'Pin '+label+' open';
     p.pinButton.title=pinLabel;p.pinButton.setAttribute('aria-label',pinLabel);
     p.pinButton.setAttribute('aria-pressed',String(p.pinned));
    }
@@ -561,7 +565,9 @@
     const showFastPI=tab==='power'&&boardMode();
     if(!tabButtons.has(tab))tab='inspect';
     activeTab=tab;
+    panelState.right.pinLabel=tab==='comments'?'Comments':null;
     if(reveal)setPanelOpen('right',true);
+    else syncPinButton(panelState.right);
     panelState.right.caption.textContent=tab==='inspect'?'Properties':tabButtons.get(tab).title;
     for(const control of panelState.right.commentHeaderControls||[])control.hidden=tab!=='comments';
     commentWidthButton.hidden=tab!=='comments';

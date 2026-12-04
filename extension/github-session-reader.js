@@ -24,11 +24,13 @@
     const routes=[...new Set(objects.flatMap(v=>[v?.payload?.codeViewTreeRoute,v?.payload?.codeViewRepoRoute,
       v?.payload?.tree&&v?.payload?.refInfo?v.payload:null]))].filter(v=>v && v.tree!==undefined && normDir(v.path??'/')===wantDir);
     if(!routes.length)throw Error('The GitHub website did not expose a readable repository tree. Check repository website access, then retry.');
-    const items=new Map();let sha=null;
+    const items=new Map(),headBranches=new Set();let sha=null;
     for(const route of routes){
       const oid=route.refInfo?.currentOid,tree=route.tree;
       if(policyRequired&&tree?.policyTableComplete===false)throw Object.assign(Error('Repository policy root has unverified file rows; publishing is blocked.'),{code:'GITHUB_POLICY_ROWS',policyRowIssues:policyRowIssues(tree.policyRowIssues)});
       if(!SHA.test(oid||'')||(SHA.test(ref)?oid.toLowerCase()!==ref.toLowerCase():ref!=='HEAD'&&route.refInfo?.name&&route.refInfo.name!==ref&&decodeURIComponent(route.refInfo.name)!==ref))throw Error('GitHub session returned a different revision.');
+      if(ref==='HEAD'&&route.refInfo?.refType==='branch'&&typeof route.refInfo.name==='string'&&route.refInfo.name!=='HEAD')
+        headBranches.add(route.refInfo.name);
       if(sha&&sha!==oid.toLowerCase())throw Error('GitHub website returned conflicting directory revisions.');sha=oid.toLowerCase();
       if(!Array.isArray(tree?.items)||tree.items.length>2000||tree.truncated)throw Error('GitHub website directory is incomplete. Open a smaller project folder; additional saved files may exist.');
       const own=new Map();for(const item of tree.items){
@@ -41,7 +43,7 @@
       }
       if(own.size>1000||(tree.totalCount!==undefined&&tree.totalCount!==own.size))throw Error('GitHub website directory is incomplete. Open a smaller project folder; additional saved files may exist.');
     }
-    return {sha,items:[...items.values()]};
+    return {sha,items:[...items.values()],...(headBranches.size===1?{branch:[...headBranches][0]}:{})};
   }
   function contextData(objects,repository,path=''){
     if(!safePath(path,true)||path&&(!path.startsWith('tree/')||path.split('/').length<2)||/[?#%]/.test(path))throw Error('Invalid GitHub session context path.');
@@ -202,7 +204,8 @@
       const pinnedURL='https://github.com/'+repository+'/tree/'+sha,pinned=await fetcher(pinnedURL,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:readSignal});
       if(!pinned.ok)throw await responseError(pinned,readSignal);
       if(!sameGitHubPageUrl(pinned.url,pinnedURL,repository)||!/text\/html/i.test(pinned.headers.get('content-type')||''))throw Error('GitHub returned a different pinned tree location or format.');
-      return treeData(parseHTML(await bounded(pinned,8*1024*1024,readSignal),pinnedURL),sha,'',policyRequired);
+      const snapshot=treeData(parseHTML(await bounded(pinned,8*1024*1024,readSignal),pinnedURL),sha,'',policyRequired);
+      return ref==='HEAD'?{...snapshot,branch:hint.ref}:snapshot;
     }
     async function read(message) {
       const {repository,ref,action,path='',limit=8*1024*1024}=message;scope(repository,ref);

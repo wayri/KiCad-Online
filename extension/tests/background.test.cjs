@@ -13,6 +13,7 @@ const storageArea = (store) => ({
 });
 global.KiCadGitHub=require('../parsing.js');
 global.KiCadProjectLaunch=require('../project-launch.js');
+global.KiCadGerberRenderer=require('../gerber-renderer.js');
 global.KiCadGitHubSessionReader=require('../github-session-reader.js');
 global.KiCadGitHubProjectBuffer=require('../github-project-buffer.js');
 global.KiCadGitHubProjectView=require('../github-project-view.js');
@@ -86,10 +87,10 @@ test('dashboard history is owned-page-only and imported local entries contain no
  assert.equal((await message({type:'github-auth-status'},dashboard)).ok,false);assert.equal((await message({type:'project-recents-clear'},dashboard)).ok,false);await message({type:'project-recents-clear',confirmed:true},dashboard);
 });
 
-test('only successful owned drawing loads record remote project metadata and recent opens use the stored pinned viewer scope',async()=>{
+test('only successful owned drawing loads record remote project metadata and recent opens resolve the default branch',async()=>{
  const dashboard={id:'test-id',url:extensionOrigin+'dashboard.html'},request={type:'project',repository:'owner/repo',ref:sha('a'),file:'hardware/board.kicad_pcb'},files=[{path:request.file,content:'(kicad_pcb)'}];await message({type:'project-recents-clear',confirmed:true},dashboard);
  await background.recordLoadedProject(request,githubTab(1,'/owner/repo'),files);await background.recordLoadedProject({...request,type:'project-file',file:'analysis/report.json'},viewer,{content:'{}'});await background.recordLoadedProject(request,viewer,[]);assert.equal((await message({type:'project-recents-list'},dashboard)).result.entries.length,0);
- await background.recordLoadedProject(request,viewer,files);const entry=(await message({type:'project-recents-list'},dashboard)).result.entries[0];assert.equal(entry.ref,sha('a'));assert.equal(entry.name,'board');calls.created.length=0;assert.equal((await message({type:'dashboard-open-recent',id:entry.id},dashboard)).ok,true);const url=new URL(calls.created[0].url);assert.equal(url.pathname,'/browser-viewer.html');assert.equal(url.searchParams.get('head'),sha('a'));assert.equal(url.searchParams.get('file'),request.file);
+ await background.recordLoadedProject(request,viewer,files);const entry=(await message({type:'project-recents-list'},dashboard)).result.entries[0];assert.equal(entry.ref,sha('a'));assert.equal(entry.name,'board');calls.created.length=0;assert.equal((await message({type:'dashboard-open-recent',id:entry.id},dashboard)).ok,true);const url=new URL(calls.created[0].url);assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('ref'),'HEAD');assert.equal(url.searchParams.get('current'),request.file);
  await message({type:'project-recents-remove',id:entry.id},dashboard);assert.equal((await message({type:'project-recents-list'},dashboard)).result.entries.length,0);
 });
 
@@ -180,7 +181,7 @@ function withWebsite(t,repository,sources={},options={}) {
   Object.defineProperty(response,'url',{value:options.responseUrl?options.responseUrl(url):url});return response;
  };
  chrome.tabs.query=async()=>[{id:51,url:'https://github.com/'+repository+'/tree/main'}];
- chrome.tabs.sendMessage=async(id,request)=>{session.push(request);if(request.type==='repository-session-cancel'){controllers.get(request.requestId)?.abort();return {ok:true};}if(options.readSession)return options.readSession(request);if(request.action==='resolve'||request.action==='directory')return {ok:true,result:{sha:options.sha||sha('a'),items:entries(request.action==='resolve'?'':request.path)}};
+ chrome.tabs.sendMessage=async(id,request)=>{session.push(request);if(request.type==='repository-session-cancel'){controllers.get(request.requestId)?.abort();return {ok:true};}if(options.readSession)return options.readSession(request);if(request.action==='resolve'||request.action==='directory')return {ok:true,result:{sha:options.sha||sha('a'),items:entries(request.action==='resolve'?'':request.path),...(request.action==='resolve'&&request.ref==='HEAD'?{branch:options.defaultBranch||'main'}:{})}};
   const controller=new AbortController();if(request.requestId)controllers.set(request.requestId,controller);
   try{return {ok:true,result:await KiCadGitHubSessionReader.create({fetch:websiteFetch,location:{href:'https://github.com/'+repository},signal:controller.signal}).read(request)};}catch(error){return {ok:false,error:error.message};}finally{controllers.delete(request.requestId);}
  };
@@ -467,16 +468,16 @@ test('publication receipt retires drafts without making local published content 
  assert.equal((await message({type:'comment-save',comment:{...published,text:'Local metadata edit'}})).ok,true);assert.deepEqual((await message({type:'comment-list',...note.anchor})).result,[],'published edits must be read from the provider');
 });
 
-test('saving a 101st note to one file is rejected while editing an existing note works', async () => {
+test('saving a 2,001st note to one drawing view is rejected while editing an existing note works', async () => {
   localStore.clear();
   const note = sampleComment();
-  for (let index = 0; index < 100; index++) {
-    assert.equal((await message({ type: 'comment-save', comment: { ...note, id: `note-${index}` } })).ok, true);
-  }
-  assert.match((await message({ type: 'comment-save', comment: { ...note, id: 'note-100' } })).error, /at most 100/);
+  assert.equal((await message({ type: 'comment-save', comment: {...note,id:'note-0'} })).ok,true);
+  const [key]=localStore.keys();
+  localStore.set(key,Array.from({length:2000},(_,index)=>({...note,id:'note-'+index})));
+  assert.match((await message({ type: 'comment-save', comment: { ...note, id: 'note-2000' } })).error, /at most 2000/);
   assert.equal((await message({ type: 'comment-save', comment: { ...note, id: 'note-0', text: 'Edited' } })).ok, true);
   const notes = (await message({ type: 'comment-list', ...note.anchor })).result;
-  assert.equal(notes.length, 100);
+  assert.equal(notes.length, 2000);
   assert.equal(notes[0].text, 'Edited');
 });
 
@@ -597,10 +598,10 @@ test('public issue reader surfaces rate limits and bounded scan warnings', async
   assert.ok(selected.result.warnings.some(warning=>/500 comments/.test(warning)));
 });
 
-test('toolbar opens a standalone drawing or repository launcher without navigating the host page', async()=>{
+test('toolbar launches the default branch for a drawing or repository without navigating the host page', async()=>{
  calls.created.length=calls.updated.length=calls.messages.length=0;calls.response=null;
  await background.openFromAction({id:3,url:'https://github.com/owner/repo/blob/main/design/root.kicad_sch'});
- let url=new URL(calls.created[0].url);assert.equal(url.pathname,'/browser-viewer.html');assert.equal(url.searchParams.get('file'),'design/root.kicad_sch');assert.equal(url.searchParams.get('head'),'main');
+ let url=new URL(calls.created[0].url);assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('current'),'design/root.kicad_sch');assert.equal(url.searchParams.get('ref'),'HEAD');
  await background.openFromAction({id:3,url:'https://github.com/owner/repo'});
  url=new URL(calls.created[1].url);assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('source'),'https://github.com/owner/repo');assert.equal(url.searchParams.get('ref'),'HEAD');
  await background.openFromAction({id:3,url:'https://github.com/owner/repo/pull/12'});
@@ -618,7 +619,7 @@ test('GitLab toolbar keeps namespace and host while requiring approved host acce
  const previous=global.KiCadGitLabHosts;t.after(()=>{global.KiCadGitLabHosts=previous;});global.KiCadGitLabHosts={allowed:async host=>host==='https://gitlab.com'};
  calls.created.length=0;calls.response={repository:'group/sub/project',file:'design/board.kicad_pcb',head:'main'};
  await background.openFromAction({id:3,url:'https://gitlab.com/group/sub/project/-/blob/main/design/board.kicad_pcb'});
- let url=new URL(calls.created[0].url);assert.equal(url.pathname,'/browser-viewer.html');assert.equal(url.searchParams.get('provider'),'gitlab');assert.equal(url.searchParams.get('repository'),'group/sub/project');
+ let url=new URL(calls.created[0].url);assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('source'),'https://gitlab.com/group/sub/project');assert.equal(url.searchParams.get('current'),'design/board.kicad_pcb');assert.equal(url.searchParams.get('ref'),'HEAD');
  await background.openFromAction({id:3,url:'https://gitlab.com/group/sub/project'});url=new URL(calls.created[1].url);assert.equal(url.searchParams.get('source'),'https://gitlab.com/group/sub/project');
  await background.openFromAction({id:3,url:'https://not-approved.example/group/project'});assert.equal(new URL(calls.created[2].url).searchParams.has('source'),false);
 });
@@ -1288,6 +1289,33 @@ test('repository detection pins website default snapshot and returns only bounde
  const fixture=withWebsite(t,'owner/board',{'design/board.kicad_pro':'{}','design/board.kicad_sch':'(kicad_sch)','notes.txt':'text'},{entries:d=>d===''?[{path:'design',type:'directory'},{path:'notes.txt',type:'file'},{path:'linked.kicad_pro',type:'symlink'}]:[{path:'design/board.kicad_pro',type:'file'},{path:'design/board.kicad_sch',type:'file'}]});const sender=githubTab(5,'/owner/board'),request={type:'repository-detect',repository:'owner/board',ref:'HEAD'};const reply=await message(request,sender);assert.equal(reply.ok,true,reply.error);assert.deepEqual(reply.result.projects,['design/board.kicad_pro']);assert.equal(reply.result.sha,sha('a'));assert.equal(fixture.raw.length,0);for(const bad of [{...sender,frameId:1},{...sender,url:'https://github.com/owner/other'},{...sender,url:'https://github.com/owner/board/issues'},viewer])assert.equal((await message(request,bad)).ok,false);assert.equal((await message({...request,ref:'other'},githubTab(5,'/owner/board/tree/main'))).ok,false);
 });
 
+test('GitHub discovery labels a nonstandard default branch and retains existing drawings under projects',async t=>{
+ const repository='owner/default-design',file='design/root.kicad_sch';
+ const fixture=withWebsite(t,repository,{[file]:'(kicad_sch)','design/root.kicad_pro':'{}'},{defaultBranch:'release/candidate'});
+ const launcher={id:'test-id',frameId:0,tab:{id:7},url:extensionOrigin+'project-launcher.html'};
+ const request={type:'repository-detect',source:'https://github.com/'+repository,repository,ref:'HEAD',current:file};
+ const reply=await message(request,launcher);
+ assert.equal(reply.ok,true,reply.error);assert.equal(reply.result.ref,'release/candidate');assert.equal(reply.result.sha,sha('a'));
+ assert.equal(reply.result.requestedFile,file);assert.deepEqual(reply.result.projects,['design/root.kicad_pro']);
+ const missing=await message({...request,current:'missing.kicad_sch'},launcher);assert.equal(missing.ok,true,missing.error);assert.equal(missing.result.requestedFile,undefined);
+ assert.equal(fixture.session.find(call=>call.action==='resolve').ref,'HEAD');assert.equal(fixture.raw.length,0);
+});
+test('GitLab discovery reads the project default branch and pins its returned commit',async t=>{
+ const oldHosts=global.KiCadGitLabHosts,oldProvider=global.KiCadGitLabProvider;
+ t.after(()=>{global.KiCadGitLabHosts=oldHosts;global.KiCadGitLabProvider=oldProvider;});
+ const host='https://gitlab.com',repository='group/sub/board',defaultBranch='hardware/stable',file='design/board.kicad_pcb',refs=[];
+ global.KiCadGitLabHosts={allowed:async value=>value===host};
+ global.KiCadGitLabProvider={forHost(value,options){
+  assert.equal(value,host);assert.equal(options.foregroundOnly,true);
+  return {endpoint:()=>host+'/api/v4/projects/group%2Fsub%2Fboard/repository',
+   async response(url){assert.equal(url,host+'/api/v4/projects/group%2Fsub%2Fboard');return {bytes:new TextEncoder().encode(JSON.stringify({default_branch:defaultBranch}))};},
+   async repositoryTree(repo,ref){assert.equal(repo,repository);refs.push(ref);return {sha:sha('b'),entries:[{path:file,type:'blob'}],warnings:[]};}};
+ }};
+ const sender={id:'test-id',url:extensionOrigin+'project-launcher.html'};
+ const reply=await message({type:'repository-detect',source:host+'/'+repository,repository,provider:'gitlab',host,ref:'HEAD',current:file},sender);
+ assert.equal(reply.ok,true,reply.error);assert.deepEqual(refs,[defaultBranch]);
+ assert.equal(reply.result.ref,defaultBranch);assert.equal(reply.result.sha,sha('b'));assert.equal(reply.result.requestedFile,file);
+});
 test('repo-main detection uses the existing private website session without first trying API',async t=>{
  const fixture=withWebsite(t,'owner/private',{'board.kicad_pro':'{}'},{private:true});const reply=await message({type:'repository-detect',repository:'owner/private',ref:'HEAD'},githubTab(7,'/owner/private'));assert.equal(reply.ok,true,reply.error);assert.deepEqual(reply.result.projects,['board.kicad_pro']);assert.equal(fixture.raw.length,0);assert.ok(fixture.session.length>0);
 });
@@ -1339,9 +1367,9 @@ test('owned launcher discovery is read-only, source-bound and distinct from webs
 test('dashboard and icon open owned project workspaces even before a repository content script is ready',async t=>{
  const previous=calls.response;calls.response=undefined;t.after(()=>{calls.response=previous;});const start=calls.created.length,dashboard={id:'test-id',url:extensionOrigin+'dashboard.html'};
  for(const source of ['https://github.com/BerkeleyLab/Marble','https://github.com/BerkeleyLab/Marble/tree/main/design','https://github.com/Ttl/vna2/tree/master/hw']){
-  const reply=await message({type:'dashboard-open-project',url:source},dashboard);assert.equal(reply.ok,true,reply.error);const opened=new URL(calls.created.at(-1).url);assert.equal(opened.pathname,'/project-launcher.html');assert.equal(opened.searchParams.get('source'),source);
+  const reply=await message({type:'dashboard-open-project',url:source},dashboard);assert.equal(reply.ok,true,reply.error);const opened=new URL(calls.created.at(-1).url);assert.equal(opened.pathname,'/project-launcher.html');assert.equal(opened.searchParams.get('source'),source.split('/tree/')[0]);assert.equal(opened.searchParams.get('ref'),'HEAD');
  }
- await background.openFromAction({id:42,url:'https://github.com/BerkeleyLab/Marble/tree/main/design'});const action=new URL(calls.created.at(-1).url);assert.equal(action.pathname,'/project-launcher.html');assert.equal(action.searchParams.get('source'),'https://github.com/BerkeleyLab/Marble/tree/main/design');assert.equal(action.searchParams.has('error'),false);assert.equal(calls.created.length,start+4);
+ await background.openFromAction({id:42,url:'https://github.com/BerkeleyLab/Marble/tree/main/design'});const action=new URL(calls.created.at(-1).url);assert.equal(action.pathname,'/project-launcher.html');assert.equal(action.searchParams.get('source'),'https://github.com/BerkeleyLab/Marble');assert.equal(action.searchParams.get('ref'),'HEAD');assert.equal(action.searchParams.has('error'),false);assert.equal(calls.created.length,start+4);
 });
 
 test('owned launcher without a website tab fails explicitly and performs zero background requests',async t=>{

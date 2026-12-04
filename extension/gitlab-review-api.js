@@ -354,22 +354,25 @@ const KiCadGitLabReviewApi = (() => {
   // Issue discussions include ordinary notes and DiscussionNotes omitted by the Notes API.
   const readCapabilityCache=new Map();let capabilityGeneration=0;
   function invalidateReadCapabilities(){capabilityGeneration++;readCapabilityCache.clear();}
-  async function readThread({host,repository,ref,file,kind='issue',number,provider='gitlab',includeCapabilities=false,sessionRead=null,reviewTransport=null}={}) {
+  async function readThread({host,repository,ref,file,kind='issue',number,provider='gitlab',includeCapabilities=false,largeHistory=false,sessionRead=null,reviewTransport=null}={}) {
     host=validateHost(host);repository=repositoryPath(repository);
     KiCadReviewComments.normalizeScope({provider,host,repository,ref,file});
     if(provider!=='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(number)||number<1)throw fail('Invalid GitLab thread request.',true);
     const sessionOnly=Boolean(reviewTransport==='website-session'&&typeof sessionRead==='function');
     const current=epoch(host),headers=sessionOnly?{}:await authorizationHeaders(host),token=sessionOnly?undefined:headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true,sessionRead,sessionOnly};
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
+    const maxComments=largeHistory===true?KiCadReviewComments.threadCommentLimit:200;
+    const maxBytes=(largeHistory===true?8:1)*1024*1024;
+    const maxRequests=largeHistory===true?Math.ceil(maxComments/50)+1:10;
     const warnings=[],comments=[],seen=new Set();let bytes=0,stopped=false;
     const warn=text=>{if(!warnings.includes(text))warnings.push(text);};
     const text=value=>{
       if(value===null||value===undefined)return '';
       if(typeof value!=='string')throw fail('GitLab returned invalid thread text.',true);
-      const encoded=new TextEncoder().encode(value),available=Math.min(65536,Math.max(0,1024*1024-bytes));
-      if(encoded.length>available)warn('Thread text was truncated at 64 KiB per entry or 1 MiB total.');
+      const encoded=new TextEncoder().encode(value),available=Math.min(65536,Math.max(0,maxBytes-bytes));
+      if(encoded.length>available)warn('Thread text was truncated at 64 KiB per entry or the total text budget.');
       const result=new TextDecoder().decode(encoded.slice(0,available),{stream:true});bytes+=new TextEncoder().encode(result).length;
-      if(bytes>=1024*1024-3)stopped=true;return result;
+      if(bytes>=maxBytes-3)stopped=true;return result;
     };
     const timestamp=value=>typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(value)&&Number.isFinite(Date.parse(value));
     const encodedRepo=encodeURIComponent(repository);
@@ -389,7 +392,7 @@ const KiCadGitLabReviewApi = (() => {
     const issue=await request(host,endpoint,options);
     if(issue?.iid!==number||issue.project_id!==project.id||!['opened','closed'].includes(issue.state)||typeof issue.title!=='string')throw fail('GitLab returned an invalid Issue identity.',true);
     const thread={provider:'gitlab',host,repository,projectId:project.id,kind:'issue',number,title:issue.title.slice(0,1024),state:issue.state==='opened'?'open':'closed',...record(issue,true)};
-    for(let page=1;page<=8&&!stopped;page++){
+    for(let page=1;page<=maxRequests-2&&!stopped;page++){
       const groups=await request(host,`${endpoint}/discussions?per_page=100&page=${page}`,options);
       if(!Array.isArray(groups)||groups.length>100)throw fail('GitLab returned invalid issue discussions.',true);
       for(const group of groups){
@@ -397,16 +400,16 @@ const KiCadGitLabReviewApi = (() => {
         let parent=null;
         for(const note of group.notes){
           if(note?.system===true)continue;
-          if(comments.length>=200||stopped){stopped=true;break;}
+          if(comments.length>=maxComments||stopped){stopped=true;break;}
           const entry=record(note,false,group.individual_note?null:parent,group.individual_note?null:group.id);
           if(entry){entry.replyDiscussionId=group.id;entry.canReply=true;if(!parent)parent=entry.id;if(!seen.has(entry.id)){seen.add(entry.id);comments.push(entry);}}
         }
         if(stopped)break;
       }
       if(groups.length<100)break;
-      if(page===8)stopped=true;
+      if(page===maxRequests-2)stopped=true;
     }
-    if(stopped)warn('Thread readback was truncated at 200 comments, 10 requests or the text limit. Open GitLab for the complete conversation.');
+    if(stopped)warn('Thread readback was truncated at '+maxComments+' comments, '+maxRequests+' requests or the text limit. Open GitLab for the complete conversation.');
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
     const capabilityKey=JSON.stringify([host,current,capabilityGeneration,repository.toLowerCase(),!!token,kind,number,thread.updatedAt,thread.state]),cached=includeCapabilities&&(token||typeof sessionRead==='function')?readCapabilityCache.get(capabilityKey):null;
     const reused=cached&&Date.now()-cached.at<30000;

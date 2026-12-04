@@ -2,6 +2,7 @@
 
 // Pure validation and interchange helpers. Nothing here posts to GitHub.
 const KiCadReviewComments = (() => {
+  const commentsPerView=2000,threadCommentLimit=3*commentsPerView;
   const severityOptions=Object.freeze([
     {value:'info',label:'Info',color:'#69bbdd',symbol:'🔵'},
     {value:'level-1',label:'Level 1',color:'#4fc08d',symbol:'🟢'},
@@ -117,8 +118,17 @@ const KiCadReviewComments = (() => {
     if(typeof source!=='string'||!/^\s*\(kicad_sch(?:\s|\))/.test(source))return null;
     try{const parser=globalThis.KiCadDesignDiff?.parse||(typeof module==='object'&&module.exports?require('./design-diff.js').parse:null);if(!parser)return null;const tree=parser(source),field=tree.find(value=>Array.isArray(value)&&value[0]==='uuid'),value=field?.[1],uuid=typeof value==='string'?value:value?.quoted;return typeof uuid==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(uuid)?uuid:null;}catch{return null;}
   }
+  function commitSHA(value){
+    return typeof value==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value)?value.toLowerCase():null;
+  }
+  function commentCommit(anchor){return commitSHA(anchor?.commit)||commitSHA(anchor?.ref);}
   function normalizeAnchor(anchor) {
     const result = normalizeScope(anchor);
+    if(anchor.commit!==undefined){
+      const commit=commitSHA(anchor.commit),refCommit=commitSHA(result.ref);
+      if(!commit||refCommit&&commit!==refCommit)throw Error('Invalid comment commit.');
+      result.commit=commit;
+    }
     if(anchor.view!==undefined){
       if(!['schematic','layout','3d'].includes(anchor.view))throw new Error('Invalid comment view.');
       result.view=anchor.view;
@@ -144,6 +154,59 @@ const KiCadReviewComments = (() => {
     }
     if(anchor.area!==undefined){const {x,y,width,height}=anchor.area||{};if(![x,y,width,height].every(Number.isFinite)||width<=0||height<=0||width>1e6||height>1e6||[x,y,x+width,y+height].some(n=>Math.abs(n)>1e6))throw new Error('Invalid comment area.');result.area={x,y,width,height};}
     return result;
+  }
+  function anchorsRelated(selected,candidate,sameNote=false){
+    if(!selected||!candidate)return false;
+    const repo=anchor=>anchor.provider==='gitlab'?anchor.repository:anchor.repository?.toLowerCase();
+    if((selected.provider||'github')!==(candidate.provider||'github')||
+       (selected.host||'https://github.com')!==(candidate.host||'https://github.com')||
+       repo(selected)!==repo(candidate)||(commentCommit(selected)||selected.ref)!==(commentCommit(candidate)||candidate.ref)||selected.file!==candidate.file)return false;
+    for(const name of ['view','side','sheetUuid','instancePath','variant']){
+      if(selected[name]&&candidate[name]&&selected[name]!==candidate[name])return false;
+    }
+    // A repeated-sheet marker must never pull in another occurrence by position.
+    if((selected.instancePath||candidate.instancePath)&&selected.instancePath!==candidate.instancePath)return false;
+    if(sameNote)return true;
+    const a=selected.area,b=candidate.area,p=selected.position,q=candidate.position;
+    const contains=(area,point)=>point.x>=area.x&&point.x<=area.x+area.width&&point.y>=area.y&&point.y<=area.y+area.height;
+    if(a||b){
+      if(a&&b)return a.x<b.x+b.width&&b.x<a.x+a.width&&a.y<b.y+b.height&&b.y<a.y+a.height;
+      return Boolean(a&&q&&contains(a,q)||b&&p&&contains(b,p));
+    }
+    if(selected.reviewTarget||candidate.reviewTarget)return false;
+    const terminal=anchor=>['pin','pad','terminal'].includes(anchor.kind);
+    if(terminal(selected)||terminal(candidate)){
+      if(!terminal(selected)||!terminal(candidate))return false;
+      if(selected.reference&&candidate.reference&&selected.reference!==candidate.reference)return false;
+      if(selected.uuid&&candidate.uuid&&selected.uuid!==candidate.uuid)return false;
+      if(selected.reference?.includes('.')&&selected.reference===candidate.reference)return true;
+      if(p&&q)return p.x===q.x&&p.y===q.y;
+      return Boolean(selected.objectId&&selected.objectId===candidate.objectId&&(!selected.reference||!candidate.reference));
+    }
+    if(selected.uuid&&candidate.uuid)return selected.uuid===candidate.uuid;
+    if(selected.objectId&&candidate.objectId)return selected.objectId===candidate.objectId;
+    if(selected.reference&&candidate.reference)return selected.reference===candidate.reference;
+    if(selected.netName&&candidate.netName)return selected.netName===candidate.netName;
+    return Boolean(p&&q&&p.x===q.x&&p.y===q.y);
+  }
+  function markerMessages(records,selection,notesFor){
+    if(!selection?.anchor)return records;
+    const related=new Set(),children=new Map(),pending=[];
+    for(const row of records){
+      const notes=notesFor(row);
+      if(notes.some(note=>anchorsRelated(selection.anchor,note.anchor,note.id===selection.anchorNoteId))){
+        related.add(row);if(!row.root)pending.push(String(row.id));
+      }else if(!notes.length&&row.replyTo&&!row.root&&String(row.id)!==String(row.replyTo)){
+        const parent=String(row.replyTo);
+        if(!children.has(parent))children.set(parent,[]);
+        children.get(parent).push(row);
+      }
+    }
+    for(let i=0;i<pending.length;i++)for(const row of children.get(pending[i])||[]){
+      if(related.has(row))continue;
+      related.add(row);pending.push(String(row.id));
+    }
+    return records.filter(row=>related.has(row));
   }
   function anchorContext(anchor){
     const view=anchor.view||(anchor.file?.toLowerCase().endsWith('.kicad_sch')?'schematic':
@@ -270,7 +333,7 @@ const KiCadReviewComments = (() => {
       m:note.mentions.length?note.mentions:undefined,
       r:note.remoteRefs.length?note.remoteRefs:undefined,b:note.attachments,
       a:{
-        r:a.repository,c:a.ref,f:a.file,h:a.host,b:a.side,w:a.view,
+        r:a.repository,c:a.ref,j:a.commit,f:a.file,h:a.host,b:a.side,w:a.view,
         u:a.uuid,o:a.objectId,l:a.reference,n:a.netName,k:a.kind,
         v:a.variant,s:a.sheetUuid,t:a.sheetName,i:a.instancePath,x:a.reviewTarget,
         p:a.position?[a.position.x,a.position.y]:undefined,
@@ -287,7 +350,7 @@ const KiCadReviewComments = (() => {
       severity:value.s,state:value.e,threadType:value.d,tags:value.g,
       mentions:value.m,remoteRefs:value.r,attachments:value.b,
       anchor:{
-        repository:a.r,ref:a.c,file:a.f,
+        repository:a.r,ref:a.c,commit:a.j,file:a.f,
         ...(a.h!==undefined?{provider:'gitlab',host:a.h}:{}),side:a.b,view:a.w,
         uuid:a.u,objectId:a.o,reference:a.l,netName:a.n,kind:a.k,variant:a.v,
         sheetUuid:a.s,sheetName:a.t,instancePath:a.i,reviewTarget:a.x,
@@ -348,6 +411,7 @@ const KiCadReviewComments = (() => {
       ...(anchor.area ? [["Start (mm)", `${anchor.area.x}, ${anchor.area.y}`], ["End (mm)", `${anchor.area.x + anchor.area.width}, ${anchor.area.y + anchor.area.height}`]] : []),
       ["Repository", anchor.repository],
       ["Revision", anchor.ref],
+      ...(anchor.commit&&anchor.commit!==anchor.ref?[["Commit", anchor.commit]]:[]),
       ["Design file", fileValue, true],
       ...(anchor.sheetName ? [["Sheet", anchor.sheetName]] : []),
       ...(anchor.sheetUuid ? [["Sheet UUID", anchor.sheetUuid]] : []),
@@ -393,11 +457,11 @@ const KiCadReviewComments = (() => {
     if(!thread||!['issue','discussion'].includes(thread.kind)||!Number.isSafeInteger(thread.number)||thread.number<1||!['open','closed'].includes(thread.state))return [];
     const base=host+'/'+targetRepository+(provider==='gitlab'?'/-/issues/':thread.kind==='discussion'?'/discussions/':'/issues/')+thread.number;
     if(thread.url!==base)return [];const notes=[],seen=new Set();
-    for(const [index,row]of [thread,...(Array.isArray(thread.comments)?thread.comments.slice(-200):[])].entries()){
+    for(const [index,row]of [thread,...(Array.isArray(thread.comments)?thread.comments.slice(-threadCommentLimit):[])].entries()){
       if(typeof row.body!=='string'||typeof row.url!=='string'||row.url!==base&&!row.url.startsWith(base+'#'))continue;
       let parsed;try{const content=globalThis.KiCadChatContent||(typeof module==='object'&&module.exports?require('./chat-content.js'):null);parsed=content?.content?content.content(row.body,{comments:{fromMarkdown,toMarkdown}}).annotations:fromMarkdown(row.body);}catch{continue;}
       for(const note of parsed){const a=note.anchor;if((a.provider||'github')!==provider||(a.host||'https://github.com')!==host||a.repository.toLowerCase()!==scope.repository.toLowerCase()||a.ref!==scope.ref||a.file!==scope.file)continue;
-        const key=row.url+':'+note.id;if(seen.has(key)||notes.length>=500)continue;seen.add(key);
+        const key=row.url+':'+note.id;if(seen.has(key)||notes.length>=threadCommentLimit)continue;seen.add(key);
         const author=typeof row.author==='string'&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}(?:\[bot\])?$/.test(row.author)?row.author:'unknown';
         notes.push({...note,github:{provider,...(provider==='gitlab'?{host}:{}),url:row.url,number:thread.number,state:thread.state,source:thread.kind+(index?(row.replyTo?'-reply':'-comment'):''),author,...(typeof row.createdAt==='string'?{createdAt:row.createdAt}:{}),...(typeof row.updatedAt==='string'?{updatedAt:row.updatedAt}:{})}});
       }
@@ -515,7 +579,7 @@ const KiCadReviewComments = (() => {
     publicationReservations.set(key,work);
     try { await work; } finally { if (publicationReservations.get(key) === work) publicationReservations.delete(key); }
   }
-  return { stateOptions, stateInfo, isState, issueState, effectiveState, stateMatches, threadLinks, createThreadStateCache, mergeAnnotations, severityOptions, severityInfo, isSeverity, forWorkspace, sourceSheetUuid, threadAnnotations, normalizeScope, normalizeAnchor, anchorContext, validateComment, validateAttachment, toMarkdown, metadataFooter, fromMarkdown, parseSidecar, serializeSidecar,
+  return { commitSHA, commentCommit, commentsPerView, threadCommentLimit, anchorsRelated, markerMessages, stateOptions, stateInfo, isState, issueState, effectiveState, stateMatches, threadLinks, createThreadStateCache, mergeAnnotations, severityOptions, severityInfo, isSeverity, forWorkspace, sourceSheetUuid, threadAnnotations, normalizeScope, normalizeAnchor, anchorContext, validateComment, validateAttachment, toMarkdown, metadataFooter, fromMarkdown, parseSidecar, serializeSidecar,
     reservePublication, exportComments, parseComments, receiptKey, isUnread, commentType, createdDateRange, sortAndFilter };
   }
   return create();

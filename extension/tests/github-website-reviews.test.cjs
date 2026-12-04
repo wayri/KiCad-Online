@@ -134,24 +134,25 @@ test('queued commits are dispatched once and recheck the exact helper destinatio
   const commit=h.transport.invoke({...request,action:'commit',ticket:prepared.ticket});let duplicate,result;
   if(redirect)result=assert.rejects(commit,/changed repository or conversation/);else{duplicate=h.transport.invoke({...request,action:'commit',ticket:prepared.ticket});result=assert.rejects(duplicate,error=>error.code!=='WEBSITE_REVIEW_UNAVAILABLE');}
   await new Promise(setImmediate);assert.equal(h.calls.filter(call=>call[0]==='message'&&call[2]==='commit').length,0);
-  if(redirect)h.tabs.get(2).url='https://github.com/owner/repo/issues/8';release();await verify;if(!redirect)await commit;await result;
+  if(redirect)h.tabs.get(1).url='https://github.com/owner/repo/issues/8';release();await verify;if(!redirect)await commit;await result;
   assert.equal(h.calls.filter(call=>call[0]==='message'&&call[2]==='commit').length,redirect?0:1);
  }
 });
 
-test('extension Send uses its scoped helper and leaves the original repository tab unchanged',async()=>{
- const h=tabHarness(),message={repository:'owner/repo',number:7};
+test('extension Send with host access reuses a connected issue tab without opening or navigating a tab',async()=>{
+ const h=tabHarness(),message={repository:'owner/repo',number:7},url='https://github.com/owner/repo/issues/7';
+ h.tabs.set(4,{id:4,url,status:'complete'});h.sessions.candidates=async()=>[{id:1,bound:true},{id:4,bound:true}];
  const prepared=await h.transport.invoke({...message,action:'prepare',body:'review'});
- assert.equal(h.tabs.get(1).url,'https://github.com/owner/repo/tree/main');
- assert.deepEqual(h.calls.find(n=>n[0]==='create')[1],{url:'https://github.com/owner/repo/issues/7',active:false});
  await h.transport.invoke({...message,action:'verify',ticket:prepared.ticket});await h.transport.invoke({...message,action:'commit',ticket:prepared.ticket});
- assert.deepEqual(h.calls.filter(n=>n[0]==='message').map(n=>n.slice(1)),[[2,'prepare'],[2,'verify'],[2,'commit']]);assert.deepEqual(h.removed,[2]);
+ assert.equal(h.tabs.get(4).url,url);
+ assert.deepEqual(h.calls.filter(n=>n[0]==='message').map(n=>n.slice(1)),[[4,'lease-inspect'],[4,'prepare'],[4,'verify'],[4,'commit']]);
+ assert.equal(h.calls.some(n=>n[0]==='create'||n[0]==='update'),false);assert.deepEqual(h.removed,[]);
 });
 test('missing repository binding and redirected helper both fail before a comment mutation',async()=>{
  const h=tabHarness(),message={repository:'owner/repo',number:7};h.bound=false;
  await assert.rejects(h.transport.invoke({...message,action:'prepare'}),/no API account/);assert.equal(h.calls.length,0);
- h.bound=true;const draft=await h.transport.invoke({...message,action:'prepare'});h.tabs.get(2).url='https://github.com/other/repo/issues/7';
- await assert.rejects(h.transport.invoke({...message,action:'verify',ticket:draft.ticket}),/changed repository/);assert.equal(h.calls.filter(n=>n[0]==='message'&&n[2]==='verify').length,0);
+ h.bound=true;const draft=await h.transport.invoke({...message,action:'prepare'});h.tabs.get(1).url='https://github.com/other/repo/issues/7';
+ await assert.rejects(h.transport.invoke({...message,action:'verify',ticket:draft.ticket}),/session is no longer available/);assert.equal(h.calls.filter(n=>n[0]==='message'&&n[2]==='verify').length,0);
 });
 test('uncertain helper commit is attempted once and retained for manual inspection',async()=>{
  const h=tabHarness(),message={repository:'owner/repo',number:7};const draft=await h.transport.invoke({...message,action:'prepare'});h.failCommit=true;
@@ -195,11 +196,11 @@ test('activeTab lease never restores over a user navigation to another repositor
  await assert.rejects(h.transport.invoke({...message,action:'verify',ticket:draft.ticket}));assert.equal(h.tabs.get(1).url,'https://github.com/other/repo');
  assert.equal(h.calls.filter(n=>n[0]==='update').length,1);
 });
-test('confirmed sends do not close an owned helper after the user navigates it elsewhere',async()=>{
+test('confirmed sends do not redirect the connected tab after the user navigates elsewhere',async()=>{
  const h=tabHarness(),message={repository:'owner/repo',number:7},original=h.api.tabs.sendMessage;
  h.api.tabs.sendMessage=async(id,value)=>{const result=await original(id,value);if(value.action==='commit')h.tabs.get(id).url='https://github.com/other/repo';return result;};
  const draft=await h.transport.invoke({...message,action:'prepare'});await h.transport.invoke({...message,action:'verify',ticket:draft.ticket});await h.transport.invoke({...message,action:'commit',ticket:draft.ticket});
- assert.deepEqual(h.removed,[]);assert.equal(h.tabs.get(2).url,'https://github.com/other/repo');
+ assert.deepEqual(h.removed,[]);assert.equal(h.tabs.get(1).url,'https://github.com/other/repo');
 });
 test('activeTab preflight protects existing drafts and concurrent sends cannot acquire the same tab',async()=>{
  const h=tabHarness(),message={repository:'owner/repo',number:7};h.api.permissions.contains=async()=>false;
@@ -222,6 +223,7 @@ test('new-Issue helper confirms redirected title, raw marked body and account be
  const h=tabHarness(),message={repository:'owner/repo',title:'Review title',body:'Marked review'};
  h.api.tabs.sendMessage=async(id,value)=>{
   h.calls.push(['message',id,value.action]);
+  if(value.action==='lease-inspect')return {ok:true,result:{safeToNavigate:true}};
   if(value.action==='prepare-create')return {ok:true,result:{ticket:'new-ticket',repository:'owner/repo',account:'reviewer'}};
   if(value.action==='verify-create')return {ok:true,result:{verified:true,account:'reviewer'}};
   if(value.action==='commit-create'){h.tabs.get(id).url='https://github.com/owner/repo/issues/8';return {ok:true,result:{attempted:true}};}
@@ -230,7 +232,7 @@ test('new-Issue helper confirms redirected title, raw marked body and account be
  const draft=await h.transport.invoke({...message,action:'prepare-create'});
  await h.transport.invoke({repository:message.repository,ticket:draft.ticket,action:'verify-create'});
  const result=await h.transport.invoke({repository:message.repository,ticket:draft.ticket,action:'commit-create'});
- assert.equal(result.number,8);assert.equal(result.title,message.title);assert.deepEqual(h.removed,[2]);assert.equal(h.calls.filter(n=>n[2]==='commit-create').length,1);
+ assert.equal(result.number,8);assert.equal(result.title,message.title);assert.equal(h.tabs.get(1).url,'https://github.com/owner/repo/tree/main');assert.deepEqual(h.removed,[]);assert.equal(h.calls.filter(n=>n[2]==='commit-create').length,1);
 });
 test('new-Issue publication persists pending before clicking and blocks uncertain duplicate creation',async()=>{
  const data={},calls=[];let uncertain=true;
@@ -250,7 +252,7 @@ test('new conversation helper preserves explicit pre-click rejection without pol
  for(const kind of ['issue','discussion']){
   const h=tabHarness();let waits=0;
   const transport=api.createTabTransport({api:h.api,sessions:h.sessions,delay:async()=>{waits++;}});
-  h.api.tabs.sendMessage=async(id,value)=>value.action==='prepare-create'?{ok:true,result:{ticket:'ticket',repository:'owner/repo',account:'reviewer'}}:{ok:false,code:'WEBSITE_REVIEW_UNAVAILABLE',error:'GitHub draft changed. Nothing sent.'};
+  h.api.tabs.sendMessage=async(id,value)=>value.action==='lease-inspect'?{ok:true,result:{safeToNavigate:true}}:value.action==='prepare-create'?{ok:true,result:{ticket:'ticket',repository:'owner/repo',account:'reviewer'}}:{ok:false,code:'WEBSITE_REVIEW_UNAVAILABLE',error:'GitHub draft changed. Nothing sent.'};
   const request={repository:'owner/repo',kind,category:'general',title:'Review',body:'Text'};
   await transport.invoke({...request,action:'prepare-create'});
   await assert.rejects(transport.invoke({repository:request.repository,kind,ticket:'ticket',action:'commit-create'}),error=>error.code==='WEBSITE_REVIEW_UNAVAILABLE'&&/draft changed/.test(error.message));
@@ -262,6 +264,7 @@ test('binding lost after Create retains pending receipt across adapter restart a
  for(const kind of ['issue','discussion']){
   const h=tabHarness(),data={};let clicks=0;
   h.api.tabs.sendMessage=async(id,value)=>{
+   if(value.action==='lease-inspect')return {ok:true,result:{safeToNavigate:true}};
    if(value.action==='categories')return {ok:true,result:{categories:[{id:'general'}],account:'reviewer'}};
    if(value.action==='list')return {ok:true,result:{account:'reviewer',threads:[]}};
    if(value.action==='prepare-create')return {ok:true,result:{ticket:'ticket',repository:'owner/repo',account:'reviewer'}};

@@ -13,6 +13,15 @@ test('single detected project replaces launcher with pinned standalone viewer',a
  assert.equal(view.requests[0].type,'repository-detect');assert.equal(view.requests[0].source,'https://github.com/owner/repo');
  assert.match(view.stages[0],/Finding KiCad projects/);assert.equal(view.hidden,1);assert.equal(typeof view.events.get('pagehide'),'function');
 });
+test('default launch opens an existing requested drawing with the actual branch name in its selector route',async()=>{
+ const file='nested/board.kicad_pcb',input=new URLSearchParams({source:'https://github.com/owner/repo',ref:'HEAD',current:file});
+ const view=await ui({ok:true,result:{sha:'a'.repeat(40),ref:'production/hardware',requestedFile:file,projects:['nested/board.kicad_pro']}},'?'+input);
+ assert.equal(view.requests[0].ref,'HEAD');assert.equal(view.requests[0].current,file);
+ const url=new URL(view.replaced[0]);assert.equal(url.searchParams.get('file'),file);assert.equal(url.searchParams.get('historyBranch'),'production/hardware');assert.equal(url.searchParams.get('head'),'a'.repeat(40));
+ const missing=await ui({ok:true,result:{sha:'a'.repeat(40),ref:'production/hardware',projects:['nested/board.kicad_pro']}},'?'+input);
+ assert.equal(missing.replaced.length,0);assert.match(missing.nodes.get('launchStatus').textContent,/not found on the default branch/);
+ assert.equal(new URL(missing.nodes.get('launchProjects').children[0].href).searchParams.get('historyBranch'),'production/hardware');
+});
 test('KERO website discovery keeps fallback diagnostics out of extension warnings',async()=>{
  const fallback='Read through the GitHub website. Saved file sizes and API history are unavailable.';
  const view=await ui({ok:true,result:{sha:'a'.repeat(40),projects:['KERO.kicad_pro','encoder/Encoder.kicad_pro'],warnings:[fallback]}},'?source=https%3A%2F%2Fgithub.com%2Fwayri%2FKERO&ref=HEAD');

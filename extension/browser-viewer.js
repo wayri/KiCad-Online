@@ -450,7 +450,7 @@
       return response.result;
     };
     globalThis.KiCadProjectLaunch?.mountBranchPicker($('workspaceBranchHost'),{
-      current:namedBranch,ref:request.head,load:()=>branchRequest('revision-branches',request.head),
+      current:namedBranch,defaultBranch:params.get('defaultBranch')==='1',ref:request.head,load:()=>branchRequest('revision-branches',request.head),
       resolve:name=>branchRequest('revision-resolve',name),
       navigate(name,sha){
         const common={repository:request.headRepository,ref:sha,head:sha,historyBranch:name,...providerContext};
@@ -686,6 +686,9 @@
     if(position?.uuid&&typeof position.uuid==='string'&&position.uuid.length<=200)query.set('focusUuid',position.uuid);
     if (position && Number.isFinite(position.x) && Number.isFinite(position.y)) {
       query.set("focusX", position.x); query.set("focusY", position.y);
+    }
+    if(position&&file===entryFile)for(const key of ['focusW','focusH']){
+      const size=Number(params.get(key));if(Number.isFinite(size)&&size>0&&size<=1e6)query.set(key,size);
     }
     viewer.src = `${chrome.runtime.getURL(isBoard(file) ? "pcb-viewer.html" : "schematic-viewer.html")}?${query}`;
     holder.append(viewer); frames.set(side, viewer);

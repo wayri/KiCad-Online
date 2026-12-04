@@ -88,11 +88,11 @@ async function dashboardDispatch(message,sender){
  if(message.type==='dashboard-open-project'){
   let entered;try{entered=new URL(message.url);}catch{throw Error('Enter a complete HTTPS repository URL.');}if(typeof message.url!=='string'||message.url.length>1000||entered.search||entered.hash)throw Error('Use a repository or folder URL without query parameters.');
   await globalThis.KiCadManagedPolicy?.assertNetwork();
-  let context;try{context=KiCadProjectLaunch.context(message.url,{allowUnresolved:true});}catch{context=null;}
+  let context;try{context=KiCadProjectLaunch.context(message.url,{preferDefault:true});}catch{context=null;}
   if(!context){const api=globalThis.KiCadProjectRecents||(typeof require==='function'?require('./project-recents.js'):null),entry=api.parseURL(message.url);context={kind:'repository',provider:entry.provider,host:entry.host,repository:entry.repository,source:entry.url,ref:'HEAD'};}
   await recentHostAllowed(context);
   await bindOpenRepositoryTab(context.provider||'github',context.host||'https://github.com',context.repository,message.ensureSession===true);
-  const url=context.kind==='drawing'?KiCadProjectLaunch.viewerURL(context,context.file,p=>chrome.runtime.getURL(p)):chrome.runtime.getURL('project-launcher.html')+'?'+new URLSearchParams({source:context.source,...(context.ref?{ref:context.ref}:{})});
+  const url=KiCadProjectLaunch.firstOpenURL(context,p=>chrome.runtime.getURL(p));
   await chrome.tabs.create({url});return{opened:true,workspace:true};
  }
  if(message.type==='dashboard-open-recent'){
@@ -101,7 +101,9 @@ async function dashboardDispatch(message,sender){
    await globalThis.KiCadManagedPolicy?.assertNetwork();await recentHostAllowed(entry);
    await bindOpenRepositoryTab(entry.provider||'github',entry.host||'https://github.com',entry.repository,message.ensureSession===true);
   }
-  const api=globalThis.KiCadProjectRecents||(typeof require==='function'?require('./project-recents.js'):null);await chrome.tabs.create({url:api.viewerURL(entry,name=>chrome.runtime.getURL(name))});return{opened:true,requiresFiles:entry.kind==='local'};
+  const getURL=name=>chrome.runtime.getURL(name);
+  const url=entry.kind==='local'?getURL('local-viewer.html'):KiCadProjectLaunch.firstOpenURL(entry,getURL);
+  await chrome.tabs.create({url});return{opened:true,requiresFiles:entry.kind==='local'};
  }
  throw Error('Unsupported dashboard operation.');
 }
@@ -1025,7 +1027,7 @@ async function commentSave(value, expectedUpdatedAt) {
   const note = KiCadReviewComments.validateComment(value), key = commentKey(note.anchor);
   return withCommentLock(key, async () => {
     const existing = (await chrome.storage.local.get(key))[key] || [];
-    if (!Array.isArray(existing) || existing.length > 100) throw new Error("Invalid saved comment data.");
+    if (!Array.isArray(existing) || existing.length > KiCadReviewComments.threadCommentLimit) throw new Error("Invalid saved comment data.");
     const notes = existing.map(KiCadReviewComments.validateComment);
     if((await KiCadReviewFileStore.status()).connected){
       const legacy=(await KiCadReviewFileStore.read()).filter(item=>commentKey(item.anchor)===key&&!(item.remoteRefs?.length));
@@ -1040,11 +1042,12 @@ async function commentSave(value, expectedUpdatedAt) {
       if((await KiCadReviewFileStore.status()).connected){const legacy=(await KiCadReviewFileStore.read()).find(item=>commentKey(item.anchor)===key&&item.id===note.id&&!item.remoteRefs?.length);if(legacy)await KiCadReviewFileStore.remove(note.anchor,note.id);}
       await chrome.storage.local.set({[key]:notes.filter(item=>item.id!==note.id)});return note;
     }
+    const view=anchor=>anchor.view||(/\.kicad_sch$/i.test(anchor.file)?'schematic':'layout');
+    if ((index<0||view(notes[index].anchor)!==view(note.anchor))&&
+        notes.filter(item=>view(item.anchor)===view(note.anchor)).length>=KiCadReviewComments.commentsPerView)
+      throw new Error("A KiCad view can have at most "+KiCadReviewComments.commentsPerView+" saved comments.");
     if (index >= 0) notes[index] = note;
-    else {
-      if (notes.length >= 100) throw new Error("A KiCad file can have at most 100 saved comments.");
-      notes.push(note);
-    }
+    else notes.push(note);
     await chrome.storage.local.set({ [key]: notes });
     return note;
   });
@@ -1275,11 +1278,11 @@ async function openFromAction(tab) {
   }
   let hint;try{hint=await chrome.tabs.sendMessage(tab.id,{type:'projectLaunchContext'},{frameId:0});}catch{}
   try{
-    const context=KiCadProjectLaunch.context(tab.url,{...hint,allowUnresolved:true});
+    const context=KiCadProjectLaunch.context(tab.url,{...hint,preferDefault:true});
     if(!context)return open({});
     const preferences=await viewerPreferences();
     await repositorySessions().remember(tab,context,preferences.mode==='inline');
-    const url=context.kind==='drawing'?KiCadProjectLaunch.viewerURL(context,context.file,p=>chrome.runtime.getURL(p)):chrome.runtime.getURL('project-launcher.html')+'?'+new URLSearchParams({source:context.source,...(context.ref?{ref:context.ref}:{})});
+    const url=KiCadProjectLaunch.firstOpenURL(context,p=>chrome.runtime.getURL(p));
     if(preferences.mode==='inline'&&context.revisionKind!=='pull'){
       try{await chrome.scripting.executeScript({target:{tabId:tab.id},files:['inline-project-view.js']});const result=await chrome.tabs.sendMessage(tab.id,{type:'inline-project-open',url,sourceUrl:tab.url},{frameId:0});if(result?.ok)return result.result;}catch{}
     }
@@ -1644,13 +1647,14 @@ async function repositoryDetection(message,sender){
   const folderOnly=launcher&&message.folderOnly===true;
   if(folderOnly&&!/^[a-f0-9]{40}$/i.test(ref))throw Error('Folder browsing requires an immutable revision.');
   let listing;
+  const openingDefault=ref==='HEAD';
   if(message.provider==='gitlab'){
     if(globalThis.KiCadGitLabHosts?!await KiCadGitLabHosts.allowed(host):host!=='https://gitlab.com')throw Error('Configure and grant access to this GitLab host first.');
     const api=KiCadGitLabProvider.forHost(host,{foregroundOnly:true,sessionRead:(url,limit)=>gitlabSessionResponse(host,message.repository,url,limit)});
     if(ref==='HEAD'){
       const response=await api.response(api.endpoint(message.repository).replace(/\/repository$/,''),1024*1024);
-      const metadata=response&&JSON.parse(new TextDecoder().decode(response.bytes));ref=metadata?.default_branch;
-      if(!KiCadBrowserData.validRef(ref))throw Error('GitLab did not return a default branch.');
+      const metadata=response&&JSON.parse(new TextDecoder().decode(response.bytes));ref=KiCadProjectLaunch.branchName(metadata?.default_branch);
+      if(!ref)throw Error('GitLab did not return a default branch.');
     }
     const treeOptions=folderOnly||directory?{directory}:{},started=Date.now();
     listing=await api.repositoryTree(message.repository,ref,{...treeOptions,page:1});
@@ -1664,11 +1668,26 @@ async function repositoryDetection(message,sender){
     const folder=await projectBuffer().directory(message.repository,ref,directory);
     listing={sha:folder.sha,entries:catalogueEntries({entries:folder.items}),warnings:[]};
   }else{
+    if(openingDefault){
+      const head=await projectBuffer().resolve(message.repository,'HEAD');
+      contextSnapshot=head.sha;
+      ref=KiCadProjectLaunch.branchName(head.branch)||'HEAD';
+      if(ref==='HEAD'){
+        const branches=await projectBuffer().branches(message.repository,'HEAD').catch(()=>null);
+        const defaults=(branches?.branches||[]).filter(branch=>branch.isDefault);
+        if(defaults.length===1){
+          const name=KiCadProjectLaunch.branchName(defaults[0].name);
+          const tip=name?await projectBuffer().resolve(message.repository,name).catch(()=>null):null;
+          if(tip?.sha===contextSnapshot)ref=name;
+        }
+      }
+    }
     const snapshot=await projectBuffer().inventory(message.repository,contextSnapshot||ref,undefined,{directory,scoped:Boolean(directory),refresh:message.refresh===true,catalogue:true});
     listing=launcher?await expandGitHubCatalogue(message.repository,snapshot,directory):{sha:snapshot.snapshotRef,entries:catalogueEntries(snapshot),warnings:snapshot.warnings,truncated:snapshot.warnings.some(warning=>/incomplete|limited|limit reached/i.test(warning))};
   }
   const projects=KiCadGitHub.detectedProjects(listing.entries),fabricationCount=Math.min(1000,countRepositoryFabrication(listing.entries));
-  return {repository:message.repository,ref,sha:listing.sha,projects,fabricationCount,folders:catalogueFolders(listing.entries,directory),...(directory?{directory}:{}),
+  const requestedFile=launcher&&openingDefault&&KiCadProjectLaunch.viewableFile(message.current)&&listing.entries.some(entry=>entry.type==='blob'&&entry.mode!=='120000'&&entry.path===message.current)?message.current:null;
+  return {repository:message.repository,ref,sha:listing.sha,projects,fabricationCount,folders:catalogueFolders(listing.entries,directory),...(directory?{directory}:{}),...(requestedFile?{requestedFile}:{}),
     truncated:Boolean(listing.truncated||listing.hasMore),warnings:[...new Set(listing.warnings||[])]};
 }
 

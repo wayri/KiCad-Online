@@ -200,7 +200,9 @@
 
       if(!position||![position.x,position.y].every(Number.isFinite)||Math.abs(position.x)>1e6||Math.abs(position.y)>1e6||scene)return false;
 
-      const c=canvas.viewport.camera,b=c.bbox,w=Math.max(12,Math.min(40,b.w)),h=Math.max(12,Math.min(40,b.h));
+      const c=canvas.viewport.camera,b=c.bbox;
+      const dimension=(requested,current)=>Number.isFinite(requested)&&requested>0&&requested<=1e6?Math.max(12,requested*1.2):Math.max(12,Math.min(40,current));
+      const w=dimension(position.w,b.w),h=dimension(position.h,b.h);
       const framed={x:position.x-w/2,y:position.y-h/2,w,h};
       if(canvas.fitBounds)canvas.fitBounds(framed);
       else{canvas.resize();c.bbox=framed;}
@@ -1629,11 +1631,11 @@
     if(params.get('probeResult')&&!bomCompanion)workspace?.enableSimulationProbes?.(params.get('probeResult'),KiCadBrowserData.simulationProbeOptions(params));
     if(params.get('focusNet'))workspace?.focusSignalNet(params.get('focusNet'));
     if(params.get('focusUuid'))workspace?.focusSaved(requestedFile,params.get('focusUuid'));
-    if(params.get('view')==='3d'&&pcb&&!$('mode3d').disabled)$('mode3d').click();
     addEventListener('kicad-review:search-result',event=>{if(globalThis.KiCadVSCodeContext&&event.detail)workspace.openWorkspaceSearchResult?.(event.detail).catch(error=>{label('reviewNotice',error.message);$('reviewNotice').hidden=false;});});
     globalThis.KiCadVSCodeBridge?.workspaceReady?.();
     notifyParent({type:'kicad-review:comparison-ready',file:currentFile(),ref});
-    if(params.has('focusX')&&params.has('focusY'))focus({x:Number(params.get('focusX')),y:Number(params.get('focusY'))});
+    if(params.has('focusX')&&params.has('focusY'))focus({x:Number(params.get('focusX')),y:Number(params.get('focusY')),w:Number(params.get('focusW')),h:Number(params.get('focusH'))});
+    if(params.get('view')==='3d'&&pcb&&!$('mode3d').disabled)$('mode3d').click();
 
   }
 

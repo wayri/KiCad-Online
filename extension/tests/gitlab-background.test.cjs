@@ -3,6 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 global.KiCadBrowserData=require('../browser-data.js');global.KiCadGitHub=require('../parsing.js');global.KiCadReviewComments=require('../review-comments.js');global.KiCadGitLabProvider=require('../gitlab-provider.js');
 let listener,sidecarChecks=0;const store=new Map();global.KiCadReviewFileStore={status:async()=>{sidecarChecks++;return {connected:true};},read:async()=>[]};global.KiCadGitHubReviewApi={tokenStatus:()=>{throw new Error('GitHub token accessed');}};
 global.KiCadGerberRenderer=require('../gerber-renderer.js');
+global.KiCadProjectLaunch=require('../project-launch.js');
 global.importScripts=()=>{};global.chrome={runtime:{id:'test',getURL:path=>'chrome-extension://test/'+path,onMessage:{addListener:callback=>listener=callback}},action:{onClicked:{addListener(){}}},storage:{local:{get:async key=>({[key]:store.get(key)}),set:async items=>{for(const [key,value]of Object.entries(items))store.set(key,value);}}}};
 const worker=require('../background.js'),viewer={id:'test',url:'chrome-extension://test/browser-viewer.html'},tab={id:'test',url:'https://gitlab.com/group/board/-/blob/main/board.kicad_pcb'};
 const message=(request,sender=viewer)=>new Promise(resolve=>{if(!listener(request,sender,resolve))resolve({ignored:true});});
@@ -110,7 +111,7 @@ test('GitLab repo-main discovery resolves default branch and pins all tree pagin
  const previous=global.fetch,sha='c'.repeat(40),calls=[];global.fetch=async url=>{calls.push(String(url));if(url==='https://gitlab.com/api/v4/projects/group%2Fsub%2Fboard')return new Response(JSON.stringify({default_branch:'review/new'}));if(url.includes('/commits/'))return new Response(JSON.stringify({id:sha}));if(url.includes('/tree?')){const query=new URL(url).searchParams;assert.equal(query.get('ref'),sha);return new Response(JSON.stringify([{path:'design/board.kicad_pro',type:'blob',mode:'100644',id:'d'.repeat(40)}]));}throw Error('Unexpected read '+url);};t.after(()=>global.fetch=previous);
  withWebsite(t,'group/sub/board',global.fetch);
  const result=await message({type:'repository-detect',provider:'gitlab',host:'https://gitlab.com',repository:'group/sub/board',ref:'HEAD'},{id:'test',tab:{id:7},url:'https://gitlab.com/group/sub/board'});
- assert.equal(result.ok,true,result.error);assert.equal(result.result.sha,sha);assert.deepEqual(result.result.projects,['design/board.kicad_pro']);assert.ok(calls.some(url=>url.endsWith('/commits/review%2Fnew')));
+ assert.equal(result.ok,true,result.error);assert.equal(result.result.sha,sha);assert.equal(result.result.ref,'review/new');assert.deepEqual(result.result.projects,['design/board.kicad_pro']);assert.ok(calls.some(url=>url.endsWith('/commits/review%2Fnew')));
  assert.equal((await message({type:'repository-detect',provider:'gitlab',host:'https://gitlab.com',repository:'other/board',ref:'HEAD'},{id:'test',tab:{id:7},url:'https://gitlab.com/group/sub/board'})).ok,false);
 });
 

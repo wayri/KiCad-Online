@@ -280,7 +280,7 @@ test('GitHub API detects Org OAuth restrictions, Fine-Grained PAT limits, [bot] 
 test('GitHub Browser Session automatically bypasses /issues/new/choose template chooser in org repos', async () => {
   const reviewsMod = require('../github-website-reviews.js');
   const updatedUrls = [];
-  let currentTab = { id: 15, status: 'complete', url: 'https://github.com/AcmeOrg/BoardRepo/issues/new/choose' };
+  let currentTab = { id: 15, status: 'complete', url: 'https://github.com/AcmeOrg/BoardRepo' };
   const sessions = {
     candidates: async () => [{ id: 15, bound: true, url: 'https://github.com/AcmeOrg/BoardRepo' }],
     remember: async () => {},
@@ -291,15 +291,17 @@ test('GitHub Browser Session automatically bypasses /issues/new/choose template 
     permissions: { contains: async () => true },
     scripting: { executeScript: async () => {} },
     tabs: {
-      create: async () => currentTab,
+      create: async () => assert.fail('Browser-session creation must use the connected tab'),
       get: async () => currentTab,
       update: async (id, opts) => {
         updatedUrls.push(opts.url);
-        currentTab = { id, status: 'complete', url: opts.url };
+        const url = opts.url.endsWith('/issues/new') ? opts.url + '/choose' : opts.url;
+        currentTab = { id, status: 'complete', url };
         return currentTab;
       },
       remove: async () => {},
       sendMessage: async (_id, msg) => {
+        if (msg.action === 'lease-inspect') return { ok: true, result: { safeToNavigate: true } };
         if (msg.action === 'prepare-create') {
           return { ok: true, result: { ticket: 't-1', account: 'alice', repository: 'AcmeOrg/BoardRepo', kind: 'issue', body: msg.body } };
         }
