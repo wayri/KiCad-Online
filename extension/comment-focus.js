@@ -76,7 +76,7 @@ const KiCadCommentFocus = (() => {
     const label = make('h2', 'comment-focus-label', {}); label.id = 'drawingCommentTitle';
     const back = make('button', 'comment-focus-return', {}); back.type = 'button'; back.textContent = 'Sidebar';
     back.title = 'Open in sidebar'; back.setAttribute('aria-label', back.title);
-    const dockIcon = globalThis.KiCadUIIcons?.icon('split-view');
+    const dockIcon = win?.KiCadUIIcons?.icon('split-view');
     if (dockIcon) back.replaceChildren(dockIcon, Object.assign(doc.createElement('span'), {textContent:'Sidebar'}));
     const close = make('button', 'comment-focus-close', {}); close.type = 'button'; close.textContent = '×';
     close.title = 'Close comment'; close.setAttribute('aria-label', close.title);
