@@ -1201,7 +1201,7 @@ test('compact Comments keeps search and primary actions together and routes seco
   const detailsFields=reviewDetails.querySelector('.comment-review-details-fields');
   assert.ok(detailsFields.contains(view.get('commentInlinePublishBar')));
   const severity=view.get('inlineSeveritySelect');
-  assert.ok(detailsFields.contains(severity));
+  assert.equal(severity.parentNode,view.get('commentComposeTop'));
   assert.ok(detailsFields.contains(view.get('commentDrawingTools')));
   assert.equal((view.get('commentSeverity').closest('label')||view.get('commentSeverity')).hidden,true);
   const markdownModes=composer.querySelector('.comment-markdown-tabs');
@@ -2550,7 +2550,7 @@ test('area-only GitHub annotations create pins and never place another file or r
 });
 
 
-test('3D part, net and terminal Locate focus saved source geometry only and ordinary picks never move camera',()=>{
+test('3D part picks focus saved geometry while nets and terminals wait for Locate',()=>{
  const view=workspaceRuntime();view.load();const calls=[],cameraBefore=JSON.stringify(view.canvas.viewport.camera.bbox);view.canvas.primitives.push(
   {type:'text',kind:'property',uuid:'fp',x:10000,y:10000,size:1000,text:'long hidden metadata'},
   {type:'polygon',kind:'footprint-hit',uuid:'fp',points:[{x:-999,y:-999},{x:999,y:999}]},
@@ -2558,7 +2558,7 @@ test('3D part, net and terminal Locate focus saved source geometry only and ordi
   {type:'circle',kind:'pad',ownerUuid:'fp',path:'foreign.kicad_pcb',x:800,y:800,r:500},
   {type:'circle',uuid:'fp',x:0,y:0,r:1000,frame:true});
  view.workspace.setScene({setPopulation(){},setSelection(){},focusPosition(position,options){calls.push(JSON.parse(JSON.stringify({position,options})));return true;}});
- view.workspace.select3D({uuid:'fp',ref:'R1'});assert.equal(calls.length,0);view.get('focusSelected').click();assert.equal(calls.length,1);assert.deepEqual(calls[0],{position:{x:31,y:40},options:{bounds:{x:30,y:39,w:2,h:2},side:'front',layer:'F.Cu',reference:'R1'}});
+ view.workspace.select3D({uuid:'fp',ref:'R1'});assert.equal(calls.length,1);assert.deepEqual(calls[0],{position:{x:31,y:40},options:{bounds:{x:30,y:39,w:2,h:2},side:'front',layer:'F.Cu',reference:'R1'}});
  view.workspace.select3D({net:1});assert.equal(calls.length,1);view.get('focusSelected').click();assert.equal(calls.length,2);assert.deepEqual(calls[1],{position:calls[0].position,options:{bounds:calls[0].options.bounds,side:'front',layer:'F.Cu'}});
  view.get('selectionMode').value='pin';view.workspace.select3D({uuid:'pad',ref:'R1',pinNumber:'1',net:1});assert.equal(calls.length,2);assert.match(view.get('selectionStatus').textContent,/pad 1/);view.get('focusSelected').click();assert.equal(calls.length,3);assert.deepEqual(calls[2],calls[1]);assert.match(view.get('selectionStatus').textContent,/pad 1/);assert.equal(JSON.stringify(view.canvas.viewport.camera.bbox),cameraBefore,'3D Locate does not mutate the hidden2D camera');view.workspace.dispose();
 });
@@ -2664,15 +2664,29 @@ test('property field action opens a source-bound draft and saves field context o
  const saved=calls.find(m=>m.type==='comment-save').comment;assert.equal(saved.anchor.reference,'R1');assert.equal(saved.anchor.file,'board.kicad_pcb');assert.equal(saved.anchor.reviewTarget.surface,'property');assert.equal(saved.anchor.reviewTarget.field,'Value');assert.ok(saved.anchor.position);view.workspace.dispose();
 });
 
-test('2D, 3D and probe highlights dim context even with the legacy bright preference saved',()=>{
- let probe;const view=workspaceRuntime(undefined,{savedPreferences:{'kicad:keep-context-colors:v2':'true'},quickView:{mount(config){probe=config;return{dispose(){}};}}});view.load();
- assert.equal(view.document.getElementById('keepContextColors'),null);
- assert.equal(view.document.getElementById('highlightStyle'),null);
- view.get('objectList').children[0].click();assert.equal(view.canvas.highlightMode,'dim');
- let dim;view.workspace.setScene({setPopulation(){},setSelection(){},setSelectionDim(value){dim=value;}});assert.equal(dim,true);
- assert.equal(probe.getHighlightMode(),'dim');
- assert.equal(view.workspace.overviewSelection('board.kicad_pcb').mode,'dim');
- view.workspace.setScene(null);assert.equal(view.canvas.highlightMode,'dim');view.workspace.dispose();
+test('PCB part picks focus their saved side with full board colors and only net picks activate X-ray',()=>{
+ const source='(kicad_pcb (net 1 "SIGNAL") (footprint "R" (layer "B.Cu") (at 30 40) (uuid fp) (property "Reference" "R1") (pad "1" smd rect (at 1 0) (size 2 2) (layers "B.Cu") (net 1 "SIGNAL") (uuid pad))))';
+ const view=workspaceRuntime(undefined,{source,savedPreferences:{'kicad:keep-context-colors:v2':'true'}});view.load();
+ const part=()=>view.get('objectList').children.find(row=>row.textContent.includes('R1'));
+ const net=()=>view.get('netList').children[0].click();
+ net();assert.equal(view.canvas.highlightMode,'dim');
+ view.canvas.viewport.camera.flipped=false;
+ part().click();assert.equal(view.canvas.highlightMode,'bright');
+ assert.equal(view.canvas.viewport.camera.flipped,true);
+ assert.ok(Math.abs(view.canvas.viewport.camera.center.x-31)<.001);
+ assert.ok(Math.abs(view.canvas.viewport.camera.center.y-40)<.001);
+ assert.equal(view.workspace.overviewSelection('board.kicad_pcb').mode,'bright');
+ const focuses=[],presentations=[];
+ view.workspace.setScene({setPopulation(){},setSelection(){},setSelectionPresentation(selection,style){presentations.push({selection,style});},focusPosition(position,options){focuses.push({position,options});return true;}});
+ net();assert.equal(presentations.at(-1).style.dim,true);
+ assert.equal(presentations.at(-1).selection.netNames[0],'SIGNAL');
+ assert.equal(focuses.length,0);
+ view.workspace.select3D({uuid:'fp',ref:'R1',type:'Component'});
+ assert.equal(presentations.at(-1).style.dim,false);
+ assert.equal(presentations.at(-1).selection.references[0],'R1');
+ assert.equal(presentations.at(-1).selection.netNames.length,0);
+ assert.equal(focuses.length,1);assert.equal(focuses[0].options.side,'back');
+ view.workspace.setScene(null);assert.equal(view.canvas.highlightMode,'bright');view.workspace.dispose();
 });
 
 test('net color choice persists independently of context dimming and reaches the 3D host',()=>{

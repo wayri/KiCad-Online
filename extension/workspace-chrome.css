@@ -1170,7 +1170,7 @@ body[data-workspace-chrome] #designInspector .comment-header-navigation>button{
   width:24px;min-width:24px;height:26px;min-height:26px;padding:4px;
   background:transparent;border-color:transparent;color:var(--text);
 }
-body[data-workspace-chrome] #designInspector .comment-header-navigation>#commentHome[aria-label="Issues"]{
+body[data-workspace-chrome] #designInspector .comment-header-navigation>#commentHome{
   width:auto;padding-inline:6px;gap:4px;white-space:nowrap;
 }
 body[data-workspace-chrome] #designInspector .comment-header-navigation>button:not(:disabled):hover{
@@ -1204,7 +1204,7 @@ body[data-ui-theme=light] #designInspector>.unified-panel-actions>#commentSyncBu
     flex:none;width:var(--comments-control);min-width:var(--comments-control);
     height:var(--comments-control);min-height:var(--comments-control);padding:2px;
   }
-  body[data-workspace-chrome] #designInspector .comment-header-navigation>#commentHome[aria-label="Issues"]{
+  body[data-workspace-chrome] #designInspector .comment-header-navigation>#commentHome{
     width:auto;padding-inline:3px;gap:2px;font-size:11px;
   }
   #designInspector>.unified-panel-actions :is(#commentSyncButton,#workspacePin-right,.comment-header-navigation) .ui-icon{

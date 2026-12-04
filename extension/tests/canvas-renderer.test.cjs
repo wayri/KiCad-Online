@@ -142,9 +142,49 @@ function runtime(dpr=1,extra={}){
   let created=false;const env={EventTarget,CustomEvent,document:{createElement:()=>{if(!created){created=true;return element;}return {...element,style:{}};}},devicePixelRatio:dpr,ResizeObserver:class{observe(){}disconnect(){}},module:{exports:{}},...extra};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../pad-labels.js'),'utf8'),env);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../owned-canvas.js'),'utf8'),env);
-  const canvas=env.KiCadOwnedCanvas.mount(host,{pcb:true,dark:true});return{canvas,ctx,element,host,operations,listeners};
+  const canvas=env.KiCadOwnedCanvas.mount(host,{pcb:true,dark:true});return{canvas,ctx,element,host,operations,listeners,env};
 }
 
+test('WebGL preserves a drawing host positioned by its stylesheet',()=>{
+  const {canvas,host,env}=runtime(1,{getComputedStyle:()=>({position:'absolute'})});
+  host.style={};
+  env.KiCadWebGL2={WebGL2Scene:class{render(){return true;}dispose(){}}};
+  assert.equal(canvas.drawWebGL(false),true);
+  assert.equal(host.style.position,undefined);
+  canvas.dispose();
+});
+
+test('GPU gesture raster reuses coverage and renews it when the selection or projection changes',()=>{
+  const camera=new core.Camera(800,600);
+  const viewport={viewport:{camera},netPrimitives:new Set(),selected:null};
+  const scene=Object.create(globalThis.KiCadWebGL2.WebGL2Scene.prototype);
+  scene.canvas={style:{}};
+  scene.maxRasterSide=8192;
+  const draws=[];
+  scene.render=(_viewport,_helpers,moving,dpr,projection)=>{draws.push({moving,dpr,projection});return true;};
+  scene.motionRaster=scene.cameraRaster(viewport,camera,800,600);
+  camera.zoom*=1.2;
+  assert.equal(scene.renderMotion(viewport,{},1),true);
+  assert.equal(draws.length,0);
+  assert.match(scene.canvas.style.transform,/scale\(1.2\)/);
+  viewport.netPrimitives=new Set([{}]);
+  scene.renderMotion(viewport,{},1);
+  assert.equal(draws.length,1);
+  assert.equal(draws[0].projection.width,1280);
+  assert.equal(draws[0].projection.height,960);
+  assert.equal(camera.width,800);
+  camera.center.x+=4;
+  scene.renderMotion(viewport,{},1);
+  assert.equal(draws.length,1);
+  camera.flipped=true;
+  scene.renderMotion(viewport,{},1);
+  assert.equal(draws.length,2);
+  scene.renderWithMargin(viewport,{},false,1,0.18);
+  assert.equal(draws.length,3);
+  camera.center.x+=12;
+  scene.renderMotion(viewport,{},1);
+  assert.equal(draws.length,3);
+});
 test('saved zone cut-out bridges fill without streaks in immediate and retained painting',()=>{
  const {parse}=require('../design-diff.js'),{build}=require('../pcb-renderer.js');
  // The outer contour visits the hole over a doubled-back horizontal bridge.
@@ -488,6 +528,28 @@ test('quarter-turn camera projection round-trips all orientations and fits rotat
   for(const screen of [{x:0,y:0},{x:900,y:500}]){const p=c.screen_to_world(screen),b=c.bbox;assert.ok(p.x>=b.x-1e-8&&p.x<=b.x+b.w+1e-8&&p.y>=b.y-1e-8&&p.y<=b.y+b.h+1e-8);}
  }
  c.center.set(0,0);c.zoom=1;c.flipped=false;c.quarterTurns=1;assert.deepEqual(c.world_to_screen({x:10,y:0}),{x:450,y:260});c.quarterTurns=-1;assert.equal(c.quarterTurns,3);c.quarterTurns=9;assert.equal(c.quarterTurns,1);
+});
+
+test('wheel bursts are eased per frame in Layout and Schematic and retain the cursor anchor',()=>{
+ const point={x:235,y:178};
+ for(const pcb of [false,true]){
+  let frame,timer,frames=0;
+  const callbacks={requestAnimationFrame:fn=>(frame=fn,++frames),cancelAnimationFrame:()=>{frame=null;},setTimeout:fn=>(timer=fn,1),clearTimeout:()=>{timer=null;}};
+  const {canvas,listeners}=runtime(1,callbacks);
+  canvas.pcb=pcb;const camera=canvas.viewport.camera;
+  camera.flipped=pcb;camera.quarterTurns=pcb?1:0;
+  const anchor=camera.screen_to_world(point),initial=camera.zoom;
+  for(let i=0;i<8;i++)listeners.get('wheel')({clientX:point.x,clientY:point.y,deltaY:-15,deltaMode:0,preventDefault(){}});
+  assert.equal(frames,1);assert.equal(camera.zoom,initial);
+  const advance=time=>{const next=frame;frame=null;next(time);near(camera.screen_to_world(point).x,anchor.x);near(camera.screen_to_world(point).y,anchor.y);};
+  advance(16);const first=camera.zoom;assert.ok(first>initial&&first<initial*Math.exp(.288));
+  for(let time=32;frame&&time<250;time+=16)advance(time);
+  assert.equal(frame,null);near(camera.zoom,initial*Math.exp(.288));
+  assert.equal(canvas.wheelMotion,true);timer();assert.equal(canvas.wheelMotion,false);
+  listeners.get('wheel')({clientX:point.x,clientY:point.y,deltaY:3,deltaMode:1,preventDefault(){}});
+  assert.ok(frame);canvas.draw();advance(256);near(camera.zoom,initial*Math.exp(.288));
+  canvas.dispose();
+ }
 });
 
 test('rotated and flipped mouse drag, wheel anchoring and picking preserve saved identity',()=>{

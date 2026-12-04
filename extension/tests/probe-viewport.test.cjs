@@ -211,7 +211,22 @@ test('3D probe layer/accent choice changes existing copper without reparse, requ
 });
 
  test('orthographic projection preserves target scale, remains depth-independent and restores perspective', {skip:!threePath},async()=>{
- const THREE=await import(pathToFileURL(threePath).href),{projectionCamera,resizeProjection,fitProjection,projectionPixelsPerMm}=await import('../spike/cameraProjection.mjs');
+ const THREE=await import(pathToFileURL(threePath).href),{projectionCamera,resizeProjection,fitProjection,projectionPixelsPerMm,zoomCameraAt}=await import('../spike/cameraProjection.mjs');
+ const rect={left:20,top:30,width:800,height:400},pixel={x:590,y:162};
+ const x=2*(pixel.x-rect.left)/rect.width-1,y=1-2*(pixel.y-rect.top)/rect.height;
+ for(const zoomCamera of [new THREE.PerspectiveCamera(45,2,.1,1000),new THREE.OrthographicCamera(-80,80,40,-40,.1,1000)]){
+  const target=new THREE.Vector3(5,-9,1);
+  zoomCamera.position.set(70,35,120);zoomCamera.lookAt(target);zoomCamera.updateMatrixWorld();
+  const limits={target,minDistance:6,maxDistance:400,minZoom:.5,maxZoom:6};
+  const worldPoint=new THREE.Vector3(x,y,target.clone().project(zoomCamera).z).unproject(zoomCamera);
+  for(const factor of [1.15,1.16,.6,1e8,1e-8]){
+   assert.equal(zoomCameraAt(THREE,zoomCamera,limits,factor,pixel,rect),true);
+   zoomCamera.updateMatrixWorld();
+   const projected=worldPoint.clone().project(zoomCamera);
+   assert.ok(Math.abs(projected.x-x)<1e-9);assert.ok(Math.abs(projected.y-y)<1e-9);
+  }
+  assert.equal(zoomCameraAt(THREE,zoomCamera,limits,.5,pixel,rect),false);
+ }
  let camera=new THREE.PerspectiveCamera(45,2,.1,1000);camera.position.set(0,0,100);camera.lookAt(0,0,0);camera.updateMatrixWorld();const controls={object:camera,target:new THREE.Vector3()};
  const before=new THREE.Vector3(10,0,0).project(camera).x;camera=projectionCamera(THREE,camera,controls,true);assert.equal(camera.isOrthographicCamera,true);assert.equal(controls.object,camera);assert.ok(Math.abs(new THREE.Vector3(10,0,0).project(camera).x-before)<1e-10);
  assert.ok(Math.abs(new THREE.Vector3(10,0,20).project(camera).x-before)<1e-10);assert.equal(projectionPixelsPerMm(camera,400,20),projectionPixelsPerMm(camera,400,100));

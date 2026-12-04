@@ -54,7 +54,7 @@ import {drillWallGeometry,copperStrokeBatches,smoothPadOutline,smoothDrillOutlin
 import {createProbeRegistry,createSharedProbeViewport} from './probeViewport.mjs';
 import {createTerminalAnnotations,createTerminalLabelController} from './terminalLabels.mjs';
 import { MeasurementSession,distanceLabel,snapProjectedEdges } from "./measurement3d.mjs";
-import {projectionCamera,resizeProjection,fitProjection} from "./cameraProjection.mjs";
+import {projectionCamera,resizeProjection,fitProjection,zoomCameraAt} from "./cameraProjection.mjs";
 import {createDCCopperViewport,dcBoardLayerZ,dcBoardLayerOverlay} from "./dcCopperViewport.mjs";
 import {mountCompactToolbar} from "./toolbarLayout.mjs";
 import { boardViewPresets,boardViewPreset } from "./viewPresets.mjs";
@@ -303,14 +303,17 @@ export function mountBoard3D(container, source, options = {}) {
   scene.environment = environment?.texture||null; scene.environmentIntensity = .65;
   canvasHost.append(renderer.domElement);
   const controls = new OrbitControls(camera, renderer.domElement);
-  let userAdjustedCamera = false,cameraMoving=false,cameraSettling=false,motionSettleTimer=null;
-  const cameraInteraction = () => { userAdjustedCamera=true;cameraMoving=true;clearTimeout(motionSettleTimer);motionSettleTimer=null;invalidate(); };
-  const cameraInteractionEnd = () => { cameraMoving=false;cameraSettling=true;clearTimeout(motionSettleTimer);motionSettleTimer=setTimeout(()=>{motionSettleTimer=null;cameraSettling=false;invalidate();},180);invalidate(); };
+  const wheelZoom=globalThis.KiCadOwnedCanvas.createWheelZoom();
+  let userAdjustedCamera = false,cameraMoving=false,cameraSettling=false,motionSettleTimer=null,applyingWheelZoom=false,wheelPreview=false,fullPixelRatio=1;
+  function settleCamera(delay){
+    cameraSettling=true;clearTimeout(motionSettleTimer);
+    motionSettleTimer=setTimeout(()=>{motionSettleTimer=null;cameraSettling=false;wheelPreview=false;invalidate();},delay);
+  }
+  const cameraInteraction = () => { wheelZoom.clear();wheelPreview=false;userAdjustedCamera=true;cameraMoving=true;clearTimeout(motionSettleTimer);motionSettleTimer=null;invalidate(); };
+  const cameraInteractionEnd = () => { cameraMoving=false;settleCamera(180);invalidate(); };
   const onControlsChange = () => {
-    if(!cameraMoving&&userAdjustedCamera){
-      cameraSettling=true;clearTimeout(motionSettleTimer);
-      motionSettleTimer=setTimeout(()=>{motionSettleTimer=null;cameraSettling=false;invalidate();},180);
-    }
+    if(applyingWheelZoom)return;
+    if(!cameraMoving&&userAdjustedCamera)settleCamera(180);
     invalidate();
   };
   controls.addEventListener("start", cameraInteraction);
@@ -864,6 +867,7 @@ export function mountBoard3D(container, source, options = {}) {
   function sizeViewport() {
     const viewportWidth = Math.max(1, canvasHost.clientWidth), viewportHeight = Math.max(1, canvasHost.clientHeight);
     const plan=qualityViewport(viewportWidth,viewportHeight,globalThis.devicePixelRatio,graphics.maxDimension,quality,graphics),ratio=plan.ratio;
+    fullPixelRatio=ratio;
     if(renderer.domElement.width!==Math.floor(viewportWidth*ratio)||renderer.domElement.height!==Math.floor(viewportHeight*ratio))graphicsHealth.invalidate();
     if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     renderer.setSize(viewportWidth, viewportHeight, false); resizeProjection(camera,viewportWidth / viewportHeight);
@@ -874,7 +878,7 @@ export function mountBoard3D(container, source, options = {}) {
   }
   let lastFitWidth=0,lastFitHeight=0;
   function fit(view = 'iso') {
-    sizeViewport();
+    wheelZoom.clear();sizeViewport();
     lastFitWidth=Math.max(1,canvasHost.clientWidth);lastFitHeight=Math.max(1,canvasHost.clientHeight);
     boardGroup.updateWorldMatrix(true, true);
     const bounds=new THREE.Box3().setFromObject(boardGroup),sphere = bounds.getBoundingSphere(new THREE.Sphere());
@@ -892,7 +896,7 @@ export function mountBoard3D(container, source, options = {}) {
   const viewSelect=document.createElement('select');viewSelect.className='view-select';viewSelect.title='Choose a board viewing side';viewSelect.setAttribute('aria-label','3D camera view');const viewPrompt=document.createElement('option');viewPrompt.value='';viewPrompt.disabled=true;viewPrompt.textContent='View';viewSelect.append(viewPrompt);
   for(const {id,label}of boardViewPresets){const item=document.createElement('option');item.value=id;item.textContent=label;viewSelect.append(item);}viewSelect.value='';viewSelect.onchange=()=>{userAdjustedCamera=true;fit(viewSelect.value);viewSelect.value='';};bar.append(viewSelect);
   const projectionButton=action('Ortho',()=>{userAdjustedCamera=true;setOrthographic(!camera.isOrthographicCamera);},'M4 4h16v16H4z M4 10h16 M10 4v16','Orthographic projection');projectionButton.setAttribute('aria-pressed','false');projectionButton.title='Orthographic projection: parallel edges and undistorted top views';
-  function setOrthographic(enabled){camera=projectionCamera(THREE,camera,controls,Boolean(enabled));terminalAnnotations.setCamera(camera);projectionButton.setAttribute('aria-pressed',String(Boolean(camera.isOrthographicCamera)));createPipeline();sizeViewport();controls.update();invalidate();return Boolean(camera.isOrthographicCamera);}
+  function setOrthographic(enabled){wheelZoom.clear();camera=projectionCamera(THREE,camera,controls,Boolean(enabled));terminalAnnotations.setCamera(camera);projectionButton.setAttribute('aria-pressed',String(Boolean(camera.isOrthographicCamera)));createPipeline();sizeViewport();controls.update();invalidate();return Boolean(camera.isOrthographicCamera);}
   const divider=document.createElement('span');divider.className='divider';divider.setAttribute('aria-hidden','true');bar.append(divider);
   const measureButton=action('Measure',()=>setMeasurementMode(!measuring),'M3 17 17 3l4 4L7 21ZM7 13l3 3M10 10l2 2M13 7l3 3','Measure distance between 3D surfaces');measureButton.setAttribute('aria-pressed','false');
   const displayButton=action('Display',()=>setDisplayOpen(visibilityOptions.hidden),'M3 6h18M3 12h18M3 18h18M7 3v6M17 9v6M10 15v6','3D display settings');displayButton.setAttribute('aria-expanded','false');displayButton.setAttribute('aria-controls',visibilityOptions.id);
@@ -1192,7 +1196,7 @@ export function mountBoard3D(container, source, options = {}) {
     }
     const state=selectionGeometry.update(matches,{colorForRecord:netHighlightColor==='layer'?record=>record?.layer?layerThreeColor(record.layer):null:null});
     selectionNotice.hidden=!state.limited;selectionNotice.textContent=`Showing ${state.highlighted} of ${state.matched} selected source meshes`;selectionNotice.style.display=state.limited?'block':'none';
-    selectionAppearance.update(matches,state.matched>0&&selectionDim,{netContext:netNames.size>0});
+    selectionAppearance.update(matches,netNames.size>0&&state.matched>0&&selectionDim,{netContext:netNames.size>0});
     return state;
   }
   function updateNetHighlightColor(value){
@@ -1211,7 +1215,11 @@ export function mountBoard3D(container, source, options = {}) {
   function select(record, point, object, instanceId, gesture) {
     if(mechanical)return;
     const mode=options.getSelectionMode?.()||selectionMode;
-    if(!selectionManagedExternally)setSelection(!gesture?.individual&&mode==='net'&&record.net?{netNames:[record.net]}:record.type==='Component'||typeof record.library==='string'?{references:[record.ref]}:{uuids:[record.uuid||record.id]});
+    if(!selectionManagedExternally){
+      const part=record.type==='Component'||typeof record.library==='string';
+      const net=!gesture?.individual&&record.net&&(mode==='net'||!part&&mode==='all');
+      setSelection(net?{netNames:[record.net]}:part?{references:[record.ref]}:{uuids:[record.uuid||record.id]});
+    }
     selected = { record, point: point.clone() };
     options.onSelect?.(record,gesture);
     if(options.externalInspector)return;
@@ -1256,7 +1264,16 @@ export function mountBoard3D(container, source, options = {}) {
   let selectionMode = 'all';
   const hold = holdGesture(event => contextMenu(event));
   const gesture=selectionGesture({onPick:pick,onContextMenu:contextMenu,isHeld:()=>hold.isHeld()});
-  renderer.domElement.addEventListener('wheel',()=>{if(measuring)clearMeasurementPreview();},{passive:true});
+  const onZoomWheel=event=>{
+    if(!active||contextLost||!controls.enabled||!controls.enableZoom||cameraMoving)return;
+    if(!wheelZoom.add(event,canvasHost.clientHeight))return;
+    event.preventDefault();event.stopImmediatePropagation();
+    userAdjustedCamera=true;cameraSettling=true;wheelPreview=true;
+    clearTimeout(motionSettleTimer);motionSettleTimer=null;
+    if(measuring)clearMeasurementPreview();
+    invalidate();
+  };
+  renderer.domElement.addEventListener('wheel',onZoomWheel,{capture:true,passive:false});
   const measurementTouchCapture=event=>{if(measuring&&event.pointerType==='touch'&&measurementPointers.size)controls.enabled=true;};renderer.domElement.addEventListener('pointerdown',measurementTouchCapture,true);
   renderer.domElement.addEventListener("pointerdown", (event) => { gesture.down(event); if(!measuring)hold.down(event); menu.hidden = true;if(measuring&&event.pointerType==='touch'){measurementPointers.add(event.pointerId);measurementTouchDrag=measurementPointers.size===1?event.pointerId:null;controls.enabled=measurementPointers.size!==1;measurementTouch={x:event.clientX,y:event.clientY};invalidate();} });
   renderer.domElement.addEventListener("pointermove", event => {
@@ -1337,22 +1354,35 @@ export function mountBoard3D(container, source, options = {}) {
     },220);
     return originals;
   }
-  function drawFrame(){frame=0;renderViewport();}
+  function drawFrame(time){
+    frame=0;
+    const step=wheelZoom.step(time);
+    applyingWheelZoom=Boolean(step);
+    try{
+      if(step)zoomCameraAt(THREE,camera,controls,step.factor,step.cursor,renderer.domElement.getBoundingClientRect());
+      controls.update();
+    }finally{applyingWheelZoom=false;}
+    if(wheelZoom.pending)invalidate();
+    else if(cameraSettling&&motionSettleTimer===null&&!cameraMoving)settleCamera(90);
+    renderViewport();
+  }
   function renderViewport(capture){
     if(!active||contextLost){if(capture)throw Error('The active 3D graphics are unavailable.');return;}
-    if(!capture)controls.update();
     const moving=!capture&&(cameraMoving||cameraSettling||Boolean(explodeFrame));
-    const motionPreview=moving&&selectionDim&&netInspection.group.visible&&denseContext();
-    updateMeasurementGraphics();
+    const motionPreview=moving&&selectionDim&&netInspection.group.visible&&(denseContext()||wheelPreview);
+    const quickZoom=moving&&wheelPreview&&(graphics.constrained||denseContext()||netInspection.group.visible);
+    const renderRatio=quickZoom?Math.min(fullPixelRatio,.72):fullPixelRatio;
+    if(renderer.getPixelRatio()!==renderRatio)renderer.setPixelRatio(renderRatio);
+    if(measuring)updateMeasurementGraphics();
     if(motionPreview)terminalLabels.visible=false;
-    else terminalLabelController.update();
-    const silkMaps=motionPreview?[]:applySilkscreenDetail();
+    else if(!quickZoom)terminalLabelController.update();
+    const silkMaps=motionPreview||quickZoom?[]:applySilkscreenDetail();
     const deferShadow=moving&&renderer.shadowMap.needsUpdate;
     if(deferShadow)renderer.shadowMap.needsUpdate=false;
     let rendered=false;shaderFailure=false;try{
       if(pipeline&&!moving){pipeline.composer.render();const graphicsError=(modelInventoryPending||pendingModelCounts.size||pendingZoneQueue.length)?gl.NO_ERROR:graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
       else {
-        if(motionPreview)renderNetMotion(renderer,scene,camera,boardGroup,motionOutline);
+        if(motionPreview)netInspection.withMotionDetail(()=>renderNetMotion(renderer,scene,camera,boardGroup,motionOutline));
         else renderer.render(scene,camera);
         if(shaderFailure)throw Error('Board rendering shader failed.');
       }
@@ -1372,7 +1402,7 @@ export function mountBoard3D(container, source, options = {}) {
     }
     if(capture)throw Error('The active 3D graphics could not be captured.');
   }
-  const onContextLost=event=>{event.preventDefault();contextLost=true;cancelAnimationFrame(frame);frame=0;qualitySelect.disabled=true;graphicsNotice('The graphics context was interrupted. The board and selection are retained while the browser recovers.',true);};
+  const onContextLost=event=>{event.preventDefault();wheelZoom.clear();contextLost=true;cancelAnimationFrame(frame);frame=0;qualitySelect.disabled=true;graphicsNotice('The graphics context was interrupted. The board and selection are retained while the browser recovers.',true);};
   const onContextRestored=()=>{if(!active)return;contextLost=false;cameraMoving=false;qualitySelect.disabled=false;disposePipeline();registerCopperDepthPrecision(renderer,scene);environment?.dispose();environment=createEnvironment();scene.environment=environment?.texture||null;renderer.shadowMap.needsUpdate=true;quality='balanced';qualitySelect.value=quality;host.dataset.quality=quality;applyLighting(lighting,false);graphicsNotice('Graphics restored. Balanced rendering is active; High quality can be selected again.');sizeViewport();invalidate();};
   renderer.domElement.addEventListener('webglcontextlost',onContextLost);
   renderer.domElement.addEventListener('webglcontextrestored',onContextRestored);
@@ -1493,6 +1523,8 @@ export function mountBoard3D(container, source, options = {}) {
       if(direction.lengthSq()<1e-10)direction.set(.45,-.38,1);direction.normalize();direction.z=(side==='back'?-1:1)*Math.abs(direction.z||.3);direction.normalize();
       const w=Number.isFinite(bounds?.w)?Math.max(8,Math.min(1e6,bounds.w*1.3)):8,h=Number.isFinite(bounds?.h)?Math.max(8,Math.min(1e6,bounds.h*1.3)):8;
       const distance=boxFitDistance([w,h,thickness+4],direction.toArray(),45,camera.aspect,.8,camera.up.toArray());if(!distance)return false;
+      wheelZoom.clear();
+      if(camera.isOrthographicCamera)fitProjection(camera,distance);
       userAdjustedCamera=true;controls.maxDistance=Math.max(controls.maxDistance,distance*2);camera.position.copy(target).addScaledVector(direction,Math.max(controls.minDistance,distance));controls.target.copy(target);controls.update();updateClipping();invalidate();return true;
     },
     fit(topView=false){if(active){userAdjustedCamera=true;fit(topView);}},
@@ -1538,7 +1570,7 @@ export function mountBoard3D(container, source, options = {}) {
         if (index != null && !population[index]) clearSelection();
       }
     },
-    dispose() { probeRegistry.dispose();probeCopperMaterials.dispose();clearTimeout(silkRefreshTimer);clearTimeout(silkInitTimer);clearTimeout(zoneSliceTimer);clearTimeout(motionSettleTimer);clearTimeout(modelBatchTimer);clearTimeout(measurementPreviewTimer);snapTint.geometry=snapPlaceholder;for(const face of silkscreen)face.dispose();terminalAnnotations.dispose();if(measuring)options.onMeasurementMode?.(false);active = false;captureAbort.abort(); analysisOverlay?.dispose(); stepClient?.dispose(); cancelAnimationFrame(frame); cancelAnimationFrame(layoutFrame);cancelAnimationFrame(explodeFrame); observer.disconnect();compactToolbar.dispose();document.removeEventListener('pointerdown',closeCompactTools);shadow.removeEventListener('keydown',escapeCompactTools,true);controls.removeEventListener('change',onControlsChange); controls.removeEventListener("change", updateClipping); controls.removeEventListener("start", cameraInteraction); controls.removeEventListener("end", cameraInteractionEnd); controls.dispose();disposePipeline();lightingRig.dispose();environment?.dispose();renderer.domElement.removeEventListener('webglcontextlost',onContextLost);renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored);document.removeEventListener('pointerdown',closeVisibility,true);globalThis.removeEventListener?.('kicad:outside-dismiss',closeVisibility);shadow.removeEventListener('keydown',escapeVisibility,true);shadow.removeEventListener('keydown',escapeMeasurement);
+    dispose() { probeRegistry.dispose();probeCopperMaterials.dispose();clearTimeout(silkRefreshTimer);clearTimeout(silkInitTimer);clearTimeout(zoneSliceTimer);clearTimeout(motionSettleTimer);clearTimeout(modelBatchTimer);clearTimeout(measurementPreviewTimer);snapTint.geometry=snapPlaceholder;for(const face of silkscreen)face.dispose();terminalAnnotations.dispose();if(measuring)options.onMeasurementMode?.(false);active = false;captureAbort.abort(); analysisOverlay?.dispose(); stepClient?.dispose(); cancelAnimationFrame(frame); cancelAnimationFrame(layoutFrame);cancelAnimationFrame(explodeFrame); observer.disconnect();compactToolbar.dispose();document.removeEventListener('pointerdown',closeCompactTools);shadow.removeEventListener('keydown',escapeCompactTools,true);controls.removeEventListener('change',onControlsChange); controls.removeEventListener("change", updateClipping); controls.removeEventListener("start", cameraInteraction); controls.removeEventListener("end", cameraInteractionEnd); controls.dispose();renderer.domElement.removeEventListener('wheel',onZoomWheel,true);disposePipeline();lightingRig.dispose();environment?.dispose();renderer.domElement.removeEventListener('webglcontextlost',onContextLost);renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored);document.removeEventListener('pointerdown',closeVisibility,true);globalThis.removeEventListener?.('kicad:outside-dismiss',closeVisibility);shadow.removeEventListener('keydown',escapeVisibility,true);shadow.removeEventListener('keydown',escapeMeasurement);
     renderer.domElement.removeEventListener('pointerdown',measurementTouchCapture,true);netInspection.dispose();selectionGeometry.dispose();selectionAppearance.dispose();const resources = new Set(); scene.traverse((object) => {object.shadow?.dispose?.(); if (object.geometry) resources.add(object.geometry);
       const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
       materials.forEach((item) => resources.add(item)); }); resources.forEach((item) => {if(!modelResources.owns(item))item.dispose();});modelResources.dispose();sharedPadGeometry.clear();hold.dispose(); renderer.dispose(); host.remove(); } };

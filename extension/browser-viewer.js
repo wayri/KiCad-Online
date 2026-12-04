@@ -276,6 +276,46 @@
     if(!views.has(side)||!frames.has(side))return;
     if(postToFrame(frames.get(side),{type:'kicad-review:command',command:'search-result',result}))pendingSearchResult=null;
   }
+  let pendingCommentLocation=null;
+  function dispatchCommentLocation(){
+    if(!pendingCommentLocation)return;
+    const {side,target}=pendingCommentLocation;
+    if(!views.has(side)||!frames.has(side))return;
+    if(postToFrame(frames.get(side),{type:'kicad-review:command',command:'locate-comment',target}))
+      pendingCommentLocation=null;
+  }
+  function openCommentLocation(target){
+    const anchor=target?.anchor;
+    if(!anchor||!data.validPath(anchor.file)||!isDrawing(anchor.file)||anchor.repository!==request.headRepository||
+       (anchor.commit||anchor.ref)!==request.head||(anchor.provider||'github')!==provider||
+       (anchor.host||'https://github.com')!==(providerContext.host||'https://github.com'))return;
+    const board=isBoard(anchor.file),mode=board?(anchor.view==='3d'?'3d':'layout'):'schematic';
+    tabEpoch++;pairEpoch++;pendingViewAction=null;pendingCommentLocation=null;
+    let side=['head','pair'].find(key=>frameFile(key)===anchor.file||!board&&hasLoadedSheet(key,anchor.file));
+    if(!side){
+      if(!companionValid(anchor.file)){
+        const query=new URLSearchParams({repository:request.headRepository,head:request.head,file:anchor.file,viewSession,...providerContext});
+        if(mode==='3d')query.set('view','3d');
+        const area=anchor.area,point=area?{x:area.x+area.width/2,y:area.y+area.height/2}:anchor.position;
+        if(point&&Number.isFinite(point.x)&&Number.isFinite(point.y)){query.set('focusX',point.x);query.set('focusY',point.y);}
+        if(area&&Number.isFinite(area.width)&&Number.isFinite(area.height)){query.set('focusW',area.width);query.set('focusH',area.height);}
+        if(typeof anchor.uuid==='string')query.set('focusUuid',anchor.uuid);
+        if(typeof anchor.netName==='string')query.set('focusNet',anchor.netName);
+        location.assign(chrome.runtime.getURL('browser-viewer.html')+'?'+query);
+        return;
+      }
+      openPair(anchor.file);
+      side='pair';
+    }
+    markWorkspace(mode==='3d'?'layout':mode);
+    if(pairedFile)pairView(side==='head'?'main':'companion');else setMode('head');
+    status('');
+    drawingMode=mode;
+    for(const [key,button]of tabs){button.classList.toggle('active',key===mode);button.setAttribute('aria-pressed',String(key===mode));}
+    updateProjectIdentity(anchor.file);
+    pendingCommentLocation={side,target:{...target,mode}};
+    dispatchCommentLocation();
+  }
   function hasLoadedSheet(side,path){
     return (side===latestHierarchySide&&latestHierarchy?.ref===request.head&&
       latestHierarchy.hierarchy?.sheets?.some(sheet=>sheet.path===path))||
@@ -368,7 +408,7 @@
     return formatProbe.pending;
   };
   function sourceFor(file){if(!validEntry(file))return;const removed=request.status==='removed'&&file===request.file;const repo=removed?request.repository:request.headRepository,ref=removed?request.base:request.head;$('sourceLink').href=`${provider==='gitlab'?providerContext.host:'https://github.com'}/${repo}/${provider==='gitlab'?'-/blob':'blob'}/${encodeURIComponent(ref)}/${file.split('/').map(encodeURIComponent).join('/')}`;}
-  function markWorkspace(name){if(!$('historyWorkspace').hidden)revisionPicker?.closeGraph?.({restoreFocus:false});activeWorkspace=name;if(name!=='layout'&&name!=='3d')drawingMode=name;workspaceTitle(name);const split=$('splitView');if(split){split.setAttribute('aria-pressed',String(name==='split'));split.title=name==='split'?'Return to one drawing':'Split schematic and layout';split.setAttribute('aria-label',name==='split'?'Unsplit':'Split view');} for(const [key,button]of tabs){button.classList.toggle('active',key===name);button.setAttribute('aria-pressed',String(key===name));}if($('searchWorkspace'))$('searchWorkspace').hidden=true;frames.delete('search');views.delete('search');if($('simulationWorkspace'))$('simulationWorkspace').hidden=name!=='simulation';comparison.hidden=['project','bom','simulation'].includes(name);if($('bomWorkspace'))$('bomWorkspace').hidden=name!=='bom';$('projectWorkspace').hidden=name!=='project';toolbar.hidden=true;revealWorkspaceTab();const activeFile=name==='project'?entryFile:name==='schematic'&&data.validPath(latestHierarchy?.hierarchy?.active)?latestHierarchy.hierarchy.active:name==='layout'?(isBoard(request.file)?request.file:pairedFile):request.file;sourceFor(activeFile);updateProjectIdentity(activeFile);}
+  function markWorkspace(name){pendingCommentLocation=null;if(!$('historyWorkspace').hidden)revisionPicker?.closeGraph?.({restoreFocus:false});activeWorkspace=name;if(name!=='layout'&&name!=='3d')drawingMode=name;workspaceTitle(name);const split=$('splitView');if(split){split.setAttribute('aria-pressed',String(name==='split'));split.title=name==='split'?'Return to one drawing':'Split schematic and layout';split.setAttribute('aria-label',name==='split'?'Unsplit':'Split view');} for(const [key,button]of tabs){button.classList.toggle('active',key===name);button.setAttribute('aria-pressed',String(key===name));}if($('searchWorkspace'))$('searchWorkspace').hidden=true;frames.delete('search');views.delete('search');if($('simulationWorkspace'))$('simulationWorkspace').hidden=name!=='simulation';comparison.hidden=['project','bom','simulation'].includes(name);if($('bomWorkspace'))$('bomWorkspace').hidden=name!=='bom';$('projectWorkspace').hidden=name!=='project';toolbar.hidden=true;revealWorkspaceTab();const activeFile=name==='project'?entryFile:name==='schematic'&&data.validPath(latestHierarchy?.hierarchy?.active)?latestHierarchy.hierarchy.active:name==='layout'?(isBoard(request.file)?request.file:pairedFile):request.file;sourceFor(activeFile);updateProjectIdentity(activeFile);}
   function setHistoryOpen(open){
     $('historyWorkspace').hidden=!open;
     const trigger=tabs.get('history');
@@ -683,7 +723,8 @@
     }
     if (request.pullNumber) { query.set("pullNumber", request.pullNumber); query.set("pullRepository", request.pullRepository); }
     if(!position&&file===entryFile&&params.has('focusX')&&params.has('focusY')&&[params.get('focusX'),params.get('focusY')].every(n=>Number.isFinite(Number(n))&&Math.abs(Number(n))<=1e6))position={x:Number(params.get('focusX')),y:Number(params.get('focusY')),uuid:params.get('focusUuid')};
-    if(position?.uuid&&typeof position.uuid==='string'&&position.uuid.length<=200)query.set('focusUuid',position.uuid);
+    const focusUuid=position?.uuid||(file===entryFile?params.get('focusUuid'):null);
+    if(typeof focusUuid==='string'&&focusUuid.length<=200)query.set('focusUuid',focusUuid);
     if (position && Number.isFinite(position.x) && Number.isFinite(position.y)) {
       query.set("focusX", position.x); query.set("focusY", position.y);
     }
@@ -733,7 +774,7 @@
     if(event.data.phase==='ready'&&!workspaceTheme&&side==='head'&&['light','dark'].includes(event.data.uiTheme)&&['light','dark'].includes(event.data.drawingTheme))applyWorkspaceTheme({uiTheme:event.data.uiTheme,drawingTheme:event.data.drawingTheme,uiScale:workspaceScale!=='1'?workspaceScale:event.data.uiScale},false);
     if(event.data.phase==='ready'&&workspaceTheme)postToWindow(event.source,{type:'kicad-review:command',command:'set-theme',theme:workspaceTheme.drawingTheme,...workspaceTheme});
     else if(event.data.phase==='ready'&&workspaceScale!=='1')postToWindow(event.source,{type:'kicad-review:command',command:'set-theme',theme:event.data.drawingTheme||'dark',uiTheme:event.data.uiTheme||'dark',drawingTheme:event.data.drawingTheme||'dark',uiScale:workspaceScale});
-    if(event.data.phase==='ready'){syncDrawingReviewPanes();dispatchWorkspaceView();dispatchSearchResult();if(side!=='base'&&bomAssembly)postToWindow(event.source,{type:'kicad-review:command',command:'assembly-variant',repository:request.headRepository,ref:request.head,file:new URL(frames.get(side).src).searchParams.get('file'),...bomAssembly});if(side==='bom'){if(bomMode==='3d')postToWindow(event.source,{type:'kicad-review:command',command:'workspace-view',mode:'3d'});if(bomSelection)postToWindow(event.source,{type:'kicad-review:command',command:'highlight-related',selection:bomSelection});}}
+    if(event.data.phase==='ready'){syncDrawingReviewPanes();dispatchWorkspaceView();dispatchSearchResult();dispatchCommentLocation();if(side!=='base'&&bomAssembly)postToWindow(event.source,{type:'kicad-review:command',command:'assembly-variant',repository:request.headRepository,ref:request.head,file:new URL(frames.get(side).src).searchParams.get('file'),...bomAssembly});if(side==='bom'){if(bomMode==='3d')postToWindow(event.source,{type:'kicad-review:command',command:'workspace-view',mode:'3d'});if(bomSelection)postToWindow(event.source,{type:'kicad-review:command',command:'highlight-related',selection:bomSelection});}}
     if(event.data.phase==='ready'&&pendingSelections.has(side)){
       const selection=pendingSelections.get(side);
       if(!pairedFile||!crossLinked||postToFrame(frames.get(side),{type:'kicad-review:command',command:'highlight-related',selection}))pendingSelections.delete(side);
@@ -751,6 +792,10 @@
       if(workspaceTheme&&!views.has(side)&&side!=='project'||!workspaceTheme&&side!=='head'&&side!=='project')return;
       const nextScale=message.uiScale!==undefined?validScale(message.uiScale):workspaceScale;
       if(workspaceTheme?.uiTheme===message.uiTheme&&workspaceTheme?.drawingTheme===message.drawingTheme&&workspaceScale===nextScale)return;applyWorkspaceTheme({...message,uiScale:nextScale});return;
+    }
+    if(event.data?.type==='kicad-review:open-comment-view'){
+      if(['head','pair','bom'].includes(side))openCommentLocation(event.data.target);
+      return;
     }
     if(event.data?.type==='kicad-review:bom-hover'){
       const selection=event.data.selection;

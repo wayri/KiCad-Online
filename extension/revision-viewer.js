@@ -552,6 +552,8 @@
       onAssemblyVariant({variant,config}){if(!disposed)notifyParent({type:'kicad-review:assembly-variant',repository,ref,file:requestedFile,rootFile,variant,config});},
       onBomHover:bomCompanion?selection=>{if(!disposed)notifyParent({type:'kicad-review:bom-hover',selection});}:undefined,
       onSelection(selection){if(crossApplying||!globalThis.KiCadPairedReview?.validSelection(selection))return;windowLink?.publish(selection);if(globalThis.KiCadVSCodeBridge?.selection)globalThis.KiCadVSCodeBridge.selection(selection);else notifyParent({type:'kicad-review:selection',selection});},
+      setCommentView,
+      onOpenCommentView:params.get('workspace')==='1'&&parent!==globalThis&&!globalThis.KiCadLocalRuntime?target=>notifyParent({type:'kicad-review:open-comment-view',target}):undefined,
       onCommentsChanged(){if(globalThis.KiCadVSCodeBridge?.onCommentsChanged)globalThis.KiCadVSCodeBridge.onCommentsChanged();else notifyParent({type:'kicad-review:comments-changed'});},pullNumber:Number(params.get('pullNumber'))||null,pullRepository:params.get('pullRepository')||repository});
 
     canvas.showPinOneMarkers=preferences.showPinOneMarkers!==false;canvas.showTerminalNumbers=preferences.showTerminalNumbers!==false;canvas.showNetNames=preferences.showNetNames===true;canvas.dark=dark;canvas.acceleration=preferences.acceleration==='off'?'off':'auto';
@@ -1539,6 +1541,15 @@
         return;
       }
       if(!['schematic','layout','3d'].includes(mode))return;globalThis.KiCadDetachedView?.chooser({mode,current:currentFile(),unavailable:Boolean(globalThis.KiCadVSCodeContext||globalThis.KiCadLocalRuntime&&!globalThis.KiCadLocalWorkspace?.openDetached||globalThis.KiCadAndroidRuntime),getEntries:async()=>{const reply=await send({type:'project-inventory',repository,ref,file:rootFile});if(!reply?.ok)throw Error(reply?.error||'Project inventory unavailable.');return reply.result.files;},buildURL:file=>KiCadDetachedView.url({base:location.href,mode,file,repository,ref,provider,host:providerContext.host,session:viewSession,allowLocal:Boolean(globalThis.KiCadLocalRuntime&&globalThis.KiCadLocalWorkspace?.openDetached)}),onError:message=>{$('engineNotice').textContent=message;$('engineNotice').hidden=false;updateDiagnostics();}});});
+    async function setCommentView(mode){
+      const wants3D=mode==='3d';
+      if(pcb&&wants3D!==Boolean(scene)){
+        const toggle=$('mode3d');
+        if(!toggle||toggle.disabled)return false;
+        await toggle.onclick?.({fitSelection:false});
+      }
+      return wants3D===Boolean(scene);
+    }
     if(params.get('initialView')==='3d'&&pcb)$('mode3d').click();
     addEventListener('kicad-review:related',event=>{if(globalThis.KiCadVSCodeContext)related(event.detail);});
     addEventListener('kicad-review:comments-refresh',()=>{if(globalThis.KiCadVSCodeContext)workspace.refreshComments?.();});
@@ -1564,6 +1575,19 @@
         if(msg.suppressed)document.body.setAttribute('data-review-panes-hidden','true');
         else document.body.removeAttribute('data-review-panes-hidden');
         globalThis.KiCadWorkspaceChrome?.install?.(document,globalThis)?.syncReviewPanes?.();
+        return;
+      }
+      if(msg.command==='locate-comment'){
+        const target=msg.target;
+        let anchor;
+        try{anchor=KiCadReviewComments.normalizeAnchor(target?.anchor);}catch{return;}
+        const mode=KiCadReviewComments.anchorView(anchor);
+        if(!mode||pcb===(mode==='schematic'))return;
+        void (async()=>{
+          if(await setCommentView(mode)&&await workspace.revealProjectComment({...target,anchor}))return;
+          label('reviewNotice','This comment location is unavailable in the selected view.');
+          $('reviewNotice').hidden=false;
+        })().catch(error=>{label('reviewNotice',error.message);$('reviewNotice').hidden=false;});
         return;
       }
       if(msg.command==='workspace-view'){

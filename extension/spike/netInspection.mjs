@@ -108,6 +108,18 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
   if(state.omitted)state.warnings.push(`${state.omitted} selected primitives were omitted because saved geometry was unsupported or the display budget was reached.`);
   return snapshot();
  }
+ function withMotionDetail(render){
+  // Keep routes, pads, annuli and saved outlines during a gesture. Filled
+  // planes and bore walls return at settle, or remain for a plane-only net.
+  if(!state.tracks&&!state.pads&&!state.vias)return render();
+  const hidden=[];
+  for(const object of group.children){
+   if(object.visible&&(object.userData.record?.filled||object.userData.explodeSpan)){
+    object.visible=false;hidden.push(object);
+   }
+  }
+  try{return render();}finally{for(const object of hidden)object.visible=true;}
+ }
  function snapshot(){return {...state,colorMode,nets:[...state.nets],warnings:[...state.warnings],layers:plan.layers.map(({name,z})=>({name,z})),meshes:group.children.length};}
- return {group,update,setColorMode,clear,dispose:clear,state:snapshot};
+ return {group,update,setColorMode,clear,dispose:clear,state:snapshot,withMotionDetail};
 }

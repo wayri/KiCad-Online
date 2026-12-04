@@ -49,6 +49,15 @@
   syncFeedback('Auto refresh · every '+Math.round(autoIntervalMs/1000)+' seconds while visible');
   account.textContent='Account settings';account.title='Account and connection settings';
   const scopeHint=make('p','chat-marker-scope','Comments at this marker');scopeHint.hidden=true;
+  const showAll=button('See all comments',()=>{
+   messageFilter.value='all';
+   find.value='';
+   options.onShowAll?.();
+   list.focus?.({preventScroll:true});
+  },'chat-show-all');
+  showAll.hidden=true;
+  const markerScope=append(make('div','chat-marker-scope-bar'),scopeHint,showAll);
+  markerScope.hidden=true;
   const list=make('div','chat-messages');list.tabIndex=0;list.setAttribute('role','log');list.setAttribute('aria-label','Conversation messages');list.setAttribute('aria-live','polite');
   const jump=button('Jump to latest',()=>{list.scrollTop=list.scrollHeight;newCount=0;updateJump();},'chat-jump-latest');jump.hidden=true;
   const composer=make('section','chat-composer'),target=make('div','chat-compose-target'),targetCopy=make('span'),cancelTarget=button('Cancel',()=>resetTarget(),'chat-cancel-target');target.hidden=true;append(target,targetCopy,cancelTarget);
@@ -95,7 +104,7 @@
   sendSummary.title='Send options';sendSummary.setAttribute('aria-label','Send options');sendSummary.setAttribute('data-icon','chevron-down');
   for(const [node,icon]of [[send,'send'],[save,'save'],[webOpen,'detach']]){node.setAttribute('data-icon',icon);node.setAttribute('aria-label',node.textContent);}
   send.className+=' icon-only';
-  append(sendMenu,save,webOpen);append(sendOptions,sendSummary,sendMenu);append(sendControl,send,sendOptions);append(actions,severity,sendControl);
+  append(sendMenu,save,webOpen);append(sendOptions,sendSummary,sendMenu);append(sendControl,send,sendOptions);append(actions,sendControl);
   h.KiCadUIIcons?.decorate?.(sendControl);
   send.oncontextmenu=event=>{event.preventDefault();sendOptions.open=!sendOptions.open;if(sendOptions.open)save.focus?.();};
   const formatToggle=button('Aa',()=>{formatTools.hidden=!formatTools.hidden;formatToggle.setAttribute('aria-expanded',String(!formatTools.hidden));closeMenus();input.focus();},'chat-format-toggle');formatToggle.title='Formatting';formatToggle.setAttribute('aria-label','Formatting');formatToggle.setAttribute('aria-expanded','false');formatToggle.setAttribute('aria-controls','chatFormatting');
@@ -112,7 +121,7 @@
   const imageInput=make('input','chat-image-input');imageInput.id='chatImageInput';imageInput.type='file';imageInput.accept='image/png,image/jpeg,image/webp';imageInput.hidden=true;imageInput.setAttribute('aria-label','Choose image to attach');
   let imagePickerTarget=null;
   const attachImageButton=button('Attach image',()=>{const state=currentDraft();if(disposed||attachImageButton.disabled||!state)return;imageInput.value='';imagePickerTarget={key,state,scope:JSON.stringify(options.getScope())};imageInput.click();},'chat-attach-image');
-  const composeTools=make('div','chat-compose-tools');composeTools.setAttribute('role','toolbar');composeTools.setAttribute('aria-label','Message tools');append(composeTools,markdownEditor.tabs,formatToggle,attachImageButton,contextRow,mentionOptions,imageInput);
+  const composeTools=make('div','chat-compose-tools');composeTools.setAttribute('role','toolbar');composeTools.setAttribute('aria-label','Message tools');append(composeTools,markdownEditor.tabs,formatToggle,attachImageButton,contextRow,mentionOptions,severity,imageInput);
   for(const [control,icon]of [[attachImageButton,'camera'],[attach,'pin'],[remove,'close']]){
    control.className+=' composer-tool icon-only';control.setAttribute('data-icon',icon);control.title=control.textContent;control.setAttribute('aria-label',control.textContent);h.KiCadUIIcons?.decorate?.(control);
   }
@@ -127,7 +136,7 @@
   for(const [control,icon] of [[searchToggle,'search'],[refresh,'refresh'],[threadState,'revision-review'],[addToProjectButton,'dashboard'],[pin,'pin'],[settings,'settings'],[account,'gear'],[providerLink,'detach']]){
    control.setAttribute('data-icon',icon);
   }
-  append(optionsMenu,meta,messageTools,conversationTools,preferences);const composerBody=make('div','chat-composer-body');append(composerBody,target,contextHint,annotationLevels,composeTools,formatTools,input,markdownEditor.preview,mentionList,metadata,captureStrip);append(composer,composerBody,actions,status);append(shell,header,peopleBar,messageToolsBar,optionsMenu,scopeHint,list,jump,composer);container.replaceChildren(shell);
+  append(optionsMenu,meta,messageTools,conversationTools,preferences);const composerBody=make('div','chat-composer-body');append(composerBody,target,contextHint,annotationLevels,composeTools,formatTools,input,markdownEditor.preview,mentionList,metadata,captureStrip);append(composer,composerBody,actions,status);append(shell,header,peopleBar,messageToolsBar,optionsMenu,markerScope,list,jump,composer);container.replaceChildren(shell);
   const participantSummary=make('small','chat-participant-summary'),threadIdentifier=make('span','chat-thread-identifier'),headerDetail=make('div','chat-header-detail');participantSummary.onclick=()=>{if(peopleBar.children.length)peopleBar.hidden=!peopleBar.hidden;};append(headerDetail,threadIdentifier,participantSummary,syncStatus);heading.append(headerDetail);
   optionsMenu.append(append(make('div','chat-options-group chat-options-footer'),participants,providerLink));
   h.KiCadUIIcons?.decorate?.(optionsMenu);
@@ -351,7 +360,7 @@
    const state=getMessageReview(row,annotations)[0],states=['open','resolved','skipped'],labels=['Open','Done','Skipped'];
    const current=state==='skipped'?2:comments.stateMatches('closed',state)?1:0;
    const next=(current+1)%states.length;
-   const control=button(labels[current],()=>{
+   const control=button('',()=>{
     try{
      options.onMessageState(row,thread,states[next]);
      drawMessages();
@@ -359,6 +368,7 @@
      (message?.querySelector?.('.chat-message-state-control')||messageFilter).focus({preventScroll:true});
     }catch(error){message(error.message||'Could not save the message state.',true);}
    },'chat-message-state-control');
+   control.append(make('span','chat-message-state-label',labels[current]));
    control.setAttribute('data-state',states[current]);
    control.setAttribute('aria-label','Review state: '+labels[current]+'. Set '+labels[next].toLowerCase());
    control.title=control.getAttribute('aria-label');
@@ -418,8 +428,14 @@
       byline.append(messageReviewControl(row,extracted.annotations));
      }else for(const value of new Set(extracted.annotations.map(annotationState))){const info=comments.stateInfo(value),badge=make('span','review-state-badge chat-review-state',info.label);badge.setAttribute('data-state',value);badge.style.borderColor=info.color;badge.style.backgroundColor=info.color+'20';byline.append(badge);}
      const sourceActions=[],locateNote=note=>{
-      if(options.onLocate?.(note.anchor,note.text.split(/\r?\n/)[0],note.id)===false)
-       message('This comment location belongs to another drawing or revision, or is unavailable.',true);
+      const report=result=>{
+       if(result===false)message('This comment location belongs to another drawing or revision, or is unavailable.',true);
+      };
+      try {
+       const result=options.onLocate?.(note.anchor,note.text.split(/\r?\n/)[0],note.id,row.url);
+       if(result?.then)result.then(report,error=>message(error.message,true));
+       else report(result);
+      }catch(error){message(error.message,true);}
      };
      for(const note of extracted.annotations){
       const anchor=note.anchor,active=options.getScope();
@@ -427,8 +443,11 @@
       const kind=anchor.area?'Area':anchor.position||anchor.uuid||anchor.reference||anchor.netName?'Pin':'Drawing';
       const label='Go to '+(number?kind.toLowerCase()+' '+number:anchor.reference||anchor.netName||kind)+' · '+anchor.file;
       if(typeof options.onLocate==='function'){
-       const locate=button(number?'#'+number:kind,()=>locateNote(note),'chat-locate chat-message-goto chat-marker-link');
-       locate.title=label;locate.setAttribute('aria-label',label);
+       const destination={schematic:'Schematic',layout:'Layout','3d':'3D'}[comments.anchorView(anchor)];
+       const activeView=options.getView?.()||comments.anchorView(active);
+       const crossView=comments.anchorView(anchor)!==activeView||anchor.file!==active.file;
+       const locate=button(number?'#'+number:crossView&&destination?destination:kind,()=>locateNote(note),'chat-locate chat-message-goto chat-marker-link');
+       locate.title=destination?label+' · '+destination:label;locate.setAttribute('aria-label',locate.title);
        locate.setAttribute('data-icon',number?(kind==='Area'?'area':kind==='Pin'?'pin':'locate'):'locate');
        h.KiCadUIIcons?.decorate?.(locate);byline.append(locate);
       }
@@ -499,7 +518,7 @@
    if(switching||JSON.stringify(filters.anchor)!==JSON.stringify(nextFilters.anchor))visibleLimit=100;
    if(switching||filters.state!==nextFilters.state)messageFilter.value=nextFilters.state||'all';
    back.hidden=options.isFixedIssue?.()===true;
-   key=nextKey;thread=mergeAccepted(value);filters=nextFilters;scopeHint.hidden=!filters.anchor;if(!drafts.has(key))drafts.set(key,blank());
+   key=nextKey;thread=mergeAccepted(value);filters=nextFilters;markerScope.hidden=scopeHint.hidden=!filters.anchor;showAll.hidden=typeof options.onShowAll!=='function';if(!drafts.has(key))drafts.set(key,blank());
    try{const url=new URL(value.url),scope=options.getScope(),origin=options.provider==='gitlab'?scope.host:'https://github.com';providerLink.hidden=url.origin!==origin||url.protocol!=='https:'||!!url.username||!!url.password;if(!providerLink.hidden)providerLink.href=url.href;}catch{providerLink.hidden=true;providerLink.removeAttribute('href');}
    title.textContent=String(thread.title||'Conversation').slice(0,1024);title.title=title.textContent;threadIdentifier.textContent=(thread.kind==='discussion'?'Discussion':'Issue')+' #'+thread.number;meta.textContent=(options.provider==='gitlab'?'GitLab':'GitHub')+' · '+(thread.kind==='discussion'?'Discussion':'Issue')+' #'+thread.number+' · '+(thread.state||'open');drawMessages();
    if(switching||['create','reply','edit','replyMode'].some(name=>previousCapabilities?.[name]!==thread.capabilities?.[name]))syncComposer();else syncThreadState();

@@ -153,6 +153,13 @@ test('compact drawing preparation preserves saved identities and can still rebui
   const compact=projectObjects(files,null,snapshot,{forConnectivity:true});
   assert.deepEqual(compact.map(record=>record.key),full.map(record=>record.key));
   assert.ok(compact.every(record=>record.signature===null&&!('Source fingerprint' in record.metadata.properties)));
+  compact[0].id='mutated';
+  compact[0].metadata.position.x=999;
+  compact[0].metadata.properties.Reference='mutated';
+  const reused=projectObjects(files,null,snapshot,{forConnectivity:true});
+  assert.equal(reused[0].id,undefined);
+  assert.equal(reused[0].metadata.position.x,10);
+  assert.equal(reused[0].metadata.properties.Reference,'R1');
   assert.deepEqual(projectObjects(files,null,snapshot),full);
   const unicode='abc Ω 😀 '+String.fromCharCode(0xd800)+'x'+String.fromCharCode(0xdc00);
   assert.equal(sourceByteLength(unicode),Buffer.byteLength(unicode,'utf8'));

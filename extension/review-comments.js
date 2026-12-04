@@ -208,6 +208,11 @@ const KiCadReviewComments = (() => {
     }
     return records.filter(row=>related.has(row));
   }
+  function anchorView(anchor){
+    if(/\.(?:kicad_pcb|pcbdoc)$/i.test(anchor.file))return anchor.view==='3d'?'3d':'layout';
+    if(/\.(?:kicad_sch|sch|schdoc)$/i.test(anchor.file))return 'schematic';
+    return null;
+  }
   function anchorContext(anchor){
     const view=anchor.view||(anchor.file?.toLowerCase().endsWith('.kicad_sch')?'schematic':
       anchor.file?.toLowerCase().endsWith('.kicad_pcb')?'pcb':undefined);
@@ -579,7 +584,7 @@ const KiCadReviewComments = (() => {
     publicationReservations.set(key,work);
     try { await work; } finally { if (publicationReservations.get(key) === work) publicationReservations.delete(key); }
   }
-  return { commitSHA, commentCommit, commentsPerView, threadCommentLimit, anchorsRelated, markerMessages, stateOptions, stateInfo, isState, issueState, effectiveState, stateMatches, threadLinks, createThreadStateCache, mergeAnnotations, severityOptions, severityInfo, isSeverity, forWorkspace, sourceSheetUuid, threadAnnotations, normalizeScope, normalizeAnchor, anchorContext, validateComment, validateAttachment, toMarkdown, metadataFooter, fromMarkdown, parseSidecar, serializeSidecar,
+  return { commitSHA, commentCommit, commentsPerView, threadCommentLimit, anchorsRelated, markerMessages, stateOptions, stateInfo, isState, issueState, effectiveState, stateMatches, threadLinks, createThreadStateCache, mergeAnnotations, severityOptions, severityInfo, isSeverity, forWorkspace, sourceSheetUuid, threadAnnotations, normalizeScope, normalizeAnchor, anchorContext,anchorView, validateComment, validateAttachment, toMarkdown, metadataFooter, fromMarkdown, parseSidecar, serializeSidecar,
     reservePublication, exportComments, parseComments, receiptKey, isUnread, commentType, createdDateRange, sortAndFilter };
   }
   return create();

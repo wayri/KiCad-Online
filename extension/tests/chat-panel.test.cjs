@@ -337,7 +337,8 @@ test('an old failed refresh cannot overwrite a newly enabled polling schedule',a
 test('compact chat groups send and draft actions and keeps attachment tools above the message',()=>{
  let back=0,settings=0,close=0;const h=harness({onBack:()=>back++,onSettings:()=>settings++,onClose:()=>close++,onAccount:()=>{}});h.api.render(thread());
  assert.equal(h.byId('chatMessageText').rows,2);assert.equal(h.find('chat-search').hidden,true);assert.equal(h.find('chat-options-menu').hidden,true);assert.equal(h.find('chat-composer-options'),undefined);
- assert.deepEqual(h.find('chat-compose-actions').children.map(node=>node.className),['chat-severity','comment-send-control']);
+ assert.deepEqual(h.find('chat-compose-actions').children.map(node=>node.className),['comment-send-control']);
+ assert.equal(h.byId('chatSeverity').parentElement,h.find('chat-compose-tools'));
  const send=h.find('chat-send'),options=h.find('comment-send-options');
  assert.equal(send.parentElement,options.parentElement);
  assert.equal(send.getAttribute('data-icon'),'send');
@@ -464,7 +465,7 @@ test('mixed clipboard text and image are retained and an image alone can be sent
 
 
 test('attached review severity uses the reply selector and legacy levels remain readable',async()=>{
- const h=harness();h.api.render(thread());h.type('Review U3');await h.find('chat-attach-context').onclick();const row=h.find('chat-annotation-level');assert.equal(row.hidden,false);assert.equal(row.parentElement,h.byId('chatMessageText').parentElement);assert.ok(row.parentElement.children.indexOf(row)<row.parentElement.children.indexOf(h.byId('chatMessageText')));assert.equal(row.parentElement.contains(h.find('chat-compose-actions')),false);assert.equal(h.find('chat-compose-actions').parentElement,h.find('chat-composer'));const severity=h.byId('chatSeverity');assert.equal(severity.parentElement,h.find('chat-compose-actions'));assert.deepEqual(severity.children.map(n=>n.value),['info','minor','major','critical']);severity.value='minor';severity.onchange();assert.equal(severity.style.borderInlineStartColor,comments.severityInfo('minor').color);
+ const h=harness();h.api.render(thread());h.type('Review U3');await h.find('chat-attach-context').onclick();const row=h.find('chat-annotation-level');assert.equal(row.hidden,false);assert.equal(row.parentElement,h.byId('chatMessageText').parentElement);assert.ok(row.parentElement.children.indexOf(row)<row.parentElement.children.indexOf(h.byId('chatMessageText')));assert.equal(row.parentElement.contains(h.find('chat-compose-actions')),false);assert.equal(h.find('chat-compose-actions').parentElement,h.find('chat-composer'));const severity=h.byId('chatSeverity');assert.equal(severity.parentElement,h.find('chat-compose-tools'));assert.deepEqual(severity.children.map(n=>n.value),['info','minor','major','critical']);severity.value='minor';severity.onchange();assert.equal(severity.style.borderInlineStartColor,comments.severityInfo('minor').color);
  await h.find('chat-send').onclick();assert.equal(h.requests[0].payload.annotation.severity,'minor');
  const note={id:'remote-level',text:'Inspect this part',createdAt:'2026-10-27T05:00:00Z',severity:'level-1',anchor:{repository:'owner/board',ref:'a'.repeat(40),file:'board.kicad_pcb'}};
  h.api.render(thread(2,{comments:[{id:'13',author:'reviewer',body:comments.toMarkdown(note),createdAt:'2026-10-27T05:00:00Z'}]}));const badge=h.find('chat-review-severity');assert.equal(badge.textContent,'🟢 Level 1');assert.equal(badge.style.borderColor,comments.severityInfo('level-1').color);assert.doesNotMatch(h.find('chat-messages').textContent,/Design context/);h.api.dispose();
@@ -587,6 +588,29 @@ test('marker history keeps only matching anchors and their unanchored replies',(
  h.api.render(value);
  assert.match(list.textContent,/Ordinary conversation message/);
  assert.ok(h.find('chat-show-earlier'));
+ h.api.dispose();
+});
+
+test('See all comments clears marker scope and uncovers Schematic, Layout and 3D jumps',()=>{
+ const located=[],h=harness({getView:()=> 'layout',onLocate:(...args)=>located.push(args),onShowAll:()=>h.api.render(value)});
+ const layout={...h.options.getScope(),view:'layout',position:{x:3,y:5}};
+ const anchors=[layout,{...layout,view:'3d'},{...layout,view:'schematic',file:'root.kicad_sch'}];
+ const rows=anchors.map((anchor,i)=>({...thread().comments[0],id:String(10+i),
+  url:'https://github.com/owner/board/issues/1#issuecomment-'+(10+i),
+  body:comments.toMarkdown({id:'location-'+i,text:'Review location '+i,createdAt:'2026-10-27T04:10:00Z',anchor})}));
+ const value=thread(1,{comments:rows});
+ h.api.render(value,{anchor:layout,anchorNoteId:'location-0'});
+ const actions=()=>walk(h.container).filter(node=>node.className?.split(' ').includes('chat-marker-link'));
+ assert.equal(actions().length,1);
+ assert.equal(h.find('chat-show-all').hidden,false);
+ h.find('chat-show-all').click();
+ assert.equal(h.find('chat-marker-scope-bar').hidden,true);
+ assert.deepEqual(actions().map(node=>node.textContent),['Pin','3D','Schematic']);
+ actions()[1].click();
+ actions()[2].click();
+ assert.deepEqual(located.map(([anchor,,id,url])=>[anchor.view,id,url]),[
+  ['3d','location-1',rows[1].url],['schematic','location-2',rows[2].url]
+ ]);
  h.api.dispose();
 });
 

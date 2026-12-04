@@ -100,3 +100,24 @@ test('selecting a small net on a dense board scans off-net tracks once',{skip:!T
  assert.equal(state.omitted,0);
  view.dispose();
 });
+
+test('motion keeps selected routes and via rings while restoring plane and bore detail',{skip:!THREE},()=>{
+ const {board,view}=fixture();
+ view.update({netNames:['SIGNAL']});
+ const fill=view.group.children.find(object=>object.userData.record?.filled);
+ const barrel=view.group.children.find(object=>object.userData.explodeSpan);
+ const boundary=view.group.children.find(object=>object.userData.record?.id==='boundary');
+ const track=view.group.children.find(object=>object.userData.records?.some(record=>record.id==='track-0'));
+ const via=view.group.children.find(object=>!object.userData.explodeSpan&&object.material.userData.netRole==='via');
+ assert.ok(fill&&barrel&&boundary&&track&&via);
+ assert.throws(()=>view.withMotionDetail(()=>{
+  assert.equal(fill.visible,false);assert.equal(barrel.visible,false);
+  assert.ok(boundary.visible&&track.visible&&via.visible);
+  throw Error('draw failed');
+ }),/draw failed/);
+ assert.ok(fill.visible&&barrel.visible);
+ view.clear();board.tracks=[];board.vias=[];board.pads.splice(0);
+ view.update({netNames:['SIGNAL']});
+ view.withMotionDetail(()=>assert.ok(view.group.children.find(object=>object.userData.record?.filled).visible));
+ view.dispose();
+});

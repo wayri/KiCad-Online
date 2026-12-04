@@ -346,6 +346,35 @@ test('paired review keeps same repository revision and relays only trusted selec
  view.message({origin:'chrome-extension://test-id',source:main.contentWindow,data:{type:'kicad-review:comments-changed'}});
  assert.equal(pair.messages.at(-1).message.command,'refresh-comments');
 });
+test('comment navigation waits for the saved drawing and preserves the requested 3D or Layout mode',()=>{
+ const origin='chrome-extension://test-id',repository='wayri/board',ref='a'.repeat(40);
+ const schematicFile='root.kicad_sch',boardFile='board.kicad_pcb';
+ const view=viewer({repository,file:schematicFile,head:ref},()=>({ok:true,result:[]}));
+ const schematic=view.get('headDrawing').children[0];
+ const ready=(frame,file)=>view.message({origin,source:frame.contentWindow,data:{type:'kicad-review:view',phase:'ready',file,ref,view:{x:0,y:0,zoom:1}}});
+ const target={anchor:{repository,ref,file:boardFile,view:'3d',position:{x:10,y:20}},noteId:'board-marker',thread:{kind:'issue',number:1}};
+ const jump=(source,target)=>view.message({origin,source,data:{type:'kicad-review:open-comment-view',target}});
+ ready(schematic,schematicFile);
+ jump({},target);
+ jump(schematic.contentWindow,{...target,anchor:{...target.anchor,repository:'other/board'}});
+ assert.equal(view.get('pairDrawing').children.length,0);
+ jump(schematic.contentWindow,target);
+ const board=view.get('pairDrawing').children[0];
+ assert.ok(board);
+ assert.equal(board.messages.length,0);
+ assert.equal(view.get('pairPanel').hidden,false);
+ ready(board,boardFile);
+ const commands=frame=>frame.messages.filter(row=>row.message.command==='locate-comment');
+ assert.equal(commands(board).length,1);
+ assert.deepEqual(commands(board)[0].message.target.anchor.position,{x:10,y:20});
+ assert.equal(commands(board)[0].message.target.mode,'3d');
+ jump(board.contentWindow,{...target,anchor:{...target.anchor,view:'layout'}});
+ assert.equal(commands(board)[1].message.target.mode,'layout');
+ jump(board.contentWindow,{...target,anchor:{...target.anchor,file:schematicFile,view:'schematic'}});
+ assert.equal(commands(schematic)[0].message.target.mode,'schematic');
+ assert.equal(view.get('pairPanel').hidden,true);
+});
+
 test('comments added while the companion loads trigger one refresh when it is ready',()=>{
  const origin='chrome-extension://test-id',view=viewer({repository:'wayri/board',file:'board.kicad_pcb',head:'a'.repeat(40),pairedFile:'root.kicad_sch'},()=>({ok:true,result:[]}));
  const main=view.get('headDrawing').children[0],pair=view.get('pairDrawing').children[0];

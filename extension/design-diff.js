@@ -270,22 +270,30 @@
   }
   function properties(form, kind) {
     const entries = [];
-    for (const field of children(form, "property")) {
-      if (field.length >= 3) entries.push([String(value(field[1])), String(value(field[2]))]);
+    const fields = new Map(), legacyText = new Map();
+    for (const field of form) {
+      if (!Array.isArray(field)) continue;
+      const name = kindOf(field);
+      if (name === "property" && field.length >= 3) entries.push([String(value(field[1])), String(value(field[2]))]);
+      if (!fields.has(name)) fields.set(name, field);
+      if (kind === "footprint" && name === "fp_text") {
+        const role = value(field[1]);
+        if (!legacyText.has(role)) legacyText.set(role, field);
+      }
     }
     if(kind==="footprint")for(const [role,name]of [["reference","Reference"],["value","Value"]]){
-      const legacy=children(form,"fp_text").find(field=>value(field[1])===role);
+      const legacy=legacyText.get(role);
       if(legacy&&legacy.length>=3&&!entries.some(([key])=>key===name))entries.push([name,String(value(legacy[2]))]);
     }
     for (const key of ["lib_id", "layer", "width", "drill", "size", "unit"]) {
-      const found = child(form, key);
+      const found = fields.get(key);
       if (found) entries.push([key, found.slice(1).map(value).join(", ")]);
     }
-    const layers = child(form, "layers");
+    const layers = fields.get("layers");
     if (layers) entries.push(["Layers", layers.slice(1).map(value).join(", ")]);
-    const net = child(form, "net");
+    const net = fields.get("net");
     if (net) entries.push(["Net", String(value(net[2] ?? net[1]))]);
-    const at = child(form, "at");
+    const at = fields.get("at");
     if (at && Number.isFinite(value(at[3]))) entries.push(["Angle", String(value(at[3]))]);
     if (["label", "global_label", "hierarchical_label", "text", "gr_text", "gr_text_box"].includes(kind)) {
       entries.push(["Text", String(value(form[1] ?? ""))]);
@@ -435,6 +443,17 @@
         throw new Error('Prepared KiCad project differs from source.');
       }
       if(state.compactCopper&&!forConnectivity)return projectObjects(files,onParsed,null,{parseOnly});
+      if (forConnectivity && !parseOnly) {
+        // A drawing job builds both the review model and the electrical index.
+        // Resolve saved identities once and keep each consumer's records local.
+        state.connectivityRecords ??= files.flatMap(file =>
+          collect(file.path, file.content, null, {forConnectivity}, state.parsed.get(file.path)));
+        for (const file of files) onParsed?.(file, state.parsed.get(file.path));
+        return state.connectivityRecords.map(record => {
+          const {uuid, position, properties} = record.metadata;
+          return {...record, metadata:{uuid, position:position && {...position}, properties:{...properties}}};
+        });
+      }
       if (forConnectivity || !state.records) {
         const records = [];
         for (const file of files) {

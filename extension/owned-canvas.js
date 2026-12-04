@@ -316,11 +316,14 @@ class WebGL2Scene {
     this.host = host;
     this.onLost = onLost;
     this.failed = false;
+    this.surface = host.ownerDocument.createElement('div');
+    this.surface.className = 'owned-webgl2';
+    Object.assign(this.surface.style, {position:'absolute',inset:'0',overflow:'hidden',pointerEvents:'none'});
     this.canvas = host.ownerDocument.createElement('canvas');
-    this.canvas.className = 'owned-webgl2';
+    this.surface.append(this.canvas);
     this.canvas.setAttribute('aria-hidden', 'true');
     Object.assign(this.canvas.style, {
-      position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: '0', display: 'none',
+      position: 'absolute', inset: '0', maxWidth: 'none', maxHeight: 'none', transformOrigin: 'top left', pointerEvents: 'none', zIndex: '0', display: 'none',
     });
     const gl = this.canvas.getContext('webgl2', {
       alpha: false, antialias: false, depth: false, stencil: true,
@@ -329,6 +332,7 @@ class WebGL2Scene {
     if (!gl) throw new Error('WebGL2 is unavailable.');
     this.gl = gl;
     try {
+      this.maxRasterSide = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
       this.segProg = compileProgram(gl, SEG_VERT, SEG_FRAG);
       this.shapeProg = compileProgram(gl, SHAPE_VERT, SHAPE_FRAG);
       this.polyProg = compileProgram(gl, POLY_VERT, POLY_FRAG);
@@ -345,6 +349,7 @@ class WebGL2Scene {
       this.drillBuf = gl.createBuffer();
       this.paperBuf = gl.createBuffer();
       this.polyBuf = gl.createBuffer();
+      this.polyIndexBuf = gl.createBuffer();
 
       this.segVAO = this._createSegVAO(this.segBuf);
       this.shapeVAO = this._createShapeVAO(this.shapeBuf);
@@ -356,6 +361,7 @@ class WebGL2Scene {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.polyBuf);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.polyIndexBuf);
       gl.bindVertexArray(null);
 
       this.selTex = gl.createTexture();
@@ -370,7 +376,7 @@ class WebGL2Scene {
       this.selBytes = null;
       this.selRows = 0;
       this.activeSelIndices = [];
-      this.lastSelSig = '';
+      this.selectionUpload = null;
       this.primIndex = new WeakMap();
 
       this.lostHandler = e => {
@@ -380,8 +386,8 @@ class WebGL2Scene {
         this.onLost?.();
       };
       this.canvas.addEventListener('webglcontextlost', this.lostHandler);
-      if (host.firstChild) host.insertBefore(this.canvas, host.firstChild);
-      else host.append(this.canvas);
+      if (host.firstChild) host.insertBefore(this.surface, host.firstChild);
+      else host.append(this.surface);
     } catch (err) {
       this.dispose();
       throw err;
@@ -527,38 +533,37 @@ class WebGL2Scene {
 
     const bgPolys = [], fgPolys = [], drillPolys = [];
     const polyFloatChunks = [];
-    let polyVertTotal = 0;
+    const polyIndexChunks = [];
+    let polyVertTotal = 0, polyIndexTotal = 0;
     const addPolyCoords = (coords, nPts, rgba, layerId, flags, primIdx, bucket) => {
       if (nPts < 3) return;
-      const fanVerts = (nPts - 2) * 3;
-      const chunk = new Float32Array((fanVerts + 6) * 2);
-      const x0 = coords[0], y0 = coords[1];
-      let minX = x0, minY = y0, maxX = x0, maxY = y0, w = 0;
-      for (let i = 1; i < nPts - 1; i++) {
-        const x1 = coords[i * 2], y1 = coords[i * 2 + 1];
-        const x2 = coords[(i + 1) * 2], y2 = coords[(i + 1) * 2 + 1];
-        if (x1 < minX) minX = x1; if (x1 > maxX) maxX = x1;
-        if (y1 < minY) minY = y1; if (y1 > maxY) maxY = y1;
-        chunk[w++] = x0; chunk[w++] = y0;
-        chunk[w++] = x1; chunk[w++] = y1;
-        chunk[w++] = x2; chunk[w++] = y2;
+      // Share vertices between the signed winding triangles. The stencil fill
+      // still uses the original contour, including concavities and cutouts.
+      const vertices = new Float32Array((nPts + 6) * 2);
+      vertices.set(coords);
+      const indices = new Uint32Array((nPts - 2) * 3);
+      let minX = coords[0], minY = coords[1], maxX = minX, maxY = minY;
+      for (let i = 1; i < nPts; i++) {
+        const x = coords[i * 2], y = coords[i * 2 + 1];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (i + 1 >= nPts) continue;
+        const offset = (i - 1) * 3;
+        indices[offset] = polyVertTotal;
+        indices[offset + 1] = polyVertTotal + i;
+        indices[offset + 2] = polyVertTotal + i + 1;
       }
-      const xl = coords[(nPts - 1) * 2], yl = coords[(nPts - 1) * 2 + 1];
-      if (xl < minX) minX = xl; if (xl > maxX) maxX = xl;
-      if (yl < minY) minY = yl; if (yl > maxY) maxY = yl;
-      chunk[w++] = minX; chunk[w++] = minY;
-      chunk[w++] = maxX; chunk[w++] = minY;
-      chunk[w++] = maxX; chunk[w++] = maxY;
-      chunk[w++] = minX; chunk[w++] = minY;
-      chunk[w++] = maxX; chunk[w++] = maxY;
-      chunk[w++] = minX; chunk[w++] = maxY;
-      const fanStart = polyVertTotal;
-      polyVertTotal += fanVerts + 6;
-      polyFloatChunks.push(chunk);
+      vertices.set([minX, minY, maxX, minY, maxX, maxY, minX, minY, maxX, maxY, minX, maxY], nPts * 2);
       bucket.push({
-        fanStart, fanCount: fanVerts, quadStart: fanStart + fanVerts,
-        minX, minY, maxX, maxY, rgba, layerId, flags, primIdx,
+        fanOffset: polyIndexTotal * Uint32Array.BYTES_PER_ELEMENT, fanCount: indices.length,
+        quadStart: polyVertTotal + nPts, minX, minY, maxX, maxY, rgba, layerId, flags, primIdx,
       });
+      polyVertTotal += nPts + 6;
+      polyIndexTotal += indices.length;
+      polyFloatChunks.push(vertices);
+      polyIndexChunks.push(indices);
     };
     const addPolyPoints = (pts, rgba, layerId, flags, primIdx, bucket) => {
       const n = pts.length;
@@ -689,6 +694,38 @@ class WebGL2Scene {
       }
     }
 
+    // A stencil cover can be shared by consecutive fills of the same style
+    // when their bounds are disjoint. This keeps per-fill alpha and winding
+    // while reducing draw calls on boards with many saved copper islands.
+    const bgPolyBatches = [];
+    let batch = [];
+    const flushBatch = () => {
+      if (!batch.length) return;
+      const first = batch[0];
+      if (batch.length === 1) bgPolyBatches.push(first);
+      else {
+        const minX = Math.min(...batch.map(poly => poly.minX));
+        const minY = Math.min(...batch.map(poly => poly.minY));
+        const maxX = Math.max(...batch.map(poly => poly.maxX));
+        const maxY = Math.max(...batch.map(poly => poly.maxY));
+        const last = batch.at(-1);
+        const fanCount = (last.fanOffset - first.fanOffset) / Uint32Array.BYTES_PER_ELEMENT + last.fanCount;
+        bgPolyBatches.push({...first, fanCount, quadStart:polyVertTotal, minX, minY, maxX, maxY});
+        polyFloatChunks.push(new Float32Array([minX,minY,maxX,minY,maxX,maxY,minX,minY,maxX,maxY,minX,maxY]));
+        polyVertTotal += 6;
+      }
+      batch = [];
+    };
+    for (const poly of bgPolys) {
+      const previous = batch.at(-1);
+      if (previous && (batch.length >= 32 || previous.layerId !== poly.layerId ||
+          previous.rgba !== poly.rgba || previous.flags !== poly.flags ||
+          previous.fanOffset + previous.fanCount * Uint32Array.BYTES_PER_ELEMENT !== poly.fanOffset ||
+          batch.some(other => other.minX <= poly.maxX && other.maxX >= poly.minX &&
+            other.minY <= poly.maxY && other.maxY >= poly.minY))) flushBatch();
+      batch.push(poly);
+    }
+    flushBatch();
     const gl = this.gl;
     let segBytes;
     if (!segChunks.length) segBytes = new Uint8Array(segAB, 0, segLocal * 32);
@@ -719,8 +756,16 @@ class WebGL2Scene {
       for (const c of polyFloatChunks) { polyData.set(c, off); off += c.length; }
       gl.bindBuffer(gl.ARRAY_BUFFER, this.polyBuf);
       gl.bufferData(gl.ARRAY_BUFFER, polyData, gl.STATIC_DRAW);
+      const indexData = new Uint32Array(polyIndexTotal);
+      off = 0;
+      for (const chunk of polyIndexChunks) { indexData.set(chunk, off); off += chunk.length; }
+      gl.bindVertexArray(this.polyVAO);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.polyIndexBuf);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indexData, gl.STATIC_DRAW);
+      gl.bindVertexArray(null);
     }
     this.bgPolys = bgPolys;
+    this.bgPolyBatches = bgPolyBatches;
     this.fgPolys = fgPolys;
     this.drillPolys = drillPolys;
     this.overlays = overlays;
@@ -730,7 +775,7 @@ class WebGL2Scene {
     this.selRows = rows;
     this.selBytes = new Uint8Array(1024 * rows);
     this.activeSelIndices = [];
-    this.lastSelSig = '';
+    this.selectionUpload = null;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.selTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -739,10 +784,21 @@ class WebGL2Scene {
 
   syncSelection(viewport) {
     if (!this.selBytes) return { hasSelected: false, highlightState: 0 };
+    const hasNetH = Boolean(viewport.netHighlight);
+    const mode = viewport.highlightMode || (viewport.isolateNet ? 'isolate' : 'dim');
+    const highlightState = !hasNetH ? 0 : mode === 'bright' ? 1 : mode === 'isolate' ? 3 : 2;
+    const previous = this.selectionUpload;
+    const net = viewport.netPrimitives;
+    const selected = viewport.selected;
+    const color = viewport.selectionColor;
+    if (previous && previous.net === net && previous.selected === selected &&
+        previous.color === color && previous.hasNetH === hasNetH) {
+      return { hasSelected: this.activeSelIndices.length > 0, highlightState };
+    }
+    this.selectionUpload = {net, selected, color, hasNetH};
     const picked = viewport.selected?.kind === 'footprint-hit'
       ? (viewport.ownedGeometry?.get(viewport.selected.ownerUuid || viewport.selected.uuid) || [])
       : viewport.selected ? [viewport.selected] : [];
-    const hasNetH = Boolean(viewport.netHighlight);
     const selColor = viewport.selectionColor || 'accent';
     const useOwnColor = selColor === 'source' || (selColor === 'layer' && viewport.pcb);
     const defaultByte = useOwnColor ? 128 : 255;
@@ -788,18 +844,74 @@ class WebGL2Scene {
       );
     }
 
-    const mode = viewport.highlightMode || (viewport.isolateNet ? 'isolate' : 'dim');
-    const highlightState = !hasNetH ? 0 : mode === 'bright' ? 1 : mode === 'isolate' ? 3 : 2;
     return { hasSelected: this.activeSelIndices.length > 0, highlightState };
   }
 
-  render(viewport, helpers, moving = false, dpr = 1) {
+  compileKeyIsCurrent(viewport) {
+    const key = this.compiledKey;
+    return key?.primitives === viewport.primitives && key.length === viewport.primitives.length;
+  }
+
+  renderMotion(viewport, helpers, dpr) {
+    const camera = viewport.viewport.camera;
+    const {width, height, zoom, flipped, quarterTurns} = camera;
+    const {x, y} = camera.center;
+    const saved = this.motionRaster;
+    const frame = saved && saved.width === width && saved.height === height &&
+      saved.flipped === flipped && saved.quarterTurns === quarterTurns &&
+      saved.selection === viewport.netPrimitives && saved.selected === viewport.selected;
+    if (frame) {
+      const scale = zoom / saved.zoom;
+      const shift = camera.worldDeltaToScreen({x:saved.x-x,y:saved.y-y});
+      const left = (width - saved.rasterWidth * scale) / 2 + shift.x;
+      const top = (height - saved.rasterHeight * scale) / 2 + shift.y;
+      if (scale >= 0.65 && scale <= 2.4 && left <= 0.5 && top <= 0.5 &&
+          left + saved.rasterWidth * scale >= width - 0.5 &&
+          top + saved.rasterHeight * scale >= height - 0.5) {
+        this.canvas.style.transform = 'translate('+left+'px,'+top+'px) scale('+scale+')';
+        return true;
+      }
+    }
+    return this.renderWithMargin(viewport, helpers, true, Math.min(dpr, 1) * 0.5, 0.3);
+  }
+
+  renderWithMargin(viewport, helpers, moving, dpr, marginRatio) {
+    const camera = viewport.viewport.camera;
+    const {width,height} = camera;
+    const xMargin = Math.ceil(width * marginRatio * dpr) / dpr;
+    const yMargin = Math.ceil(height * marginRatio * dpr) / dpr;
+    const rasterWidth = width + 2 * xMargin, rasterHeight = height + 2 * yMargin;
+    const pixelWidth = Math.round(rasterWidth * dpr), pixelHeight = Math.round(rasterHeight * dpr);
+    if (pixelWidth > this.maxRasterSide || pixelHeight > this.maxRasterSide || pixelWidth * pixelHeight > 8e6) {
+      return this.render(viewport, helpers, moving, dpr);
+    }
+    // The margin is clipped by the surface. Camera coordinates and picking
+    // remain tied to the visible viewport, including at fractional DPR.
+    const rasterCamera = Object.assign(Object.create(camera), {width:rasterWidth,height:rasterHeight});
+    if (!this.render(viewport, helpers, moving, dpr, rasterCamera)) return false;
+    this.canvas.style.transform = 'translate('+(-xMargin)+'px,'+(-yMargin)+'px)';
+    this.motionRaster = this.cameraRaster(viewport, camera, rasterWidth, rasterHeight);
+    return true;
+  }
+
+  cameraRaster(viewport, camera, rasterWidth, rasterHeight) {
+    const {width,height,zoom,flipped,quarterTurns,center:{x,y}} = camera;
+    return {x,y,width,height,zoom,flipped,quarterTurns,rasterWidth,rasterHeight,
+      selection:viewport.netPrimitives,selected:viewport.selected};
+  }
+
+  render(viewport, helpers, moving = false, dpr = 1, cameraOverride) {
     if (this.failed) return false;
     const gl = this.gl;
     if (gl.isContextLost()) { this.failed = true; this.hide(); return false; }
 
-    const c = viewport.viewport.camera;
-    const w = Math.max(1, Math.round(c.width * dpr)), h = Math.max(1, Math.round(c.height * dpr));
+    const c = cameraOverride || viewport.viewport.camera;
+    if (!cameraOverride) {
+      this.motionRaster = null;
+      if (this.canvas.style.transform) this.canvas.style.transform = '';
+    }
+    const w = Math.max(1, Math.round(c.width * dpr));
+    const h = Math.max(1, Math.round(c.height * dpr));
     if (this.canvas.width !== w) this.canvas.width = w;
     if (this.canvas.height !== h) this.canvas.height = h;
     const cssW = c.width + 'px', cssH = c.height + 'px';
@@ -962,7 +1074,7 @@ class WebGL2Scene {
         gl.stencilFunc(gl.ALWAYS, 0, 0xff);
         gl.stencilOpSeparate(gl.FRONT, gl.KEEP, gl.KEEP, gl.INCR_WRAP);
         gl.stencilOpSeparate(gl.BACK, gl.KEEP, gl.KEEP, gl.DECR_WRAP);
-        gl.drawArrays(gl.TRIANGLES, poly.fanStart, poly.fanCount);
+        gl.drawElements(gl.TRIANGLES, poly.fanCount, gl.UNSIGNED_INT, poly.fanOffset);
 
         gl.colorMask(true, true, true, true);
         gl.stencilFunc(gl.NOTEQUAL, 0, 0xff);
@@ -976,7 +1088,7 @@ class WebGL2Scene {
       }
     };
 
-    drawPolys(this.bgPolys, 0);
+    drawPolys(hasSelected || highlightState ? this.bgPolys : this.bgPolyBatches, 0);
     if (this.segCount > 0) {
       bindCommon(this.segProg, this.segU, 0);
       gl.bindVertexArray(this.segVAO);
@@ -1012,6 +1124,7 @@ class WebGL2Scene {
     drawPolys(this.drillPolys, 2);
 
     gl.bindVertexArray(null);
+    if (!moving && viewport.pcb) this.motionRaster = this.cameraRaster(viewport, c, c.width, c.height);
     return true;
   }
 
@@ -1024,7 +1137,7 @@ class WebGL2Scene {
     if (this.lostHandler && this.canvas) this.canvas.removeEventListener('webglcontextlost', this.lostHandler);
     const gl = this.gl;
     if (gl) {
-      for (const b of [this.quadBuf, this.segBuf, this.shapeBuf, this.drillBuf, this.paperBuf, this.polyBuf]) {
+      for (const b of [this.quadBuf, this.segBuf, this.shapeBuf, this.drillBuf, this.paperBuf, this.polyBuf, this.polyIndexBuf]) {
         if (b) gl.deleteBuffer(b);
       }
       for (const v of [this.segVAO, this.shapeVAO, this.drillVAO, this.paperVAO, this.polyVAO]) {
@@ -1035,7 +1148,7 @@ class WebGL2Scene {
         if (p) gl.deleteProgram(p);
       }
     }
-    this.canvas?.remove();
+    this.surface?.remove();
     this.gl = null;
   }
 }
@@ -1274,6 +1387,36 @@ root.KiCadWebGL2 = KiCadWebGL2;
     return output;
   }
 
+  function createWheelZoom(){
+    let amount=0,cursor=null,lastFrame=null,lastInput=null,frames=0;
+    return {
+      add(event,pageHeight){
+        if(!Number.isFinite(event.deltaY)||!event.deltaY)return false;
+        const units=event.deltaMode===1?16:event.deltaMode===2?pageHeight:1;
+        const pixels=Math.max(-120,Math.min(120,event.deltaY*units));
+        amount=Math.max(-1.2,Math.min(1.2,amount-pixels*.0024));
+        cursor={x:event.clientX,y:event.clientY};
+        lastInput=Number.isFinite(event.timeStamp)?event.timeStamp:null;
+        return true;
+      },
+      step(time){
+        if(!amount){lastFrame=null;frames=0;return null;}
+        const aged=lastInput!==null&&time-lastInput>=180;
+        const elapsed=lastFrame===null?16:Math.max(1,Math.min(64,time-lastFrame));
+        // Large bursts still get distinct visible steps when a busy renderer drops frames.
+        const ease=Number.isFinite(time)&&(!aged||(frames<3&&Math.abs(amount)>.025));
+        const fraction=frames<3?.65:1;
+        const share=ease?amount*Math.min(fraction,-Math.expm1(-elapsed/28)):amount;
+        const step=Math.abs(amount-share)<=.001?amount:share;
+        amount-=step;lastFrame=amount&&Number.isFinite(time)?time:null;frames=amount?frames+1:0;
+        return {factor:Math.exp(step),cursor};
+      },
+      get pending(){return amount!==0;},
+      idleFor(time){return lastInput===null||!Number.isFinite(time)?0:Math.max(0,time-lastInput);},
+      clear(){amount=0;cursor=null;lastFrame=null;lastInput=null;frames=0;}
+    };
+  }
+
   class Camera {
     constructor(width=800,height=600){this.width=width;this.height=height;this.zoom=4;this.center={x:0,y:0,set(x,y){this.x=x;this.y=y;}};this.flipped=false;this.quarterTurns=0;}
     get quarterTurns(){return this._quarterTurns;}
@@ -1317,7 +1460,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       super();this.host=host;this.geometryBounds=new WeakMap();this.frameRequest=null;this.canvas=document.createElement('canvas');this.canvas.className='owned-canvas';this.canvas.tabIndex=0;this.canvas.setAttribute('aria-label','Interactive KiCad drawing; click to select, right-drag to pan, wheel to zoom');host.append(this.canvas);
 
       this.ctx=this.canvas.getContext('2d');if(!this.ctx)throw new Error('Canvas2D rendering is unavailable.');this.viewport={camera:new Camera()};this.primitives=[];this.visibleLayers=new Set();this.dark=Boolean(options.dark);this.pcb=Boolean(options.pcb);this.showPinOneMarkers=options.showPinOneMarkers!==false;this.showTerminalNumbers=options.showTerminalNumbers!==false;this.netNames=new Map();this.grid=false;this.selected=null;this.drag=null;this.netHighlight=null;this.netPrimitives=new Set();this.isolateNet=false;this.paperVisible=options.worksheet!==false;this.worksheetVisible=options.worksheet!==false;this.activeLayer='F.Cu';this.focusedLayer=null;this.layerFocusMode='dim';this.layerSnapshot=null;this.layerPresetName=null;
-      this.acceleration=options.acceleration==='off'?'off':'auto';this.motion=null;this.motionSnapshot=null;this.motionSnapshotState=null;this.motionActive=false;this.motionFailed=false;this.motionTimer=null;this.wheelMotion=false;
+      this.acceleration=options.acceleration==='off'?'off':'auto';this.motion=null;this.motionSnapshot=null;this.motionSnapshotState=null;this.motionActive=false;this.motionFailed=false;this.motionTimer=null;this.wheelMotion=false;this.wheelZoom=createWheelZoom();
 
       this.layers={query_point:at=>this.query(at).map(p=>({bbox:{context:{uuid:p.uuid,reference:p.reference,kind:p.kind,name:p.name,pinNumber:p.pinNumber,pinName:p.pinName,ownerUuid:p.ownerUuid,connectPoint:p.connectPoint,parent:p.ownerUuid?{uuid:p.ownerUuid}:null},primitive:p}}))};
 
@@ -1333,15 +1476,23 @@ root.KiCadWebGL2 = KiCadWebGL2;
 
       listen('click',e=>{if(e.pointerType==='touch'&&this.touchNetPick?.(e))return;const r=this.canvas.getBoundingClientRect(),at=this.viewport.camera.screen_to_world({x:e.clientX-r.left,y:e.clientY-r.top});const hit=this.query(at)[0];this.select(hit?{primitive:hit,context:{uuid:hit.uuid,reference:hit.reference,kind:hit.kind,name:hit.name,pinNumber:hit.pinNumber,pinName:hit.pinName,ownerUuid:hit.ownerUuid,connectPoint:hit.connectPoint,parent:hit.ownerUuid?{uuid:hit.ownerUuid}:null}}:null,{multi:Boolean(e.ctrlKey||e.metaKey||e.shiftKey),individual:Boolean(e.shiftKey&&!e.ctrlKey&&!e.metaKey)});});
 
-      listen('wheel',e=>{e.preventDefault();const r=this.canvas.getBoundingClientRect(),p={x:e.clientX-r.left,y:e.clientY-r.top},c=this.viewport.camera,before=c.screen_to_world(p);c.zoom=Math.max(.001,Math.min(10000,c.zoom* Math.exp(-Math.max(-100,Math.min(100,e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?c.height:1)))*.004)));const after=c.screen_to_world(p);c.center.x+=before.x-after.x;c.center.y+=before.y-after.y;if(typeof setTimeout==='function'){this.wheelMotion=true;if(this.motionTimer!==null)clearTimeout(this.motionTimer);this.motionTimer=setTimeout(()=>this.finishMotion(),120);}this.requestDraw();},{passive:false});
+      listen('wheel',event=>{
+        if(!this.wheelZoom.add(event,this.viewport.camera.height))return;
+        event.preventDefault();
+        if(typeof requestAnimationFrame!=='function'){this.applyWheelZoom();this.draw();return;}
+        this.wheelMotion=true;
+        if(this.motionTimer!==null)clearTimeout(this.motionTimer);
+        this.motionTimer=null;
+        this.requestDraw();
+      },{passive:false});
 
       listen('contextmenu',e=>e.preventDefault());
 
-      this.observer=new ResizeObserver(()=>{this.resize();this.draw();});this.observer.observe(host);this.resize();
+      this.observer=new ResizeObserver(()=>{if(this.resize())this.draw();});this.observer.observe(host);this.resize();
 
     }
 
-    resize(){const r=this.host.getBoundingClientRect(),c=this.viewport.camera;c.width=Math.max(1,r.width);c.height=Math.max(1,r.height);const dpr=globalThis.devicePixelRatio||1;const width=Math.max(1,Math.round(c.width*dpr)),height=Math.max(1,Math.round(c.height*dpr));if(this.canvas.width!==width)this.canvas.width=width;if(this.canvas.height!==height)this.canvas.height=height;const cssWidth=c.width+'px',cssHeight=c.height+'px';if(this.canvas.style.width!==cssWidth)this.canvas.style.width=cssWidth;if(this.canvas.style.height!==cssHeight)this.canvas.style.height=cssHeight;if(this.pendingFit&&r.width>1&&r.height>1){const pending=this.pendingFit;this.pendingFit=null;if(pending==='page')this.zoom_to_page();else if(pending==='board')this.zoom_to_board();else c.bbox=pending;}}
+    resize(){const r=this.host.getBoundingClientRect(),c=this.viewport.camera;const previousWidth=c.width,previousHeight=c.height;c.width=Math.max(1,r.width);c.height=Math.max(1,r.height);const dpr=globalThis.devicePixelRatio||1;const width=Math.max(1,Math.round(c.width*dpr)),height=Math.max(1,Math.round(c.height*dpr));const changed=c.width!==previousWidth||c.height!==previousHeight||this.canvas.width!==width||this.canvas.height!==height;if(this.canvas.width!==width)this.canvas.width=width;if(this.canvas.height!==height)this.canvas.height=height;const cssWidth=c.width+'px',cssHeight=c.height+'px';if(this.canvas.style.width!==cssWidth)this.canvas.style.width=cssWidth;if(this.canvas.style.height!==cssHeight)this.canvas.style.height=cssHeight;if(this.pendingFit&&r.width>1&&r.height>1){const pending=this.pendingFit;this.pendingFit=null;if(pending==='page')this.zoom_to_page();else if(pending==='board')this.zoom_to_board();else c.bbox=pending;return true;}return changed;}
 
     fitBounds(box){
       if(!box||![box.x,box.y,box.w,box.h].every(Number.isFinite)||box.w<=0||box.h<=0)return false;
@@ -1403,7 +1554,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       if(!owner||p.kind==='footprint-hit')continue;
       const list=this.ownedGeometry.get(owner)||[];
       list.push(p);this.ownedGeometry.set(owner,list);
-    }this.maxPadExtent=hasUnmeasuredPad?Infinity:maxPad;if(value?.length>=512&&typeof root.requestIdleCallback==='function')this._spatialWarmHandle=root.requestIdleCallback(()=>{this._spatialWarmHandle=null;if(!this.disposed&&this._primitives===value&&!this.spatialIndex)this.spatialIndex=new SpatialIndex(this.primitives,this.geometryBounds);},{timeout:800});}
+    }this.maxPadExtent=hasUnmeasuredPad?Infinity:maxPad;if(value?.length>=512&&typeof root.requestIdleCallback==='function')this._spatialWarmHandle=root.requestIdleCallback(()=>{this._spatialWarmHandle=null;if(!this.disposed&&!this.isMoving()&&this._primitives===value&&!this.spatialIndex)this.spatialIndex=new SpatialIndex(this.primitives,this.geometryBounds);},{timeout:800});}
     releaseImages(){for(const entry of this.images?.values()||[]){if(!entry.image)continue;entry.image.onload=entry.image.onerror=null;entry.image.src='';}this.images=new Map();this.imagePixels=0;}
     imageResource(p){
       if(this.images.has(p))return this.images.get(p);
@@ -1626,9 +1777,18 @@ root.KiCadWebGL2 = KiCadWebGL2;
       this.ctx.drawImage(this.motionSnapshot,rect.x,rect.y,rect.width,rect.height);
       return true;
     }
-    bitmapMotionFrame(){
+    bitmapMotionFrame(requireCoverage=false){
       if(this.disposed||this.acceleration==='off'||this.renderPrimitives||this.primitives.length<256||typeof document==='undefined'||typeof this.ctx?.drawImage!=='function'||!(this.canvas.width>0&&this.canvas.height>0))return false;
       const state=this.cameraState(),dpr=globalThis.devicePixelRatio||1;
+      const saved=this.bitmapSnapshot?.state||this.bitmapCamera||state;
+      if(requireCoverage&&!this.bitmapCamera&&!this.bitmapSnapshot)return false;
+      if(saved.flipped!==state.flipped||saved.quarterTurns!==state.quarterTurns)return false;
+      const scale=state.zoom/saved.zoom;
+      if(!(scale>0.18&&scale<5.5)){this.bitmapSnapshot=null;return false;}
+      const delta=this.viewport.camera.worldDeltaToScreen({x:saved.x-state.x,y:saved.y-state.y});
+      const cx=this.canvas.width/2,cy=this.canvas.height/2;
+      const left=cx*(1-scale)+delta.x*dpr,top=cy*(1-scale)+delta.y*dpr;
+      if(requireCoverage&&(left>1||top>1||left+this.canvas.width*scale<this.canvas.width-1||top+this.canvas.height*scale<this.canvas.height-1))return false;
       if(!this.bitmapSnapshot){
         try{
           if(!this._snapshotCanvas)this._snapshotCanvas=document.createElement('canvas');
@@ -1638,19 +1798,12 @@ root.KiCadWebGL2 = KiCadWebGL2;
           const sctx=snap.getContext('2d');
           if(!sctx||typeof sctx.drawImage!=='function')return false;
           sctx.setTransform(1,0,0,1,0,0);sctx.drawImage(this.canvas,0,0);
-          this.bitmapSnapshot={canvas:snap,state,dpr};
+          this.bitmapSnapshot={canvas:snap,state:saved};
         }catch{this.bitmapSnapshot=null;return false;}
       }
-      const saved=this.bitmapSnapshot.state;
-      if(saved.flipped!==state.flipped||saved.quarterTurns!==state.quarterTurns)return false;
-      const scale=state.zoom/saved.zoom;
-      if(!(scale>0.18&&scale<5.5)){this.bitmapSnapshot=null;return false;}
       const ctx=this.ctx;
       ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle=this.background();ctx.fillRect(0,0,this.canvas.width,this.canvas.height);
-      const dx=(saved.x-state.x)*state.zoom*(state.flipped?-1:1)*dpr;
-      const dy=(saved.y-state.y)*state.zoom*dpr;
-      const cx=this.canvas.width/2,cy=this.canvas.height/2;
-      ctx.setTransform(scale,0,0,scale,cx+dx-cx*scale,cy+dy-cy*scale);
+      ctx.setTransform(scale,0,0,scale,left,top);
       ctx.drawImage(this.bitmapSnapshot.canvas,0,0);
       ctx.setTransform(1,0,0,1,0,0);
       return true;
@@ -1662,42 +1815,65 @@ root.KiCadWebGL2 = KiCadWebGL2;
       if(!this.motion.show(state,dpr)){this.motion.saved=null;if(!this.prepareMotion()||!this.motion.show(state,dpr))return false;}
       this.canvas.style.opacity='0';this.motionActive=true;return true;
     }
-    finishMotion(){this.bitmapSnapshot=null;if(this.motionTimer!==null){clearTimeout(this.motionTimer);this.motionTimer=null;}if(this.frameRequest!==null&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(this.frameRequest);this.frameRequest=null;this.wheelMotion=false;if(!this.disposed)this.draw();}
+    applyWheelZoom(time){
+      const step=this.wheelZoom.step(time);
+      if(!step)return;
+      const rect=this.canvas.getBoundingClientRect(),camera=this.viewport.camera;
+      const cursor={x:step.cursor.x-rect.left,y:step.cursor.y-rect.top};
+      const before=camera.screen_to_world(cursor);
+      camera.zoom=Math.max(.001,Math.min(10000,camera.zoom*step.factor));
+      const after=camera.screen_to_world(cursor);
+      camera.center.x+=before.x-after.x;camera.center.y+=before.y-after.y;
+    }
+    finishMotion(){this.applyWheelZoom();this.bitmapSnapshot=null;if(this.motionTimer!==null){clearTimeout(this.motionTimer);this.motionTimer=null;}if(this.frameRequest!==null&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(this.frameRequest);this.frameRequest=null;this.wheelMotion=false;if(!this.disposed)this.draw();}
     isMoving(){return Boolean(this.drag?.moved||this.wheelMotion||this.touchMotion);}
     canUseWebGL2(){
       return !this.disposed&&this.viewport.camera.width>1&&this.viewport.camera.height>1&&this.acceleration!=='off'&&!this.webglFailed&&!this.renderPrimitives&&this.paint===Viewport.prototype.paint&&Boolean(root.KiCadWebGL2?.WebGL2Scene);
     }
-    drawWebGL(moving=false){
+    drawWebGL(moving=false,allowRaster=true){
       if(!this.canUseWebGL2())return false;
       try{
         if(!this.webgl){
-          if(this.host?.style&&!this.host.style.position)this.host.style.position='relative';
+          // Preserve a host positioned by its stylesheet. Making an absolute
+          // viewer relative can size it from its canvas and loop on resize.
+          const hostStyle=root.getComputedStyle?.(this.host);
+          if(this.host?.style&&(hostStyle?.position==='static'||(!hostStyle&&!this.host.style.position))){
+            this.host.style.position='relative';
+          }
           this.canvas.style.position='relative';this.canvas.style.zIndex='1';
           this.webgl=new root.KiCadWebGL2.WebGL2Scene(this.host,()=>{this.webglFailed=true;this.webgl=null;this.requestDraw();});
         }
         const started=root.performance?.now?.();
         const dpr=globalThis.devicePixelRatio||1;
-        if(!this.webgl.render(this,{layerColors:root.KiCadLayerColors,pinOneColor:root.KiCadPCBRenderer?.pinOneColor,schematicColor,objectCategory,points},moving,dpr))return false;
+        const helpers={layerColors:root.KiCadLayerColors,pinOneColor:root.KiCadPCBRenderer?.pinOneColor,schematicColor,objectCategory,points};
+        const canReuse=allowRaster&&this.pcb&&this.primitives.length>=512&&!this.grid;
+        const reuseRaster=canReuse&&moving&&this.webgl.compileKeyIsCurrent(this);
+        if(reuseRaster){
+          if(!this.webgl.renderMotion(this,helpers,dpr))return false;
+        }else if(canReuse&&!moving){
+          if(!this.webgl.renderWithMargin(this,helpers,false,dpr,0.18))return false;
+        }else if(!this.webgl.render(this,helpers,moving,dpr))return false;
         const c=this.viewport.camera,ctx=this.ctx;
-        ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,this.canvas.width,this.canvas.height);ctx.setTransform(dpr,0,0,dpr,0,0);
+        if(!reuseRaster||!this.rasterOverlayCleared){
+          ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,this.canvas.width,this.canvas.height);ctx.setTransform(dpr,0,0,dpr,0,0);
+        }
+        this.rasterOverlayCleared=reuseRaster;
         if(!this.pcb)this.drawGrid();
         const overlays=this.webgl.overlays||[],view=c.bbox,camZ=c.zoom;
-        const skipDenseText=moving&&this.pcb&&this.primitives.length>5000&&camZ<8;
-        if(!skipDenseText&&overlays.length){
+        if(!reuseRaster&&overlays.length){
           const picked=new Set(this.selected?.kind==='footprint-hit'?(this.ownedGeometry.get(this.selected.ownerUuid||this.selected.uuid)||[]):this.selected?[this.selected]:[]);
-          let paintedText=0;
           const dnpSymbols=this.dnpSymbolIds;
           for(let i=0;i<overlays.length;i++){
             const p=overlays[i],matches=this.netPrimitives.has(p)||(!this.netHighlight&&picked.has(p));
             const minTextPx=this.pcb&&overlays.length>1500?4.2:this.pcb&&overlays.length>500?3.0:1.8;
-            if(p.type==='text'&&!matches&&((p.fontHeight||p.size||1.27)*camZ<minTextPx||(moving&&this.pcb&&overlays.length>500&&paintedText>=320)))continue;
+            if(p.type==='text'&&!matches&&((p.fontHeight||p.size||1.27)*camZ<minTextPx||
+                (moving&&this.pcb&&overlays.length>500)))continue;
             if((p.frame&&!this.paperVisible)||(!p.frame&&p.layer&&!this.visibleLayers.has(p.layer))||!this.geometryVisible(p))continue;
             const dim=this.netHighlight&&!p.frame&&!matches,layerDim=this.focusedLayer&&!matches&&!p.frame&&p.layer!==this.focusedLayer;
             if(layerDim&&this.layerFocusMode==='isolate'&&p.layer!=='Edge.Cuts')continue;
             if(dim&&this.isolateNet&&p.layer!=='Edge.Cuts')continue;
             if(p.type==='text'&&overlays.length>500&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&!Number.isFinite(p.maxTextWidth)){const s=this.textMaxSpan(p,camZ);if(p.x+s<view.x||p.x-s>view.x+view.w||p.y+s<view.y||p.y-s>view.y+view.h)continue;}
             if(!this.inView(p,view))continue;
-            if(p.type==='text')paintedText++;
             const netColor=this.netClassColors?.get(p)||null;
             const color=matches?(this.selectionColor==='layer'&&this.pcb&&p.layer?root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color:this.selectionColor!=='source'&&this.selectionColor!=='layer'?root.KiCadWebGL2.selectionAccent(this):netColor):netColor;
             const opacity=Math.min(dim&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(this.pcb?.045:.38):1,layerDim?.18:1);
@@ -1723,15 +1899,29 @@ root.KiCadWebGL2 = KiCadWebGL2;
     requestDraw(){
       if(typeof requestAnimationFrame!=='function'){this.draw();return;}
       if(this.frameRequest!==null)return;
-      this.frameRequest=requestAnimationFrame(()=>{
+      this.frameRequest=requestAnimationFrame(time=>{
         this.frameRequest=null;
         if(this.disposed)return;
-        if(this.canvas.hidden){this.webgl?.hide();this.motion?.hide();if(this.hoverCanvas)this.hoverCanvas.hidden=true;return;}
+        if(this.canvas.hidden){this.wheelZoom.clear();this.wheelMotion=false;this.webgl?.hide();this.motion?.hide();if(this.hoverCanvas)this.hoverCanvas.hidden=true;return;}
+        if(this.wheelMotion){
+          this.applyWheelZoom(time);
+          if(this.wheelZoom.pending)this.requestDraw();
+          else{
+            const remaining=140-this.wheelZoom.idleFor(time);
+            if(remaining<=0){
+              this.finishMotion();
+              return;
+            }
+            if(this.motionTimer===null)this.motionTimer=setTimeout(()=>this.finishMotion(),remaining);
+          }
+        }
         if(!this.isMoving()){this.draw();return;}
         this.setHoverNet(null);
         if(this.hoverCanvas)this.hoverCanvas.hidden=true;
         if(this.drawWebGL(true)){this.dispatchEvent(new CustomEvent('kicad:viewframe'));return;}
-        if(!this.motionFrame()){
+        if(this.wheelMotion&&this.paint===Viewport.prototype.paint&&this.bitmapMotionFrame(true)){
+          this.motion?.hide();this.canvas.style.opacity='';this.motionActive=false;
+        }else if(!this.motionFrame()){
           this.motion?.hide();this.canvas.style.opacity='';this.motionActive=false;
           const useFastBitmap=this._hasDrawnFrame&&this.paint===Viewport.prototype.paint;
           if(useFastBitmap&&this.bitmapMotionFrame()){/* zero-stall viewport snapshot */}
@@ -1807,20 +1997,22 @@ root.KiCadWebGL2 = KiCadWebGL2;
       const shown=canvas=>canvas&&win.getComputedStyle(canvas).display!=='none'&&
         win.getComputedStyle(canvas).visibility==='visible'&&Number(win.getComputedStyle(canvas).opacity)>0;
       if(shown(this.webgl?.canvas)){
-        if(!this.drawWebGL(this.isMoving()))throw Error('The active layout graphics could not be captured.');
+        if(!this.drawWebGL(this.isMoving(),false))throw Error('The active layout graphics could not be captured.');
       }else if(shown(this.motion?.canvas)&&!this.motionFrame()){
         throw Error('The moving viewport could not be captured. Try again once it settles.');
       }
       return [this.webgl?.canvas,this.motion?.canvas,this.canvas,this.hoverCanvas].filter(shown);
     }
     draw(){
+      this.rasterOverlayCleared=false;
       this.setHoverNet(null);
+      this.wheelZoom.clear();this.bitmapSnapshot=null;this.bitmapCamera=null;
       if(this.motionTimer!==null){clearTimeout(this.motionTimer);this.motionTimer=null;}this.wheelMotion=false;
       this.motionSnapshotState=null;
       if(!this.canUseMotionTexture())this.releaseMotion();
       this.motion?.hide();if(this.motion)this.motion.saved=null;this.canvas.style.opacity='';this.motionActive=false;
       if(!this.canvas.hidden){
-        if(!this.drawWebGL(false)){this.webgl?.hide();this.drawGeometry();}
+        if(!this.drawWebGL(false)){this.webgl?.hide();this.drawGeometry();this.bitmapCamera=this.cameraState();}
       }else{this.webgl?.hide();if(this.hoverCanvas)this.hoverCanvas.hidden=true;return;}
       if(this.hoverParts?.length)this.paintHover();
     }
@@ -2004,7 +2196,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
     for(const primitive of primitives)if(!view||painter.inView(primitive,view))painter.paint(primitive,{color});
   }
 
-  root.KiCadOwnedCanvas={paintBoardPrimitives,netLabels,Camera,arcThrough,bounds,hitPrimitive,primitiveDistance,schematicColor,objectTypes,objectCategory,objectVisible,mount:(host,options)=>new Viewport(host,options)};
+  root.KiCadOwnedCanvas={paintBoardPrimitives,netLabels,Camera,createWheelZoom,arcThrough,bounds,hitPrimitive,primitiveDistance,schematicColor,objectTypes,objectCategory,objectVisible,mount:(host,options)=>new Viewport(host,options)};
 
   if(typeof module==='object'&&module.exports)module.exports=root.KiCadOwnedCanvas;
 
