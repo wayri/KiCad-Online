@@ -60,25 +60,13 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 - **Bus & Subsheet Tracing on Dense Boards:** Search `DATA[0..7]`, `SPI{MOSI MISO SCK CS}`, `${VAR}` variables, or component properties and highlight entire buses or groups in one click at 60 FPS.
 - **Assembly, Manufacturing & PrintView Packages:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, and export revision-pinned PrintView mechanical drawing packages (PDF/SVG/JSON) without modifying source CAD files.
 
-## Performance Benchmarks (`v0.20.8` WebGL2 vs. KiCanvas)
+## Layout performance benchmarks
 
-![KiCad Online v0.20.8 vs KiCanvas Pan, Zoom, Memory and Cross-Selection Benchmarks](docs/images/0.20.8/benchmark-0.20.8-kicanvas.svg)
+KiCad Online 0.50.3, KiCad WebView 1.2.7, KiCanvas, HuaQiu ECAD Viewer, and KiCad Prism ran on six public PCBs in the same hardware-accelerated Chrome workload.
 
-Measured in Microsoft Edge (`1600×960`, `deviceScaleFactor=1`) via CDP over an identical 3-second gesture sweep (`1.5s` pan + `1.5s` wheel zoom) using `requestAnimationFrame` deltas:
+[![Layout benchmark matrix grouped by PCB, with winners marked](docs/images/0.50.3/layout-benchmark-matrix.svg)](docs/BENCHMARKS.md#layout-benchmark-matrix)
 
-| Board | Viewer / Build | Cold Load | Median FPS | p95 / p99 Frame | Jank (>33 ms) | Cross-Select | JS Heap |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **wayri/KERO** (726 KB PCB) | KiCad Online `v0.20.3` (baseline) | — | 30.12 FPS | 57.61 ms / — | 51.96% | — | 105.21 MB |
-| **wayri/KERO** (726 KB PCB) | **KiCad Online `v0.20.8` (WebGL2)** | **0.16 s** | **59.88 FPS** *(120.5 @120Hz)* | **16.80 / 17.00 ms** *(8.6 ms @120Hz)* | **0.00%** | **0.27 ms** | **10.76 MB** |
-| **wayri/KERO** (726 KB PCB) | KiCanvas (`kicanvas.org`, 2D WebGL2) | — | 59.88 FPS | 17.20 / 17.40 ms | 0.00% | — | 9.12 MB |
-| **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | KiCad Online (WebGL 1.5× overscan) | — | 59.88 FPS | 156.82 / 266.69 ms | 8.41% | — | 32.23 MB |
-| **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | **KiCad Online `v0.20.8` (WebGL2)** | **0.33 s** | **59.88 FPS** *(120.5 @120Hz)* | **16.80 / 17.00 ms** | **0.56%** *(0% @120Hz)* | **1.73 ms** | **21.45 MB** |
-| **OLIMEX/ESP32-P4-DevKit** (3.17 MB) | KiCanvas (`kicanvas.org`, 2D WebGL2) | — | 59.88 FPS | 16.80 / 16.90 ms | 0.00% | — | 38.37 MB |
-| **BerkeleyLab/Marble** (42 MB, 205k prims) | KiCad Online (unbatched baseline) | — | — | 66.60 ms / — | 22.27% | — | — |
-| **BerkeleyLab/Marble** (42 MB, 205k prims) | **KiCad Online `v0.20.8` (WebGL2)** | **2.08 s local** *(8.23 s remote)* | **59.88 FPS** *(119.1 @120Hz)* | **16.80 / 33.30 ms** | **1.69%** | **5.10 ms** | **211.54 MB** |
-| **BerkeleyLab/Marble** (42 MB, 205k prims) | KiCanvas (`kicanvas.org`, 2D WebGL2) | 12.42 s remote | 59.88 FPS | 17.00 / 17.40 ms | 0.00% | — | 152.42 MB |
-
-*Measured live in Microsoft Edge CDP (`1600×960`, DPR 1) on public boards. Instanced WebGL2 SDF + stencil zone rendering (`0.5–3.0 ms` median GPU draw) and `O(1)` indexed selection (`R8` GPU mask) give `v0.20.8` `0.00%` jank on KERO, `44%` lower JS heap than `kicanvas.org` on ESP32-P4 (`21.45 MB` vs `38.37 MB`), `2.08 s` local load (`8.23 s` remote vs `12.42 s` KiCanvas) on the 42 MB / 205k-primitive Marble PCB, and `0.27–5.10 ms` cross-probing while retaining interactive 3D, 1,006-part BoM/assembly, PrintView, Gerbers, and visual review.*
+The [benchmark matrix](docs/BENCHMARKS.md#layout-benchmark-matrix) lists every viewer’s median and observed range for first drawing, wheel response, final redraw, and JavaScript heap. The report includes all 90 trials, board screenshots, and the separately measured Schematic and selected-net 3D results.
 
 ## Feature Comparison
 

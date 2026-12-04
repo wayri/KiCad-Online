@@ -30,9 +30,13 @@ Pan, zoom, flip the board, focus individual copper layers, enable **Pin / pad nu
 
 ![View and page setup with copper net names, pad numbers, and proportional UI scale](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/copper-net-names.jpg)
 
-## Performance Benchmarks (WebGL2 vs. KiCanvas)
+## Layout performance benchmarks
 
-![KiCad Online WebGL2 vs KiCanvas Pan, Zoom, Memory and Cross-Selection Benchmarks](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.20.8/benchmark-0.20.8-kicanvas.png)
+The six-board benchmark compares KiCad Online 0.50.3 with KiCad WebView, KiCanvas, HuaQiu ECAD Viewer, and KiCad Prism. The results measure browser Layout workloads.
+
+![Benchmark matrix grouped by PCB with winners marked](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.50.3/layout-benchmark-matrix.png)
+
+[Benchmark tables, methodology, and PCB screenshots](https://github.com/wayri/KiCad-Online/blob/main/docs/BENCHMARKS.md)
 
 ## BoM Manager & Assembly
 
