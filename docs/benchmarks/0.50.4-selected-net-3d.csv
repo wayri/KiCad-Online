@@ -1,0 +1,19 @@
+board,trial,gesture,net,selectedPrimitives,sampleCount,frameGapP95Ms,maximumFrameGapMs
+Jumperless V5,1,zoom,GND,4423,79,8.7,608.1
+Jumperless V5,1,pan,GND,4423,89,16.4,17.7
+Jumperless V5,1,orbit,GND,4423,90,8.6,16.4
+Marble,1,zoom,GND,6052,80,16.9,17.0
+Marble,1,pan,GND,6052,88,16.6,18.1
+Marble,1,orbit,GND,6052,83,16.5,16.6
+Jumperless V5,2,zoom,GND,4423,84,8.6,83.3
+Jumperless V5,2,pan,GND,4423,92,8.6,17.5
+Jumperless V5,2,orbit,GND,4423,91,8.6,8.7
+Marble,2,zoom,GND,6052,78,16.8,33.3
+Marble,2,pan,GND,6052,97,8.6,8.8
+Marble,2,orbit,GND,6052,91,8.6,8.7
+Jumperless V5,3,zoom,GND,4423,83,8.6,74.9
+Jumperless V5,3,pan,GND,4423,94,8.6,16.6
+Jumperless V5,3,orbit,GND,4423,91,8.6,9.6
+Marble,3,zoom,GND,6052,77,16.8,33.5
+Marble,3,pan,GND,6052,97,8.6,16.6
+Marble,3,orbit,GND,6052,86,16.4,16.8
