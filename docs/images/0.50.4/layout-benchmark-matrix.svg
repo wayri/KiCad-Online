@@ -1,0 +1,254 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1376" height="982" viewBox="0 0 1376 982" role="img" aria-labelledby="title description">
+<title id="title">PCB Layout browser benchmarks with lowest medians marked</title>
+<desc id="description">Six PCB groups with three rows each: viewport readiness, wheel p95, and final draw. Each viewer cell shows median and observed minimum to maximum in milliseconds. See the benchmark document for the full accessible table.</desc>
+<style>text{font-family:system-ui,Arial,sans-serif;fill:#eef4fa}.title{font-size:30px;font-weight:700}.muted{font-size:15px;fill:#9fb2c7}.header{font-size:18px;font-weight:650}.board{font-size:18px;font-weight:700;fill:#dce9ff}.metric{font-size:16px;fill:#c0cddb}.median{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}.range{font:13px ui-monospace,monospace;fill:#94a9bf}.win{fill:#8de6bf;font-weight:700}</style>
+<rect width="1376" height="982" rx="14" fill="#111821"/>
+<text x="25" y="43" class="title" >PCB layout performance</text>
+<text x="26" y="70" class="muted" >Chrome 158 · Intel Arc 140T · median [min–max] in milliseconds · three trials per board and viewer</text>
+<text x="1351" y="43" class="win" text-anchor="end">◆  Lowest median</text>
+<rect x="24" y="86" width="1328" height="50" rx="7" fill="#202d3c"/>
+<text x="39" y="118" class="header" >Metric</text>
+<text x="331" y="111" class="header" text-anchor="middle">KiCad Online</text>
+<text x="331" y="129" class="muted" text-anchor="middle">0.50.4</text>
+<text x="557" y="111" class="header" text-anchor="middle">KiCad WebView</text>
+<text x="557" y="129" class="muted" text-anchor="middle">1.2.7</text>
+<text x="783" y="118" class="header" text-anchor="middle">KiCanvas</text>
+<text x="1009" y="111" class="header" text-anchor="middle">HuaQiu</text>
+<text x="1009" y="129" class="muted" text-anchor="middle">ECAD Viewer</text>
+<text x="1235" y="111" class="header" text-anchor="middle">KiCAD Prism</text>
+<text x="1235" y="129" class="muted" text-anchor="middle">browser bundle</text>
+<rect x="24" y="146" width="1328" height="128" rx="8" fill="#1a2430"/>
+<rect x="24" y="146" width="1328" height="29" rx="6" fill="#2a3b52"/>
+<text x="39" y="167" class="board" >KERO Encoder</text>
+<path d="M24 175H1352" stroke="#334255"/>
+<text x="39" y="197" class="metric" >Viewport ready</text>
+<path d="M219 175v33" stroke="#263647"/>
+<text x="331" y="197" text-anchor="middle"><tspan class="median">533</tspan><tspan class="range"> [330–541]</tspan></text>
+<path d="M445 175v33" stroke="#263647"/>
+<text x="557" y="197" text-anchor="middle"><tspan class="median">266</tspan><tspan class="range"> [172–281]</tspan></text>
+<path d="M671 175v33" stroke="#263647"/>
+<text x="783" y="197" text-anchor="middle"><tspan class="median">271</tspan><tspan class="range"> [220–301]</tspan></text>
+<rect x="917" y="178" width="184" height="27" rx="5" fill="#214337"/>
+<text x="1009" y="197" text-anchor="middle"><tspan class="median win">◆ 208</tspan><tspan class="range"> [151–236]</tspan></text>
+<path d="M1123 175v33" stroke="#263647"/>
+<text x="1235" y="197" text-anchor="middle"><tspan class="median">307</tspan><tspan class="range"> [262–335]</tspan></text>
+<path d="M24 208H1352" stroke="#334255"/>
+<text x="39" y="230" class="metric" >Wheel p95</text>
+<path d="M219 208v33" stroke="#263647"/>
+<text x="331" y="230" text-anchor="middle"><tspan class="median">35</tspan><tspan class="range"> [31.5–37.8]</tspan></text>
+<rect x="465" y="211" width="184" height="27" rx="5" fill="#214337"/>
+<text x="557" y="230" text-anchor="middle"><tspan class="median win">◆ 21.6</tspan><tspan class="range"> [21.2–31.3]</tspan></text>
+<path d="M671 208v33" stroke="#263647"/>
+<text x="783" y="230" text-anchor="middle"><tspan class="median">302</tspan><tspan class="range"> [22.5–324.2]</tspan></text>
+<path d="M897 208v33" stroke="#263647"/>
+<text x="1009" y="230" text-anchor="middle"><tspan class="median">22.1</tspan><tspan class="range"> [20.8–22.4]</tspan></text>
+<path d="M1123 208v33" stroke="#263647"/>
+<text x="1235" y="230" text-anchor="middle"><tspan class="median">35.2</tspan><tspan class="range"> [26.2–328.3]</tspan></text>
+<path d="M24 241H1352" stroke="#334255"/>
+<text x="39" y="263" class="metric" >Final draw</text>
+<path d="M219 241v33" stroke="#263647"/>
+<text x="331" y="263" text-anchor="middle"><tspan class="median">103</tspan><tspan class="range"> [102–109]</tspan></text>
+<path d="M445 241v33" stroke="#263647"/>
+<text x="557" y="263" text-anchor="middle"><tspan class="median">159</tspan><tspan class="range"> [145–167]</tspan></text>
+<rect x="691" y="244" width="184" height="27" rx="5" fill="#214337"/>
+<text x="783" y="263" text-anchor="middle"><tspan class="median win">◆ 12</tspan><tspan class="range"> [10–15]</tspan></text>
+<rect x="917" y="244" width="184" height="27" rx="5" fill="#214337"/>
+<text x="1009" y="263" text-anchor="middle"><tspan class="median win">◆ 12</tspan><tspan class="range"> [11–17]</tspan></text>
+<path d="M1123 241v33" stroke="#263647"/>
+<text x="1235" y="263" text-anchor="middle"><tspan class="median">16</tspan><tspan class="range"> [15–26]</tspan></text>
+<rect x="24" y="284" width="1328" height="128" rx="8" fill="#1a2430"/>
+<rect x="24" y="284" width="1328" height="29" rx="6" fill="#2a3b52"/>
+<text x="39" y="305" class="board" >CM5 Minima</text>
+<path d="M24 313H1352" stroke="#334255"/>
+<text x="39" y="335" class="metric" >Viewport ready</text>
+<path d="M219 313v33" stroke="#263647"/>
+<text x="331" y="335" text-anchor="middle"><tspan class="median">437</tspan><tspan class="range"> [407–488]</tspan></text>
+<rect x="465" y="316" width="184" height="27" rx="5" fill="#214337"/>
+<text x="557" y="335" text-anchor="middle"><tspan class="median win">◆ 265</tspan><tspan class="range"> [264–573]</tspan></text>
+<path d="M671 313v33" stroke="#263647"/>
+<text x="783" y="335" text-anchor="middle"><tspan class="median">922</tspan><tspan class="range"> [820–1,557]</tspan></text>
+<path d="M897 313v33" stroke="#263647"/>
+<text x="1009" y="335" text-anchor="middle"><tspan class="median">895</tspan><tspan class="range"> [501–972]</tspan></text>
+<path d="M1123 313v33" stroke="#263647"/>
+<text x="1235" y="335" text-anchor="middle"><tspan class="median">427</tspan><tspan class="range"> [380–460]</tspan></text>
+<path d="M24 346H1352" stroke="#334255"/>
+<text x="39" y="368" class="metric" >Wheel p95</text>
+<path d="M219 346v33" stroke="#263647"/>
+<text x="331" y="368" text-anchor="middle"><tspan class="median">36.9</tspan><tspan class="range"> [34.1–468.7]</tspan></text>
+<path d="M445 346v33" stroke="#263647"/>
+<text x="557" y="368" text-anchor="middle"><tspan class="median">30.2</tspan><tspan class="range"> [23.9–319.1]</tspan></text>
+<rect x="691" y="349" width="184" height="27" rx="5" fill="#214337"/>
+<text x="783" y="368" text-anchor="middle"><tspan class="median win">◆ 24.1</tspan><tspan class="range"> [23.7–314.2]</tspan></text>
+<path d="M897 346v33" stroke="#263647"/>
+<text x="1009" y="368" text-anchor="middle"><tspan class="median">24.7</tspan><tspan class="range"> [23.5–37.3]</tspan></text>
+<path d="M1123 346v33" stroke="#263647"/>
+<text x="1235" y="368" text-anchor="middle"><tspan class="median">109.4</tspan><tspan class="range"> [88.9–306.9]</tspan></text>
+<path d="M24 379H1352" stroke="#334255"/>
+<text x="39" y="401" class="metric" >Final draw</text>
+<path d="M219 379v33" stroke="#263647"/>
+<text x="331" y="401" text-anchor="middle"><tspan class="median">102</tspan><tspan class="range"> [100–103]</tspan></text>
+<path d="M445 379v33" stroke="#263647"/>
+<text x="557" y="401" text-anchor="middle"><tspan class="median">147</tspan><tspan class="range"> [141–149]</tspan></text>
+<path d="M671 379v33" stroke="#263647"/>
+<text x="783" y="401" text-anchor="middle"><tspan class="median">24</tspan><tspan class="range"> [15–25]</tspan></text>
+<path d="M897 379v33" stroke="#263647"/>
+<text x="1009" y="401" text-anchor="middle"><tspan class="median">14</tspan><tspan class="range"> [7–18]</tspan></text>
+<rect x="1143" y="382" width="184" height="27" rx="5" fill="#214337"/>
+<text x="1235" y="401" text-anchor="middle"><tspan class="median win">◆ 13</tspan><tspan class="range"> [12–25]</tspan></text>
+<rect x="24" y="422" width="1328" height="128" rx="8" fill="#1a2430"/>
+<rect x="24" y="422" width="1328" height="29" rx="6" fill="#2a3b52"/>
+<text x="39" y="443" class="board" >OLIMEX ESP32-P4</text>
+<path d="M24 451H1352" stroke="#334255"/>
+<text x="39" y="473" class="metric" >Viewport ready</text>
+<path d="M219 451v33" stroke="#263647"/>
+<text x="331" y="473" text-anchor="middle"><tspan class="median">556</tspan><tspan class="range"> [464–567]</tspan></text>
+<rect x="465" y="454" width="184" height="27" rx="5" fill="#214337"/>
+<text x="557" y="473" text-anchor="middle"><tspan class="median win">◆ 337</tspan><tspan class="range"> [327–459]</tspan></text>
+<path d="M671 451v33" stroke="#263647"/>
+<text x="783" y="473" text-anchor="middle"><tspan class="median">675</tspan><tspan class="range"> [627–951]</tspan></text>
+<path d="M897 451v33" stroke="#263647"/>
+<text x="1009" y="473" text-anchor="middle"><tspan class="median">468</tspan><tspan class="range"> [410–1,118]</tspan></text>
+<path d="M1123 451v33" stroke="#263647"/>
+<text x="1235" y="473" text-anchor="middle"><tspan class="median">731</tspan><tspan class="range"> [574–747]</tspan></text>
+<path d="M24 484H1352" stroke="#334255"/>
+<text x="39" y="506" class="metric" >Wheel p95</text>
+<rect x="239" y="487" width="184" height="27" rx="5" fill="#214337"/>
+<text x="331" y="506" text-anchor="middle"><tspan class="median win">◆ 36.5</tspan><tspan class="range"> [34.3–37.5]</tspan></text>
+<path d="M445 484v33" stroke="#263647"/>
+<text x="557" y="506" text-anchor="middle"><tspan class="median">383.1</tspan><tspan class="range"> [29.3–383.8]</tspan></text>
+<path d="M671 484v33" stroke="#263647"/>
+<text x="783" y="506" text-anchor="middle"><tspan class="median">330.7</tspan><tspan class="range"> [23.2–409.8]</tspan></text>
+<path d="M897 484v33" stroke="#263647"/>
+<text x="1009" y="506" text-anchor="middle"><tspan class="median">38.8</tspan><tspan class="range"> [23.7–293.1]</tspan></text>
+<path d="M1123 484v33" stroke="#263647"/>
+<text x="1235" y="506" text-anchor="middle"><tspan class="median">307.1</tspan><tspan class="range"> [287.2–371.2]</tspan></text>
+<path d="M24 517H1352" stroke="#334255"/>
+<text x="39" y="539" class="metric" >Final draw</text>
+<path d="M219 517v33" stroke="#263647"/>
+<text x="331" y="539" text-anchor="middle"><tspan class="median">100</tspan><tspan class="range"> [97–111]</tspan></text>
+<path d="M445 517v33" stroke="#263647"/>
+<text x="557" y="539" text-anchor="middle"><tspan class="median">155</tspan><tspan class="range"> [153–159]</tspan></text>
+<rect x="691" y="520" width="184" height="27" rx="5" fill="#214337"/>
+<text x="783" y="539" text-anchor="middle"><tspan class="median win">◆ 19</tspan><tspan class="range"> [19–22]</tspan></text>
+<path d="M897 517v33" stroke="#263647"/>
+<text x="1009" y="539" text-anchor="middle"><tspan class="median">21</tspan><tspan class="range"> [18–22]</tspan></text>
+<path d="M1123 517v33" stroke="#263647"/>
+<text x="1235" y="539" text-anchor="middle"><tspan class="median">20</tspan><tspan class="range"> [17–28]</tspan></text>
+<rect x="24" y="560" width="1328" height="128" rx="8" fill="#1a2430"/>
+<rect x="24" y="560" width="1328" height="29" rx="6" fill="#2a3b52"/>
+<text x="39" y="581" class="board" >IcePi SBC</text>
+<path d="M24 589H1352" stroke="#334255"/>
+<text x="39" y="611" class="metric" >Viewport ready</text>
+<path d="M219 589v33" stroke="#263647"/>
+<text x="331" y="611" text-anchor="middle"><tspan class="median">683</tspan><tspan class="range"> [653–1,175]</tspan></text>
+<rect x="465" y="592" width="184" height="27" rx="5" fill="#214337"/>
+<text x="557" y="611" text-anchor="middle"><tspan class="median win">◆ 657</tspan><tspan class="range"> [401–857]</tspan></text>
+<path d="M671 589v33" stroke="#263647"/>
+<text x="783" y="611" text-anchor="middle"><tspan class="median">7,011</tspan><tspan class="range"> [5,140–7,535]</tspan></text>
+<path d="M897 589v33" stroke="#263647"/>
+<text x="1009" y="611" text-anchor="middle"><tspan class="median">2,820</tspan><tspan class="range"> [2,723–3,757]</tspan></text>
+<path d="M1123 589v33" stroke="#263647"/>
+<text x="1235" y="611" text-anchor="middle"><tspan class="median">834</tspan><tspan class="range"> [626–871]</tspan></text>
+<path d="M24 622H1352" stroke="#334255"/>
+<text x="39" y="644" class="metric" >Wheel p95</text>
+<path d="M219 622v33" stroke="#263647"/>
+<text x="331" y="644" text-anchor="middle"><tspan class="median">34.9</tspan><tspan class="range"> [33.1–35]</tspan></text>
+<path d="M445 622v33" stroke="#263647"/>
+<text x="557" y="644" text-anchor="middle"><tspan class="median">23.9</tspan><tspan class="range"> [20.5–24]</tspan></text>
+<rect x="691" y="625" width="184" height="27" rx="5" fill="#214337"/>
+<text x="783" y="644" text-anchor="middle"><tspan class="median win">◆ 22.9</tspan><tspan class="range"> [19.4–23.6]</tspan></text>
+<path d="M897 622v33" stroke="#263647"/>
+<text x="1009" y="644" text-anchor="middle"><tspan class="median">27.8</tspan><tspan class="range"> [24.3–323]</tspan></text>
+<path d="M1123 622v33" stroke="#263647"/>
+<text x="1235" y="644" text-anchor="middle"><tspan class="median">95.2</tspan><tspan class="range"> [81.9–442.2]</tspan></text>
+<path d="M24 655H1352" stroke="#334255"/>
+<text x="39" y="677" class="metric" >Final draw</text>
+<path d="M219 655v33" stroke="#263647"/>
+<text x="331" y="677" text-anchor="middle"><tspan class="median">144</tspan><tspan class="range"> [143–145]</tspan></text>
+<path d="M445 655v33" stroke="#263647"/>
+<text x="557" y="677" text-anchor="middle"><tspan class="median">309</tspan><tspan class="range"> [307–313]</tspan></text>
+<rect x="691" y="658" width="184" height="27" rx="5" fill="#214337"/>
+<text x="783" y="677" text-anchor="middle"><tspan class="median win">◆ 13</tspan><tspan class="range"> [10–14]</tspan></text>
+<path d="M897 655v33" stroke="#263647"/>
+<text x="1009" y="677" text-anchor="middle"><tspan class="median">17</tspan><tspan class="range"> [12–22]</tspan></text>
+<path d="M1123 655v33" stroke="#263647"/>
+<text x="1235" y="677" text-anchor="middle"><tspan class="median">29</tspan><tspan class="range"> [25–35]</tspan></text>
+<rect x="24" y="698" width="1328" height="128" rx="8" fill="#1a2430"/>
+<rect x="24" y="698" width="1328" height="29" rx="6" fill="#2a3b52"/>
+<text x="39" y="719" class="board" >Jumperless V5</text>
+<path d="M24 727H1352" stroke="#334255"/>
+<text x="39" y="749" class="metric" >Viewport ready</text>
+<path d="M219 727v33" stroke="#263647"/>
+<text x="331" y="749" text-anchor="middle"><tspan class="median">2,443</tspan><tspan class="range"> [1,614–2,605]</tspan></text>
+<rect x="465" y="730" width="184" height="27" rx="5" fill="#214337"/>
+<text x="557" y="749" text-anchor="middle"><tspan class="median win">◆ 1,650</tspan><tspan class="range"> [1,518–1,783]</tspan></text>
+<path d="M671 727v33" stroke="#263647"/>
+<text x="783" y="749" text-anchor="middle"><tspan class="median">5,320</tspan><tspan class="range"> [4,335–6,256]</tspan></text>
+<path d="M897 727v33" stroke="#263647"/>
+<text x="1009" y="749" text-anchor="middle"><tspan class="median">4,518</tspan><tspan class="range"> [4,423–5,224]</tspan></text>
+<path d="M1123 727v33" stroke="#263647"/>
+<text x="1235" y="749" text-anchor="middle"><tspan class="median">2,416</tspan><tspan class="range"> [2,312–2,461]</tspan></text>
+<path d="M24 760H1352" stroke="#334255"/>
+<text x="39" y="782" class="metric" >Wheel p95</text>
+<path d="M219 760v33" stroke="#263647"/>
+<text x="331" y="782" text-anchor="middle"><tspan class="median">34.1</tspan><tspan class="range"> [32.8–35.1]</tspan></text>
+<path d="M445 760v33" stroke="#263647"/>
+<text x="557" y="782" text-anchor="middle"><tspan class="median">25.9</tspan><tspan class="range"> [24.1–338.2]</tspan></text>
+<rect x="691" y="763" width="184" height="27" rx="5" fill="#214337"/>
+<text x="783" y="782" text-anchor="middle"><tspan class="median win">◆ 21.9</tspan><tspan class="range"> [20.3–25.1]</tspan></text>
+<path d="M897 760v33" stroke="#263647"/>
+<text x="1009" y="782" text-anchor="middle"><tspan class="median">40.5</tspan><tspan class="range"> [32.9–56.1]</tspan></text>
+<path d="M1123 760v33" stroke="#263647"/>
+<text x="1235" y="782" text-anchor="middle"><tspan class="median">328.1</tspan><tspan class="range"> [57.1–403.9]</tspan></text>
+<path d="M24 793H1352" stroke="#334255"/>
+<text x="39" y="815" class="metric" >Final draw</text>
+<path d="M219 793v33" stroke="#263647"/>
+<text x="331" y="815" text-anchor="middle"><tspan class="median">142</tspan><tspan class="range"> [142–154]</tspan></text>
+<path d="M445 793v33" stroke="#263647"/>
+<text x="557" y="815" text-anchor="middle"><tspan class="median">312</tspan><tspan class="range"> [310–315]</tspan></text>
+<rect x="691" y="796" width="184" height="27" rx="5" fill="#214337"/>
+<text x="783" y="815" text-anchor="middle"><tspan class="median win">◆ 14</tspan><tspan class="range"> [12–17]</tspan></text>
+<path d="M897 793v33" stroke="#263647"/>
+<text x="1009" y="815" text-anchor="middle"><tspan class="median">21</tspan><tspan class="range"> [17–22]</tspan></text>
+<path d="M1123 793v33" stroke="#263647"/>
+<text x="1235" y="815" text-anchor="middle"><tspan class="median">27</tspan><tspan class="range"> [21–30]</tspan></text>
+<rect x="24" y="836" width="1328" height="128" rx="8" fill="#1a2430"/>
+<rect x="24" y="836" width="1328" height="29" rx="6" fill="#2a3b52"/>
+<text x="39" y="857" class="board" >Marble</text>
+<path d="M24 865H1352" stroke="#334255"/>
+<text x="39" y="887" class="metric" >Viewport ready</text>
+<path d="M219 865v33" stroke="#263647"/>
+<text x="331" y="887" text-anchor="middle"><tspan class="median">4,605</tspan><tspan class="range"> [2,614–4,926]</tspan></text>
+<rect x="465" y="868" width="184" height="27" rx="5" fill="#214337"/>
+<text x="557" y="887" text-anchor="middle"><tspan class="median win">◆ 2,417</tspan><tspan class="range"> [2,383–3,685]</tspan></text>
+<path d="M671 865v33" stroke="#263647"/>
+<text x="783" y="887" text-anchor="middle"><tspan class="median">11,123</tspan><tspan class="range"> [10,224–12,490]</tspan></text>
+<path d="M897 865v33" stroke="#263647"/>
+<text x="1009" y="887" text-anchor="middle"><tspan class="median">8,183</tspan><tspan class="range"> [6,307–10,012]</tspan></text>
+<path d="M1123 865v33" stroke="#263647"/>
+<text x="1235" y="887" text-anchor="middle"><tspan class="median">3,466</tspan><tspan class="range"> [3,268–3,658]</tspan></text>
+<path d="M24 898H1352" stroke="#334255"/>
+<text x="39" y="920" class="metric" >Wheel p95</text>
+<path d="M219 898v33" stroke="#263647"/>
+<text x="331" y="920" text-anchor="middle"><tspan class="median">256.8</tspan><tspan class="range"> [34–266.6]</tspan></text>
+<path d="M445 898v33" stroke="#263647"/>
+<text x="557" y="920" text-anchor="middle"><tspan class="median">268.2</tspan><tspan class="range"> [20.6–340]</tspan></text>
+<rect x="691" y="901" width="184" height="27" rx="5" fill="#214337"/>
+<text x="783" y="920" text-anchor="middle"><tspan class="median win">◆ 23.5</tspan><tspan class="range"> [23.4–23.8]</tspan></text>
+<rect x="917" y="901" width="184" height="27" rx="5" fill="#214337"/>
+<text x="1009" y="920" text-anchor="middle"><tspan class="median win">◆ 23.5</tspan><tspan class="range"> [23.3–24.9]</tspan></text>
+<path d="M1123 898v33" stroke="#263647"/>
+<text x="1235" y="920" text-anchor="middle"><tspan class="median">116.6</tspan><tspan class="range"> [39.3–271.8]</tspan></text>
+<path d="M24 931H1352" stroke="#334255"/>
+<text x="39" y="953" class="metric" >Final draw</text>
+<path d="M219 931v33" stroke="#263647"/>
+<text x="331" y="953" text-anchor="middle"><tspan class="median">146</tspan><tspan class="range"> [141–158]</tspan></text>
+<path d="M445 931v33" stroke="#263647"/>
+<text x="557" y="953" text-anchor="middle"><tspan class="median">315</tspan><tspan class="range"> [306–316]</tspan></text>
+<path d="M671 931v33" stroke="#263647"/>
+<text x="783" y="953" text-anchor="middle"><tspan class="median">24</tspan><tspan class="range"> [17–24]</tspan></text>
+<path d="M897 931v33" stroke="#263647"/>
+<text x="1009" y="953" text-anchor="middle"><tspan class="median">22</tspan><tspan class="range"> [19–24]</tspan></text>
+<rect x="1143" y="934" width="184" height="27" rx="5" fill="#214337"/>
+<text x="1235" y="953" text-anchor="middle"><tspan class="median win">◆ 17</tspan><tspan class="range"> [16–18]</tspan></text>
+</svg>

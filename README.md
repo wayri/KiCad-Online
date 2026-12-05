@@ -46,9 +46,9 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 ## Key Capabilities
 
 - **GitHub, GitLab & Local Offline Viewing:** Open projects directly from repository pages (using your signed-in browser session), local folders, or ZIP archives — parsed locally in-browser.
-- **WebGL2 Instanced SDF + Stencil 2D Engine (`60–120 FPS`):** Hardware-accelerated WebGL2 renderer (`0.5–3 ms` GPU draw, `0.00%` jank on KERO/ESP32-P4 at 120 Hz, `O(1)` `R8` GPU selection mask) in a calm neutral-graphite & mineral-sage dark/light workspace with proportional `90%–125%` UI scaling.
+- **Hardware-accelerated 2D rendering** with WebGL2, a light or dark workspace, and adjustable UI scaling.
 - **Universal Search, Buses & Group Highlighting:** Search across components, pins, nets, values, `${VAR}` text variables (`var:`), and properties (`prop:`). Expand KiCad bus notations (`DATA[0..7]`, `SPI{MOSI MISO SCK CS}`) and highlight entire buses, subsheets, or groups in one click.
-- **O(1) Cross-Probing, 3D & Layer Control:** Sub-millisecond to single-digit-ms linked schematic-to-PCB cross-probing (`0.27–5.1 ms` up to 205k primitives), layer focus/isolation, upright copper net labels, 3D board inspection (STEP/VRML), and 2D/3D measurements.
+- **Cross-probing, 3D and layer control:** Follow linked selections between schematic and PCB, focus or isolate layers, inspect STEP/VRML-linked 3D boards, and measure distances in 2D and 3D.
 - **Design Review, Scoped Change Deltas & Visual Git Diffs:** Pin point/area comments with coordinates and revision metadata, inspect **Highlight change** before/after deltas on resolved comments, browse/reply to GitHub & GitLab Issues/Discussions, compare revisions, and resolve Git conflicts visually in VS Code.
 - **BoM, Gerbers & Saved Analysis:** Grouped BoM tables with variant/DNP tracking and CSV export, Gerber/Excellon viewer, saved ERC/DRC/EMerge/simulation viewers, and experimental Fast PI DC screening.
 - **PrintView Mechanical Drawing Sheets:** Compose multi-sheet engineering drawings (`A4`/`A3`/`Letter`, Modern or KiCad title block) with orthographic mechanical 3D views (copper hidden), automatic `Edge.Cuts` & geometry-snapped dimensions, callout notes, auto-paginated BoM tables, direct browser print (`Ctrl+P`), and PDF/SVG/JSON/Git-branch export.
@@ -57,35 +57,30 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 
 - **Hardware Pull Requests & Design Reviews:** Open a KiCad repository on GitHub or GitLab, pin coordinate-bound comments on schematics or PCBs, and reply to Issue/Discussion threads without leaving the browser.
 - **Firmware & Bring-Up Inside VS Code:** Inspect schematics, pinouts, copper net names, and BoMs right beside your C/C++/Rust firmware — and resolve `.kicad_sch`/`.kicad_pcb` Git conflicts visually.
-- **Bus & Subsheet Tracing on Dense Boards:** Search `DATA[0..7]`, `SPI{MOSI MISO SCK CS}`, `${VAR}` variables, or component properties and highlight entire buses or groups in one click at 60 FPS.
+- **Bus & Subsheet Tracing on Dense Boards:** Search `DATA[0..7]`, `SPI{MOSI MISO SCK CS}`, `${VAR}` variables, or component properties and highlight entire buses or groups in one click.
 - **Assembly, Manufacturing & PrintView Packages:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, and export revision-pinned PrintView mechanical drawing packages (PDF/SVG/JSON) without modifying source CAD files.
 
 ## Layout performance benchmarks
 
-KiCad Online 0.50.3, KiCad WebView 1.2.7, KiCanvas, HuaQiu ECAD Viewer, and KiCad Prism ran on six public PCBs in the same hardware-accelerated Chrome workload.
+KiCad Online 0.50.4, KiCad WebView, KiCanvas, HuaQiu ECAD Viewer and KiCAD Prism ran on the same six saved PCBs in hardware-accelerated Chrome. The matrix highlights the lowest median per board and metric, with observed min–max ranges. The report also shows the separate Online-only runs for context.
 
-[![Layout benchmark matrix grouped by PCB, with winners marked](docs/images/0.50.3/layout-benchmark-matrix.svg)](docs/BENCHMARKS.md#layout-benchmark-matrix)
+[![0.50.4 Layout benchmark matrix grouped by PCB](docs/images/0.50.4/layout-benchmark-matrix.svg)](docs/BENCHMARKS.md#layout-benchmark-matrix)
 
-The [benchmark matrix](docs/BENCHMARKS.md#layout-benchmark-matrix) lists every viewer’s median and observed range for first drawing, wheel response, final redraw, and JavaScript heap. The report includes all 90 trials, board screenshots, and the separately measured Schematic and selected-net 3D results.
+The [benchmark report](docs/BENCHMARKS.md) includes all 90 trials and separate selected-net 3D results. KiRI and ECAD Forge are listed for workflow comparison and have no timings in this run.
 
-## Feature Comparison
+## Feature comparison
 
-| Capability | KiCad Online | KiCanvas | InteractiveHtmlBom | KiRI / KiDiff | Desktop KiCad |
-| --- | :---: | :---: | :---: | :---: | :---: |
-| Zero-install browser viewing | ✅ | ✅ | ✅ (pre-generated) | ⚠️ (CI / local gen) | ❌ |
-| Native GitHub / GitLab repo extension | ✅ | ⚠️ (URL load) | ❌ | ⚠️ (CI report) | ❌ |
-| VS Code extension & visual Git conflicts | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Schematic + PCB + Cross-probing | ✅ | ✅ | ⚠️ (PCB + BoM) | ✅ (rendered diff) | ✅ |
-| Interactive 3D board view | ✅ | ❌ | ❌ | ❌ | ✅ |
-| Universal search, bus expansion & group highlight | ✅ | ⚠️ (basic search) | ⚠️ (BoM filter) | ❌ | ✅ |
-| Pinned review comments & Issue/PR threads | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Interactive BoM & assembly tracking | ✅ | ❌ | ✅ | ❌ | ⚠️ (plugin/export) |
-| PrintView mechanical drawing sheets (PDF/SVG) | ✅ | ❌ | ❌ | ❌ | ⚠️ (plot/plugin) |
-| Gerber / Excellon fabrication viewer | ✅ | ❌ | ❌ | ❌ | ✅ (GerbView) |
-| Visual revision / commit comparison | ✅ | ❌ | ❌ | ✅ | ❌ |
-| Native CAD editing & sign-off ERC/DRC | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Tool | Project viewing | Revision review and collaboration | Engineering and handoff |
+| --- | --- | --- | --- |
+| **KiCad Online** | Browser extension and local preview for schematic, PCB and interactive 3D, with linked part and net selection | GitHub and GitLab project access, visual revision comparison, and drawing-anchored issue comments | Native KiCad BoM fields and variants, Gerber and drills, copper and stackup analytics, trace impedance, Fast DC drop, saved waveforms and exports |
+| **KiCAD Prism** | Self-hosted schematic, PCB, 3D, BoM and stackup views with cross-probing | Git-backed revisions, visual comparison and anchored review threads. Can publish review items to GitHub or GitLab issues | Release packages, fabrication outputs and component governance |
+| **HuaQiu ECAD Viewer** | Embeddable schematic and PCB views, local files and project ZIPs | Interactive design inspection | BoM extraction and display of supplied GLB models. PCB-to-GLB generation uses its KiCad CLI service |
+| **KiCanvas** | Standalone or embeddable schematic and PCB viewer for local files and GitHub sources | Interactive inspection and sharing by URL | Part, net and layer inspection |
+| **KiRI** | Browser review of generated schematic and PCB layer SVGs | Visual comparison across Git revisions | Local or CI report generation, with portable archives for reviewers |
+| **KiCad WebView** | Embeddable SDK and standalone HTML export for linked schematic, PCB and 3D views | Shareable, read-only design review | BoM, Gerber and drill viewing, and saved analysis overlays |
+| **ECAD Forge** | Browser viewing for KiCad, Altium and fabrication files, with schematic, PCB and 3D views | Local, archive and supported GitHub URL intake | BoM and Gerber/Excellon inspection |
 
-*See [docs/COMPARISON.md](docs/COMPARISON.md) for detailed criteria. Each tool targets a different workflow: KiCanvas is a lightweight open-source MIT web viewer; InteractiveHtmlBom excels at shop-floor assembly HTML; Desktop KiCad remains the authoritative CAD and sign-off tool.*
+Primary sources for the feature descriptions are the [KiCAD Prism project](https://github.com/krishna-swaroop/KiCAD-Prism), [HuaQiu ECAD Viewer project](https://github.com/Huaqiu-Electronics/ecad-viewer), [KiCanvas docs](https://kicanvas.org/home/), [KiRI project](https://github.com/leoheck/kiri), [KiCad WebView docs](https://wayri.github.io/kicad-webview/docs/), and [ECAD Forge project](https://github.com/SunboX/ecadforge_app). For steps and examples, see the [KiCad Online comparison guide](docs/COMPARISON.md).
 
 ## Screenshots (`v0.20.9` Neutral-Graphite Workspace)
 

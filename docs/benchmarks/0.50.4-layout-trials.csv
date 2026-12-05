@@ -1,0 +1,91 @@
+board,viewer,trial,viewportWidthPx,browser,gpu,backend,readyMs,wheelEvents,nextFrameMedianMs,nextFrameP95Ms,framesWithDrawCalls,lastObservableDrawAfterWheelMs,jsHeapMiB
+KERO Encoder,KiCad Online 0.50.4,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,533,12,24,35,2,109,14.1
+KERO Encoder,KiCad WebView 1.2.7,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,266,12,13.7,21.6,13,145,21.7
+KERO Encoder,KiCanvas,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,271,12,14.9,22.5,12,12,22.9
+KERO Encoder,HuaQiu ECAD Viewer,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,208,12,15.6,22.4,12,12,32.3
+KERO Encoder,KiCAD Prism,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,307,12,17.3,35.2,13,16,59.2
+KERO Encoder,KiCad WebView 1.2.7,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,281,12,19.8,31.3,13,167,55.6
+KERO Encoder,KiCanvas,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,301,12,17.8,324.2,12,10,78.6
+KERO Encoder,HuaQiu ECAD Viewer,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,236,12,13.6,20.8,12,11,68.2
+KERO Encoder,KiCAD Prism,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,335,12,12.2,26.2,13,15,67.7
+KERO Encoder,KiCad Online 0.50.4,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,330,12,29.2,37.8,2,103,69.9
+KERO Encoder,KiCanvas,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,220,12,16,302,12,15,94.8
+KERO Encoder,HuaQiu ECAD Viewer,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,151,12,15.9,22.1,12,17,85.5
+KERO Encoder,KiCAD Prism,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,262,12,17.8,328.3,13,26,63.3
+KERO Encoder,KiCad Online 0.50.4,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,541,12,21.8,31.5,2,102,65.5
+KERO Encoder,KiCad WebView 1.2.7,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,172,12,15.1,21.2,13,159,88.5
+CM5 Minima,KiCad Online 0.50.4,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,488,12,21.2,468.7,5,100,18.1
+CM5 Minima,KiCad WebView 1.2.7,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,573,12,16.7,30.2,13,141,48.5
+CM5 Minima,KiCanvas,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,1557,12,16.8,23.7,12,24,65
+CM5 Minima,HuaQiu ECAD Viewer,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,895,12,16.9,24.7,12,7,127.9
+CM5 Minima,KiCAD Prism,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,460,12,17.8,306.9,13,25,112.6
+CM5 Minima,KiCad WebView 1.2.7,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,265,12,15.7,23.9,13,149,152
+CM5 Minima,KiCanvas,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,820,12,16.5,314.2,12,15,231.8
+CM5 Minima,HuaQiu ECAD Viewer,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,501,12,17.2,23.5,12,18,128.4
+CM5 Minima,KiCAD Prism,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,380,12,20,88.9,13,13,178.5
+CM5 Minima,KiCad Online 0.50.4,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,437,12,29.5,36.9,2,103,184.6
+CM5 Minima,KiCanvas,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,922,12,16.8,24.1,12,25,298.3
+CM5 Minima,HuaQiu ECAD Viewer,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,972,12,20.4,37.3,12,14,121.8
+CM5 Minima,KiCAD Prism,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,427,12,18.5,109.4,13,12,177
+CM5 Minima,KiCad Online 0.50.4,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,407,12,28.3,34.1,2,102,176.7
+CM5 Minima,KiCad WebView 1.2.7,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,264,12,13.9,319.1,14,147,221.2
+OLIMEX ESP32-P4,KiCad Online 0.50.4,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,567,12,23.5,34.3,2,111,15
+OLIMEX ESP32-P4,KiCad WebView 1.2.7,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,327,12,16.5,383.1,13,159,58
+OLIMEX ESP32-P4,KiCanvas,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,627,12,17.7,330.7,12,19,102.5
+OLIMEX ESP32-P4,HuaQiu ECAD Viewer,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,468,12,18.2,23.7,12,22,79.3
+OLIMEX ESP32-P4,KiCAD Prism,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,747,12,23.7,307.1,13,28,163.4
+OLIMEX ESP32-P4,KiCad WebView 1.2.7,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,459,12,17.4,29.3,13,153,171.4
+OLIMEX ESP32-P4,KiCanvas,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,951,12,16.4,409.8,12,19,158.3
+OLIMEX ESP32-P4,HuaQiu ECAD Viewer,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,1118,12,17.4,38.8,12,18,185.3
+OLIMEX ESP32-P4,KiCAD Prism,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,574,12,16.6,371.2,13,17,260.3
+OLIMEX ESP32-P4,KiCad Online 0.50.4,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,464,12,28.6,36.5,2,100,180.5
+OLIMEX ESP32-P4,KiCanvas,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,675,12,16.9,23.2,12,22,158.1
+OLIMEX ESP32-P4,HuaQiu ECAD Viewer,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,410,12,14.3,293.1,12,21,217.5
+OLIMEX ESP32-P4,KiCAD Prism,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,731,12,20.8,287.2,13,20,268
+OLIMEX ESP32-P4,KiCad Online 0.50.4,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,556,12,28,37.5,2,97,285.4
+OLIMEX ESP32-P4,KiCad WebView 1.2.7,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,337,12,16.3,383.8,13,155,201.3
+IcePi SBC,KiCad Online 0.50.4,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,683,12,27.2,35,2,145,27
+IcePi SBC,KiCad WebView 1.2.7,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,401,12,15.7,24,13,309,88.9
+IcePi SBC,KiCanvas,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,5140,12,16,23.6,12,14,253.3
+IcePi SBC,HuaQiu ECAD Viewer,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,3757,12,12.1,27.8,12,12,366
+IcePi SBC,KiCAD Prism,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,871,12,32,442.2,13,35,177.5
+IcePi SBC,KiCad WebView 1.2.7,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,857,12,13.7,20.5,13,313,240
+IcePi SBC,KiCanvas,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,7535,12,16.1,22.9,12,13,552.7
+IcePi SBC,HuaQiu ECAD Viewer,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,2820,12,16,24.3,12,17,195.5
+IcePi SBC,KiCAD Prism,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,626,12,25.4,81.9,13,25,269.9
+IcePi SBC,KiCad Online 0.50.4,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,653,12,27.8,33.1,2,144,305.9
+IcePi SBC,KiCanvas,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,7011,12,12.8,19.4,12,10,261.1
+IcePi SBC,HuaQiu ECAD Viewer,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,2723,12,16.8,323,12,22,550.4
+IcePi SBC,KiCAD Prism,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,834,12,28.5,95.2,13,29,219.2
+IcePi SBC,KiCad Online 0.50.4,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,1175,12,29.8,34.9,2,143,207.1
+IcePi SBC,KiCad WebView 1.2.7,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,657,12,17.3,23.9,13,307,250
+Jumperless V5,KiCad Online 0.50.4,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,1614,12,29.1,35.1,2,142,231.7
+Jumperless V5,KiCad WebView 1.2.7,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,1518,12,15.9,338.2,13,310,508.6
+Jumperless V5,KiCanvas,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,5320,12,15.9,25.1,12,17,737.3
+Jumperless V5,HuaQiu ECAD Viewer,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,5224,12,18.4,40.5,12,22,657.6
+Jumperless V5,KiCAD Prism,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,2312,12,26.2,403.9,13,30,956.8
+Jumperless V5,KiCad WebView 1.2.7,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,1783,12,17.1,24.1,13,315,1323.7
+Jumperless V5,KiCanvas,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,6256,12,15,21.9,12,14,1066
+Jumperless V5,HuaQiu ECAD Viewer,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,4518,12,17,32.9,12,17,1600
+Jumperless V5,KiCAD Prism,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,2416,12,21.9,57.1,13,27,1926.3
+Jumperless V5,KiCad Online 0.50.4,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,2605,12,28.4,32.8,2,154,2103.4
+Jumperless V5,KiCanvas,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,4335,12,12.2,20.3,12,12,2533.6
+Jumperless V5,HuaQiu ECAD Viewer,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,4423,12,17.2,56.1,12,21,620
+Jumperless V5,KiCAD Prism,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,2461,12,22.4,328.1,13,21,915
+Jumperless V5,KiCad Online 0.50.4,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,2443,12,27.1,34.1,2,142,1117.5
+Jumperless V5,KiCad WebView 1.2.7,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,1650,12,17.7,25.9,13,312,1464.3
+Marble,KiCad Online 0.50.4,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,2614,12,28,34,2,146,305
+Marble,KiCad WebView 1.2.7,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,2417,12,17,268.2,13,316,578.3
+Marble,KiCanvas,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,10224,12,16.2,23.5,12,17,920.2
+Marble,HuaQiu ECAD Viewer,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,8183,12,18.1,24.9,12,22,1374.9
+Marble,KiCAD Prism,1,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,3268,12,17.6,39.3,13,18,1002
+Marble,KiCad WebView 1.2.7,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,2383,12,12.5,20.6,13,306,1459.3
+Marble,KiCanvas,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,11123,12,17.2,23.8,12,24,1948.3
+Marble,HuaQiu ECAD Viewer,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,6307,12,16.9,23.3,12,19,2396.4
+Marble,KiCAD Prism,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,3658,12,20.5,116.6,13,17,982.1
+Marble,KiCad Online 0.50.4,2,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,4605,12,28.1,266.6,6,141,1216.6
+Marble,KiCanvas,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,12490,12,16.2,23.4,12,24,1710
+Marble,HuaQiu ECAD Viewer,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,10012,12,16.4,23.5,12,24,2148.3
+Marble,KiCAD Prism,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",,3466,12,33.5,271.8,13,16,827
+Marble,KiCad Online 0.50.4,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2 viewport,4926,12,27.6,256.8,4,158,1094.6
+Marble,KiCad WebView 1.2.7,3,1280,Chrome/158.0.8127.107,"ANGLE (Intel, Intel(R) Arc(TM) 140T GPU (16GB) (0x00007D51) Direct3D11 vs_5_0 ps_5_0, D3D11)",WebGL2,3685,12,17.9,340,14,315,1532.4

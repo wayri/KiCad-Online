@@ -1,0 +1,19 @@
+board,trial,readyMs,nextFrameP95Ms,lastObservableDrawAfterWheelMs
+KERO Encoder,1,467,16.9,102
+KERO Encoder,2,211,16.2,100
+KERO Encoder,3,256,16.3,97
+CM5 Minima,1,524,16.9,99
+CM5 Minima,2,311,16.6,103
+CM5 Minima,3,372,17.3,101
+OLIMEX ESP32-P4,1,636,16.2,103
+OLIMEX ESP32-P4,2,410,16.3,98
+OLIMEX ESP32-P4,3,459,16.5,97
+IcePi SBC,1,940,16.2,148
+IcePi SBC,2,560,17.3,144
+IcePi SBC,3,518,16.8,141
+Jumperless V5,1,1857,16.7,141
+Jumperless V5,2,1615,16.9,142
+Jumperless V5,3,1577,16.7,141
+Marble,1,2961,16.5,142
+Marble,2,2647,17.4,142
+Marble,3,2509,16.8,144
