@@ -34,14 +34,14 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 - [KiCad WebView](https://github.com/wayri/kicad-webview) provides a JavaScript SDK and standalone HTML export for publishing interactive designs on a website.
 - The [KiCad viewer guide](https://wayri.github.io/kicad-viewer/) explains both workflows.
 
-## Install (`v0.30.0`)
+## Install (`v0.50.5`)
 
 | Platform | Install | Notes |
 | --- | --- | --- |
-| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP](https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0) also available |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP](https://github.com/wayri/KiCad-Online/releases/tag/v0.50.5) also available |
 | **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
-| **Android & Safari** | [GitHub Releases (`v0.30.0`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+| **Android & Safari** | [GitHub Releases (`v0.50.5`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.50.5) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
 
 ## Key Capabilities
 
@@ -52,6 +52,10 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 - **Design Review, Scoped Change Deltas & Visual Git Diffs:** Pin point/area comments with coordinates and revision metadata, inspect **Highlight change** before/after deltas on resolved comments, browse/reply to GitHub & GitLab Issues/Discussions, compare revisions, and resolve Git conflicts visually in VS Code.
 - **BoM, Gerbers & Saved Analysis:** Grouped BoM tables with variant/DNP tracking and CSV export, Gerber/Excellon viewer, saved ERC/DRC/EMerge/simulation viewers, and experimental Fast PI DC screening.
 - **PrintView Mechanical Drawing Sheets:** Compose multi-sheet engineering drawings (`A4`/`A3`/`Letter`, Modern or KiCad title block) with orthographic mechanical 3D views (copper hidden), automatic `Edge.Cuts` & geometry-snapped dimensions, callout notes, auto-paginated BoM tables, direct browser print (`Ctrl+P`), and PDF/SVG/JSON/Git-branch export.
+
+## Annotate a view · Next release
+
+Use **Annotate** in Schematic, Layout, or 3D to mark up the current view with a pen, arrows, or text. Choose a color and use **Undo** as needed. **Done** returns to the live drawing, and **Save PNG** exports a copy you can share. Editable markup stays in the viewer session.
 
 ## Use Cases
 
