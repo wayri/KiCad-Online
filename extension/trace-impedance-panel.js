@@ -163,7 +163,12 @@
     const cancelButton = action("Cancel pick", () => cancelPick());
     pickBar.append(pickPrompt, cancelButton);
     status.className = "trace-impedance-status";
-    surface.append(pickBar, form, refs, endpoints, tuning, profileSummary, status, output, footer);
+    const statusRow = make("div"), disclosure = make("details"), infoIcon = make("summary", "ⓘ"), infoPanel = make("div");
+    statusRow.className = "analysis-info-row";disclosure.className = "analysis-info";disclosure.hidden = true;
+    infoIcon.setAttribute("aria-label", "Trace impedance assumptions and warnings");infoIcon.title = "Assumptions and warnings";
+    infoPanel.className = "analysis-info-content";
+    disclosure.append(infoIcon, infoPanel);statusRow.append(status, disclosure);
+    surface.append(pickBar, form, refs, endpoints, tuning, profileSummary, statusRow, output, footer);
     const overrides = new Map(), resolvedPads = new Map(), recommendedOptions = new Map();
     let pickTarget = null;
     const touchedRefs = new Set();
@@ -550,11 +555,6 @@
         : path.scope === "selected tracks" ? "Picked traces" : "Entire net";
       const scopeNote = make("small", scopeLabel + " · " + path.tracks + (path.tracks === 1 ? " trace" : " traces"));
       card.append(make("h3", path.net), scopeNote);
-      if (path.selectionWarning) {
-        const warning = make("p", path.selectionWarning);
-        warning.className = "trace-impedance-warning";
-        card.append(warning);
-      }
       card.append(metrics([
         [path.simpleRoute ? "Route length" : "Total trace length", format(path.lengthMm, "mm")], ["Delay", format(path.delayPs, "ps")],
         ["DC route resistance", resistanceToggle(path)],
@@ -620,7 +620,7 @@
       const preset = currentPreset();
       updateProtocolBounds(preset);
       refs.hidden = true;
-      result = null;output.replaceChildren();download.disabled = true;profileSummary.hidden = true;
+      result = null;output.replaceChildren();download.disabled = true;profileSummary.hidden = true;disclosure.hidden = true;
       resolvedPads.clear();
       updateRecommendedOptions();
       if (primary.value === "") {status.textContent = "Select a trace, pad or routed net in the board view.";return;}
@@ -677,6 +677,7 @@
         const [main, ...additional] = analyses;
         result = main;
         const routes = analyses.flatMap(analysis => [analysis.primary, analysis.secondary].filter(Boolean));
+        const notes = routes.filter(route => route.selectionWarning).map(route => route.net + " · " + route.selectionWarning);
         const detected = analysis => analysis.pair && findPartner?.(analysis.primary.net) === analysis.secondary.net;
         const pairs = analyses.filter(detected).map(analysis => analysis.pair);
         if (additional.length) result = {...result, additional};
@@ -731,7 +732,7 @@
             ]));
             if (pair.gapSource) card.append(make("small", "Gap from " + pair.gapSource));
             if (pair.skewMm !== null && pair.lengthBasis === "planar trace length only") {
-              card.append(make("small", "Length skew uses planar trace length."));
+              notes.push(analysis.primary.net + " · Length skew uses planar trace length.");
             }
             if (pair.differentialOhm === null && sections.length) {
               const detail = make("details");
@@ -748,19 +749,15 @@
               }
               card.append(detail);
             } else if (pair.differentialOhm === null) {
-              card.append(make("small", "Zdiff requires supported coupled geometry and a known gap."));
+              notes.push(analysis.primary.net + " · Zdiff requires supported coupled geometry and a known gap.");
             }
-            if (pair.endpointMatch === false) card.append(make("small", "The two routes connect different endpoint components."));
+            if (pair.endpointMatch === false) notes.push(analysis.primary.net + " · The two routes connect different endpoint components.");
             output.append(card);
           }
           output.append(renderRoute(analysis.primary, comparison, singleEnded, assumptions));
           if (analysis.secondary) output.append(renderRoute(analysis.secondary, comparison, false, assumptions));
         }
         updateRecommendedOptions();
-        for (const problem of problems) {
-          const message = make("p", problem);message.className = "trace-impedance-warning";
-          output.append(message);
-        }
         const sections = routes.flatMap(route => route.sections);
         const routedLayers = new Set(sections.map(section => section.layer));
         for (const [layer, {row}] of refInputs) row.hidden = !routedLayers.has(layer);
@@ -769,16 +766,18 @@
         const estimated = sections.some(section => section.geometry?.dielectricSource === "estimated two-layer stackup");
         const missingCopper = routes.some(route => route.sections.some(section => section.copperThicknessSource !== "saved stackup"));
         copperThicknessField.hidden = !missingCopper;
-        status.textContent = [
+        const warnings = [
           missingCopper && (copperThickness.value ? "DC resistance uses " + copperThickness.value + " µm assumed copper where thickness is missing." : "Set a fallback copper thickness in Advanced inputs."),
           routes.some(route => !route.simpleRoute) && "Net totals describe saved traces. Choose two connected pads for route resistance and delay.",
           estimated && "Signal estimates use a two-layer stackup approximation.",
           missingReference && "Check the stackup and confirm reference layers for missing impedance or delay.",
           sections.some(section => section.geometry && section.impedanceOhm === null) && "Some trace geometries fall outside the impedance model’s range."
-        ].filter(Boolean).join(" ") || "Estimated from saved copper and reference planes.";
-        const modelAssumptions = make("details");
-        modelAssumptions.append(make("summary", "Model assumptions"), ...result.limitations.map(line => make("p", line)));
-        output.append(modelAssumptions);download.disabled = false;
+        ].filter(Boolean);
+        status.textContent = problems.length ? "Some routes could not be analyzed." :
+          routes.some(route => route.selectionWarning) ? "Using suggested endpoints for an unroutable selection." : "";
+        infoPanel.replaceChildren(make("strong", "Trace impedance assumptions"),
+          ...[...new Set([...problems, ...notes, ...warnings, ...result.limitations])].map(line => make("p", line)));
+        disclosure.hidden = false;download.disabled = false;
       } catch (error) {
         status.textContent = error.message;
       }
@@ -786,7 +785,7 @@
     function schedule() {
       clearResistanceProfile();
       clearTimeout(timer);
-      result = null;download.disabled = true;status.textContent = "Updating estimate…";
+      result = null;download.disabled = true;disclosure.hidden = true;status.textContent = "Updating estimate…";
       timer = setTimeout(run, 150);
     }
     primary.onchange = () => {cancelPick();scope.value = "";setPartner();refreshScope();applyProfileReferences();refreshProtocol();run();};

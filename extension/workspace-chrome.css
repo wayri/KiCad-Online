@@ -1375,7 +1375,18 @@ body[data-workspace-chrome] #drawingHost>.sheet-tree-miniature.maximized{
 }
 .trace-impedance-report label{display:grid;gap:3px;min-width:0;color:var(--muted)}
 .trace-impedance-report :is(select,input[type=number]){width:100%;min-width:0;box-sizing:border-box}
+.analysis-info-row{position:relative;display:flex;align-items:center;gap:8px;min-width:0}
+.analysis-info{margin-inline-start:auto;flex:none}
+.analysis-info > summary{display:grid;place-items:center;width:26px;height:26px;list-style:none;border-radius:5px;color:var(--muted,#9eacb8);cursor:pointer;font:16px/1 system-ui}
+.analysis-info > summary::-webkit-details-marker{display:none}
+.analysis-info[open] > summary,.analysis-info > summary:hover{background:var(--surface-raised,var(--surface,#303d47));color:var(--text,#e4edf7)}
+.analysis-info > summary:focus-visible{outline:2px solid var(--accent,#71cede);outline-offset:1px}
+.analysis-info-content{position:absolute;z-index:20;inset:calc(100% + 4px) 0 auto;background:var(--panel,#192530);color:var(--text,#e4edf7);border:1px solid var(--line,#587180);padding:10px;border-radius:8px;max-height:min(45dvh,320px);overflow:auto;overflow-wrap:anywhere;box-shadow:0 5px 18px #0005;font-size:12px;line-height:1.45}
+.analysis-info:not([open]) > .analysis-info-content{display:none}
+.analysis-info-content p{margin:0 0 6px}
+.analysis-info-content p:last-child{margin-bottom:0}
 .trace-impedance-status{margin:0;color:var(--muted);line-height:1.45}
+.trace-impedance-status:empty,.analysis-info-row:has(>.trace-impedance-status:empty):has(>.analysis-info[hidden]){display:none}
 .trace-impedance-profile{line-height:1.4;color:var(--muted)}
 .trace-impedance-output{display:grid;gap:8px}
 .trace-impedance-result{padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}

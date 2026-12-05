@@ -48,8 +48,8 @@
 
 #fastPIContainer{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
 .fast-pi-panel.fast-pi-docked{position:static;inset:auto;width:100%;max-height:none;min-width:0;overflow:visible;resize:none;padding:10px 12px;border:0;border-radius:0;box-shadow:none;background:transparent}
-.fast-pi-docked header{position:static;background:transparent}
-.fast-pi-docked header:not(:has(button:not([hidden]))){display:none}
+.fast-pi-docked header{position:relative;background:transparent}
+.fast-pi-status:empty,.fast-pi-legend:empty,.fast-pi-overlay-note:empty{display:none}
 .fast-pi-docked .fast-pi-actions{gap:6px}
 .fast-pi-docked .fast-pi-actions button{padding-inline:8px}
 .fast-pi-docked .fast-pi-stack input{min-width:0}

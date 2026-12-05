@@ -114,10 +114,13 @@ test("an unreachable picked endpoint keeps the working companion and other highl
   assert.equal(view.pickPad({uuid:"U1-1"}),true);
   arm("sink");
   assert.equal(view.pickPad({uuid:"J2-1"}),true);
-  assert.match(output(),/No routed trace path joins the selected pads\. Showing automatic results for this net/);
+  const info = host.find(node=>node.className==="analysis-info");
+  assert.ok(!info.open);
+  assert.match(info.text(),/No routed trace path joins the selected pads\. Showing automatic results for this net/);
+  assert.match(host.find(node=>node.className==="trace-impedance-status").text(),/Some routes could not be analyzed/);
   assert.match(output(),/D_N Recommended pad-to-pad route/);
   assert.match(output(),/RESET Recommended pad-to-pad route/);
-  assert.match(output(),/Pair comparison unavailable/);
+  assert.match(info.text(),/Pair comparison unavailable/);
   assert.equal(view.isPicking(),false);
   assert.equal(host.find(node=>node.textContent==="Export JSON").disabled,false);
   view.dispose();

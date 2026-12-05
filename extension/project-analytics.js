@@ -11,8 +11,30 @@
   const status=message=>{$('status').hidden=!message;$('status').textContent=message||'';};
   function section(id,title){
     const panel=make('section',undefined,'report-section'),heading=make('div',undefined,'section-heading');
-    panel.id=id;heading.append(make('h2',title));panel.append(heading);$('report').append(panel);
-    return {panel,heading};
+    const titleGroup=make('div',undefined,'section-title');
+    titleGroup.append(make('h2',title));heading.append(titleGroup);
+    panel.id=id;panel.append(heading);$('report').append(panel);
+    return {panel,heading,titleGroup};
+  }
+  function setInfoOpen(notes,open){
+    notes.hidden=!open;
+    $(notes.getAttribute('aria-labelledby')).setAttribute('aria-expanded',String(open));
+  }
+  function addInfo({panel,heading,titleGroup},messages){
+    if(!messages.length)return;
+    const button=make('button',undefined,'report-info-toggle');
+    const icon=make('span','i');icon.setAttribute('aria-hidden','true');
+    const notes=make('div',undefined,'report-info');
+    button.id=panel.id+'-info-toggle';button.type='button';button.append(icon);
+    button.setAttribute('aria-label',titleGroup.textContent+' notes');
+    notes.id=panel.id+'-info';
+    button.setAttribute('aria-controls',notes.id);
+    notes.setAttribute('role','region');
+    notes.setAttribute('aria-labelledby',button.id);
+    notes.append(...messages.map(message=>make('p',message)));
+    titleGroup.append(button);heading.after(notes);
+    setInfoOpen(notes,false);
+    button.onclick=()=>setInfoOpen(notes,notes.hidden);
   }
   function metrics(parent,values){
     const list=make('dl',undefined,'metrics');
@@ -130,7 +152,7 @@
   }
 
   function stackupView(data){
-    const {panel}=section('stackup','Physical stackup');
+    const reportSection=section('stackup','Physical stackup'),{panel}=reportSection;
     if(!data.stackup?.layers.length){
       panel.append(make('p',data.stackupError||'This PCB has no saved physical stackup.', 'muted'));
       return;
@@ -163,7 +185,7 @@
       layers,onSelect:index=>select(index,true),onProjection:leaders.project,
     });
     renderer={dispose(){diagram?.dispose();leaders.dispose();}};
-    panel.append(make('p','Thickness and material values are read from the saved PCB. Multiple thickness entries are shown individually. Display colors fill in where KiCad leaves color unspecified.','muted'));
+    addInfo(reportSection,['Thickness and material values are read from the saved PCB. Multiple thickness entries are shown individually. Display colors fill in where KiCad leaves color unspecified.']);
   }
   function coverageBar(percent){
     const group=make('div',undefined,'layer-bar'),track=make('span',undefined,'layer-bar-track'),fill=make('span');
@@ -207,7 +229,7 @@
     panel.append(grid);
   }
   function copperView(board,error,copper){
-    const {panel}=section('copper','Copper & routing');
+    const reportSection=section('copper','Copper & routing'),{panel}=reportSection;
     const measured=copper?.layers||[];
     if(!board&&!measured.length){panel.append(make('p',error||copper?.message||'Open Analytics from a PCB to view copper and routing.','muted'));return;}
     const hasBoardArea=Number.isFinite(copper?.boardAreaMm2);
@@ -216,12 +238,13 @@
       metrics(panel,hasBoardArea?[['Board area',unit(copper.boardAreaMm2,'mm²')],sample]:[sample]);
     }
     const omitted=measured.reduce((total,layer)=>total+layer.omitted,0);
+    const notes=[];
     if(copper?.message)panel.append(make('p',copper.message,'muted'));
-    if(measured.length)panel.append(make('p',hasBoardArea?
+    if(measured.length)notes.push(hasBoardArea?
       'Estimated from saved zone fills, routed tracks, pads, vias and copper graphics. Overlaps are counted once, drills remove copper, and coverage uses the area inside Edge.Cuts, excluding cutouts.':
-      'Saved copper area is shown before clipping to a board outline.', 'muted'));
-    if(measured.length)panel.append(make('p','Coverage follows the viewer’s supported geometry. It omits copper text and any unsupported pad or artwork features.','muted'));
-    if(omitted)panel.append(make('p',number(omitted)+' copper shapes could not be measured. Check the saved artwork before using these estimates for fabrication.','muted'));
+      'Saved copper area is shown before clipping to a board outline.',
+      'Coverage follows the viewer’s supported geometry. It omits copper text and any unsupported pad or artwork features.');
+    if(omitted)notes.push(number(omitted)+' copper shapes could not be measured. Check the saved artwork before using these estimates for fabrication.');
     if(!board&&error)panel.append(make('p',error,'muted'));
     board??={copperLayers:[],layerFill:[],layerTracks:[],trackArea:[],topNets:[],warnings:[]};
     const fill=new Map(board.layerFill.map(({layer,areaMm2})=>[layer,areaMm2]));
@@ -230,7 +253,7 @@
     const coverage=new Map(measured.map(item=>[item.layer,item]));
     const widths=new Map((board.narrowestTracks||[]).map(item=>[item.layer,item]));
     const layers=[...new Set([...board.copperLayers,...coverage.keys(),...fill.keys(),...tracks.keys()])].filter(layer=>layer.endsWith('.Cu'));
-    table(panel,['Layer','Total copper (mm²)','Board covered','Saved zone fill (mm²)','Routed area¹ (mm²)','Track length (mm)','Narrowest trace (mm)'],
+    table(panel,['Layer','Total copper (mm²)','Board covered','Saved zone fill (mm²)','Routed area (mm²)','Track length (mm)','Narrowest trace (mm)'],
       layers.map(layer=>{
         const put=coverage.get(layer), narrow=widths.get(layer);
         const percent=Number.isFinite(put?.percent)?coverageBar(put.percent):'—';
@@ -239,7 +262,7 @@
         return [layer,number(put?.areaMm2),percent,board.copperLayers.length?number(fill.get(layer)||0):'—',
           board.copperLayers.length?number(routedArea.get(layer)||0):'—',board.copperLayers.length?number(tracks.get(layer)||0):'—',trace||'—'];
       }),[1,2,3,4,5,6]);
-    if(board.copperLayers.length)panel.append(make('p','¹ Routed area uses saved width × centreline length. The zone and routed columns are reported separately and can overlap.','muted'));
+    if(board.copperLayers.length)notes.push('Routed area uses saved width × centreline length. The zone and routed columns are reported separately and can overlap.');
     if(board.unfilledZoneCount){
       const zones=make('details');
       zones.id='unfilled-zones';
@@ -254,12 +277,10 @@
       const heading=make('h3','Longest routed nets');heading.id='routed-nets';panel.append(heading);
       table(panel,['Net','Length (mm)','Segments','Arcs'],board.topNets.map(net=>[net.name,number(net.lengthMm),number(net.segments),number(net.arcs)]),[1,2,3]);
     }
-    if(board.warnings.length){
-      const notes=make('details');notes.append(make('summary','Geometry notes'));for(const warning of board.warnings)notes.append(make('p',warning));panel.append(notes);
-    }
+    addInfo(reportSection,[...notes,...board.warnings]);
   }
   function bomView(bom,error){
-    const {panel,heading}=section('bom','BoM & assembly');
+    const reportSection=section('bom','BoM & assembly'),{panel,heading}=reportSection;
     if(!bom){panel.append(make('p',error||'BoM metrics are unavailable for this drawing.','muted'));return;}
     if(bom.csv){
       downloadURL=URL.createObjectURL(new Blob([bom.csv],{type:'text/csv;charset=utf-8'}));
@@ -270,8 +291,10 @@
     footprints.append(make('h3','Most used footprints'));groups.append(make('h3','Part groups'));
     table(footprints,['Footprint','Parts'],bom.footprints.map(([name,count])=>[name,number(count)]),[1]);
     table(groups,['Value','Footprint','Population','Qty'],bom.groups.map(group=>[group.value||'—',group.footprint||'—',group.populated?'Fitted':'DNP',number(group.count)]),[3]);
-    if(bom.groupCount>bom.groups.length)groups.append(make('p','Showing the '+number(bom.groups.length)+' largest groups. The CSV includes all groups.','muted'));
-    if(bom.kind==='symbol')panel.append(make('p','Schematic totals count saved sheet-file and reference pairs. Repeated instances are not expanded.','muted'));
+    const notes=[];
+    if(bom.groupCount>bom.groups.length)notes.push('Showing the '+number(bom.groups.length)+' largest groups. The CSV includes all groups.');
+    if(bom.kind==='symbol')notes.push('Schematic totals count saved sheet-file and reference pairs. Repeated instances are not expanded.');
+    addInfo(reportSection,notes);
   }
   function overview(data){
     const {panel}=section('overview','Board overview'),board=data.board;
@@ -324,6 +347,7 @@
     activeResult.setAttribute('data-search-match','true');
     for(let parent=activeResult.parentElement;parent;parent=parent.parentElement){
       if(parent.tagName==='DETAILS')parent.open=true;
+      if(parent.classList.contains('report-info')&&parent.hidden)setInfoOpen(parent,true);
     }
     activeResult.scrollIntoView({block:'nearest',inline:'nearest'});
   }
