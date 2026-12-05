@@ -103,7 +103,23 @@
     if(loadController?.signal.aborted)throw loadController.signal.reason;
     dark=preferences.drawingTheme==='dark';document.body.dataset.uiTheme=preferences.uiTheme;document.documentElement?.style?.setProperty?.('--ui-scale',validScale(preferences.uiScale));document.body?.style?.setProperty?.('--ui-scale',validScale(preferences.uiScale));
 
-    // buildProject enforces source/file/project limits before the geometry parser runs.
+    const host=$('drawingHost');
+    const mountCanvas=()=>{
+      const viewport=KiCadOwnedCanvas.mount(host,{dark,pcb,acceleration:preferences.acceleration,worksheet:preferences.worksheet!==false});
+      viewport.showPinOneMarkers=preferences.showPinOneMarkers!==false;
+      viewport.showTerminalNumbers=preferences.showTerminalNumbers!==false;
+      viewport.showNetNames=preferences.showNetNames===true;
+      return viewport;
+    };
+    const showBoard=pcb&&!bomCompanion&&params.get('view')!=='3d'?({design,projectFonts})=>{
+      if(disposed||loadController?.signal.aborted)return;
+      KiCadPCBRenderer.hydrateZonePoints?.(design);
+      canvas=mountCanvas();
+      status.hidden=true;
+      canvas.setDocument(design,initialFile,projectFonts);
+      loading?.compact();
+      loading?.setTitle('Preparing review tools');
+    }:undefined;
 
     loading?.show('Preparing saved objects and drawing geometry…');
     const prepare=()=>{
@@ -115,15 +131,15 @@
       const projectFonts=rootAst?globalThis.KiCadFileCompatibility?.embeddedFonts?.(rootAst):design.embeddedFonts;
       return {model,design,nets,projectFonts};
     };
-    const prepared=globalThis.KiCadLoading?await KiCadLoading.run('drawing',{files,rootFile:initialFile,projectRootFile:rootFile,pcb},prepare,{signal:loadController?.signal,onStage:stage=>loading.show(stage)}):prepare();
+    const prepared=globalThis.KiCadLoading?await KiCadLoading.run('drawing',{files,rootFile:initialFile,projectRootFile:rootFile,pcb},prepare,{signal:loadController?.signal,onStage:stage=>loading.show(stage),onDrawing:showBoard}):prepare();
     if(disposed)return;if(loadController?.signal.aborted)throw loadController.signal.reason;
-    if(pcb)KiCadPCBRenderer.hydrateZonePoints?.(prepared.design);
+    if(pcb&&!canvas)KiCadPCBRenderer.hydrateZonePoints?.(prepared.design);
     if(prepared.rules)Object.defineProperty(prepared.model,'_rules',{value:new Map(prepared.rules)});
 
     if($('refBadge')){$('refBadge').textContent=ref.length>20?ref.slice(0,17)+'…':ref;$('refBadge').title=ref;}
 
     const variableAsts=new Map();function parseVariableSource(content,file){const cached=variableAsts.get(file.path);if(cached?.content===content)return cached.ast;const ast=(KiCadDesignDiff.parseMetadata||KiCadDesignDiff.parse)(content,{libraries:file.legacyLibraries});if(variableAsts.size>=256)variableAsts.delete(variableAsts.keys().next().value);variableAsts.set(file.path,{content,ast});return ast;}
-    const designs=new Map(prepared.design?[[initialFile,prepared.design]]:[]),host=$('drawingHost');globalThis.KiCadUIIcons?.decorate();$('frameControls').hidden=false;
+    const designs=new Map(prepared.design?[[initialFile,prepared.design]]:[]);globalThis.KiCadUIIcons?.decorate();$('frameControls').hidden=false;
     if(importedEagle){
       const badge=document.createElement('span');badge.className='mode-badge altium-experimental-badge';
       badge.textContent='EAGLE preview';badge.tabIndex=0;badge.title=prepared.design.page?.comments?.[0]||'Experimental EAGLE preview';
@@ -154,13 +170,14 @@
     instanceControl.onchange=()=>{if(instanceControl.value)openSheet(currentFile(),null,{instancePath:instanceControl.value});};
     syncSheetInstance(initialFile);
 
-    canvas=KiCadOwnedCanvas.mount(host,{dark,pcb,acceleration:preferences.acceleration,worksheet:preferences.worksheet!==false});status.remove();
+    const previewCanvas=canvas;
+    canvas??=mountCanvas();status.remove();
 
     const currentFile=()=>canvas.document?.filename||initialFile;
 
     const report=force=>{
 
-      if(applying||scene||disposed)return;
+      if(!workspace||applying||scene||disposed)return;
 
       const view=KiCadViewState.read(canvas.viewport.camera),file=currentFile();if(!view)return;
 
@@ -223,6 +240,7 @@
     floatingLayers.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();event.stopPropagation();stepCopper(['ArrowRight','ArrowDown'].includes(event.key)?1:-1);});
     floatingLayers.hidden=true;if(pcb&&!dockedLayerBrowser)host.append(floatingLayers);
     let floatingSignature='',floatingToggle=null,floatingFocusMode=null,floatingPinOne=null;
+    const floatingMountingButtons=new Map();
     const compactLayerBar=!globalThis.KiCadAndroidUI;
     const placeFloatingLayers=()=>{
       if(!compactLayerBar)return;
@@ -245,7 +263,7 @@
       const hidden=!pcb||dockedLayerBrowser||Boolean(scene)||!savedLayers.length;if(floatingLayers.hidden!==hidden)floatingLayers.hidden=hidden;if(hidden)return;
       const signature=JSON.stringify(savedLayers);
       if(signature!==floatingSignature){
-        floatingSignature=signature;floatingLayers.replaceChildren();floatingButtons.clear();floatingEyes.clear();
+        floatingSignature=signature;floatingLayers.replaceChildren();floatingButtons.clear();floatingEyes.clear();floatingMountingButtons.clear();
         const layerOptions=document.createElement('div'),layerRows=document.createElement('div'),layerPresets=document.createElement('div');
         layerRows.className='compact-layer-rows';layerPresets.className='compact-layer-presets';
         if(compactLayerBar){
@@ -271,6 +289,15 @@
         const pinOneCaption=document.createElement('span');pinOneCaption.textContent='Pin 1 markers';
         pinOneLabel.append(floatingPinOne,pinOneCaption);
         (compactLayerBar?layerOptions:floatingLayers).append(pinOneLabel);
+        const mountingGroup=document.createElement('div');
+        mountingGroup.className='layer-mounting-controls';
+        mountingGroup.setAttribute('role','group');mountingGroup.setAttribute('aria-label','Component mounting');
+        for(const [mounting,label]of [['all','Both'],['smd','SMD'],['tht','THT']]){
+          const filter=document.createElement('button');filter.type='button';filter.textContent=label;
+          filter.onclick=()=>{workspace?.setMountingFilter?.(mounting);syncFloatingLayers();};
+          floatingMountingButtons.set(mounting,filter);mountingGroup.append(filter);
+        }
+        (compactLayerBar?layerOptions:floatingLayers).append(mountingGroup);
         if(compactLayerBar)layerOptions.append(layerRows,layerPresets);
         for(const layer of savedLayers){
           const item=document.createElement('div'),eye=document.createElement('button');
@@ -280,7 +307,7 @@
           item.append(eye);(compactLayerBar?layerRows:floatingLayers).append(item);floatingEyes.set(layer,eye);
         }
         add('All','Show all saved board layers',()=>canvas.layerPreset('all'),null,compactLayerBar?layerPresets:null);
-        add('Overview','Show all copper layers, both silkscreens and the board outline',()=>canvas.layerPreset('overview'),null,compactLayerBar?layerPresets:null);
+        add('Copper + Silk','Show all copper layers, both silkscreens and the board outline',()=>canvas.layerPreset('overview'),null,compactLayerBar?layerPresets:null);
         add('Filled copper','Toggle saved filled copper zones',()=>canvas.setZoneVisibility({filled:canvas.showFilledCopper===false}));
         add('Zone outlines','Toggle saved zone boundary outlines',()=>canvas.setZoneVisibility({outlines:canvas.showZoneOutlines===false}));
         add('Worksheet','Show or hide the saved KiCad page and title block',()=>{preferences.worksheet=!canvas.paperVisible;canvas.setWorksheetVisible(preferences.worksheet);savePreferences();});
@@ -288,10 +315,14 @@
         add('Net names','Show copper net names in 2D and 3D',()=>{preferences.showNetNames=!canvas.showNetNames;applyTheme();savePreferences();});
       }
       for(const [name,button] of floatingButtons){
-        const selected=name==='Worksheet'?canvas.paperVisible:name==='Numbers'?canvas.showTerminalNumbers!==false:name==='Net names'?canvas.showNetNames===true:name==='Filled copper'?canvas.showFilledCopper!==false:name==='Zone outlines'?canvas.showZoneOutlines!==false:name==='All'?canvas.layerPresetName!=='overview'&&!canvas.focusedLayer&&(canvas.design.layers||[]).every(layer=>canvas.visibleLayers.has(layer)):name==='Overview'?canvas.layerPresetName==='overview':canvas.focusedLayer===name;
+        const selected=name==='Worksheet'?canvas.paperVisible:name==='Numbers'?canvas.showTerminalNumbers!==false:name==='Net names'?canvas.showNetNames===true:name==='Filled copper'?canvas.showFilledCopper!==false:name==='Zone outlines'?canvas.showZoneOutlines!==false:name==='All'?canvas.layerPresetName!=='overview'&&!canvas.focusedLayer&&(canvas.design.layers||[]).every(layer=>canvas.visibleLayers.has(layer)):name==='Copper + Silk'?canvas.layerPresetName==='overview':canvas.focusedLayer===name;
         if(button.getAttribute('aria-pressed')!==String(selected))button.setAttribute('aria-pressed',String(selected));
       }
       for(const [layer,eye]of floatingEyes){const visible=canvas.visibleLayers.has(layer),label=(visible?'Hide ':'Show ')+layer,icon=visible?'eye':'eye-off';if(eye.getAttribute('aria-label')===label)continue;eye.setAttribute('aria-pressed',String(visible));eye.setAttribute('aria-label',label);eye.title=label;eye.setAttribute('data-icon',icon);if(globalThis.KiCadUIIcons)KiCadUIIcons.decorate(eye);else eye.textContent=visible?'Visible':'Hidden';}
+      const mounting=workspace?.getMountingFilter?.()||'all';
+      for(const [kind,control]of floatingMountingButtons){
+        if(control.getAttribute('aria-pressed')!==String(kind===mounting))control.setAttribute('aria-pressed',String(kind===mounting));
+      }
       if(floatingFocusMode)floatingFocusMode.value=$('layerFocusMode').value==='isolate'?'isolate':'dim';
       if(floatingToggle&&floatingToggle.textContent!==(canvas.focusedLayer||'Layers'))floatingToggle.textContent=canvas.focusedLayer||'Layers';
     };
@@ -309,63 +340,81 @@
     }
 
     function layers(keepFocus){
-
+      workspace?.clearDrawingHover?.();
       syncFloatingLayers();if(!layerList)return;layerList.replaceChildren();$('layerPanel').hidden=!pcb;
 
       const sceneLayers=dockedLayerBrowser?scene?.layerViewCapabilities?.():null;
-      if(sceneLayers)scene.setLayerView({visibleLayers:canvas.visibleLayers,focusedLayer:canvas.focusedLayer});
-      $('layerFocusMode').disabled=Boolean(scene);
+      if(sceneLayers)scene.setLayerView({visibleLayers:canvas.visibleLayers,focusedLayer:canvas.focusedLayer,preset:canvas.layerPresetName});
+      $('layerPanel').dataset.layerView=scene?'3d':'layout';
+      $('layerFocusMode').hidden=Boolean(scene);
       const query=($('layerSearch').value||'').trim().toLowerCase(),fallbackColors=layerColorMap(canvas.design);
 
-      for(const layer of canvas.design.layers||[]){
-
-        if(!layer.toLowerCase().includes(query))continue;
-
-        const row=document.createElement('div'),input=document.createElement('input'),button=document.createElement('button');
-        const text=document.createElement('span'),swatch=document.createElement('span');
-        const focused=canvas.focusedLayer===layer;
-        row.className='layer-row';
-        row.dataset.focused=String(focused);
-        input.type='checkbox';
-        input.checked=canvas.visibleLayers.has(layer);
-        input.setAttribute('aria-label','Show layer '+layer);
-        input.disabled=Boolean(scene&&!sceneLayers?.visibility.includes(layer));
-        if(input.disabled)input.title='This layer has no independent 3D display';
-        swatch.className='layer-swatch';
-        swatch.setAttribute('aria-hidden','true');
-        swatch.style.background=KiCadPCBRenderer.colorFor?.(layer)||fallbackColors.get(layer)||'#8c9cab';
-        button.type='button';
-        button.className='layer-row-name';
-        button.setAttribute('aria-label','Focus layer '+layer);
-        button.setAttribute('aria-pressed',String(focused));
-        button.disabled=Boolean(scene&&!sceneLayers?.focus.includes(layer));
-        text.textContent=layer;
-        button.append(swatch,text);
-        const refresh=control=>{
-          const keepFocus=document.activeElement===control;
-          layers(keepFocus?{layer,visibility:control===input}:null);
-          if(!scene)canvas.draw();
-        };
-        input.onchange=()=>{
-          canvas.layerPresetName=null;
-          if(input.checked)canvas.visibleLayers.add(layer);
-          else {
-            canvas.visibleLayers.delete(layer);
-            if(focused)canvas.focusedLayer=null;
-          }
-          refresh(input);
-        };
-        button.onclick=()=>{
-          canvas.focusLayer(layer,$('layerFocusMode').value||'dim');
-          refresh(button);
-        };
-        row.append(input,button);
-        layerList.append(row);
-        if(keepFocus?.layer===layer)(keepFocus.visibility?input:button).focus?.({preventScroll:true});
-
+      const saved=canvas.design.layers||[];
+      const categories=[['Copper stack',[]],['Silk and fabrication',[]],['Mechanical and user',[]]];
+      for(const layer of saved)if(layer.toLowerCase().includes(query)){
+        const index=layer.endsWith('.Cu')?0:/\.(SilkS|Mask|Paste|Adhes|Fab|CrtYd)$/.test(layer)?1:2;
+        categories[index][1].push(layer);
       }
+      for(const [title,entries] of categories){
+        if(!entries.length)continue;
+        const group=document.createElement('section'),heading=document.createElement('h4');
+        group.className='layer-group';heading.textContent=title;group.append(heading);layerList.append(group);
+        for(const layer of entries){
 
-      $('layerFocusStatus').textContent=canvas.focusedLayer?`${canvas.focusedLayer} · ${scene||canvas.layerFocusMode==='isolate'?'isolated':'other visible layers dimmed'}`:'No layer focus';
+          const row=document.createElement('div'),input=document.createElement('input'),button=document.createElement('button');
+          const text=document.createElement('span'),swatch=document.createElement('span');
+          const focused=canvas.focusedLayer===layer;
+          row.className='layer-row';
+          row.dataset.focused=String(focused);
+          input.type='checkbox';
+          input.checked=canvas.visibleLayers.has(layer);
+          input.setAttribute('aria-label','Show layer '+layer);
+          input.disabled=Boolean(scene&&!sceneLayers?.visibility.includes(layer));
+          if(input.disabled)input.title='This layer has no independent 3D display';
+          swatch.className='layer-swatch';
+          swatch.setAttribute('aria-hidden','true');
+          swatch.style.background=KiCadPCBRenderer.colorFor?.(layer)||fallbackColors.get(layer)||'#8c9cab';
+          button.type='button';
+          button.className='layer-row-name';
+          button.setAttribute('aria-label','Focus layer '+layer);
+          button.setAttribute('aria-pressed',String(focused));
+          button.disabled=Boolean(scene&&!sceneLayers?.focus.includes(layer));
+          text.textContent=layer;
+          button.append(swatch,text);
+          const refresh=control=>{
+            const keepFocus=document.activeElement===control;
+            layers(keepFocus?{layer,visibility:control===input}:null);
+            if(!scene)canvas.draw();
+          };
+          input.onchange=()=>{
+            canvas.layerPresetName=null;
+            if(input.checked)canvas.visibleLayers.add(layer);
+            else {
+              canvas.visibleLayers.delete(layer);
+              if(focused)canvas.focusedLayer=null;
+            }
+            refresh(input);
+          };
+          button.onclick=()=>{
+            canvas.focusLayer(layer,$('layerFocusMode').value||'dim');
+            refresh(button);
+          };
+          row.append(input,button);
+          row.dataset.layer=layer;
+          group.append(row);
+          if(keepFocus?.layer===layer)(keepFocus.visibility?input:button).focus?.({preventScroll:true});
+        }
+      }
+      if(query&&!categories.some(([,entries])=>entries.length)){
+        const empty=document.createElement('p');empty.className='hint';empty.textContent='No layers match this search.';layerList.append(empty);
+      }
+      const available=sceneLayers?saved.filter(layer=>sceneLayers.visibility.includes(layer)):saved;
+      const visible=available.filter(layer=>canvas.visibleLayers.has(layer)).length;
+      $('layersAll').setAttribute('aria-pressed',String(!canvas.focusedLayer&&canvas.layerPresetName!=='overview'&&available.length>0&&visible===available.length));
+      $('layersNone').setAttribute('aria-pressed',String(visible===0));
+      $('layersCopper').setAttribute('aria-pressed',String(!canvas.focusedLayer&&canvas.layerPresetName==='overview'));
+
+      $('layerFocusStatus').textContent=canvas.focusedLayer?`${canvas.focusedLayer} · ${scene||canvas.layerFocusMode==='isolate'?'isolated':'other visible layers dimmed'}`:visible+' of '+available.length+' visible';
 
       $('fitLayer').disabled=!canvas.focusedLayer||Boolean(scene);$('clearLayerFocus').disabled=!canvas.focusedLayer||Boolean(scene&&!sceneLayers);$('layersRestore').disabled=!canvas.layerSnapshot||Boolean(scene&&!sceneLayers);
 
@@ -375,7 +424,7 @@
 
     $('layerFocusMode').onchange=()=>{if(canvas.focusedLayer)canvas.focusLayer(canvas.focusedLayer,$('layerFocusMode').value);layers();canvas.draw();};
 
-    for(const [id,preset] of [['layersAll','all'],['layersNone','none'],['layersFront','front'],['layersBack','back'],['layersCopper','copper']])$(id).onclick=()=>{if(scene&&!dockedLayerBrowser)return;canvas.layerPreset(preset);layers();if(!scene)canvas.draw();};
+    for(const [id,preset] of [['layersAll','all'],['layersNone','none'],['layersCopper','overview']])$(id).onclick=()=>{if(scene&&!dockedLayerBrowser)return;canvas.layerPreset(preset);layers();if(!scene)canvas.draw();};
 
     $('layersRestore').onclick=()=>{canvas.restoreLayers();layers();if(!scene)canvas.draw();};
 
@@ -407,7 +456,9 @@
       if(!instancePath&&context.viaSheet?.uuid){const parent=sheetContext(context.viaSheet.path,sheetInstances.get(context.viaSheet.path));if(parent.instancePath)instancePath=parent.instancePath+'/'+context.viaSheet.uuid;}
       buildSheet(path,instancePath||sheetInstances.get(path));syncSheetInstance(path);
 
-      workspace?.attachCanvas(canvas);canvas.setDocument(designs.get(path),path,prepared.projectFonts);workspace?.refreshVariantInstance?.();layers();
+      workspace?.attachCanvas(canvas);
+      if(!context.keepPreview||canvas.design!==designs.get(path))canvas.setDocument(designs.get(path),path,prepared.projectFonts);
+      workspace?.refreshVariantInstance?.();layers();
 
       $('engineNotice').textContent=[...(canvas.design.warnings||[]),...(importedEagle?canvas.design.page?.comments||[]:[])].filter(Boolean).join(' ');$('engineNotice').hidden=!$('engineNotice').textContent;updateDiagnostics();
 
@@ -545,7 +596,12 @@
     const variantProject=params.get('variantProject');
     const nativeVariantProjectFile=KiCadBrowserData.validKiCadProjectPath(variantProject)
       ? variantProject : /\.kicad_(sch|pcb)$/i.test(rootFile) ? rootFile.replace(/\.kicad_(sch|pcb)$/i,'.kicad_pro') : undefined;
-    workspace=KiCadReviewWorkspace.mount({initialModel:prepared.model,initialDesign:prepared.design,initialNetModel:prepared.nets,files,repository,provider,host:providerContext.host,ref,rootFile,pcb,bomCompanion,nativeVariantProjectFile,pairedFile:params.get('pairedFile')||undefined,getCanvas:()=>canvas,currentFile,focus,openSheet,getRulerUnits:()=>preferences.rulerUnits,
+    const sharedExportCache=file=>{
+      try{if(parent!==globalThis)return parent.KiCadWorkspaceExportCache?.(globalThis,repository,ref,file);}
+      catch{/* An unrelated host cannot provide revision-scoped sources. */}
+      return null;
+    };
+    workspace=KiCadReviewWorkspace.mount({sharedExportCache,initialModel:prepared.model,initialDesign:prepared.design,initialNetModel:prepared.nets,files,repository,provider,host:providerContext.host,ref,rootFile,pcb,bomCompanion,nativeVariantProjectFile,pairedFile:params.get('pairedFile')||undefined,getCanvas:()=>canvas,currentFile,focus,openSheet,getRulerUnits:()=>preferences.rulerUnits,
 
       getDesigns:()=>designs,getSheetInstance:path=>sheetInstances.get(path),resolveProbeViews,getSchematicProbeRows,mountProbe3D,updateDiagnostics,onOverviewHighlights:()=>sheetOverview?.refresh(),
       onHierarchy(hierarchy){if(!disposed)notifyParent({type:'kicad-review:hierarchy',repository,ref,hierarchy});},
@@ -556,8 +612,7 @@
       onOpenCommentView:params.get('workspace')==='1'&&parent!==globalThis&&!globalThis.KiCadLocalRuntime?target=>notifyParent({type:'kicad-review:open-comment-view',target}):undefined,
       onCommentsChanged(){if(globalThis.KiCadVSCodeBridge?.onCommentsChanged)globalThis.KiCadVSCodeBridge.onCommentsChanged();else notifyParent({type:'kicad-review:comments-changed'});},pullNumber:Number(params.get('pullNumber'))||null,pullRepository:params.get('pullRepository')||repository});
 
-    canvas.showPinOneMarkers=preferences.showPinOneMarkers!==false;canvas.showTerminalNumbers=preferences.showTerminalNumbers!==false;canvas.showNetNames=preferences.showNetNames===true;canvas.dark=dark;canvas.acceleration=preferences.acceleration==='off'?'off':'auto';
-    workspace.attachCanvas(canvas);openSheet(initialFile,undefined,{remember:!focusedEntry});loading?.hide();
+    workspace.attachCanvas(canvas);openSheet(initialFile,undefined,{remember:!focusedEntry,keepPreview:!!previewCanvas});loading?.hide();
     if(!bomCompanion){
       let gallery=null,heading=null,title=null,back=null,unselect=null,clear=null,fitAll=null,hierarchyToggle=null,netLinksToggle=null,help=null,stacks=null,stackList=null,guide=null,connectedToggle=null,surface=null,toggle=null;
       let overviewView=null,opened=false,ticket=0,composition=null,hierarchyGraph=null,overviewFitted=true,connectedOnly=true,refitNext=true,stackSignature='';const stackButtons=[];const frontInstances=new Map(),frontSelections=new Map();let overviewPointer=null;
@@ -1515,7 +1570,7 @@
 
           if(probeMasterLoading)throw Error('Wait for the 3D probe to finish loading.');
           if(probeMaster&&probeMasterPath===rootFile){scene=probeMaster;probeMaster=null;if(probeMasterHost){Object.assign(probeMasterHost.style,{position:'absolute',left:'0',top:'0',width:'100%',height:'100%',visibility:'visible'});pane.append(probeMasterHost);}scene.fit?.();}
-          else scene=engine.mountBoard3D(pane,files.find(file=>file.path===rootFile).content,{dark,showPinOneMarkers:canvas.showPinOneMarkers,onPinOneMarkersChange:setPinOnePreference,showNetNames:canvas.showNetNames,showTerminalNumbers:canvas.showTerminalNumbers,onTerminalNumbersChange:visible=>{preferences.showTerminalNumbers=visible;applyTheme();savePreferences();},onTerminalLabelsChange:visible=>{preferences.showNetNames=visible;applyTheme();savePreferences();},boardPath:rootFile,assetPathsPromise:modelPaths,assetWarnings,loadAsset:modelAssetCache.load,externalInspector:true,selectionManagedExternally:true,onViewChange:()=>workspace?.sceneViewChanged(),onAnchor:({point})=>workspace?.positionSimulation(point),onMeasurementMode:active=>{$("measureButton").setAttribute("aria-pressed",String(active));$("measurementStatus").textContent=active?"3D measurement: select two model surface points.":"";},onSelect:(record,gesture)=>workspace?.select3D(record,gesture),onInspect:record=>workspace?.inspect3D(record),onComment:bomCompanion||workspace?.commentingEnabled===false?undefined:record=>workspace?.comment3D(record)});
+          else scene=engine.mountBoard3D(pane,files.find(file=>file.path===rootFile).content,{dark,showPinOneMarkers:canvas.showPinOneMarkers,onPinOneMarkersChange:setPinOnePreference,showNetNames:canvas.showNetNames,showTerminalNumbers:canvas.showTerminalNumbers,onTerminalNumbersChange:visible=>{preferences.showTerminalNumbers=visible;applyTheme();savePreferences();},onTerminalLabelsChange:visible=>{preferences.showNetNames=visible;applyTheme();savePreferences();},onMountingChange:dockedLayerBrowser?undefined:value=>workspace?.setMountingFilter?.(value),boardPath:rootFile,assetPathsPromise:modelPaths,assetWarnings,loadAsset:modelAssetCache.load,externalInspector:true,selectionManagedExternally:true,onViewChange:()=>workspace?.sceneViewChanged(),onAnchor:({point})=>workspace?.positionSimulation(point),onMeasurementMode:active=>{$("measureButton").setAttribute("aria-pressed",String(active));$("measurementStatus").textContent=active?"3D measurement: select two model surface points.":"";},onSelect:(record,gesture)=>workspace?.select3D(record,gesture),onInspect:record=>workspace?.inspect3D(record),onComment:bomCompanion||workspace?.commentingEnabled===false?undefined:record=>workspace?.comment3D(record)});
 
           canvas.releaseTransientGeometry?.();workspace.setScene(scene);layers();$('drawingLegend').hidden=true;lock(true);mode.setAttribute('aria-pressed','true');if($('renderMode'))$('renderMode').textContent='3D';if(fit)workspace.fitSelection?.();
 
@@ -1612,6 +1667,13 @@
       if(msg.command==='restore-controls'){workspace.restoreFocusView?.();return;}
       if(msg.command==='sheet-map-shortcut'){sheetOverview?.miniatureShortcut();return;}
       if(msg.command==='open-sheet'){workspace.followSheet?.(msg.file);return;}
+      if(msg.command==='simulation-probe'&&!pcb&&!bomCompanion){
+        const pending=KiCadBrowserData.simulationProbeRequest({...msg,file:msg.sheet},ref);
+        if(!pending)return;
+        if(pending.file&&pending.file!==currentFile())workspace.followSheet?.(pending.file);
+        workspace.enableSimulationProbes?.(pending.path,pending.probe,{snapshot:pending.snapshot,focusNet:pending.focusNet,workspace:true});
+        return;
+      }
       if(msg.command==='refresh-comments'){workspace.refreshComments?.();return;}
       if(msg.command==='hover-bom-part'&&bomCompanion){workspace.hoverBomPart?.(msg.selection);return;}
       if(msg.command==='highlight-related'){related(msg.selection);return;}
@@ -1657,6 +1719,7 @@
     if(params.get('focusUuid'))workspace?.focusSaved(requestedFile,params.get('focusUuid'));
     addEventListener('kicad-review:search-result',event=>{if(globalThis.KiCadVSCodeContext&&event.detail)workspace.openWorkspaceSearchResult?.(event.detail).catch(error=>{label('reviewNotice',error.message);$('reviewNotice').hidden=false;});});
     globalThis.KiCadVSCodeBridge?.workspaceReady?.();
+    report(false);
     notifyParent({type:'kicad-review:comparison-ready',file:currentFile(),ref});
     if(params.has('focusX')&&params.has('focusY'))focus({x:Number(params.get('focusX')),y:Number(params.get('focusY')),w:Number(params.get('focusW')),h:Number(params.get('focusH'))});
     if(params.get('view')==='3d'&&pcb&&!$('mode3d').disabled)$('mode3d').click();
@@ -1666,6 +1729,6 @@
   addEventListener('pagehide',()=>{windowLink?.dispose();disposed=true;loadController?.abort();loading?.dispose();modelAssetCache?.clear();sheetOverview?.dispose();workspace?.dispose();probeMaster?.dispose();probeMasterHost?.remove();probeAssets?.clear();scene?.dispose();canvas?.dispose();});
 
   const deadline=setTimeout(()=>stopLoading('Loading stopped after 5 minutes. Retry or open a smaller project.'),300000);
-  start().catch(error=>{loading?.hide();if(disposed)return;workspace?.dispose();canvas?.dispose();$('frameControls').hidden=true;const errMsg=loadController?.signal.aborted?(loadController.signal.reason?.message||'Loading stopped.'):error.message;status.textContent=errMsg+' ';if(error.name!=='AbortError')status.classList.add('error');if(remoteLoad&&repository&&/signed-in|website session|HTTP 404|HTTP 401|HTTP 403/i.test(errMsg)&&typeof chrome?.runtime?.sendMessage==='function'){const connect=document.createElement('button');connect.type='button';connect.textContent='Open & connect repo tab';connect.onclick=async()=>{connect.disabled=true;try{const origin=provider==='gitlab'?(providerContext.host||'https://gitlab.com'):'https://github.com';if(typeof chrome?.permissions?.request==='function')await chrome.permissions.request({origins:[origin+'/*']}).catch(()=>{});const res=await runtimeSend({type:'connect-repository-session',provider,host:origin,repository,openTab:true});if(!res?.ok)throw Error(res?.error||'Could not connect repository session.');location.reload();}catch(e){status.firstChild.textContent=(e?.message||String(e))+' ';connect.disabled=false;}};status.append(connect,' ');}const retry=document.createElement('button');retry.type='button';retry.textContent='Retry loading';retry.onclick=()=>location.reload();status.append(retry);if(!status.isConnected)$('drawingHost').append(status);}).finally(()=>{loadFinished=true;clearTimeout(deadline);});
+  start().catch(error=>{loading?.hide();if(disposed)return;workspace?.dispose();canvas?.dispose();$('frameControls').hidden=true;status.hidden=false;const errMsg=loadController?.signal.aborted?(loadController.signal.reason?.message||'Loading stopped.'):error.message;status.textContent=errMsg+' ';if(error.name!=='AbortError')status.classList.add('error');if(remoteLoad&&repository&&/signed-in|website session|HTTP 404|HTTP 401|HTTP 403/i.test(errMsg)&&typeof chrome?.runtime?.sendMessage==='function'){const connect=document.createElement('button');connect.type='button';connect.textContent='Open & connect repo tab';connect.onclick=async()=>{connect.disabled=true;try{const origin=provider==='gitlab'?(providerContext.host||'https://gitlab.com'):'https://github.com';if(typeof chrome?.permissions?.request==='function')await chrome.permissions.request({origins:[origin+'/*']}).catch(()=>{});const res=await runtimeSend({type:'connect-repository-session',provider,host:origin,repository,openTab:true});if(!res?.ok)throw Error(res?.error||'Could not connect repository session.');location.reload();}catch(e){status.firstChild.textContent=(e?.message||String(e))+' ';connect.disabled=false;}};status.append(connect,' ');}const retry=document.createElement('button');retry.type='button';retry.textContent='Retry loading';retry.onclick=()=>location.reload();status.append(retry);if(!status.isConnected)$('drawingHost').append(status);}).finally(()=>{loadFinished=true;clearTimeout(deadline);});
 
 })();

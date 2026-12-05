@@ -7,7 +7,7 @@ const children = (node, name) => (Array.isArray(node) ? node : []).filter(item =
 const child = (node, name) => children(node, name)[0];
 const positive = number => Number.isFinite(number) && number > 0;
 
-export function sourceCopperPlan(board = {}, ast = [], thickness = 1.6) {
+export function sourceCopperPlan(board = {}, ast = [], thickness = 1.6, viaLayers) {
   const warnings = [], viaSpans = new Map();let droppedWarnings=0;
   const warn=message=>{if(warnings.length<64)warnings.push(message);else droppedWarnings++;};
   const allNames = [...new Set((board.layers || []).filter(name => typeof name === 'string' && /^(?:F|B|In[1-9]\d*)\.Cu$/.test(name)))],names=allNames.slice(0,64);
@@ -63,7 +63,7 @@ export function sourceCopperPlan(board = {}, ast = [], thickness = 1.6) {
     }
     const atoms = node.slice(1).filter(item => !Array.isArray(item)).map(value);
     const tokens = atoms.filter(atom => ['through', 'blind', 'buried', 'micro'].includes(atom));
-    if (tokens.length > 1 || atoms.some(atom => !['through', 'blind', 'buried', 'micro', 'locked'].includes(atom))) {
+    if (tokens.length > 1 || atoms.some(atom => !['through', 'blind', 'buried', 'micro', 'locked', 'free', 'remove_unused_layers', 'keep_end_layers', 'start_end_only'].includes(atom))) {
       fail('saved via type is ambiguous or unsupported'); continue;
     }
     const indexes = endpoints.map(name => names.indexOf(name)).sort((a, b) => a - b);
@@ -76,7 +76,10 @@ export function sourceCopperPlan(board = {}, ast = [], thickness = 1.6) {
       fail('saved via type does not agree with its layer endpoints'); continue;
     }
     const a = byLayer.get(from), b = byLayer.get(to);
-    viaSpans.set(via.id, {zMin: Math.min(a.z, b.z), zMax: Math.max(a.z, b.z), from, to, through,
+    const spanLayers = names.slice(indexes[0],indexes[1]+1);
+    const savedAnnuli = viaLayers?.get(node)?.annuli;
+    const annulusLayers = savedAnnuli ? spanLayers.filter(layer=>savedAnnuli.includes(layer)) : spanLayers;
+    viaSpans.set(via.id, {zMin: Math.min(a.z, b.z), zMax: Math.max(a.z, b.z), from, to, through, annulusLayers,
       type: savedType === 'blind' && surfaceEnds === 0 ? 'buried' : savedType});
   }
   if(droppedWarnings)warnings.push(`${droppedWarnings} additional saved-geometry diagnostics omitted.`);

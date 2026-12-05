@@ -46,7 +46,7 @@ test('pin-only picking excludes component bodies and unrelated copper',async()=>
  const pad={type:'Pad',id:'pad',uuid:'pad',name:'1',ref:'U1',net:'GND',at:[1,2],width:1,height:2};
  assert.equal(selectableRecord(pad,'pin'),true);
  for(const record of [{type:'Board'},{type:'Component',ref:'U1',library:'IC'},{type:'Track',net:'GND'},null])assert.equal(selectableRecord(record,'pin'),false);
- assert.equal(selectableRecord(pad,'part'),false);
+ assert.equal(selectableRecord(pad,'part'),true);
  const precise=selectionMatcher({uuids:['pad']},{pads:[pad]});assert.equal(precise(pad),true);assert.equal(precise({...pad,id:'other',uuid:'other',name:'2'}),false);assert.equal(precise({type:'Component',ref:'U1'}),false);
 });
 
@@ -84,4 +84,14 @@ test('selected-net overlay cannot intercept a different saved pad hit',async()=>
  assert.equal(pickSavedGeometry(raycaster,[native],[overlay],'net').record,pad);
  assert.equal(pickSavedGeometry(raycaster,[],[overlay],'net').record,selected);
  assert.equal(pickSavedGeometry(raycaster,[],[overlay],'pin'),null);
+});
+
+test('3D footprint picking can use a saved pad when models are hidden',async()=>{
+ const {pickSavedGeometry}=await helpers;
+ const track={type:'Track',net:'GND'},pad={type:'Pad',ref:'U1',name:'1',net:'GND'};
+ const trackMesh={userData:{record:track}},padMesh={userData:{records:[pad]}};
+ const raycaster={intersectObjects:objects=>objects.map(object=>({object,instanceId:0}))};
+ assert.equal(pickSavedGeometry(raycaster,[trackMesh,padMesh],[],'part').record,pad);
+ assert.equal(pickSavedGeometry(raycaster,[trackMesh],[],'part'),null);
+ assert.equal(pickSavedGeometry(raycaster,[trackMesh,padMesh],[],'net').record,track);
 });

@@ -28,10 +28,10 @@
   if(!match||literalRanges(text).some(([start,end])=>index>=start&&index<end))return{text,severity:'info',commit:null};
   return{text:text.slice(0,match.index),severity:match[1],commit:match[2]||null};
  }
- function withMessageSeverity(text,severity,commit){
+ function withMessageSeverity(text,severity,commit,includeDefault=false){
   const sha=typeof commit==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit)?commit.toLowerCase():null;
   const level=['minor','major','critical'].includes(severity)?severity:'info';
-  if(level==='info'&&!sha)return text;
+  if(level==='info'&&!sha&&!includeDefault)return text;
   const body=text+'\n\n<!-- kicad-online-severity:'+level+(sha?' '+sha:'')+' -->';
   const parsed=splitMessageSeverity(body);
   if(parsed.severity!==level||parsed.commit!==sha)throw Error('Close the Markdown code fence before sending with comment metadata.');

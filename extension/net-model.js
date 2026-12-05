@@ -27,8 +27,10 @@
     return typeof net?.name==='string' && net.name ? net.name : 'Unnamed network';
   }
   function arcLength(node) {
-    const a = point(node,"start"), b = point(node,"mid"), c = point(node,"end");
-    if (!a || !b || !c) return null;
+    return arcLengthBetween(point(node,"start"),point(node,"mid"),point(node,"end"));
+  }
+  function arcLengthBetween(a,b,c) {
+    if(!validPoint(a)||!validPoint(b)||!validPoint(c))return null;
     // Translate to start to avoid precision loss for far-from-origin designs.
     const bx=b.x-a.x, by=b.y-a.y, cx=c.x-a.x, cy=c.y-a.y;
     const determinant=2*(bx*cy-by*cx);
@@ -40,6 +42,13 @@
     const start=angle(0,0), through=positive(angle(bx,by)-start), end=positive(angle(cx,cy)-start);
     const sweep=through <= end+1e-12 ? end : turn-end;
     return Math.hypot(ox,oy)*sweep;
+  }
+  function trackPrimitiveLength(primitive) {
+    if(primitive?.kind==='arc'||primitive?.kind==='track'&&primitive.type==='arc'){
+      return arcLengthBetween(primitive.start,primitive.mid,primitive.end);
+    }
+    const [start,end]=primitive?.kind==='track'?primitive.points||[]:[];
+    return validPoint(start)&&validPoint(end)?distance(start,end):null;
   }
   function pcbPrimitiveMatches(kind, primitive) {
     switch (kind) {
@@ -106,18 +115,24 @@
         kind:record.kind, position:record.metadata.position});
       const stat=({pad:"pads",segment:"tracks",arc:"tracks",via:"vias",zone:"zones"})[record.kind];
       net.stats[stat]++;
-      if (stat === "tracks") {
-        const width = field(record.form,"width");
-        if (Number.isFinite(width) && width > 0) net.stats.minTrackWidthMm = Math.min(net.stats.minTrackWidthMm ?? Infinity,width);
-      }
-      if (record.kind === "segment") {
-        const a=point(record.form,"start"), b=point(record.form,"end");
-        if (a && b) net.stats.lengthMm+=distance(a,b);
+      if(stat==='tracks'){
+        const width=field(record.form,'width'),layer=field(record.form,'layer');
+        const isArc=record.kind==='arc';
+        const a=point(record.form,'start'),b=point(record.form,'end');
+        const length=isArc?arcLength(record.form):a&&b?distance(a,b):null;
+        const validWidth=Number.isFinite(width)&&width>0,validLength=Number.isFinite(length);
+        if(validLength)net.stats.lengthMm+=length;
+        else if(isArc)warn(`${path}: arc ${uuid || record.label} has unsupported or degenerate geometry; length omitted.`);
         else warn(`${path}: track ${uuid || record.label} has incomplete geometry; length omitted.`);
-      } else if (record.kind === "arc") {
-        const length=arcLength(record.form);
-        if (length !== null) net.stats.lengthMm+=length;
-        else warn(`${path}: arc ${uuid || record.label} has unsupported or degenerate geometry; length omitted.`);
+        const update=stats=>{
+          if(validWidth)stats.minTrackWidthMm=Math.min(stats.minTrackWidthMm??Infinity,width);
+          if(validLength)stats.maxTrackLengthMm=Math.max(stats.maxTrackLengthMm??0,length);
+        };
+        update(net.stats);
+        if(typeof layer==='string'&&layer.endsWith('.Cu')){
+          net.stats.traceByLayer??={};
+          update(net.stats.traceByLayer[layer]??={});
+        }
       }
     }
     return [...nets.values()];
@@ -754,6 +769,6 @@
     }
     return {lengthMm,count,omitted};
   }
-  root.KiCadNetModel={build,createBuilder,relatedSchematicNets,displayName,selectedTrackLength};
+  root.KiCadNetModel={build,createBuilder,relatedSchematicNets,displayName,selectedTrackLength,trackPrimitiveLength};
   if(typeof module === "object" && module.exports)module.exports=root.KiCadNetModel;
 })(typeof globalThis === "object" ? globalThis : this);

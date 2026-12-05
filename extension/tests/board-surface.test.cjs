@@ -72,3 +72,30 @@ test('zoomed silkscreen preserves saved coordinates and bounds texture memory',{
   for(const face of [front,back]){face.dispose();face.mesh.material.dispose();face.mesh.geometry.dispose();}
  }finally{global.document=previous;}
 });
+
+test('footprint mounting refreshes the silk base and detailed texture while keeping board artwork',{skip:!threePath},async()=>{
+ const THREE=await import(pathToFileURL(threePath).href),{makeSilkscreen}=await import('../spike/boardSurface.mjs');
+ const ast=parse('(kicad_pcb (gr_text "BOARD" (at 2 2) (layer "F.SilkS") (effects (font (size 1 1)))) (footprint "R" (at 4 4) (attr smd) (fp_text user "SURFACE" (at 0 0) (layer "F.SilkS") (effects (font (size 1 1))))) (footprint "J" (at 10 6) (attr through_hole) (fp_text user "THROUGH" (at 0 0) (layer "F.SilkS") (effects (font (size 1 1))))) )');
+ const {primitives}=build(ast,'board.kicad_pcb',{silkscreenOnly:true}),texts=[];
+ const ctx=new Proxy({},{get(o,k){return o[k]??(k==='fillText'?text=>texts.push(text):()=>{});}});
+ const old=global.document;global.document={createElement:()=>({getContext:()=>ctx})};
+ try{
+  const [face]=makeSilkscreen(THREE,primitives,{minX:0,minY:0,maxX:20,maxY:20},new Map(),1.6);
+  const crop={minX:1,minY:1,maxX:12,maxY:12,zoom:90};
+  const labels=()=>[...new Set(texts.splice(0))].sort();
+  assert.deepEqual(labels(),['BOARD','SURFACE','THROUGH']);
+  assert.equal(face.refresh(crop),true);
+  assert.ok(face.detailMap(crop));
+  labels();
+  const base=face.texture;
+  assert.equal(face.setArtworkFilter(p=>!p.footprintMounting||p.footprintMounting==='smd'),true);
+  assert.deepEqual(labels(),['BOARD','SURFACE']);
+  assert.equal(face.mesh.material.map,base);
+  assert.equal(face.detailMap(crop),null);
+  assert.equal(face.refresh(crop),true);
+  assert.deepEqual(labels(),['BOARD','SURFACE']);
+  assert.equal(face.setArtworkFilter(null),true);
+  assert.deepEqual(labels(),['BOARD','SURFACE','THROUGH']);
+  face.dispose();face.mesh.material.dispose();face.mesh.geometry.dispose();
+ }finally{global.document=old;}
+});

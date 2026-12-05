@@ -1008,8 +1008,10 @@ body[data-ui-theme=light] .net-hover-bubble,[data-theme=light] .net-hover-bubble
   display:inline-block;padding:1px 5px;border:1px solid color-mix(in srgb,currentColor 45%,transparent);
   border-radius:4px;font:650 10px/1.25 system-ui;white-space:nowrap;
 }
-.net-popup-badge-pair{color:var(--accent)}
-.net-popup-badge-impedance{color:var(--text);background:var(--control,var(--surface))}
+.net-popup-badge-pair{color:#f2c683;background:color-mix(in srgb,currentColor 12%,var(--control,var(--surface)))}
+.net-popup-badge-impedance{color:#ceb8ff;background:color-mix(in srgb,currentColor 12%,var(--control,var(--surface)))}
+body[data-ui-theme=light] .net-popup-badge-pair{color:#895011}
+body[data-ui-theme=light] .net-popup-badge-impedance{color:#5c368f}
 .workspace-highlight-chip .net-popup-badge{margin-inline-start:5px}
 
 /* Right ribbon panel groups */
@@ -1122,8 +1124,9 @@ body[data-workspace-chrome][data-unified-dock=true] #layersContainer:not([hidden
 body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused)
   #designInspector:has(>#commentsSidebar:not([hidden])):not([hidden]){
   --comments-width:var(--comments-resized-width,clamp(342px,28vw,408px));
-  flex-basis:min(var(--comments-width),46vw);
-  width:min(var(--comments-width),46vw)!important;
+  --comments-pinned-max:min(920px,65vw);
+  flex-basis:min(var(--comments-width),var(--comments-pinned-max))!important;
+  width:min(var(--comments-width),var(--comments-pinned-max))!important;
   max-width:none;
   container:comments-dock / inline-size;
 }
@@ -1364,17 +1367,16 @@ body[data-workspace-chrome] #drawingHost>.sheet-tree-miniature.maximized{
 
 .trace-impedance-pad-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px;margin-block:6px}
 .trace-impedance-result dd{overflow-wrap:anywhere}
-.trace-impedance-pick:not([hidden]){display:grid;gap:6px;justify-items:start}
-.trace-impedance-report:has(.trace-impedance-pick:not([hidden]))>:not(.trace-impedance-pick){display:none}
+.trace-impedance-pick:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;position:sticky;top:0;z-index:1;padding:8px;background:var(--panel);border:1px solid var(--line);border-inline-start:3px solid var(--accent);border-radius:8px}
+.trace-impedance-pick p{line-height:1.4}
+.trace-impedance-warning{padding:7px 8px;border-inline-start:2px solid var(--accent);color:var(--muted);line-height:1.4}
 @media(max-width:700px){
- body[data-workspace-chrome][data-unified-dock=true]:not(.drawing-focused) #designInspector:has(.trace-impedance-pick:not([hidden])):not([hidden]){
-  width:min(var(--panel-overlay-width),max(138px,40vw))!important
- }
  .trace-impedance-pad-field button,.trace-impedance-pick button{min-height:40px}
 }
 .trace-impedance-report label{display:grid;gap:3px;min-width:0;color:var(--muted)}
 .trace-impedance-report :is(select,input[type=number]){width:100%;min-width:0;box-sizing:border-box}
-.trace-impedance-report>[role=status]{margin:0;color:var(--muted)}
+.trace-impedance-status{margin:0;color:var(--muted);line-height:1.45}
+.trace-impedance-profile{line-height:1.4;color:var(--muted)}
 .trace-impedance-output{display:grid;gap:8px}
 .trace-impedance-result{padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}
 .trace-impedance-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(80px,100%),1fr));gap:8px;margin:6px 0}
@@ -1384,6 +1386,41 @@ body[data-workspace-chrome] #drawingHost>.sheet-tree-miniature.maximized{
 .trace-impedance-report details[open]>:not(summary){margin-block:5px}
 .trace-impedance-report details details label{display:flex;gap:6px;align-items:center}
 .trace-impedance-report footer{display:flex;justify-content:flex-end}
+.trace-impedance-protocol-bounds{display:flex;flex-wrap:wrap;column-gap:8px;margin-top:-3px;color:var(--muted);line-height:1.4}
+.trace-impedance-protocol-bounds a{color:var(--accent);text-underline-offset:2px}
+.trace-impedance-manual-bounds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.trace-impedance-references{padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}
+.trace-impedance-references>summary{font-weight:650}
+.trace-impedance-references>small{display:block;color:var(--muted)}
+.trace-impedance-reference-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(65px,100%),1fr));gap:6px;align-items:end}
+.trace-impedance-reference-row label:first-child{display:flex;align-items:center;gap:4px;flex-direction:row-reverse;justify-content:flex-end;min-height:26px;color:var(--text)}
+.trace-impedance-reference-row input{margin:0;accent-color:var(--accent)}
+.trace-impedance-report [hidden]{display:none}
+.trace-impedance-result{--trace-within:#8cddb0;--trace-outside:#ff9d9e}
+body:is([data-theme=light],[data-ui-theme=light],.vscode-light) .trace-impedance-result{--trace-within:#146237;--trace-outside:#a71c27}
+.trace-impedance-metrics .trace-impedance-within{color:var(--trace-within)}
+.trace-impedance-metrics .trace-impedance-outside{color:var(--trace-outside)}
+.trace-impedance-metrics :is(.trace-impedance-within,.trace-impedance-outside)>small{display:block;color:inherit;font-size:10px;font-weight:500}
+.trace-impedance-resistance button{max-width:100%;padding:2px 6px}
+.trace-impedance-resistance small{display:block;font-size:10px;font-weight:500}
+.trace-impedance-drop{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 8px;padding:8px 0;border-block:1px solid var(--line)}
+.trace-impedance-drop h4{align-self:center;margin:0;font-size:12px}
+.trace-impedance-drop label:has(input[type=number]){justify-self:end;max-width:112px}
+.trace-impedance-drop input[aria-invalid=true]{outline:1px solid var(--trace-outside)}
+.trace-impedance-drop-figure{display:grid;grid-template-columns:auto minmax(0,1fr);grid-column:1/-1;gap:2px 8px;margin:3px 6px 0 0}
+.trace-impedance-drop-voltage,.trace-impedance-drop-current{display:flex;justify-content:space-between;color:var(--muted);font-size:10px;font-variant-numeric:tabular-nums}
+.trace-impedance-drop-voltage{flex-direction:column;text-align:right}
+.trace-impedance-drop-current{grid-column:2}
+.trace-impedance-drop-chart{position:relative;box-sizing:border-box;display:block;width:100%;height:66px;padding:0;min-height:0;border:0;border-block-end:1px solid var(--line);border-inline-start:1px solid var(--line);background:var(--control);color:var(--accent);overflow:visible;cursor:crosshair}
+.trace-impedance-drop-chart::before{content:"";position:absolute;inset:0;background:linear-gradient(to bottom right,transparent calc(50% - 1px),var(--accent) 50%,transparent calc(50% + 1px));pointer-events:none}
+.trace-impedance-drop-chart>span{position:absolute;bottom:0;left:var(--cursor-position);height:var(--cursor-position);border-inline-start:1px dashed var(--accent);pointer-events:none}
+.trace-impedance-drop-chart>span::after{content:"";position:absolute;top:0;left:0;transform:translate(-50%,-50%);width:8px;height:8px;border:1px solid var(--control);border-radius:50%;background:var(--accent)}
+.trace-impedance-report .trace-impedance-drop-slider{display:flex;align-items:center;grid-column:1/-1;gap:6px}
+.trace-impedance-drop-slider input{width:100%;min-width:0;accent-color:var(--accent)}
+.trace-impedance-drop output{grid-column:1/-1;font-weight:650;font-variant-numeric:tabular-nums}
+.trace-impedance-drop>button:not(.trace-impedance-drop-chart){justify-self:end;padding:3px 8px}
+.trace-impedance-drop>small{align-self:center}
+.trace-impedance-drop .trace-impedance-status{grid-column:1/-1}
 
 body[data-workspace-chrome][data-unified-dock=true] #propertiesPane .selection-heading{gap:7px}
 body[data-workspace-chrome][data-unified-dock=true] #propertiesPane .selection-heading h2{font-size:15px}

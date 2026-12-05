@@ -93,6 +93,18 @@ test('80k tracks keep thin-cap triangles independent of a single wide power trac
 test('selected-net inspection shares adaptive round strokes and saved bore walls',{skip:!threePath},async()=>{
  const THREE=await import(pathToFileURL(threePath).href),{createNetInspection}=await import('../spike/netInspection.mjs'),track={id:'trace',net:'GND',layer:'In1.Cu',start:[0,0],end:[4,0],width:.15},via={id:'via',net:'GND',at:[5,5],size:1,drill:.5},layers=[{name:'F.Cu',z:.8,thickness:.035},{name:'In1.Cu',z:0,thickness:.035},{name:'B.Cu',z:-.8,thickness:.035}],plan={layers,byLayer:new Map(layers.map(l=>[l.name,l])),viaSpans:new Map([['via',{from:'F.Cu',to:'B.Cu',zMin:-.8,zMax:.8}]]),warnings:[]},inspection=createNetInspection(THREE,{board:{tracks:[track],vias:[via]},plan,zones:[],pads:[],world:p=>p,colorForLayer:()=>0xcccccc});
  const state=inspection.update({netNames:['GND']});assert.equal(state.tracks,1);assert.equal(state.vias,1);assert.ok(state.warnings.some(w=>/plating thickness is not inferred/.test(w)));
+ const barrel=inspection.group.children.find(mesh=>mesh.userData.explodeSpan);
+ const annuli=inspection.group.children.filter(mesh=>mesh.material.userData.netRole==='via'&&mesh!==barrel);
+ assert.ok(barrel&&annuli.length>0);
+ const filledPlane=new THREE.Object3D();
+ filledPlane.userData.record={filled:true};
+ inspection.group.add(filledPlane);
+ inspection.withMotionDetail(()=>{
+  assert.equal(barrel.visible,true,'the motion preview keeps the selected via barrel between annuli');
+  assert.ok(annuli.every(mesh=>mesh.visible));
+  assert.equal(filledPlane.visible,false,'the motion preview still suppresses the filled plane');
+ });
+ assert.equal(filledPlane.visible,true); inspection.group.remove(filledPlane);
  const caps=inspection.group.children.filter(m=>m.geometry.type==='CylinderGeometry');assert.equal(caps.length,2);assert.ok(caps.every(m=>m.geometry.parameters.thetaLength===Math.PI&&m.geometry.parameters.radialSegments===8));
  assert.ok(inspection.group.children.some(m=>m.geometry.type==='BufferGeometry'&&m.geometry.index?.count>0));inspection.dispose();assert.equal(inspection.group.children.length,0);
 });
@@ -154,4 +166,55 @@ test('spatial drill-bore index trims dense track/via layers identically in linea
  close(o1.position.x,o2.position.x,1e-12);close(o1.scale.x,o2.scale.x,1e-12);
  assert.ok(elapsed<500,`expected <500ms for 4000 tracks x 512 holes, got ${elapsed.toFixed(1)}ms`);
  new Set([...dense.batches,...single.batches].map(b=>b.geometry)).forEach(g=>g.dispose());
+});
+
+test('Layout and selected-net 3D preserve connected annuli within each saved via span',{skip:!threePath},async()=>{
+ const THREE=await import(pathToFileURL(threePath).href);
+ const {createNetInspection}=await import('../spike/netInspection.mjs');
+ const {sourceCopperPlan}=await import('../spike/copperStack.mjs');
+ const {parse}=require('../design-diff.js'),renderer=require('../pcb-renderer.js');
+ const layers=['F.Cu','In1.Cu','In2.Cu','In3.Cu','In4.Cu','B.Cu'];
+ const ast=parse('(kicad_pcb (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (3 "In3.Cu" signal) (4 "In4.Cu" signal) (31 "B.Cu" signal)) (net 1 "GND") (net 2 "OTHER")'
+  +' (via (at 2 4) (size .8) (drill .4) (layers "F.Cu" "B.Cu") (net 1) (uuid "all"))'
+  +' (via (at 4 4) (size .8) (drill .4) (layers "F.Cu" "B.Cu") remove_unused_layers (keep_end_layers yes) (zone_layer_connections "In3.Cu") (net 1) (uuid "filtered"))'
+  +' (segment (start 1 4) (end 4 4) (width .2) (layer "In1.Cu") (net 1))'
+  +' (segment (start 1 4) (end 4 4) (width .2) (layer "In2.Cu") (net 2))'
+  +' (via blind (at 6 4) (size .8) (drill .4) (layers "In1.Cu" "In3.Cu") (net 1) (uuid "buried"))'
+  +' (via (at 8 4) (size .8) (drill .4) (layers "F.Cu" "B.Cu") (remove_unused_layers yes) (net 1) (uuid "connected"))'
+  +' (arc (start 8 4) (mid 9 5) (end 10 4) (width .2) (layer "In2.Cu") (net 1))'
+  +' (via (at 10 4) (size .8) (drill .4) (layers "F.Cu" "B.Cu") (start_end_only yes) (net 1) (uuid "ends")))');
+ const expected={all:layers,filtered:['F.Cu','In1.Cu','In3.Cu','B.Cu'],buried:['In1.Cu','In2.Cu','In3.Cu'],connected:['In2.Cu'],ends:['F.Cu','B.Cu']};
+ const board={layers,vias:Object.keys(expected).map((id,i)=>({id,net:'GND',at:[2+2*i,4],size:.8,drill:.4})),tracks:[]};
+ const plan=sourceCopperPlan(board,ast,1.6,renderer.viaCopperLayers(ast,layers));
+ const {primitives}=renderer.build(ast);
+ const inspection=createNetInspection(THREE,{board,plan,zones:[],pads:[],world:p=>p,colorForLayer:()=>0xcccccc});
+ try{
+  assert.equal(inspection.update({netNames:['GND']}).vias,5);
+  for(const [id,wanted] of Object.entries(expected)){
+   assert.deepEqual(plan.viaSpans.get(id).annulusLayers,wanted);
+   assert.deepEqual(primitives.filter(p=>p.kind==='via'&&p.uuid===id).map(p=>p.layer),wanted);
+   const capLayers=inspection.group.children.filter(m=>m.geometry.type==='ExtrudeGeometry'&&m.userData.records.some(r=>r.id===id)).map(m=>m.userData.layer);
+   assert.deepEqual(layers.filter(layer=>capLayers.includes(layer)),wanted);
+   const holes=primitives.filter(p=>p.kind==='drill'&&p.uuid===id).map(p=>p.layer);
+   assert.deepEqual(holes,id==='buried'?wanted:layers);
+  }
+ }finally{inspection.dispose();}
+});
+
+test('selected-net inspection drops hidden footprint pads and plating when mounting changes',{skip:!threePath},async()=>{
+ const THREE=await import(pathToFileURL(threePath).href),{createNetInspection}=await import('../spike/netInspection.mjs');
+ const layers=[{name:'F.Cu',z:.8,thickness:.035},{name:'B.Cu',z:-.8,thickness:.035}],plan={layers,byLayer:new Map(layers.map(layer=>[layer.name,layer])),viaSpans:new Map(),warnings:[]};
+ const surface={id:'surface',net:'GND',at:[-2,0],shape:'circle',width:1,height:1,layers:['F.Cu'],nativeType:'smd',footprintMounting:'smd'};
+ const through={...surface,id:'through',at:[2,0],layers:['*.Cu'],nativeType:'thru_hole',footprintMounting:'tht',drill:.5,drillShape:'circle'};
+ const inspection=createNetInspection(THREE,{board:{tracks:[],vias:[]},plan,zones:[],pads:[surface,through],world:p=>p,colorForLayer:()=>0xff0000});
+ const selection={netNames:['GND']};
+ assert.equal(inspection.update(selection).pads,3);
+ const smd=inspection.update(selection,true,{mounting:'smd',padVisible:pad=>pad.footprintMounting==='smd'});
+ assert.equal(smd.pads,1);assert.equal(smd.platedPads,0);
+ assert.ok(inspection.group.children.every(child=>child.userData.records.every(record=>record.id==='surface')));
+ const tht=inspection.update(selection,true,{mounting:'tht',padVisible:pad=>pad.footprintMounting==='tht'});
+ assert.equal(tht.pads,2);assert.equal(tht.platedPads,1);
+ assert.ok(inspection.group.children.every(child=>child.userData.records.every(record=>record.id==='through')));
+ assert.equal(inspection.update(selection).pads,3);
+ inspection.dispose();
 });

@@ -49,7 +49,24 @@ body[data-ui-theme=light] #commentAnchor,body[data-ui-theme=light] #commentStatu
 
 
 
-.layer-presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.layer-presets button,.layer-focus-actions button{font-size:10px;min-height:28px;padding:4px 6px}.layer-focus-actions{display:flex;flex-wrap:wrap;gap:4px}
+.layer-panel-controls{display:grid;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.layer-presets,.layer-mounting-controls{display:grid;gap:2px;padding:3px;background:var(--control);border:1px solid var(--line);border-radius:8px}
+.layer-presets{grid-template-columns:minmax(0,1fr) minmax(max-content,1.8fr) minmax(0,1fr)}
+.layer-mounting-controls{grid-template-columns:repeat(3,minmax(0,1fr))}
+.layer-presets>button,.layer-mounting-controls>button{min-width:0;min-height:28px;padding:3px 6px;border-color:transparent;background:transparent}
+.layer-presets>button[aria-pressed="true"],.layer-mounting-controls>button[aria-pressed="true"]{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:var(--selected)}
+#layerMounting:not(:empty){display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;color:var(--muted)}
+.layer-focus-toolbar{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);align-items:center;gap:4px}
+.layer-focus-toolbar>select{min-height:30px;padding:4px 6px}
+#layerPanel[data-layer-view="3d"] .layer-focus-toolbar{grid-template-columns:repeat(3,auto);justify-content:end}
+.layer-focus-toolbar>button{min-height:30px;height:30px}
+#layerFocusStatus{min-height:16px;margin:0}
+#layerList{display:grid;gap:8px;padding-block:8px}
+.layer-group{min-width:0}
+.layer-group h4{margin:0 0 3px;padding:0 5px;color:var(--muted);font-size:11px;font-weight:600}
+.layer-group+.layer-group{padding-top:5px;border-top:1px solid var(--line)}
+.compact-layer-options>.layer-mounting-controls{grid-column:1/-1}
+@media(pointer:coarse){.layer-row>input{width:20px;height:20px}.layer-presets>button,.layer-mounting-controls>button{min-height:36px}}
 .layer-row{display:flex;align-items:stretch;min-height:32px;border:1px solid transparent;border-radius:6px}
 .layer-row>input{flex:none;align-self:center;margin:0 0 0 7px;accent-color:var(--accent);cursor:pointer}
 #layerList .layer-row-name{
@@ -253,6 +270,7 @@ body[data-workspace="true"] #projectButton,body[data-workspace="true"] #viewOppo
 .sidebar-dock .dock-tab[aria-expanded=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:color-mix(in srgb,var(--accent) 48%,var(--line))}
 #reviewWorkspace.docked-sidebars #designNavigator,#reviewWorkspace.docked-sidebars .review-sidebar{max-width:min(520px,calc(100vw - 56px));min-height:0;z-index:10;border:1px solid var(--line);border-radius:0;box-shadow:0 5px 18px #0005;transition:none}
 #reviewWorkspace.docked-sidebars .pinned-sidebar{box-shadow:none}
+#reviewWorkspace.docked-sidebars #commentsSidebar.pinned-sidebar{max-width:min(920px,65vw)}
 .sidebar-heading button[aria-pressed=true],.panel-heading button[aria-pressed=true]{background:var(--selected);color:var(--selected-ink,var(--text));border-color:var(--accent)}
 .drawing-focused .sidebar-dock{display:none!important}.drawing-focused #reviewWorkspace.docked-sidebars{padding:0}
 
@@ -442,7 +460,6 @@ body[data-ui-theme=light] .sheet-tree-miniature,[data-theme=light] .sheet-tree-m
 .object-visibility-filter{margin:6px 0;border-top:1px solid var(--line,#363b42);padding-top:6px}
 .object-visibility-filter>summary{font-size:12px;font-weight:600;cursor:pointer;padding:4px 0}
 .object-visibility-filter>section{display:grid;gap:7px;padding:5px 0;min-width:0;max-width:360px}
-.object-side-controls{display:flex;gap:4px}.object-side-controls button{flex:1;min-width:0;font-size:11px}
 .object-visibility-filter label{display:flex;align-items:center;gap:7px;font-size:12px;min-width:0;margin:0}
 .object-visibility-filter input[type=checkbox]{flex:none;width:14px;height:14px;min-height:0;padding:0;margin:0;accent-color:var(--accent,#79d7c0)}
 .object-visibility-rows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 12px}
@@ -657,3 +674,30 @@ body[data-commenting-disabled=true] :is(
  #quickCommentButton,#toggleCommentMarkers,#pointComment,#areaComment,
  .workspace-comment-group,.workspace-highlight-comment
 ){display:none!important}
+
+.schematic-signal-badges{pointer-events:none;--signal-badge-bg:#171e28}
+.schematic-signal-badge.waveform{color:#7ae5d5}
+.schematic-signal-badge.differential{color:#f2c683}
+.schematic-signal-badge.impedance{color:#ceb8ff}
+.schematic-signal-badge rect{fill:color-mix(in srgb,var(--signal-badge-bg) 92%,currentColor);stroke:currentColor;stroke-opacity:.64}
+.schematic-signal-badge :is(path,line){fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}
+.schematic-signal-badge.impedance line{stroke-width:1;stroke-opacity:.82}
+.schematic-signal-badge text{fill:currentColor;font:650 11px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+body[data-drawing-theme=light] .schematic-signal-badges{--signal-badge-bg:#fcfcff}
+body[data-drawing-theme=light] .schematic-signal-badge.waveform{color:#006b62}
+body[data-drawing-theme=light] .schematic-signal-badge.differential{color:#895011}
+body[data-drawing-theme=light] .schematic-signal-badge.impedance{color:#5c368f}
+
+.schematic-exclusion{color:#ecc194}
+.schematic-exclusion.board{color:#b9c7f1}
+.schematic-exclusion.simulation{color:#cfbfdc}
+.schematic-exclusion.position{color:#a6d0c0}
+.schematic-exclusion rect{fill:#222831;stroke:currentColor;stroke-opacity:.64}
+.schematic-exclusion text{fill:currentColor;font:650 8px system-ui,sans-serif}
+.schematic-exclusion-outline{fill:none;stroke:#a593b5;stroke-width:1;stroke-dasharray:3 2}
+body[data-drawing-theme=light] .schematic-exclusion{color:#81450d}
+body[data-drawing-theme=light] .schematic-exclusion.board{color:#3e5596}
+body[data-drawing-theme=light] .schematic-exclusion.simulation{color:#62526e}
+body[data-drawing-theme=light] .schematic-exclusion.position{color:#26594d}
+body[data-drawing-theme=light] .schematic-exclusion rect{fill:#fbfcfe}
+body[data-drawing-theme=light] .schematic-exclusion-outline{stroke:#7f718b}

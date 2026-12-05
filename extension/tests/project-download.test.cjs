@@ -35,17 +35,25 @@ test('selected-file controls include nested sheets rather than only the current 
  const h=harness();h.format.value='files';await h.format.onchange();const inputs=h.nodes.filter(n=>n.tag==='input');assert.deepEqual(inputs.map(n=>n.value),['a.kicad_sch','board.kicad_pcb','sub/b.kicad_sch']);assert.ok(inputs.every(n=>n.checked));
 });
 
-test('full-project PDF includes nested schematic sheets and PCB from one pinned revision',async()=>{
+test('PDF reuses same-commit sources and inventory, then requests only files it is missing',async()=>{
  const names=['KiCadInteractivePDF','KiCadDesignDiff','KiCadSchematicRenderer','KiCadPCBRenderer','KiCadDesignModel','KiCadNetModel','fetch','setTimeout'],before=new Map(names.map(k=>[k,global[k]]));let pages;
  try{
   global.KiCadDesignDiff={parse:text=>text};const renderer={build:()=>({page:{width:297,height:210},primitives:[],warnings:[]})};global.KiCadSchematicRenderer=global.KiCadPCBRenderer=renderer;
   global.KiCadDesignModel={buildProject:saved=>{assert.ok(saved.every(f=>/\.kicad_(sch|pcb)$/.test(f.path)));return {objects:[],warnings:[]};}};
   global.KiCadNetModel={build:()=>({nets:[],warnings:[]})};global.KiCadInteractivePDF={create:value=>{pages=value;return new Uint8Array([37,80,68,70]);}};
   global.fetch=async()=>({ok:true,arrayBuffer:async()=>new ArrayBuffer(1)});global.setTimeout=(fn,ms)=>{const timer=before.get('setTimeout')(fn,ms);timer.unref();return timer;};
-  const h=harness();global.document.baseURI='https://example.test/';h.format.value='pdf';await h.format.onchange();await h.go.click();
+  const ref='f'.repeat(40),scope={repository:'a/b',ref,file:'a.kicad_sch'},inventory={files:['a.kicad_sch','sub/b.kicad_sch','board.kicad_pcb'],snapshotRef:ref,warnings:['Read through the GitHub website. Saved file sizes and API history are unavailable.']},cached=[{path:'a.kicad_sch',content:'(cached sch)'},{path:'board.kicad_pcb',content:'(cached pcb)'}];
+  const h=harness(null,{scope,cachedFiles:()=>cached,cachedInventory:()=>inventory});
+  global.document.baseURI='https://example.test/';h.format.value='pdf';await h.format.onchange();await h.go.click();
   assert.deepEqual(pages.map(p=>p.path),['a.kicad_sch','board.kicad_pcb','sub/b.kicad_sch']);
-  assert.ok(h.requests.filter(r=>r.type==='project-file').every(r=>r.args.ref==='f'.repeat(40)));
-  assert.equal(h.downloads[0].download,'kicad-project.pdf');assert.equal(h.requests.some(r=>r.type==='native-kicad-open'),false);
+  assert.deepEqual(h.requests,[{type:'project-file',args:{...scope,file:'sub/b.kicad_sch'}}]);
+  assert.equal(h.nodes.find(n=>n.tag==='progress').value,100);
+  assert.equal(h.downloads[0].download,'kicad-project.pdf');
+  for(const [extent,paths] of [['current',['a.kicad_sch']],['loaded',['a.kicad_sch','board.kicad_pcb']]]){
+    h.requests.length=0;h.extent.value=extent;await h.extent.onchange();await h.go.click();
+    assert.deepEqual(h.requests,[]);assert.deepEqual(pages.map(p=>p.path),paths);
+    assert.equal(h.nodes.find(n=>n.tag==='progress').value,100);
+  }
  }finally{for(const [key,value]of before){if(value===undefined)delete global[key];else global[key]=value;}}
 });
 
@@ -66,4 +74,20 @@ test('current viewport PNG uses the live capture and skips full drawing and repo
   assert.equal(h.downloads[0].download,'drawing.png');
   assert.deepEqual(h.requests,[]);
  } finally {global.setTimeout=original;}
+});
+
+test('full project exports never combine sources across commits and offer an explicit loaded fallback',async()=>{
+ const ref='a'.repeat(40),scope={repository:'a/b',ref,file:'a.kicad_sch'};
+ const h=harness(null,{scope,cachedFiles:()=>[{path:scope.file,content:'(cached)'}]});
+ h.format.value='pdf';await h.format.onchange();await h.go.click();
+ assert.deepEqual(h.requests.map(r=>r.type),['project-inventory']);assert.deepEqual(h.downloads,[]);
+ assert.match(h.nodes.find(n=>n.role==='status').textContent,/differs from the displayed drawing.*Loaded drawings/);
+ assert.ok(h.nodes.find(n=>n.tag==='progress').value<100);
+});
+
+test('pinned whole-project archive skips project inventory and hands off to the browser',async()=>{
+ const ref='a'.repeat(40),h=harness(null,{scope:{repository:'a/b',ref,file:'a.kicad_sch'}});
+ await h.go.click();
+ assert.deepEqual(h.requests,[]);assert.equal(h.downloads[0].href,'https://example.test/'+ref+'.zip');
+ assert.match(h.nodes.find(n=>n.role==='status').textContent,/browser downloads for transfer progress/);
 });

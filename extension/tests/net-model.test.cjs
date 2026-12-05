@@ -98,7 +98,7 @@ test("inline pad declarations supply names and scope copper to the canonical num
   assert.equal(result.nets.length,1);
   const net=result.nets[0];
   assert.equal(net.name,"VCC"); assert.equal(net.code,"7");
-  assert.deepEqual(net.stats,{pads:1,tracks:1,vias:0,zones:0,lengthMm:1,minTrackWidthMm:.2});
+  assert.deepEqual(net.stats,{pads:1,tracks:1,vias:0,zones:0,lengthMm:1,minTrackWidthMm:.2,maxTrackLengthMm:1,traceByLayer:{'F.Cu':{minTrackWidthMm:.2,maxTrackLengthMm:1}}});
   assert.deepEqual(net.members[0],{uuid:"pad1",reference:"R1",pad:"1",kind:"pad",position:{x:103,y:98}});
   assert.ok(net.primitives.some((p)=>p.uuid==="pad1"));
   assert.ok(!net.primitives.some((p)=>p.uuid==="pad2" || p.kind==="footprint-hit"));
@@ -480,4 +480,19 @@ test("global group bus labels connect alias members and keep unrelated taps out"
     assert.equal(graph.links[0].name,"MEM.OE");
     assert.ok(graph.matches.filter(({net})=>net.busLane).every(({net})=>net.primitives.some(p=>p.uuid==="trunk")));
   }
+});
+
+test('PCB trace hover measures true arc length and isolates width and longest segment by layer',()=>{
+  const {copperHoverMetrics}=require('../review-workspace.js');
+  const source=board(`(net 1 "Signal")
+    (segment (start 0 0) (end 3 0) (width .3) (layer "F.Cu") (net 1) (uuid "front"))
+    (arc (start 0 0) (mid 1 1) (end 2 0) (width .25) (layer "F.Cu") (net 1) (uuid "arc"))
+    (segment (start 0 4) (end 12 4) (width .13) (layer "B.Cu") (net 1) (uuid "back"))`);
+  const [net]=build([source],rendered([source])).nets;
+  const front=net.primitives.find(p=>p.uuid==='front'),arc=net.primitives.find(p=>p.uuid==='arc');
+  assert.deepEqual(copperHoverMetrics(front,net,null),['Min trace width 0.13 mm','Longest segment 12 mm']);
+  assert.deepEqual(copperHoverMetrics(front,net,'F.Cu'),['Min trace width 0.25 mm','Longest segment 3.142 mm']);
+  assert.deepEqual(copperHoverMetrics(arc,net,'F.Cu',true),['Trace width 0.25 mm','Trace length 3.142 mm']);
+  assert.deepEqual(copperHoverMetrics({kind:'pad'},net,'In1.Cu'),[]);
+  assert.deepEqual(copperHoverMetrics({kind:'zone',zoneFillAreaMm2:18},net,'F.Cu'),['Saved fill 18 mm²']);
 });

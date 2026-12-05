@@ -68,6 +68,19 @@
   }
   const validSimulationProbePath = path => safePath(path) && /\.(?:csv|tsv|raw|qraw|fft|prn|txt|json)$/i.test(path);
 
+  function simulationProbeRequest(message, workspaceRef) {
+    if(!message||typeof message.path!=='string'||message.path.length>1024||!validSimulationProbePath(message.path))return null;
+    const snapshot=message.snapshot||workspaceRef,commit=/^[a-f0-9]{40}$/i;
+    if(!validRef(snapshot)||snapshot!==workspaceRef&&(commit.test(workspaceRef)||!commit.test(snapshot)))return null;
+    const file=message.file;
+    if(file!==null&&file!==undefined&&(!validPath(file)||file.length>1024||!/\.(?:kicad_sch|sch|schdoc)$/i.test(file)))return null;
+    const options=new URLSearchParams();
+    for(const key of ['probePlot','probeSweep','probeX'])if(typeof message.probe?.[key]==='string')options.set(key,message.probe[key]);
+    const focusNet=message.focusNet;
+    if(focusNet!==null&&focusNet!==undefined&&(typeof focusNet!=='string'||!focusNet||focusNet.length>500||/[\x00-\x1f\x7f]/.test(focusNet)))return null;
+    return {path:message.path,snapshot,file:file||null,probe:simulationProbeOptions(options),focusNet:focusNet||null};
+  }
+
   function childPath(parent, name) {
     if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) ||
         name.startsWith("/") || /[\\\0:]/.test(name)) return null;
@@ -375,6 +388,6 @@
     badge.tabIndex=0;
   }
 
-  root.KiCadBrowserData = { postViewerMessage, projectFormat, projectLoadingTitle, updateAltiumBadge, PREVIEW_BYTE_LIMIT, ANALYSIS_INVENTORY_LIMIT, analysisPath, analysisDirectory, sortAnalysisFiles, validRepository, validRef, validPath, validKiCadProjectPath, matchingDrawingPath, validSimulationProbePath, simulationProbeOptions, simulationBinaryPath, savedAnalysisPayload, childPath, sheetFiles, rootSheetPath, loadProject, createModelAssetCache, fileByteLimit, PROJECT_MAX_BYTES, PROJECT_MAX_FILES, READ_CONCURRENCY };
+  root.KiCadBrowserData = { postViewerMessage, projectFormat, projectLoadingTitle, updateAltiumBadge, PREVIEW_BYTE_LIMIT, ANALYSIS_INVENTORY_LIMIT, analysisPath, analysisDirectory, sortAnalysisFiles, validRepository, validRef, validPath, validKiCadProjectPath, matchingDrawingPath, validSimulationProbePath, simulationProbeOptions, simulationProbeRequest, simulationBinaryPath, savedAnalysisPayload, childPath, sheetFiles, rootSheetPath, loadProject, createModelAssetCache, fileByteLimit, PROJECT_MAX_BYTES, PROJECT_MAX_FILES, READ_CONCURRENCY };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadBrowserData;
 })(typeof globalThis === "object" ? globalThis : this);

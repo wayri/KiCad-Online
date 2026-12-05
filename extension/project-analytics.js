@@ -279,20 +279,89 @@
     const bounds=board.edgeBounds;
     metrics(panel,[['Board envelope',bounds?number(bounds.maxX-bounds.minX)+' × '+unit(bounds.maxY-bounds.minY,'mm'):'—'],['Board thickness',unit(board.boardThicknessMm,'mm')],
       ['Copper layers',number(board.copperLayers.length)],['Routed length',unit(board.totalTrackLengthMm,'mm')],['Footprints',number(board.footprints)],['Pads',number(board.pads)],
-      ['SMD pads',number(board.smdPads)],['Drilled pads',number(board.drilledPads)],['Vias',number(board.vias)],['Zones',number(board.zoneCount)],['Routed nets',number(board.netCount)]]);
+      ['SMD pads',number(board.smdPads)],['Through-hole pads',number(board.throughHolePads)],['Drilled pads',number(board.drilledPads)],
+      ['Track segments',number(board.segments)],['Track arcs',number(board.arcs)],['Vias',number(board.vias)],['Zones',number(board.zoneCount)],['Routed nets',number(board.netCount)]]);
     if(board.placementCount){
       const candidates=make('details');candidates.id='placement-candidates';candidates.append(make('summary',number(board.placementCount)+' footprint origins to review'));
       table(candidates,['Reference','Reason'],board.placementCandidates.map(item=>[item.reference||item.uuid||'—',item.reasons.join(', ')]));panel.append(candidates);
     }
   }
+  const themeKey='kicad-project-analytics-theme';
+  let preferredTheme=null;
+  try{preferredTheme=localStorage.getItem(themeKey);}catch{/* The report can run in a restricted host. */}
+  function setTheme(theme){
+    const next=theme==='light'?'dark':'light';
+    document.documentElement.dataset.theme=theme;
+    $('reportTheme').title='Switch to '+next+' theme';
+    $('reportTheme').setAttribute('aria-label',$('reportTheme').title);
+  }
+  setTheme(preferredTheme==='light'?'light':'dark');
+  $('reportTheme').onclick=()=>{
+    preferredTheme=document.documentElement.dataset.theme==='light'?'dark':'light';
+    setTheme(preferredTheme);
+    try{localStorage.setItem(themeKey,preferredTheme);}catch{/* Keep the choice for this report. */}
+  };
+
+  const query=$('reportQuery'), matchIndicator=$('reportMatches');
+  const previous=$('previousMatch'), next=$('nextMatch');
+  const fold=text=>text.normalize('NFKC').toLocaleLowerCase();
+  let searchEntries=[], results=[], resultIndex=-1, activeResult=null;
+  function updateSearchIndex(){
+    const entries=[...document.querySelectorAll(
+      '.report-title h1,.report-title p,#report :is(h2,h3,summary,li,p,thead tr,tbody tr,.metrics > div)'
+    )];
+    searchEntries=entries.map(element=>({element,text:fold(element.textContent.replace(/\s+/g,' '))}));
+  }
+  function showMatch(index){
+    activeResult?.removeAttribute('data-search-match');activeResult=null;
+    resultIndex=results.length?(index+results.length)%results.length:-1;
+    const searching=Boolean(query.value.trim());
+    matchIndicator.textContent=results.length?(resultIndex+1)+' / '+results.length:searching?'No matches':'';
+    previous.hidden=next.hidden=!searching;
+    previous.disabled=next.disabled=results.length<2;
+    if(resultIndex<0)return;
+    activeResult=results[resultIndex].element;
+    activeResult.setAttribute('data-search-match','true');
+    for(let parent=activeResult.parentElement;parent;parent=parent.parentElement){
+      if(parent.tagName==='DETAILS')parent.open=true;
+    }
+    activeResult.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  function findInReport(){
+    const terms=fold(query.value).trim().split(/\s+/).filter(Boolean);
+    results=terms.length?searchEntries.filter(entry=>terms.every(term=>entry.text.includes(term))):[];
+    showMatch(0);
+  }
+  query.oninput=findInReport;
+  query.onkeydown=event=>{
+    if(event.key==='Escape'){
+      event.preventDefault();query.value='';findInReport();
+    }else if(event.key==='Enter'){
+      event.preventDefault();showMatch(resultIndex+(event.shiftKey?-1:1));
+    }
+  };
+  previous.onclick=()=>showMatch(resultIndex-1);
+  next.onclick=()=>showMatch(resultIndex+1);
+  document.addEventListener('keydown',event=>{
+    if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='f'&&!$('reportSearch').hidden){
+      event.preventDefault();query.focus();query.select();
+    }
+  });
+  const header=document.querySelector('.report-header');
+  const updateOffset=()=>document.documentElement.style.setProperty('--report-header-height',header.offsetHeight+'px');
+  const headerResize=typeof ResizeObserver==='function'?new ResizeObserver(updateOffset):null;
+  headerResize?.observe(header);updateOffset();
+
   function render(data){
-    if(data.theme==='light'||data.theme==='dark')document.documentElement.dataset.theme=data.theme;
+    if(preferredTheme!=='light'&&preferredTheme!=='dark'&&(data.theme==='light'||data.theme==='dark'))setTheme(data.theme);
     const design=data.activePath.split('/').at(-1).replace(/\.[^.]+$/,'');
     $('title').textContent=design+' analytics';
     document.title=design+' analytics · KiCad Online';
     $('source').textContent=[data.activePath,data.boardPath&&data.boardPath!==data.activePath?data.boardPath:null,data.ref?.slice(0,12),data.variantName].filter(Boolean).join(' · ');
     $('sections').hidden=false;status('');
     overview(data);insightsView(data);stackupView(data);copperView(data.board,data.boardError,data.copper);bomView(data.bom,data.bomError);
+    updateSearchIndex();
+    $('reportSearch').hidden=false;findInReport();updateOffset();
   }
   $('closeReport').onclick=()=>{if(parent!==window)parent.postMessage({type:'kicad-analytics:close',id:location.hash.slice(1)},new URLSearchParams(location.search).get('parentOrigin')||location.origin);else window.close();};
   const close=KiCadProjectAnalyticsSession.receive(location.hash.slice(1),{onReport:render,onError:status});
@@ -306,5 +375,5 @@
   }
   $('sections').addEventListener('click',followSection);
   $('report').addEventListener('click',followSection);
-  addEventListener('pagehide',()=>{close();renderer?.dispose();if(downloadURL)URL.revokeObjectURL(downloadURL);},{once:true});
+  addEventListener('pagehide',()=>{close();renderer?.dispose();headerResize?.disconnect();if(downloadURL)URL.revokeObjectURL(downloadURL);},{once:true});
 })();

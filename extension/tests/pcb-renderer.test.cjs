@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parse } = require('../design-diff.js');
-const { build } = require('../pcb-renderer.js');
+const { build, footprintMounting } = require('../pcb-renderer.js');
 
 test('saved PCB graphics preserve solid/none fills and individual stroke styles',()=>{
  const result=build(parse(`(kicad_pcb (layers (37 "F.SilkS" user)) (gr_rect (start 0 0) (end 5 5) (stroke (width .2) (type dash_dot_dot)) (fill solid) (layer "F.SilkS") (uuid "filled")) (gr_circle (center 10 10) (end 12 10) (stroke (width .1) (type dot)) (fill none) (layer "F.SilkS") (uuid "open")))`),'styles.kicad_pcb');
@@ -23,6 +23,42 @@ const board = `(kicad_pcb (version 20241229) (paper "A4")
   (via (at 120 70) (size 1.5) (drill .7) (layers "F.Cu" "B.Cu") (uuid "via"))
   (zone (net 1) (layer "F.Cu") (uuid "zone")
     (filled_polygon (layer "F.Cu") (pts (xy 100 80) (xy 110 80) (xy 110 90) (xy 100 90)))))`;
+
+test('saved mounting attributes classify the whole footprint and typed pads cover legacy footprints', () => {
+  const tht = '(pad "1" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers "*.Cu"))';
+  const smd = '(pad "2" smd custom (at 3 0) (size 1 1) (layers "F.Cu") (options (anchor rect)) (primitives (gr_circle (center 0 0) (end 1 0) (width .1) (fill yes))))';
+  const npth = '(pad "" np_thru_hole circle (at 0 2) (size 2 2) (drill 2) (layers "*.Cu"))';
+  const footprint = (type, id, body) => `(${type} "Demo:Part" (at 0 0) (layer "F.Cu") (uuid "${id}")
+    (fp_line (start 0 0) (end 4 0) (layer "F.SilkS"))
+    (fp_text reference "${id}" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1))))
+    ${body})`;
+  const cases = [
+    ['footprint', 'saved-smd', `(attr board_only smd) ${tht} ${smd}`, 'smd'],
+    ['footprint', 'saved-tht', `(attr through_hole) ${smd}`, 'tht'],
+    ['module', 'legacy-tht', tht, 'tht'],
+    ['module', 'legacy-smd', `(attr exclude_from_bom) ${smd} ${npth}`, 'smd'],
+    ['module', 'legacy-mixed', `${smd} ${tht}`, 'mixed'],
+    ['footprint', 'mechanical', npth, 'unknown'],
+    ['footprint', 'graphic', '', 'unknown']
+  ];
+  const ast = parse(`(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user))
+    ${cases.map(([type,id,body]) => footprint(type,id,body)).join(' ')}
+    (segment (start 0 5) (end 5 5) (width .2) (layer "F.Cu") (uuid "track"))
+    (via (at 5 5) (size 1) (drill .5) (layers "F.Cu" "B.Cu") (uuid "via")))`);
+  const {primitives} = build(ast);
+  for (const [index, [,id,,expected]] of cases.entries()) {
+    assert.equal(footprintMounting(ast[index+2]), expected);
+    const owned = primitives.filter(p => p.ownerUuid === id);
+    assert.ok(owned.some(p => p.kind === 'fp_text'));
+    assert.ok(owned.some(p => p.kind === 'fp_line'));
+    assert.ok(owned.every(p => p.footprintMounting === expected), `${id} is ${expected} on every primitive`);
+  }
+  const owned = primitives.filter(p => p.ownerUuid === 'saved-smd');
+  assert.ok(owned.some(p => p.kind === 'footprint-hit'));
+  assert.ok(owned.some(p => p.kind === 'drill'));
+  assert.ok(owned.some(p => p.kind === 'pad' && p.type === 'circle'));
+  assert.ok(primitives.filter(p => p.uuid === 'track' || p.uuid === 'via').every(p => p.footprintMounting === undefined));
+});
 
 test('extracts transformed front/back pads, native UUIDs, copper, drill and filled zone', () => {
   const result = build(parse(board), 'boards/sensor.kicad_pcb');

@@ -1,4 +1,8 @@
 /* One quiet loading surface for initial discovery and drawing transitions. */
+.loading-surface.loading-preview{position:fixed;inset:auto 12px 12px auto;margin:0;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 24px);padding:8px 10px;border:1px solid #526875;border-radius:8px;background:#18232e;color:#e6edf2;font:12px/1.35 system-ui;z-index:10000;box-sizing:border-box}
+.loading-preview[hidden],.loading-preview .loading-logo,.loading-preview .loading-bar,.loading-preview small{display:none}
+.loading-preview p{margin:2px 0 0;color:#afc2d1}
+.loading-preview .loading-stop{min-height:30px;padding:3px 9px;border:1px solid #526875;border-radius:5px;background:transparent;color:inherit;cursor:pointer}
 .loading-surface.loading-fullscreen{position:fixed;inset:0;transform:none;margin:0;width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px;padding:32px 24px;border:0;border-radius:0;background:var(--android-bg,#101820);color:var(--android-text,#e6edf2);box-shadow:none;pointer-events:auto;z-index:10000;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center;overflow:auto}
 .loading-surface.loading-fullscreen[hidden]{display:none}
 .loading-fullscreen .loading-logo{order:-2;width:44px;height:44px;object-fit:contain;opacity:.95}

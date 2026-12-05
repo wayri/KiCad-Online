@@ -502,7 +502,7 @@
     doc.set(rootId,'<< /Type /Outlines /First '+ref(top[0])+' /Last '+ref(top.at(-1))+' /Count '+top.length+' >>');
     return rootId;
   }
-  function create(pages,{fontBytes,onWarning,resolveSheetTarget=root.KiCadReviewWorkspace?.sheetTarget}={}){
+  function* writePages(pages,{fontBytes,onWarning,resolveSheetTarget=root.KiCadReviewWorkspace?.sheetTarget}={}){
     list(pages,64,'64-page');if(!pages.length)fail('Choose at least one sheet or board.');
     let count=0,work=0,warnSize=0;
     const paths=new Set(),warnings=new Set();
@@ -520,10 +520,19 @@
       for(const warning of list(page.design.warnings||[],5000,'renderer warnings'))state.warn(page.path+': '+field(warning));
     }
     const font=new TextFont(fontBytes),doc=new Document(),catalog=doc.reserve(),tree=doc.reserve();
-    const sheets=pages.map(page=>render(page,font,doc,state));
+    const total=pages.length*2+2,sheets=[];
+    for(const page of pages){
+      sheets.push(render(page,font,doc,state));
+      yield [sheets.length,total,'Writing page '+sheets.length+' / '+pages.length];
+    }
     state.resolveSheetTarget=resolveSheetTarget;state.pages=new Map(sheets.map(sheet=>[sheet.page.path,sheet]));
-    for(const sheet of sheets)components(doc,sheet,state);
+    for(const [i,sheet] of sheets.entries()){
+      components(doc,sheet,state);
+      yield [pages.length+i+1,total,'Adding page properties '+(i+1)+' / '+pages.length];
+    }
+    yield [total-2,total,'Linking nets and sheets…'];
     linkNets(doc,sheets,state);
+    yield [total-1,total,'Finalizing PDF…'];
     for(const [char,entry] of font.chars)if(!entry.glyph)state.warn('The bundled font has no glyph for U+'+char.codePointAt(0).toString(16).toUpperCase()+'. Its Unicode text is retained.');
     const fontId=font.embed(doc);
     const resources=doc.object('<< /Font << /F '+ref(fontId)+' >> /ExtGState << '+
@@ -537,7 +546,21 @@
       (warnings.size?' /Subject '+pdfString([...warnings].join('\n')):'')+' >>');
     return doc.finish(catalog,info);
   }
-  const api=Object.freeze({create});
+  function create(pages,options){
+    const output=writePages(pages,options);
+    let next=output.next();
+    while(!next.done)next=output.next();
+    return next.value;
+  }
+  async function createAsync(pages,options,onProgress){
+    const output=writePages(pages,options);
+    try{
+      let next=output.next();
+      while(!next.done){await onProgress(...next.value);next=output.next();}
+      return next.value;
+    }finally{output.return();}
+  }
+  const api=Object.freeze({create,createAsync});
   root.KiCadInteractivePDF=api;
   if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

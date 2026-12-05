@@ -16,7 +16,7 @@
     const elapsed=document.createElement('small');copy.append(elapsed);
     const stop=document.createElement('button');stop.type='button';stop.className='loading-stop';stop.textContent='Stop';stop.hidden=typeof stopAction!=='function';stop.setAttribute('aria-label','Stop loading');pane.append(stop);
     stop.onclick=()=>{if(!active||stopping||typeof stopAction!=='function')return;stopping=true;stop.disabled=true;detail.textContent='Stopping…';try{Promise.resolve(stopAction()).catch(error=>{detail.textContent=error.message||'Could not stop loading.';stopping=false;stop.disabled=false;});}catch(error){detail.textContent=error.message||'Could not stop loading.';stopping=false;stop.disabled=false;}};
-    return {setTitle(value){title.textContent=value;},setStop(action){stopAction=action;stop.hidden=typeof action!=='function';stopping=false;stop.disabled=false;},stop(){stop.onclick();},show(stage,progress){
+    return {compact(){pane.classList.remove('loading-fullscreen');pane.classList.add('loading-preview');},setTitle(value){title.textContent=value;},setStop(action){stopAction=action;stop.hidden=typeof action!=='function';stopping=false;stop.disabled=false;},stop(){stop.onclick();},show(stage,progress){
       if(stopping)return;
       detail.textContent=stage||'Please wait…';
       if(Number.isFinite(progress)){bar.max=1;bar.value=Math.max(0,Math.min(1,progress));}else bar.removeAttribute?.('value');
@@ -39,12 +39,12 @@
   }
   function track(promise,stage='Loading…',options={}){const task=activity(stage,options);return Promise.resolve(promise).finally(()=>task.end());}
   function paint(){return typeof requestAnimationFrame==='function'?new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0))):Promise.resolve();}
-  function run(job,payload,fallback,{onStage=()=>{},signal}={}){
+  function run(job,payload,fallback,{onStage=()=>{},onDrawing,signal}={}){
     if(signal?.aborted)return Promise.reject(new Error('Loading cancelled.'));
     const fallbackRun=()=>paint().then(()=>{if(signal?.aborted)throw cancelled();const length=typeof payload?.content==='string'?payload.content.length:(payload?.files||[]).reduce((n,f)=>n+(f.content?.length||0),0);if(length>512*1024)throw Error('Background preparation is unavailable. Reload or update this viewer before opening a large design.');return fallback();});
     if(typeof Worker!=='function')return fallbackRun();
     return new Promise((resolve,reject)=>{
-      let worker,timer,settled=false,blobURL=null;
+      let worker,timer,settled=false,blobURL=null,drawing=null;
       const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);worker?.terminate();if(blobURL)URL.revokeObjectURL(blobURL);error?reject(error):resolve(value);};
       const abort=()=>finish(cancelled());
       signal?.addEventListener('abort',abort,{once:true});timer=setTimeout(()=>finish(new Error('Preparation exceeded two minutes. Try opening a smaller project.')),120000);
@@ -61,9 +61,24 @@
         }
         if(settled)return;
         try{worker=new Worker(url);}catch(error){if(root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime)throw error;fallbackRun().then(value=>finish(null,value),error=>finish(error));return;}
-        worker.onmessage=event=>{if(settled)return;const value=event.data;if(value?.stage){onStage(value.stage);return;}if(value?.ok)finish(null,value.result);else finish(new Error(value?.error||'KiCad preparation failed.'));};
+        worker.onmessage=event=>{
+          if(settled)return;
+          const value=event.data;
+          try{
+            if(value?.stage){onStage(value.stage);return;}
+            if(value?.drawing&&onDrawing&&!drawing){drawing=value.drawing;onDrawing(drawing);return;}
+            if(!value?.ok){finish(new Error(value?.error||'KiCad preparation failed.'));return;}
+            const result=value.result;
+            if(drawing){
+              const primitives=drawing.design.primitives;
+              for(const net of result.nets.nets)net.primitives=net.primitives.map(index=>primitives[index]);
+              Object.assign(result,drawing);
+            }
+            finish(null,result);
+          }catch(error){finish(error);}
+        };
         worker.onerror=()=>finish(new Error('The loading worker could not start. Reload the extension and retry.'));
-        worker.postMessage({job,payload});
+        worker.postMessage({job,payload,...(onDrawing?{previewDrawing:true}:{})});
       };
       launch().catch(error=>finish(error));
     });

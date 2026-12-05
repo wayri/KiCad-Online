@@ -39,6 +39,19 @@ test('picking uses shape geometry, tolerances and excludes frame and drill holes
   assert.equal(core.hitPrimitive({...pad,frame:true},{x:1,y:1},0),false);assert.equal(core.hitPrimitive({...pad,hole:true},{x:1,y:1},0),false);
   assert.equal(core.hitPrimitive({type:'line',points:[{x:0,y:0},{x:10,y:0}],width:1},{x:5,y:.6},.2),true);
 });
+test('packed copper zone picks match boxed geometry without hydrating the zone',()=>{
+ const ring=[0,0,10,0,10,10,0,10,0,0,3,3,3,7,7,7,7,3,3,3,0,0];
+ const common={type:'polygon',kind:'zone',fill:true,stroke:false};
+ const packed={...common,zoneCoordinates:new Float64Array(ring),get points(){throw Error('Packed zone was expanded');}};
+ const boxed={...common,points:Array.from({length:ring.length/2},(_,i)=>({x:ring[2*i],y:ring[2*i+1]}))};
+ for(const point of [{x:2,y:6},{x:5,y:5},{x:10.25,y:5},{x:7,y:5},{x:-4,y:12}]){
+  for(const tolerance of [0,.2,1])assert.equal(core.hitPrimitive(packed,point,tolerance),core.hitPrimitive(boxed,point,tolerance));
+  near(core.primitiveDistance(packed,point),core.primitiveDistance(boxed,point));
+ }
+ assert.equal(core.hitPrimitive(packed,{x:5,y:5},0),false);
+ assert.equal(core.hitPrimitive(packed,{x:2,y:6},0),true);
+});
+
 test('fit bounds exclude worksheet and include physical track width',()=>{
  const b=core.bounds([{type:'line',points:[{x:10,y:20},{x:30,y:20}],width:2},{type:'line',points:[{x:0,y:0},{x:297,y:210}],frame:true}]);assert.deepEqual(b,{x:9,y:19,w:22,h:2});
 });
@@ -184,6 +197,62 @@ test('GPU gesture raster reuses coverage and renews it when the selection or pro
   camera.center.x+=12;
   scene.renderMotion(viewport,{},1);
   assert.equal(draws.length,3);
+  viewport.objectVisibility={mounting:'smd'};
+  scene.renderMotion(viewport,{},1);
+  assert.equal(draws.length,4);
+});
+
+test('WebGL packs mounting visibility for instanced geometry and filters stencil polygons', () => {
+  const uploads=new Map(), uniforms=[], polygonDraws=[];
+  let buffer;
+  const gl=new Proxy({
+    isContextLost:()=>false,
+    bindBuffer:(_,id)=>{buffer=id;},
+    bufferData:(_,data)=>uploads.set(buffer,data),
+    uniform1ui:(name,value)=>{if(name==='u_mountingMask')uniforms.push(value);},
+    drawElements:(...args)=>polygonDraws.push(args.at(-1))
+  },{get:(target,key)=>target[key]||(key.toUpperCase()===key?0:()=>{})});
+  const scene=Object.assign(Object.create(globalThis.KiCadWebGL2.WebGL2Scene.prototype),{
+    gl,canvas:{style:{}},layerAlphaVec:new Float32Array(128),segBuf:'segments',shapeBuf:'shapes',drillBuf:'drills',
+    segU:{u_mountingMask:'u_mountingMask'},shapeU:{u_mountingMask:'u_mountingMask'},polyU:{}
+  });
+  const line={type:'line',kind:'fp_line',layer:'F.Cu',points:[{x:0,y:0},{x:1,y:1}]};
+  const pad={type:'circle',kind:'pad',layer:'F.Cu',x:0,y:0,r:1,fill:true,footprintMounting:'smd'};
+  const hole={...pad,kind:'drill',hole:true,footprintMounting:'tht'};
+  const polygon={...hole,type:'polygon',points:[{x:0,y:0},{x:1,y:0},{x:0,y:1}]};
+  const viewport={
+    pcb:true,primitives:[{...line,footprintMounting:'smd'},{...line,kind:'track',width:0.25},
+      {...line,kind:'track',points:[{x:NaN,y:0},{x:1,y:1}]},{...line,kind:'track',stroke:false},pad,hole,polygon],
+    viewport:{camera:new core.Camera()},visibleLayers:new Set(['F.Cu']),
+    background:()=> '#ffffff',paperColor:()=> '#ffffff',objectVisibility:{mounting:'smd'}
+  };
+  let reviewColorCalls=0;
+  const helpers={objectCategory:core.objectCategory,points:p=>p.points||[],
+    layerColors:{reviewColorFor(){reviewColorCalls++;return '#ffcc00';}}};
+  assert.equal(scene.render(viewport,helpers),true);
+  assert.equal(reviewColorCalls,1);
+  assert.equal(scene.segCount,2);
+  const segments=uploads.get('segments');
+  const coordinates=new Float32Array(segments.buffer,segments.byteOffset+32,5);
+  assert.deepEqual([...coordinates],[0,0,1,1,0.125]);
+  assert.deepEqual([...segments.subarray(52,56)],[255,204,0,255]);
+  const uploadWords=id=>{
+    const {buffer,byteOffset,byteLength}=uploads.get(id);
+    return new Uint16Array(buffer,byteOffset,byteLength/2);
+  };
+  assert.equal(uploadWords('segments')[13]>>12,1);
+  assert.equal(uploadWords('segments')[29]>>12,0);
+  assert.equal(uploadWords('shapes')[17]>>12,1);
+  assert.equal(uploadWords('drills')[17]>>12,2);
+  assert.deepEqual(uniforms,[1,1,1]);
+  assert.equal(polygonDraws.length,0);
+  const compiled=scene.compiledKey;
+  uniforms.length=0;
+  viewport.objectVisibility={mounting:'tht'};
+  assert.equal(scene.render(viewport,helpers),true);
+  assert.equal(scene.compiledKey,compiled);
+  assert.deepEqual(uniforms,[2,2,2]);
+  assert.equal(polygonDraws.length,1);
 });
 test('saved zone cut-out bridges fill without streaks in immediate and retained painting',()=>{
  const {parse}=require('../design-diff.js'),{build}=require('../pcb-renderer.js');
@@ -272,10 +341,52 @@ test('zone fill and outline toggles independently control drawing and picking wi
  painted.length=0;canvas.setZoneVisibility({filled:false,outlines:false});assert.ok(painted.includes(edge));assert.ok(!painted.includes(fill)&&!painted.includes(outline));
  canvas.dispose();
 });
+
+test('mounting visibility filters painted and picked footprint geometry, preserving board copper and via drills', () => {
+  const {parse}=require('../design-diff.js');
+  const {build}=require('../pcb-renderer.js');
+  const {canvas}=runtime();
+  const design=build(parse(`(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user))
+    (footprint "SMD" (layer "F.Cu") (at 0 0) (uuid "smd") (attr smd)
+      (fp_text reference "R1" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1))))
+      (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu")))
+    (footprint "THT" (layer "F.Cu") (at 10 0) (uuid "tht") (attr through_hole)
+      (fp_line (start -1 -2) (end 1 -2) (layer "F.SilkS"))
+      (pad "1" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers "*.Cu")))
+    (via (at 5 5) (size 1) (drill .5) (layers "F.Cu" "B.Cu") (uuid "via"))
+    (segment (start 5 5) (end 10 5) (width .2) (layer "F.Cu") (uuid "track")))`));
+  canvas.setDocument(design,'mounting.kicad_pcb');
+  const painted=[];
+  canvas.paint=primitive=>painted.push(primitive);
+  const atSmd={x:0,y:0},atTht={x:10,y:0};
+  const camera=canvas.cameraState();
+  canvas.selected=canvas.query(atTht)[0];
+  assert.equal(canvas.selected.kind,'pad');
+  canvas.setObjectVisibility({mounting:'smd'});
+  assert.equal(canvas.selected,null);
+  assert.equal(canvas.query(atSmd)[0].kind,'pad');
+  assert.equal(canvas.query(atTht).length,0);
+  assert.ok(painted.some(p=>p.kind==='fp_text'));
+  assert.ok(painted.every(p=>p.ownerUuid!=='tht'));
+  assert.ok(painted.some(p=>p.uuid==='via'&&p.hole));
+  assert.ok(painted.some(p=>p.uuid==='track'));
+  painted.length=0;
+  canvas.setObjectVisibility({mounting:'tht'});
+  assert.equal(canvas.query(atSmd).length,0);
+  assert.equal(canvas.query(atTht)[0].kind,'pad');
+  assert.ok(painted.some(p=>p.kind==='fp_line'));
+  assert.ok(painted.some(p=>p.ownerUuid==='tht'&&p.hole));
+  assert.ok(painted.every(p=>p.ownerUuid!=='smd'));
+  canvas.setObjectVisibility({mounting:'all'});
+  assert.equal(canvas.query(atSmd)[0].kind,'pad');
+  assert.equal(canvas.query(atTht)[0].kind,'pad');
+  assert.deepEqual(canvas.cameraState(),camera);
+  canvas.dispose();
+});
 test('large-board gesture previews skip repeated painting and settle back to the source camera',()=>{
- let frame,timer,painted=0,disposed=false;const {transform}=require('../motion-webgl.js');
+ let frame,painted=0,disposed=false;const {transform}=require('../motion-webgl.js');
  class Motion{constructor(){this.gl={MAX_TEXTURE_SIZE:1,getParameter:()=>4096};}upload(snapshot,saved){this.saved=saved;}show(current){return Boolean(transform(this.saved,current));}hide(){}dispose(){disposed=true;}}
- const {canvas,listeners,element}=runtime(1,{KiCadMotionWebGL:{Motion,MAX_PIXELS:16000000},requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame:()=>{frame=null;},setTimeout:fn=>(timer=fn,1),clearTimeout:()=>{timer=null;}});
+ const {canvas,listeners,element}=runtime(1,{KiCadMotionWebGL:{Motion,MAX_PIXELS:16000000},requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame:()=>{frame=null;}});
  const primitives=Array.from({length:5000},(_,i)=>({type:'circle',x:i%100,y:Math.floor(i/100),r:.2,layer:'F.Cu'}));
  canvas.setDocument({primitives,layers:['F.Cu']},'large.kicad_pcb');canvas.paint=()=>painted++;
  listeners.get('pointerdown')({button:2,clientX:400,clientY:300,pointerId:1,preventDefault(){}});assert.equal(painted,0,'pointerdown must not paint a snapshot');
@@ -283,9 +394,15 @@ test('large-board gesture previews skip repeated painting and settle back to the
  listeners.get('pointermove')({clientX:420,clientY:310,pointerId:1});frame();assert.equal(canvas.motionActive,true);assert.ok(painted>0);painted=0;
  listeners.get('pointermove')({clientX:424,clientY:314,pointerId:1});frame();assert.equal(canvas.motionActive,true);assert.equal(painted,0);assert.equal(element.style.opacity,'0');assert.equal(frames,2);
  const camera=canvas.cameraState();listeners.get('pointerup')({pointerId:1});assert.equal(canvas.motionActive,false);assert.equal(element.style.opacity,'');assert.ok(painted>0);assert.deepEqual(canvas.cameraState(),camera);
- listeners.get('wheel')({clientX:400,clientY:300,deltaY:-10,preventDefault(){}});frame();assert.equal(canvas.motionActive,true);timer();assert.equal(canvas.motionActive,false);
+ listeners.get('wheel')({clientX:400,clientY:300,deltaY:-10,timeStamp:0,preventDefault(){}});
+ for(let time=16;frame&&time<200;time+=16){
+  const next=frame;frame=null;next(time);
+  assert.equal(canvas.motionActive,Boolean(frame));
+ }
+ assert.equal(frame,null);
+ assert.equal(canvas.wheelMotion,false);
  listeners.get('pointerdown')({button:2,clientX:400,clientY:300,pointerId:1,preventDefault(){}});listeners.get('pointermove')({clientX:420,clientY:300,pointerId:1});frame();assert.equal(canvas.motionActive,true);canvas.motion.onLost();assert.equal(canvas.motionActive,false);assert.equal(canvas.motionFailed,true);assert.equal(element.style.opacity,'');
- canvas.acceleration='off';assert.equal(canvas.prepareMotion(),false);canvas.dispose();assert.equal(disposed,true);assert.equal(timer,null);
+ canvas.acceleration='off';assert.equal(canvas.prepareMotion(),false);canvas.dispose();assert.equal(disposed,true);
 });
 
 test('WebGL initialization failure restores a visible CPU drawing',()=>{
@@ -533,8 +650,8 @@ test('quarter-turn camera projection round-trips all orientations and fits rotat
 test('wheel bursts are eased per frame in Layout and Schematic and retain the cursor anchor',()=>{
  const point={x:235,y:178};
  for(const pcb of [false,true]){
-  let frame,timer,frames=0;
-  const callbacks={requestAnimationFrame:fn=>(frame=fn,++frames),cancelAnimationFrame:()=>{frame=null;},setTimeout:fn=>(timer=fn,1),clearTimeout:()=>{timer=null;}};
+  let frame,frames=0;
+  const callbacks={requestAnimationFrame:fn=>(frame=fn,++frames),cancelAnimationFrame:()=>{frame=null;}};
   const {canvas,listeners}=runtime(1,callbacks);
   canvas.pcb=pcb;const camera=canvas.viewport.camera;
   camera.flipped=pcb;camera.quarterTurns=pcb?1:0;
@@ -545,9 +662,20 @@ test('wheel bursts are eased per frame in Layout and Schematic and retain the cu
   advance(16);const first=camera.zoom;assert.ok(first>initial&&first<initial*Math.exp(.288));
   for(let time=32;frame&&time<250;time+=16)advance(time);
   assert.equal(frame,null);near(camera.zoom,initial*Math.exp(.288));
-  assert.equal(canvas.wheelMotion,true);timer();assert.equal(canvas.wheelMotion,false);
+  assert.equal(canvas.wheelMotion,false);
+
+  // A small input settles on the frame that consumes it, with full detail.
+  const draws=[];
+  canvas.drawGeometry=preview=>draws.push(preview);
+  listeners.get('wheel')({clientX:point.x,clientY:point.y,deltaY:-1,timeStamp:260,preventDefault(){}});
+  for(let time=272;frame&&time<372;time+=16)advance(time);
+  assert.equal(frame,null);
+  assert.equal(canvas.wheelMotion,false);
+  near(camera.zoom,initial*Math.exp(.2904));
+  assert.equal(draws.at(-1),undefined,"last frame redraws at full quality");
+  assert.ok(draws.slice(0,-1).every(preview=>preview===!pcb));
   listeners.get('wheel')({clientX:point.x,clientY:point.y,deltaY:3,deltaMode:1,preventDefault(){}});
-  assert.ok(frame);canvas.draw();advance(256);near(camera.zoom,initial*Math.exp(.288));
+  assert.ok(frame);canvas.draw();advance(384);near(camera.zoom,initial*Math.exp(.2904));
   canvas.dispose();
  }
 });
@@ -791,5 +919,66 @@ test('variant field text is painted at its saved anchor and remeasured without c
  canvas.variantFieldText.clear();
  canvas.paint(p);
  assert.deepEqual(operations.filter(row=>row[0]==='fillText').at(-1).slice(1),['10k',0,0]);
+ canvas.dispose();
+});
+
+
+test('the shared 3D wheel helper continues exposing pending input until its zoom is applied',()=>{
+ const zoom=core.createWheelZoom();
+ zoom.add({deltaY:-120,clientX:45,clientY:67,timeStamp:0},600);
+ let factor=1;
+ for(let time=16;zoom.pending&&time<250;time+=16){
+  const step=zoom.step(time);
+  assert.deepEqual(step.cursor,{x:45,y:67});
+  factor*=step.factor;
+ }
+ assert.equal(zoom.pending,false);
+ assert.ok(Math.abs(factor-Math.exp(.288))<1e-10);
+});
+
+
+test('dense PCB wheel bursts cancel a queued exact redraw when more input arrives',()=>{
+ let frame,draws=0,nextTimer=0;
+ const timers=new Map();
+ const {canvas,listeners}=runtime(1,{
+  requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame:()=>{frame=null;},
+  setTimeout:(fn,delay)=>{timers.set(++nextTimer,{fn,delay});return nextTimer;},
+  clearTimeout:id=>timers.delete(id)
+ });
+ canvas.primitives=Array(20000).fill({type:'circle'});
+ canvas.drawWebGL=()=>true;
+ canvas.draw=()=>{draws++;};
+ const wheel=timeStamp=>listeners.get('wheel')({deltaY:-1,clientX:200,clientY:100,timeStamp,preventDefault(){}});
+ const advance=time=>{const current=frame;frame=null;current(time);};
+ wheel(0);advance(16);advance(32);
+ assert.equal(draws,0);
+ assert.equal([...timers.values()][0].delay,108);
+ wheel(48);
+ assert.equal(timers.size,0);
+ advance(64);advance(80);
+ assert.equal(timers.size,1);
+ canvas.dispose();
+ assert.equal(timers.size,0);
+ assert.equal(draws,0);
+});
+
+
+test('2D footprint focus dims unrelated copper lightly while retaining its source color',()=>{
+ const {canvas}=runtime();
+ const pad={type:'pad',kind:'pad',ownerUuid:'fp',x:0,y:0,r:1,layer:'F.Cu',color:'#f1986b',fill:true};
+ const track={type:'line',kind:'track',points:[{x:-2,y:1},{x:2,y:1}],layer:'F.Cu',color:'#e05a58'};
+ const edge={type:'line',kind:'graphic',points:[{x:-2,y:-2},{x:2,y:-2}],layer:'Edge.Cuts',color:'#bfc5ce'};
+ canvas.setDocument({primitives:[pad,track,edge],layers:['F.Cu','Edge.Cuts']},'fixture.kicad_pcb');
+ const paints=new Map();
+ canvas.paint=(primitive,style)=>paints.set(primitive,style);
+ canvas.setNetHighlights([{primitives:[pad]}],{mode:'part-focus'});
+ canvas.drawGeometry();
+ assert.equal(paints.get(pad).opacity,1);
+ assert.ok(paints.get(track).opacity>.65&&paints.get(track).opacity<.85);
+ assert.equal(paints.get(track).color,null);
+ assert.equal(paints.get(edge).opacity,1);
+ canvas.setNetHighlights([]);
+ paints.clear();canvas.drawGeometry();
+ assert.equal(paints.get(track).opacity,1);
  canvas.dispose();
 });

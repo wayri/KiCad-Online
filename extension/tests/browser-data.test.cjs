@@ -293,3 +293,16 @@ test('project formats distinguish Altium, native KiCad, and mixed source trees',
  updateAltiumBadge(badge,'kicad');
  assert.equal(badge.hidden,true);
 });
+
+test('simulation probe handoff is scoped to a safe saved waveform and the displayed revision',()=>{
+ const {simulationProbeRequest}=require('../browser-data.js');
+ const sha='a'.repeat(40),path='simulation/sweep.raw',file='schematics/filter.kicad_sch';
+ const request={path,file,snapshot:sha,focusNet:'/filter/out',probe:{probePlot:'4',probeX:'1.2e-6',probeSweep:'01',ignored:'anything'}};
+ assert.deepEqual(simulationProbeRequest(request,sha),{path,file,snapshot:sha,focusNet:'/filter/out',probe:{probePlot:'4',probeX:'1.2e-6',probeSweep:'01'}});
+ assert.equal(simulationProbeRequest(request,'main').snapshot,sha);
+ assert.equal(simulationProbeRequest({...request,path:'../private.raw'},sha),null);
+ assert.equal(simulationProbeRequest({...request,file:'layout.kicad_pcb'},sha),null);
+ assert.equal(simulationProbeRequest({...request,snapshot:'b'.repeat(40)},sha),null);
+ assert.equal(simulationProbeRequest({...request,focusNet:'bad\nnet'},sha),null);
+ assert.deepEqual(simulationProbeRequest({...request,probe:{probePlot:'-3',probeX:'Infinity',probeSweep:100}},sha).probe,{});
+});

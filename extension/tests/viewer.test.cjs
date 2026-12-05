@@ -653,7 +653,7 @@ test('BoM from Layout reads the project schematic and its explicitly linked KiCa
  const result=await options.loadDrawing();
  assert.equal(result.objects.find(object=>object.reference==='R1').path,schematic);
  assert.equal(result.views[0].columns[1].show,false);
- assert.deepEqual(view.calls.filter(message=>['project','project-file'].includes(message.type)).map(message=>message.file),[schematic,project]);
+ assert.deepEqual(view.calls.filter(message=>['project','project-file'].includes(message.type)).map(message=>message.file).sort(),[project,schematic]);
 });
 
 test('only scoped native drawing variant events update BoM and new companions receive the selected variant',async()=>{

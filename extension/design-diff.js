@@ -38,6 +38,8 @@
 
   const spaceCode=code=>code===32||(code>=9&&code<=13)||(code>127&&/\s/.test(String.fromCharCode(code)));
   const METADATA_FIELDS=new Set(["version","generator","generator_version","uuid","paper","title_block","property","sheet","symbol","footprint","module","sheet_instances","legacy_source","legacy_diagnostic"]);
+  const BOM_FIELDS=new Set([...METADATA_FIELDS,"lib_symbols","variants"]);
+  const BOM_RECORDS=new Set(["symbol","sheet","footprint","module"]);
   const METADATA_OBJECT_FIELDS=new Set(["property","uuid","path","instances"]);
   // Scan common saved contours directly into bounded numeric batches. Let the
   // ordinary parser handle unfamiliar forms without dropping their fields.
@@ -143,7 +145,7 @@
             }
           }
         }
-        if (!options.metadataOnly && stack.length && source.startsWith('(xy', i)) {
+        if (!skippedDepth && !options.metadataOnly && stack.length && source.startsWith('(xy', i)) {
           coordinate.lastIndex = i;
           const match = coordinate.exec(source);
           if (match) {
@@ -155,10 +157,10 @@
             continue;
           }
         }
-        if(options.metadataOnly&&!skippedDepth){let allowed=null;
-          if(stack.length===1)allowed=METADATA_FIELDS;
-          else if(stack.length===2&&['symbol','footprint','module'].includes(stack.at(-1)?.[0]))allowed=METADATA_OBJECT_FIELDS;
-          else if(stack.at(-1)?.[0]==='property')allowed=new Set();
+        if((options.metadataOnly||options.forBom)&&!skippedDepth){let allowed=null;
+          if(stack.length===1)allowed=options.forBom?BOM_FIELDS:METADATA_FIELDS;
+          else if(options.metadataOnly&&stack.length===2&&['symbol','footprint','module'].includes(stack.at(-1)?.[0]))allowed=METADATA_OBJECT_FIELDS;
+          else if(options.metadataOnly&&stack.at(-1)?.[0]==='property')allowed=new Set();
           if(allowed){let start=i+1;while(start<source.length&&spaceCode(source.charCodeAt(start)))start++;let end=start;while(end<source.length&&!spaceCode(source.charCodeAt(end))&&!['(',')',';'].includes(source[end]))end++;if(!allowed.has(source.slice(start,end)))skippedDepth=stack.length+1;}
         }
         const node = [];
@@ -396,7 +398,7 @@
     const rootKind = kindOf(rootForm);
     if (rootKind !== "kicad_sch" && rootKind !== "kicad_pcb") throw new Error("Expected a KiCad schematic or board.");
     if (parseOnly) return [];
-    const types = rootKind === "kicad_sch" ? SCHEMATIC : BOARD;
+    const types = options.forBom ? BOM_RECORDS : rootKind === "kicad_sch" ? SCHEMATIC : BOARD;
     const definitions = new Map();
     if (rootKind === "kicad_sch") {
       const library = child(rootForm, "lib_symbols");
@@ -411,7 +413,7 @@
       const definition = kindOf(form) === "symbol" ? definitions.get(String(second(form, "lib_name") ?? second(form, "lib_id"))) : null;
       const record = objectRecord(path, form, null, forConnectivity && definition ? () => JSON.stringify(structural(definition)) : definition, forConnectivity);
       objects.push(record);
-      if (rootKind === "kicad_pcb" && ["footprint","module"].includes(record.kind)) {
+      if (!options.forBom && rootKind === "kicad_pcb" && ["footprint","module"].includes(record.kind)) {
         for (const pad of children(form, "pad")) objects.push(objectRecord(path, pad,
           { form, position: record.metadata.position, scope: record.scope, label: record.label }, null, forConnectivity));
       }
@@ -424,8 +426,8 @@
   }
   // Job-scoped snapshots reuse validated source without retaining projects globally.
   const preparedProjects = new WeakMap();
-  function prepareProject(files, {forConnectivity = false, compactCopper = false} = {}) {
-    const parsed = new Map(), records = projectObjects(files, (file, ast) => parsed.set(file.path, ast), null, {forConnectivity, parseOnly: forConnectivity, compactCopper: forConnectivity&&compactCopper});
+  function prepareProject(files, {forConnectivity = false, compactCopper = false, forBom = false} = {}) {
+    const parsed = new Map(), records = projectObjects(files, (file, ast) => parsed.set(file.path, ast), null, {forConnectivity, parseOnly: forConnectivity, compactCopper: forConnectivity&&compactCopper, forBom});
     const snapshot = Object.freeze({});
     preparedProjects.set(snapshot, {files: files.map(file => ({path: file.path, content: file.content, libraries:JSON.stringify(file.legacyLibraries||[])})), parsed, records: forConnectivity ? null : records, compactCopper: forConnectivity&&compactCopper});
     return snapshot;
@@ -435,7 +437,7 @@
     if (!state || !state.parsed.has(path)) throw new Error('Prepared KiCad file is unavailable.');
     return state.parsed.get(path);
   }
-  function projectObjects(files, onParsed = null, snapshot = null, {forConnectivity = false, parseOnly = false, compactCopper = false} = {}) {
+  function projectObjects(files, onParsed = null, snapshot = null, {forConnectivity = false, parseOnly = false, compactCopper = false, forBom = false} = {}) {
     if (snapshot) {
       const state = preparedProjects.get(snapshot);
       if (!state || !Array.isArray(files) || files.length !== state.files.length ||
@@ -478,7 +480,7 @@
       const size = sourceByteLength(file.content);
       total += size;
       if (size > sourceByteLimit(file.path) || total > MAX_PROJECT) throw new Error("KiCad project exceeds browser comparison size limits.");
-      for (const object of collect(file.path, file.content, ast => onParsed?.(file, ast), {libraries:file.legacyLibraries, forConnectivity, parseOnly, compactCopper})) objects.push(object);
+      for (const object of collect(file.path, file.content, ast => onParsed?.(file, ast), {libraries:file.legacyLibraries, forConnectivity, parseOnly, compactCopper, forBom})) objects.push(object);
     }
     return objects;
   }

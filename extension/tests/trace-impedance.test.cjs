@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const { parse } = require("../design-diff.js");
-const { analyze, listNets, readStackup } = require("../trace-impedance.js");
+const { analyze, createRouteIndex, listNets, readStackup, resistanceSurfaces } = require("../trace-impedance.js");
 
 const copper = name => `(layer "${name}" (type "copper") (thickness .035))`;
 const dielectric = (index, thickness) => `(layer "dielectric ${index}" (type "core") (thickness ${thickness}) (epsilon_r 4.2))`;
@@ -73,6 +73,9 @@ test("major and minor routed arcs use the saved middle point", () => {
   const major = analyze(board(arc("1 0", "-1 0", "0 1")), { net: 3 });
   close(major.primary.lengthMm, 1.5 * Math.PI);
   close(major.primary.resistanceOhm, 1.724e-8 * (1.5 * Math.PI / 1000) / (.00032 * 35e-6));
+  const arcProfile = major.primary.resistanceProfile;
+  assert.ok(arcProfile.some(sample => sample.end[0] < -.99));
+  close(arcProfile.at(-1).cumulativeOhm, major.primary.resistanceOhm);
   const minor = analyze(board(arc("0 1", ".7071067811865476 .7071067811865476", "1 0")), { net: 3 });
   close(minor.primary.lengthMm, Math.PI / 2);
   const invalid = analyze(board(arc("0 0", "1 0", "2 0")), { net: 3 });
@@ -95,6 +98,21 @@ test("missing stackup, reference layers or dielectric evidence preserves only ge
   const missingWidth = analyze(board(route.replace("(width 0.32)", "")), { net: 3, referenceLayers: outer });
   assert.equal(missingWidth.primary.lengthMm, 10);
   assert.equal(missingWidth.primary.delayPs, null);
+});
+
+test("an explicit farther reference needs known uniform dielectric and no intervening plane", () => {
+  const ast = board(track("a", 3, "F.Cu", .32, "0 0", "10 0"));
+  const layers = ast.find(node => Array.isArray(node) && node[0] === "layers");
+  const middlePlane = layers[2];
+  const far = { "F.Cu": ["In2.Cu"] };
+  const section = references => analyze(ast, { net: 3, referenceLayers: references }).primary.sections[0];
+  const adjacent = section(outer);
+  assert.equal(section(far).impedanceOhm, null);
+  middlePlane[2] = "signal";
+  const distant = section(far);
+  close(distant.geometry.heightMm, .415);
+  assert.equal(distant.geometry.nonAdjacentReference, true);
+  assert.ok(distant.impedanceOhm > adjacent.impedanceOhm);
 });
 
 test("UUID selection limits measured copper, derives parallel pair gap and retains exact scope", () => {
@@ -149,7 +167,7 @@ test("outer pair reports skew and uses the coupled microstrip approximation", ()
 test("standalone script exposes the same browser-safe API", () => {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync(require.resolve("../trace-impedance.js"), "utf8"), context);
-  assert.deepEqual(Object.keys(context.KiCadTraceImpedance), ["analyze", "listNets", "readStackup", "createRouteIndex"]);
+  assert.deepEqual(Object.keys(context.KiCadTraceImpedance), ["analyze", "listNets", "readStackup", "createRouteIndex", "resistanceSurfaces"]);
 });
 
 test("two-layer defaults use saved thickness and require a chosen reference for signal estimates", () => {
@@ -227,6 +245,17 @@ test("recommendation picks the longest reachable pad route and charges only trav
   close(recommended.viaLengthMm,distance);
   close(recommended.viaResistanceOhm,1.724e-5*distance/conductanceArea);
   close(recommended.resistanceOhm,1.724e-5*40/(.2*.035)+1.724e-5*distance/conductanceArea);
+  assert.deepEqual([recommended.startPad.layer,recommended.endPad.layer],['B.Cu','F.Cu']);
+  const profile=recommended.resistanceProfile;
+  assert.deepEqual(profile[0].start,[40,0]);
+  assert.deepEqual(profile.at(-1).end,[0,0]);
+  assert.ok(profile.every(({start,end})=>Math.hypot(end[0]-start[0],end[1]-start[1])<=.050000001));
+  close(profile.at(-1).cumulativeOhm,recommended.resistanceOhm);
+  const boundary=profile.findIndex(sample=>sample.layer==='In2.Cu');
+  assert.ok(profile[boundary].cumulativeOhm-profile[boundary-1].cumulativeOhm>profile[boundary].stepResistanceOhm);
+  const surfaces=resistanceSurfaces(recommended);
+  assert.deepEqual(surfaces.map(surface=>surface.layer),['B.Cu','In2.Cu','F.Cu']);
+  assert.ok(surfaces[0].colors[0][1]<surfaces.at(-1).colors.at(-1)[1]);
   assert.ok(recommended.delayPs>0);
   const through=recommended.vias.find(via=>via.id==='through');
   assert.deepEqual([through.fromLayer,through.toLayer],['In2.Cu','F.Cu']);
@@ -239,6 +268,38 @@ test("recommendation picks the longest reachable pad route and charges only trav
   assert.throws(()=>run({endpoints:{start:byLabel.get('U1.1'),end:byLabel.get('J9.1')}}),/no routed trace path/i);
   const thinner=run({viaPlatingMm:.015});
   assert.ok(thinner.viaResistanceOhm>recommended.viaResistanceOhm);
+});
+
+test("route attaches a laterally offset trace end inside a unique same-net via land", () => {
+  const ast = board([
+    pad("A", 1, 3, "F.Cu", "0 0"), pad("B", 1, 3, "B.Cu", "10 .0043"),
+    track("front", 3, "F.Cu", .13, "0 0", "5 0"), via("through", 3, "5 0", "F.Cu", "B.Cu"),
+    track("back", 3, "B.Cu", .13, "5 .0043", "10 .0043"),
+    via("other-net", '"different"', "5 .0044", "F.Cu", "B.Cu"),
+  ].join(" "));
+  const { primary } = analyze(ast, { net: 3 });
+  assert.equal(primary.scope, "pad-to-pad");
+  assert.deepEqual([primary.startPad.label, primary.endPad.label], ["A.1", "B.1"]);
+  assert.equal(primary.traceLengthMm, 10);
+  assert.deepEqual(primary.vias.map(row => row.id), ["through"]);
+  close(primary.lengthMm, 10 + .18 + .2 + .2 + 3 * .035);
+});
+
+test("route keeps ambiguous contacts disconnected and prefers an exact layer contact", () => {
+  const analyzePicked = offset => {
+    const ast = board([
+      pad("A", 1, 3, "F.Cu", "0 0"), pad("B", 1, 3, "B.Cu", "10 " + offset),
+      track("front", 3, "F.Cu", .13, "0 0", "5 0"), via("first", 3, "5 0", "F.Cu", "B.Cu"),
+      via("second", 3, "5 .2", "F.Cu", "B.Cu"),
+      track("back", 3, "B.Cu", .13, "5 " + offset, "10 " + offset),
+    ].join(" "));
+    const routeIndex = createRouteIndex(ast);
+    const [start, end] = routeIndex.pads(3).sort((a, b) => a.label.localeCompare(b.label));
+    return analyze(ast, { net: 3, routeIndex, endpoints: { start: start.id, end: end.id } }).primary;
+  };
+  assert.throws(() => analyzePicked(.1), /no routed trace path/i);
+  assert.throws(() => analyzePicked(.5), /no routed trace path/i);
+  assert.deepEqual(analyzePicked(0).vias.map(row => row.id), ["first"]);
 });
 
 test("routed pair uses parallel sections of each path and compares corresponding pad endpoints",()=>{

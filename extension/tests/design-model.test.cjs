@@ -273,3 +273,21 @@ test("explicit DNI and DNP fields classify omitted parts without inferring from 
  assert.equal(model.objects.find(o=>o.uuid==='pad-R1').populationReason,'DNI');
  const fitted=applyVariant(model,'fitted');assert.equal(fitted.find(o=>o.uuid==='R1').populated,true);assert.equal(fitted.find(o=>o.uuid==='pad-R1').populationReason,null);assert.equal(model.objects.find(o=>o.uuid==='R1').populated,false);
 });
+
+test("saved simulation and position exclusions honor native variants without mutating the base",()=>{
+ const schematic=file("root.kicad_sch",`(kicad_sch ${part("R1","r1",1,
+  `(exclude_from_sim yes) (in_pos_files no)
+  (instances (project "A" (path "/root" (variant (name "Bench") (exclude_from_sim no))
+                                  (variant (name "Assembly") (in_pos_files yes)))) )`)}
+  ${part("R2","r2",1,`(instances (project "A" (path "/root" (variant (name "Assembly") (exclude_from_sim yes) (in_pos_files no)))))`)})`);
+ const {changedPartIds}=require("../bom-browser.js"),model=buildProject([schematic]);
+ const base=applyVariant(model,"default");
+ const bench=applyVariant(model,"native:Bench",()=>"/root");
+ const assembly=applyVariant(model,"native:Assembly",()=>"/root");
+ assert.deepEqual(base[0].bomExclusions,{simulation:true,position:true});
+ assert.deepEqual(bench[0].bomExclusions,{simulation:false,position:true});
+ assert.deepEqual(assembly[0].bomExclusions,{simulation:true,position:false});
+ assert.deepEqual(assembly[1].bomExclusions,{simulation:true,position:true});
+ assert.deepEqual([...changedPartIds(base,assembly)],[base[0].id,base[1].id]);
+ assert.deepEqual(applyVariant(model,"default")[0].bomExclusions,base[0].bomExclusions);
+});

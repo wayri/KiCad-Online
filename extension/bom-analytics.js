@@ -5,7 +5,7 @@ const diff=root.KiCadDesignDiff||(typeof require==='function'?require('./design-
 const value=x=>x&&typeof x==='object'&&!Array.isArray(x)?x.quoted:x;
 const kind=x=>Array.isArray(x)?String(value(x[0])):'';
 const children=(x,k)=>Array.isArray(x)?x.filter(n=>kind(n)===k):[];
-const child=(x,k)=>children(x,k)[0];
+const child=(x,k)=>Array.isArray(x)?x.find(n=>kind(n)===k):undefined;
 const field=(x,k)=>value(child(x,k)?.[1]);
 function bom(objects,path){
  if(!Array.isArray(objects)||objects.length>100000)throw new Error('BOM object limit exceeded.');
@@ -72,17 +72,29 @@ function arcLength(a,m,b){
  const sweep=positive(end-start),length=r*(positive(mid-start)<=sweep?sweep:tau-sweep);
  return Number.isFinite(length)?length:null;
 }
-function board(content){
- if(typeof content!=='string'||new TextEncoder().encode(content).length>8*1024*1024)throw new Error('Board analytics source exceeds 8 MiB.');
- const ast=diff.parse(content);if(kind(ast)!=='kicad_pcb')throw new Error('Board analytics requires a saved PCB.');
+function savedPolygonArea(poly){
+ const pts=child(poly,'pts'),packed=pts?.[1];
+ if(!(packed instanceof Float64Array))return polygonArea(children(pts,'xy').map(p=>({x:Number(value(p[1])),y:Number(value(p[2]))})));
+ if(packed.length<6||packed.length%2)return null;
+ let sum=0,px=packed[packed.length-2],py=packed[packed.length-1];
+ for(let i=0;i<packed.length;i+=2){
+  const x=packed[i],y=packed[i+1];
+  if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>100000||Math.abs(y)>100000)return null;
+  sum+=px*y-x*py;px=x;py=y;
+ }
+ return Math.abs(sum)/2;
+}
+function board(content){return boardTree(diff.parse(content,{compactCopper:true}));}
+function boardTree(ast){
+ if(kind(ast)!=='kicad_pcb')throw new Error('Board analytics requires a saved PCB.');
  const count=k=>children(ast,k).length,footprints=children(ast,'footprint');let pads=0,holes=0,smd=0,thru=0,length=0;
  for(const fp of footprints)for(const pad of children(fp,'pad')){pads++;if(child(pad,'drill'))holes++;const type=String(value(pad[2]));if(type==='smd')smd++;if(type==='thru_hole'||type==='np_thru_hole')thru++;}
- let pointCount=0;const warnings=[],layers=new Map(),zones=[];
+ const warnings=[],layers=new Map(),zones=[],version=Number(field(ast,'version'));
  const netNames=new Map(children(ast,'net').map(n=>[String(value(n[1])),String(value(n[2])||'')])),netTracks=new Map(),layerTracks=new Map(),trackArea=new Map(),narrowestTracks=new Map();let curvedLength=0,omittedTracks=0;
  for(const type of ['segment','arc'])for(const track of children(ast,type)){
   const a=xy(track,'start'),b=xy(track,'end'),n=type==='arc'?arcLength(a,xy(track,'mid'),b):point(a)&&point(b)?Math.hypot(b.x-a.x,b.y-a.y):null;
   if(n===null){omittedTracks++;continue;}if(type==='arc')curvedLength+=n;else length+=n;
-  const declaration=child(track,'net'),rawNet=field(track,'net'),named=Number(field(ast,'version'))>=20260206&&typeof rawNet==='string'&&declaration?.length===2,code=named?`name:${rawNet}`:String(rawNet??'0'),layer=String(field(track,'layer')||'Unspecified');
+  const declaration=child(track,'net'),rawNet=value(declaration?.[1]),named=version>=20260206&&typeof rawNet==='string'&&declaration?.length===2,code=named?`name:${rawNet}`:String(rawNet??'0'),layer=String(field(track,'layer')||'Unspecified');
   if(!netTracks.has(code))netTracks.set(code,{code,name:named?(rawNet||'Unassigned'):netNames.get(code)|| (code==='0'?'Unassigned':`Net ${code}`),lengthMm:0,segments:0,arcs:0});
   const net=netTracks.get(code);net.lengthMm+=n;net[type==='arc'?'arcs':'segments']++;
   layerTracks.set(layer,(layerTracks.get(layer)||0)+n);
@@ -110,8 +122,7 @@ function board(content){
  for(const [index,zone] of children(ast,'zone').entries()){
   const record={index,uuid:field(zone,'uuid')||field(zone,'tstamp')||null,name:String(field(zone,'name')||field(zone,'net_name')||`Zone ${index+1}`),layers:[],outlineAreaMm2:0,fillAreaMm2:0,valid:true};
   for(const [type,total] of [['polygon','outlineAreaMm2'],['filled_polygon','fillAreaMm2']])for(const poly of children(zone,type)){
-   const pts=children(child(poly,'pts'),'xy').map(p=>({x:Number(value(p[1])),y:Number(value(p[2]))}));pointCount+=pts.length;if(pointCount>200000)throw new Error('Zone analytics exceeds 200,000 polygon points.');
-   const area=polygonArea(pts);if(area===null){record.valid=false;warnings.push(`Zone ${index+1}: invalid polygon omitted.`);continue;}record[total]+=area;
+   const area=savedPolygonArea(poly);if(area===null){record.valid=false;warnings.push(`Zone ${index+1}: invalid polygon omitted.`);continue;}record[total]+=area;
    if(type==='filled_polygon'){const layer=String(field(poly,'layer')||field(zone,'layer')||'Unspecified');if(!record.layers.includes(layer))record.layers.push(layer);layers.set(layer,(layers.get(layer)||0)+area);}
   }
   record.missingSavedFill=!child(zone,'keepout')&&!child(zone,'rule_area')&&!children(zone,'filled_polygon').length;
@@ -120,5 +131,5 @@ function board(content){
  }
  return {copperLayers:(child(ast,'layers')||[]).slice(1).map(n=>String(value(n?.[1])||'')).filter(layer=>layer.endsWith('.Cu')),footprints:footprints.length,pads,drilledPads:holes,smdPads:smd,throughHolePads:thru,segments:count('segment'),arcs:count('arc'),vias:count('via'),zones,straightTrackLengthMm:length,arcTrackLengthMm:curvedLength,totalTrackLengthMm:length+curvedLength,omittedTracks,netTracks:[...netTracks.values()].sort((a,b)=>b.lengthMm-a.lengthMm),layerTracks:[...layerTracks].map(([layer,lengthMm])=>({layer,lengthMm})),edgeBounds,placementCandidates,narrowestTracks:[...narrowestTracks.values()],trackArea:[...trackArea].map(([layer,areaMm2])=>({layer,areaMm2})),boardThicknessMm:Number(field(child(ast,'general'),'thickness'))||null,layerFill:[...layers].map(([layer,areaMm2])=>({layer,areaMm2})),warnings,limits:'Areas are sums of absolute shoelace areas of saved straight-edge polygons; overlaps are counted repeatedly and hole contours are not subtracted. They are not copper union, material mass, clearance checks or a fresh zone fill. Track lengths are saved segment and circular-arc centreline sums, not point-to-point electrical lengths; vias add no length. Placement candidates require review, not confirmed unplaced components; coordinates and envelope do not prove placement intent or containment. BOM counts saved file/reference identities; reused sheet instances are not expanded.'};
 }
-root.KiCadBomAnalytics={bom,board,polygonArea,arcLength,csv,fieldMetric};if(typeof module==='object'&&module.exports)module.exports=root.KiCadBomAnalytics;
+root.KiCadBomAnalytics={bom,board,boardTree,polygonArea,arcLength,csv,fieldMetric};if(typeof module==='object'&&module.exports)module.exports=root.KiCadBomAnalytics;
 })(typeof globalThis!=='undefined'?globalThis:this);

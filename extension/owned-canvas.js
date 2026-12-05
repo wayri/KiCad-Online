@@ -6,6 +6,15 @@ const CAT_IDS = Object.freeze({
   polygons: 6, regions: 7, graphics: 8, bodies: 9, dimensions: 10, rooms: 11,
 });
 
+const MOUNTING_BITS = Object.freeze({__proto__:null, smd:1, tht:2, mixed:3, unknown:4});
+const MOUNTING_SHIFT = 12;
+const ALL_MOUNTING_BITS = 7;
+const mountingMask = mode => mode === 'smd' ? 1 : mode === 'tht' ? 2 : ALL_MOUNTING_BITS;
+const mountingVisible = (primitive, mode) => (
+  !primitive.footprintMounting || Boolean((MOUNTING_BITS[primitive.footprintMounting] || MOUNTING_BITS.unknown) & mountingMask(mode))
+);
+
+const partContextAlpha = 0.72;
 const colorCache = new Map();
 function parseRGBA(str, alphaMul = 1) {
   const key = str + '|' + alphaMul;
@@ -50,6 +59,7 @@ uniform vec2 u_view;
 uniform vec4 u_layerAlpha[32];
 uniform uint u_catMask;
 uniform uint u_sideMask;
+uniform uint u_mountingMask;
 uniform uint u_zoneMask;
 uniform int u_pass;
 uniform int u_highlightState;
@@ -73,6 +83,7 @@ bool resolveStyle(uvec4 meta, vec4 baseColor, out vec4 outColor, out bool matche
   uint flags = meta.y;
   uint catIdx = flags & 15u;
   uint sideBits = (flags >> 4u) & 3u;
+  uint mountingBits = (flags >> ${MOUNTING_SHIFT}u) & ${ALL_MOUNTING_BITS}u;
   bool isEdge = (flags & 64u) != 0u;
   bool isHole = (flags & 128u) != 0u;
   bool isZone = (flags & 256u) != 0u;
@@ -88,6 +99,7 @@ bool resolveStyle(uvec4 meta, vec4 baseColor, out vec4 outColor, out bool matche
   }
   if (catIdx < 15u && (u_catMask & (1u << catIdx)) == 0u) return false;
   if (sideBits != 0u && (u_sideMask & sideBits) == 0u) return false;
+  if (mountingBits != 0u && (u_mountingMask & mountingBits) == 0u) return false;
   if (isZone && (u_zoneMask & 1u) == 0u) return false;
   if (isZoneOutline && (u_zoneMask & 2u) == 0u) return false;
 
@@ -121,6 +133,10 @@ bool resolveStyle(uvec4 meta, vec4 baseColor, out vec4 outColor, out bool matche
   }
 
   if (u_highlightState == 3 && !isEdge) return false;
+  if (u_highlightState == 4 && !isEdge) {
+    outColor = vec4(baseColor.rgb, min(u_dimAlpha, lAlpha) * baseColor.a);
+    return true;
+  }
   if (u_highlightState == 2) {
     vec3 ctxRgb = isEdge || isDnp ? baseColor.rgb : mix(u_baseGray, baseColor.rgb, 0.08);
     float dimAlpha = isDnp ? 0.65 : u_dimAlpha;
@@ -301,7 +317,7 @@ function getUniforms(gl, prog, names) {
 }
 
 const INST_UNIFORMS = [
-  'u_cam', 'u_rot', 'u_view', 'u_layerAlpha', 'u_catMask', 'u_sideMask',
+  'u_cam', 'u_rot', 'u_view', 'u_layerAlpha', 'u_catMask', 'u_sideMask', 'u_mountingMask',
   'u_zoneMask', 'u_pass', 'u_highlightState', 'u_dimAlpha', 'u_baseGray',
   'u_accentColor', 'u_holeColor', 'u_selTex',
 ];
@@ -576,10 +592,12 @@ class WebGL2Scene {
     const overlays = [];
     const primIndex = new WeakMap();
     const layerColors = helpers.layerColors;
+    const reviewColors = new Map();
     const pinOneHex = helpers.pinOneColor || '#c477ff';
     const schemColor = helpers.schematicColor;
     const objectCat = helpers.objectCategory;
-    const getPts = p => (viewport.primitivePoints ? viewport.primitivePoints(p) : helpers.points(p));
+    // GPU uploads consume points once. Leave the Canvas2D cache to its own paints.
+    const getPts = helpers.points;
 
     for (let i = 0; i < primitives.length; i++) {
       const p = primitives[i];
@@ -610,6 +628,7 @@ class WebGL2Scene {
       if (p.frame) flags |= 1024;
       const dnp = !p.frame && dnpSymbols?.has(p.ownerUuid || p.uuid);
       if (dnp) flags |= 2048;
+      if (p.footprintMounting) flags |= (MOUNTING_BITS[p.footprintMounting] || MOUNTING_BITS.unknown) << MOUNTING_SHIFT;
 
       const pinOne = viewport.pcb && viewport.showPinOneMarkers && p.pinOne && !p.hole ? pinOneHex : null;
       const netCol = netColorRef?.get(p) || null;
@@ -619,7 +638,10 @@ class WebGL2Scene {
       else if (dnp) strokeStr = viewport.dnpSymbolColor;
       else if (pinOne || netCol) strokeStr = pinOne || netCol;
       else if (p.sourceColor) strokeStr = p.sourceColor;
-      else if (viewport.pcb) strokeStr = layerColors?.reviewColorFor?.(layer, viewport.dark) || p.color || '#819baa';
+      else if (viewport.pcb) {
+        if (!reviewColors.has(layer)) reviewColors.set(layer, layerColors?.reviewColorFor?.(layer, viewport.dark) || null);
+        strokeStr = reviewColors.get(layer) || p.color || '#819baa';
+      }
       else strokeStr = schemColor ? schemColor(p.color || '#819baa', viewport.dark) : (p.color || '#819baa');
 
       const op = Number.isFinite(p.opacity) ? p.opacity : 1;
@@ -673,6 +695,17 @@ class WebGL2Scene {
 
       if (p.zoneCoordinates && p.zoneCoordinates.length >= 6) {
         addPolyCoords(p.zoneCoordinates, p.zoneCoordinates.length >>> 1, fillRGBA, layerId, flags, i, bgPolys);
+        continue;
+      }
+
+      // Saved straight tracks already have two validated coordinates. Upload
+      // them directly without allocating a filtered points array per segment.
+      if (p.kind === 'track' && p.type === 'line' && Array.isArray(p.points) && p.points.length === 2) {
+        const [start, end] = p.points;
+        if (p.stroke !== false && Number.isFinite(start?.x) && Number.isFinite(start?.y) &&
+            Number.isFinite(end?.x) && Number.isFinite(end?.y)) {
+          pushSeg(start.x, start.y, end.x, end.y, (p.width || 0.15) * 0.5, strokeRGBA, layerId, flags, i);
+        }
         continue;
       }
 
@@ -786,7 +819,7 @@ class WebGL2Scene {
     if (!this.selBytes) return { hasSelected: false, highlightState: 0 };
     const hasNetH = Boolean(viewport.netHighlight);
     const mode = viewport.highlightMode || (viewport.isolateNet ? 'isolate' : 'dim');
-    const highlightState = !hasNetH ? 0 : mode === 'bright' ? 1 : mode === 'isolate' ? 3 : 2;
+    const highlightState = !hasNetH ? 0 : mode === 'bright' ? 1 : mode === 'isolate' ? 3 : mode === 'part-focus' ? 4 : 2;
     const previous = this.selectionUpload;
     const net = viewport.netPrimitives;
     const selected = viewport.selected;
@@ -859,6 +892,7 @@ class WebGL2Scene {
     const saved = this.motionRaster;
     const frame = saved && saved.width === width && saved.height === height &&
       saved.flipped === flipped && saved.quarterTurns === quarterTurns &&
+      saved.objectVisibility === viewport.objectVisibility &&
       saved.selection === viewport.netPrimitives && saved.selected === viewport.selected;
     if (frame) {
       const scale = zoom / saved.zoom;
@@ -897,7 +931,7 @@ class WebGL2Scene {
   cameraRaster(viewport, camera, rasterWidth, rasterHeight) {
     const {width,height,zoom,flipped,quarterTurns,center:{x,y}} = camera;
     return {x,y,width,height,zoom,flipped,quarterTurns,rasterWidth,rasterHeight,
-      selection:viewport.netPrimitives,selected:viewport.selected};
+      objectVisibility:viewport.objectVisibility,selection:viewport.netPrimitives,selected:viewport.selected};
   }
 
   render(viewport, helpers, moving = false, dpr = 1, cameraOverride) {
@@ -949,6 +983,7 @@ class WebGL2Scene {
     }
     const side = viewport.objectVisibility?.side || 'all';
     const sideMask = side === 'top' ? 1 : side === 'bottom' ? 2 : 3;
+    const footprintMask = mountingMask(viewport.objectVisibility?.mounting);
     const zoneMask = (viewport.showFilledCopper !== false ? 1 : 0) |
       (viewport.showZoneOutlines !== false ? 2 : 0) |
       (viewport.paperVisible ? 4 : 0);
@@ -959,7 +994,7 @@ class WebGL2Scene {
     const accentHex = selectionAccent(viewport);
     const accentRGBA = parseRGBA(accentHex, 1);
     const baseGray = viewport.dark ? [135 / 255, 145 / 255, 155 / 255] : [115 / 255, 123 / 255, 131 / 255];
-    const dimAlpha = viewport.pcb ? 0.045 : 0.38;
+    const dimAlpha = highlightState === 4 ? partContextAlpha : viewport.pcb ? 0.045 : 0.38;
 
     gl.viewport(0, 0, w, h);
     gl.disable(gl.STENCIL_TEST);
@@ -984,6 +1019,7 @@ class WebGL2Scene {
       gl.uniform4fv(u.u_layerAlpha, alphaVec);
       gl.uniform1ui(u.u_catMask, catMask >>> 0);
       gl.uniform1ui(u.u_sideMask, sideMask >>> 0);
+      gl.uniform1ui(u.u_mountingMask, footprintMask);
       gl.uniform1ui(u.u_zoneMask, zoneMask >>> 0);
       gl.uniform1i(u.u_pass, pass);
       gl.uniform1i(u.u_highlightState, highlightState);
@@ -1023,6 +1059,8 @@ class WebGL2Scene {
         if (catIdx < 15 && (catMask & (1 << catIdx)) === 0) continue;
         const sideBits = (flags >> 4) & 3;
         if (sideBits !== 0 && (sideMask & sideBits) === 0) continue;
+        const mountingBits = (flags >> MOUNTING_SHIFT) & ALL_MOUNTING_BITS;
+        if (mountingBits !== 0 && (footprintMask & mountingBits) === 0) continue;
         if ((flags & 256) !== 0 && (zoneMask & 1) === 0) continue;
         const lAlpha = alphaVec[poly.layerId];
         if (lAlpha <= 0) continue;
@@ -1054,7 +1092,8 @@ class WebGL2Scene {
                 ca = Math.min(dimAlpha, lAlpha) * (poly.rgba[3] / 255);
               } else {
                 cr = poly.rgba[0] / 255; cg = poly.rgba[1] / 255; cb = poly.rgba[2] / 255;
-                const alpha = highlightState === 2 && (flags & 2048) !== 0 ? Math.min(0.65, lAlpha) : lAlpha;
+                const alpha = highlightState === 4 && !isEdge ? Math.min(dimAlpha, lAlpha)
+                  : highlightState === 2 && (flags & 2048) !== 0 ? Math.min(0.65, lAlpha) : lAlpha;
                 ca = (poly.rgba[3] / 255) * alpha;
               }
             }
@@ -1153,7 +1192,7 @@ class WebGL2Scene {
   }
 }
 
-const KiCadWebGL2 = Object.freeze({ WebGL2Scene, parseRGBA, selectionAccent });
+const KiCadWebGL2 = Object.freeze({ WebGL2Scene, parseRGBA, selectionAccent, partContextAlpha, mountingVisible });
 root.KiCadWebGL2 = KiCadWebGL2;
 })(globalThis);
 /* Owned browser Canvas2D engine. Geometry and source coordinates are in millimetres. */
@@ -1163,6 +1202,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
   "use strict";
 
   const padLabels=root.KiCadPadLabels||(typeof require==='function'?require('./pad-labels.js'):null);
+  const {mountingVisible} = root.KiCadWebGL2;
   const finitePoint = p => Number.isFinite(p?.x) && Number.isFinite(p?.y);
   const schematicPalettes=Object.freeze({
     dark:Object.freeze({'#000000':'#e8edf5','#840000':'#f2bb74','#a90000':'#ff8587','#008400':'#59dba8','#008484':'#65c6ed','#000080':'#71aaff','#a0a0a0':'#718298','#725600':'#8bbcff','#0000c2':'#71aaff'}),
@@ -1223,7 +1263,12 @@ root.KiCadWebGL2 = KiCadWebGL2;
 
   }
 
-  function segmentDistance(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,l=dx*dx+dy*dy,t=l?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/l)):0;return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);}
+  function distanceToSegment(x,y,ax,ay,bx,by){
+    const dx=bx-ax,dy=by-ay,lengthSquared=dx*dx+dy*dy;
+    const t=lengthSquared?Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/lengthSquared)):0;
+    return Math.hypot(x-ax-t*dx,y-ay-t*dy);
+  }
+  function segmentDistance(p,a,b){return distanceToSegment(p.x,p.y,a.x,a.y,b.x,b.y);}
   function bezierPoints(control,tolerance=.01){
     if(!Array.isArray(control)||control.length!==4||!control.every(finitePoint))return [];
     const out=[control[0]],mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2}),epsilon=Math.max(1e-6,Number.isFinite(tolerance)?tolerance:.01);
@@ -1233,11 +1278,31 @@ root.KiCadWebGL2 = KiCadWebGL2;
 
   function inside(p,poly){let hit=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)hit=!hit;}return hit;}
 
+  function packedZoneDistance(coordinates,{x,y}){
+    let hit=false;
+    for(let i=0,j=coordinates.length-2;i<coordinates.length;j=i,i+=2){
+      const ax=coordinates[i],ay=coordinates[i+1],bx=coordinates[j],by=coordinates[j+1];
+      if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)hit=!hit;
+    }
+    if(hit)return null;
+
+    let distance=Infinity;
+    for(let i=2;i<coordinates.length;i+=2){
+      distance=Math.min(distance,distanceToSegment(x,y,coordinates[i-2],coordinates[i-1],coordinates[i],coordinates[i+1]));
+    }
+    return Math.min(distance,distanceToSegment(x,y,coordinates.at(-2),coordinates.at(-1),coordinates[0],coordinates[1]));
+  }
+
   function hitPrimitive(p,at,tolerance){
 
     if(p.hole||p.frame)return false;
 
     if(p.type==='circle'||p.type==='pad'&&p.r){const dist=Math.hypot(at.x-p.x,at.y-p.y);return p.fill?dist<=p.r+tolerance:Math.abs(dist-p.r)<=tolerance+(p.width||.1)/2;}
+
+    if(p.type==='polygon'&&p.fill&&p.zoneCoordinates?.length>=6){
+      const distance=packedZoneDistance(p.zoneCoordinates,at);
+      return distance===null||distance<=tolerance+(p.width||.1)/2;
+    }
 
     const poly=p.type==='bezier'?bezierPoints(p.points,Math.max(1e-6,tolerance/2)):points(p);
 
@@ -1254,6 +1319,10 @@ root.KiCadWebGL2 = KiCadWebGL2;
   function primitiveDistance(p,at,tolerance=.01){
     if(!p||p.frame||p.hole)return Infinity;
     if(p.type==='circle'||p.type==='pad'&&p.r){const distance=Math.hypot(at.x-p.x,at.y-p.y);return Math.max(0,(p.fill?distance-p.r:Math.abs(distance-p.r))-(p.width||.1)/2);}
+    if(p.type==='polygon'&&p.fill&&p.zoneCoordinates?.length>=6){
+      const distance=packedZoneDistance(p.zoneCoordinates,at);
+      return distance===null?0:Math.max(0,distance-(p.width||.1)/2);
+    }
     const path=p.type==='bezier'?bezierPoints(p.points,tolerance):points(p);let distance=Infinity;
     if((['pad','text','image'].includes(p.type)||p.type==='bezier'&&p.fill||p.type==='polygon'&&(p.fill||['symbol','footprint','footprint-hit','sheet','global_label','hierarchical_label','sheet-pin'].includes(p.kind)))&&inside(at,path))return 0;
     for(let i=1;i<path.length;i++)distance=Math.min(distance,segmentDistance(at,path[i-1],path[i]));
@@ -1388,32 +1457,45 @@ root.KiCadWebGL2 = KiCadWebGL2;
   }
 
   function createWheelZoom(){
-    let amount=0,cursor=null,lastFrame=null,lastInput=null,frames=0;
+    let amount=0,cursor=null,frames=0,lastInput=null,lastFrame=null;
+    // Leave room for a wheel burst to deliver its next input. A full GPU
+    // redraw between notches is more expensive than transforming the preview.
     return {
-      add(event,pageHeight){
+      add(event,pageHeight,localCursor){
         if(!Number.isFinite(event.deltaY)||!event.deltaY)return false;
         const units=event.deltaMode===1?16:event.deltaMode===2?pageHeight:1;
         const pixels=Math.max(-120,Math.min(120,event.deltaY*units));
         amount=Math.max(-1.2,Math.min(1.2,amount-pixels*.0024));
-        cursor={x:event.clientX,y:event.clientY};
+        cursor=localCursor||{x:event.clientX,y:event.clientY};
         lastInput=Number.isFinite(event.timeStamp)?event.timeStamp:null;
         return true;
       },
-      step(time){
-        if(!amount){lastFrame=null;frames=0;return null;}
-        const aged=lastInput!==null&&time-lastInput>=180;
+      step(time,quietMs){
+        if(!amount)return null;
+        const animate=Number.isFinite(time);
         const elapsed=lastFrame===null?16:Math.max(1,Math.min(64,time-lastFrame));
-        // Large bursts still get distinct visible steps when a busy renderer drops frames.
-        const ease=Number.isFinite(time)&&(!aged||(frames<3&&Math.abs(amount)>.025));
-        const fraction=frames<3?.65:1;
-        const share=ease?amount*Math.min(fraction,-Math.expm1(-elapsed/28)):amount;
-        const step=Math.abs(amount-share)<=.001?amount:share;
-        amount-=step;lastFrame=amount&&Number.isFinite(time)?time:null;frames=amount?frames+1:0;
+        const easing=-Math.expm1(-elapsed/28);
+        let fraction;
+        if(quietMs===undefined){
+          // The 3D orbit controller owns its own settling schedule.
+          const aged=lastInput!==null&&time-lastInput>=180;
+          fraction=!aged||(frames<3&&Math.abs(amount)>.025)?Math.min(frames<3?.65:1,easing):1;
+        }else{
+          const recent=lastInput===null||time-lastInput<quietMs;
+          fraction=quietMs>=96&&recent?easing:frames===0?.65:1;
+        }
+        const remaining=amount*(1-fraction);
+        const step=animate&&Math.abs(remaining)>.001?amount-remaining:amount;
+        amount-=step;frames=amount?frames+1:0;
+        lastFrame=animate&&amount?time:null;
         return {factor:Math.exp(step),cursor};
       },
       get pending(){return amount!==0;},
       idleFor(time){return lastInput===null||!Number.isFinite(time)?0:Math.max(0,time-lastInput);},
-      clear(){amount=0;cursor=null;lastFrame=null;lastInput=null;frames=0;}
+      moving(time,quietMs){
+        return amount!==0 || (lastInput!==null && Number.isFinite(time) && time-lastInput<quietMs);
+      },
+      clear(){amount=0;cursor=null;frames=0;lastInput=null;lastFrame=null;}
     };
   }
 
@@ -1449,6 +1531,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
   }
   function objectVisible(p,state={}){
     if(!p||p.frame)return true;
+    if(state.mounting && state.mounting !== 'all' && !mountingVisible(p,state.mounting))return false;
     const category=objectCategory(p),hidden=state.hiddenTypes;
     if(category&&(hidden?.has?.(category)||Array.isArray(hidden)&&hidden.includes(category)))return false;
     const layer=p.layer||'';return !(state.side==='top'&&layer.startsWith('B.'))&&!(state.side==='bottom'&&layer.startsWith('F.'));
@@ -1460,7 +1543,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       super();this.host=host;this.geometryBounds=new WeakMap();this.frameRequest=null;this.canvas=document.createElement('canvas');this.canvas.className='owned-canvas';this.canvas.tabIndex=0;this.canvas.setAttribute('aria-label','Interactive KiCad drawing; click to select, right-drag to pan, wheel to zoom');host.append(this.canvas);
 
       this.ctx=this.canvas.getContext('2d');if(!this.ctx)throw new Error('Canvas2D rendering is unavailable.');this.viewport={camera:new Camera()};this.primitives=[];this.visibleLayers=new Set();this.dark=Boolean(options.dark);this.pcb=Boolean(options.pcb);this.showPinOneMarkers=options.showPinOneMarkers!==false;this.showTerminalNumbers=options.showTerminalNumbers!==false;this.netNames=new Map();this.grid=false;this.selected=null;this.drag=null;this.netHighlight=null;this.netPrimitives=new Set();this.isolateNet=false;this.paperVisible=options.worksheet!==false;this.worksheetVisible=options.worksheet!==false;this.activeLayer='F.Cu';this.focusedLayer=null;this.layerFocusMode='dim';this.layerSnapshot=null;this.layerPresetName=null;
-      this.acceleration=options.acceleration==='off'?'off':'auto';this.motion=null;this.motionSnapshot=null;this.motionSnapshotState=null;this.motionActive=false;this.motionFailed=false;this.motionTimer=null;this.wheelMotion=false;this.wheelZoom=createWheelZoom();
+      this.acceleration=options.acceleration==='off'?'off':'auto';this.motion=null;this.motionSnapshot=null;this.motionSnapshotState=null;this.motionActive=false;this.motionFailed=false;this.wheelSettleTimer=null;this.wheelMotion=false;this.wheelZoom=createWheelZoom();
 
       this.layers={query_point:at=>this.query(at).map(p=>({bbox:{context:{uuid:p.uuid,reference:p.reference,kind:p.kind,name:p.name,pinNumber:p.pinNumber,pinName:p.pinName,ownerUuid:p.ownerUuid,connectPoint:p.connectPoint,parent:p.ownerUuid?{uuid:p.ownerUuid}:null},primitive:p}}))};
 
@@ -1477,12 +1560,14 @@ root.KiCadWebGL2 = KiCadWebGL2;
       listen('click',e=>{if(e.pointerType==='touch'&&this.touchNetPick?.(e))return;const r=this.canvas.getBoundingClientRect(),at=this.viewport.camera.screen_to_world({x:e.clientX-r.left,y:e.clientY-r.top});const hit=this.query(at)[0];this.select(hit?{primitive:hit,context:{uuid:hit.uuid,reference:hit.reference,kind:hit.kind,name:hit.name,pinNumber:hit.pinNumber,pinName:hit.pinName,ownerUuid:hit.ownerUuid,connectPoint:hit.connectPoint,parent:hit.ownerUuid?{uuid:hit.ownerUuid}:null}}:null,{multi:Boolean(e.ctrlKey||e.metaKey||e.shiftKey),individual:Boolean(e.shiftKey&&!e.ctrlKey&&!e.metaKey)});});
 
       listen('wheel',event=>{
-        if(!this.wheelZoom.add(event,this.viewport.camera.height))return;
+        if(!Number.isFinite(event.deltaY)||!event.deltaY)return;
+        const rect=this.canvas.getBoundingClientRect();
+        const cursor={x:event.clientX-rect.left,y:event.clientY-rect.top};
+        this.wheelZoom.add(event,this.viewport.camera.height,cursor);
         event.preventDefault();
         if(typeof requestAnimationFrame!=='function'){this.applyWheelZoom();this.draw();return;}
         this.wheelMotion=true;
-        if(this.motionTimer!==null)clearTimeout(this.motionTimer);
-        this.motionTimer=null;
+        this.stopWheelSettleTimer();
         this.requestDraw();
       },{passive:false});
 
@@ -1573,7 +1658,15 @@ root.KiCadWebGL2 = KiCadWebGL2;
       return this.spatialIndex.query(box);
     }
     geometryVisible(p){if(p.kind==='pin-number'&&this.showTerminalNumbers===false)return false;if(p.hidden||!objectVisible(p,this.objectVisibility)||(p.kind==='zone'&&this.showFilledCopper===false)||(p.kind==='zone-outline'&&this.showZoneOutlines===false))return false;if(p.kind==='footprint-hit'){const children=this.ownedGeometry?.get(p.ownerUuid||p.uuid);if(children?.length)return children.some(child=>this.geometryVisible(child)&&(!child.layer||this.visibleLayers.has(child.layer)));}return true;}
-    setObjectVisibility({hiddenTypes=[],side='all'}={}){this.objectVisibility={hiddenTypes:new Set(hiddenTypes.filter(id=>objectTypes.some(type=>type.id===id))),side:['all','top','bottom'].includes(side)?side:'all'};if(this.selected&&!this.geometryVisible(this.selected))this.selected=null;if(this._primitives?.length)this.finishMotion();}
+    setObjectVisibility({hiddenTypes=[],side='all',mounting='all'}={}){
+      this.objectVisibility={
+        hiddenTypes:new Set(hiddenTypes.filter(id=>objectTypes.some(type=>type.id===id))),
+        side:['all','top','bottom'].includes(side)?side:'all',
+        mounting:['all','smd','tht'].includes(mounting)?mounting:'all'
+      };
+      if(this.selected&&!this.geometryVisible(this.selected))this.selected=null;
+      if(this._primitives?.length)this.finishMotion();
+    }
     setZoneVisibility({filled=this.showFilledCopper!==false,outlines=this.showZoneOutlines!==false}={}){this.showFilledCopper=Boolean(filled);this.showZoneOutlines=Boolean(outlines);this.finishMotion();}
     setNetNames(nets){this.netNames=new Map();for(const net of nets||[])for(const p of net.primitives||[])this.netNames.set(p,net.name);}
     drawNetNames(){
@@ -1657,7 +1750,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
         const color=this.pcb?undefined:(this.dark?'#82defa':'#00769f');
         let painted=0;
         for(const p of this.hoverNet?.primitives||[]){
-          if(p.kind==='zone'||this.netPrimitives.has(p)||!this.pickVisible(p)||!this.inView(p,view))continue;
+          if(p.kind==='zone'||this.focusedLayer&&p.layer!==this.focusedLayer||this.netPrimitives.has(p)||!this.pickVisible(p)||!this.inView(p,view))continue;
           this.paint(p,{color,opacity:p.fill ? .66 : 1,hover:true});
           if(++painted===1800)break;
         }
@@ -1677,7 +1770,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       // Rebuild from live arrays on every call; avoid a second, potentially
       // board-sized flatMap array without caching mutable selection inputs.
       const primitives=new Set();list.forEach(net=>{const members=net.primitives||[];if(Array.isArray(members))members.forEach(p=>primitives.add(p));else primitives.add(members);});this.netPrimitives=primitives;
-      this.isolateNet=Boolean(options.isolate);this.highlightMode=['bright','dim','isolate'].includes(options.mode)?options.mode:(this.isolateNet?'isolate':'dim');this.isolateNet=this.highlightMode==='isolate';this.selectionColor=['source','layer','comparison','comparison-addition'].includes(options.selectionColor)?options.selectionColor:'accent';}
+      this.isolateNet=Boolean(options.isolate);this.highlightMode=['bright','dim','isolate','part-focus'].includes(options.mode)?options.mode:(this.isolateNet?'isolate':'dim');this.isolateNet=this.highlightMode==='isolate';this.selectionColor=['source','layer','comparison','comparison-addition'].includes(options.selectionColor)?options.selectionColor:'accent';}
 
     focusLayer(layer,mode='dim'){
 
@@ -1815,17 +1908,22 @@ root.KiCadWebGL2 = KiCadWebGL2;
       if(!this.motion.show(state,dpr)){this.motion.saved=null;if(!this.prepareMotion()||!this.motion.show(state,dpr))return false;}
       this.canvas.style.opacity='0';this.motionActive=true;return true;
     }
-    applyWheelZoom(time){
-      const step=this.wheelZoom.step(time);
-      if(!step)return;
-      const rect=this.canvas.getBoundingClientRect(),camera=this.viewport.camera;
-      const cursor={x:step.cursor.x-rect.left,y:step.cursor.y-rect.top};
+    applyWheelZoom(time,quietMs){
+      const step=this.wheelZoom.step(time,quietMs);
+      if(!step)return false;
+      // Keep the cursor anchored without forcing layout on each animation frame.
+      const camera=this.viewport.camera,{cursor}=step;
       const before=camera.screen_to_world(cursor);
       camera.zoom=Math.max(.001,Math.min(10000,camera.zoom*step.factor));
       const after=camera.screen_to_world(cursor);
       camera.center.x+=before.x-after.x;camera.center.y+=before.y-after.y;
+      return true;
     }
-    finishMotion(){this.applyWheelZoom();this.bitmapSnapshot=null;if(this.motionTimer!==null){clearTimeout(this.motionTimer);this.motionTimer=null;}if(this.frameRequest!==null&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(this.frameRequest);this.frameRequest=null;this.wheelMotion=false;if(!this.disposed)this.draw();}
+    stopWheelSettleTimer(){
+      if(this.wheelSettleTimer!==null)clearTimeout(this.wheelSettleTimer);
+      this.wheelSettleTimer=null;
+    }
+    finishMotion(){this.stopWheelSettleTimer();this.applyWheelZoom();this.bitmapSnapshot=null;if(this.frameRequest!==null&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(this.frameRequest);this.frameRequest=null;this.wheelMotion=false;if(!this.disposed)this.draw();}
     isMoving(){return Boolean(this.drag?.moved||this.wheelMotion||this.touchMotion);}
     canUseWebGL2(){
       return !this.disposed&&this.viewport.camera.width>1&&this.viewport.camera.height>1&&this.acceleration!=='off'&&!this.webglFailed&&!this.renderPrimitives&&this.paint===Viewport.prototype.paint&&Boolean(root.KiCadWebGL2?.WebGL2Scene);
@@ -1862,7 +1960,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
         const overlays=this.webgl.overlays||[],view=c.bbox,camZ=c.zoom;
         if(!reuseRaster&&overlays.length){
           const picked=new Set(this.selected?.kind==='footprint-hit'?(this.ownedGeometry.get(this.selected.ownerUuid||this.selected.uuid)||[]):this.selected?[this.selected]:[]);
-          const dnpSymbols=this.dnpSymbolIds;
+          const dnpSymbols=this.dnpSymbolIds,partFocus=this.highlightMode==='part-focus';
           for(let i=0;i<overlays.length;i++){
             const p=overlays[i],matches=this.netPrimitives.has(p)||(!this.netHighlight&&picked.has(p));
             const minTextPx=this.pcb&&overlays.length>1500?4.2:this.pcb&&overlays.length>500?3.0:1.8;
@@ -1876,8 +1974,8 @@ root.KiCadWebGL2 = KiCadWebGL2;
             if(!this.inView(p,view))continue;
             const netColor=this.netClassColors?.get(p)||null;
             const color=matches?(this.selectionColor==='layer'&&this.pcb&&p.layer?root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color:this.selectionColor!=='source'&&this.selectionColor!=='layer'?root.KiCadWebGL2.selectionAccent(this):netColor):netColor;
-            const opacity=Math.min(dim&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(this.pcb?.045:.38):1,layerDim?.18:1);
-            const contextGray=dim&&this.highlightMode!=='bright'&&!p.frame;
+            const opacity=Math.min(dim&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(partFocus?root.KiCadWebGL2.partContextAlpha:this.pcb?.045:.38):1,layerDim?.18:1);
+            const contextGray=dim&&!partFocus&&this.highlightMode!=='bright'&&!p.frame;
             const style={color:contextGray?(this.pcb&&p.layer?root.KiCadLayerColors?.contextColorFor?.(p.layer,this.dark)||(this.dark?'#87919b':'#737b83'):(this.dark?'#87919b':'#737b83')):color,opacity:matches?1:opacity};
             if(!p.frame&&dnpSymbols?.has(p.ownerUuid||p.uuid)&&(contextGray||!matches||this.selectionColor==='source')){
               style.color=this.dnpSymbolColor;if(contextGray)style.opacity=.65;
@@ -1902,17 +2000,26 @@ root.KiCadWebGL2 = KiCadWebGL2;
       this.frameRequest=requestAnimationFrame(time=>{
         this.frameRequest=null;
         if(this.disposed)return;
-        if(this.canvas.hidden){this.wheelZoom.clear();this.wheelMotion=false;this.webgl?.hide();this.motion?.hide();if(this.hoverCanvas)this.hoverCanvas.hidden=true;return;}
+        if(this.canvas.hidden){this.stopWheelSettleTimer();this.wheelZoom.clear();this.wheelMotion=false;this.webgl?.hide();this.motion?.hide();if(this.hoverCanvas)this.hoverCanvas.hidden=true;return;}
         if(this.wheelMotion){
-          this.applyWheelZoom(time);
-          if(this.wheelZoom.pending)this.requestDraw();
-          else{
-            const remaining=140-this.wheelZoom.idleFor(time);
-            if(remaining<=0){
-              this.finishMotion();
-              return;
+          const count=this.pcb?this.primitives.length:0;
+          if(count>=20000){
+            // An exact redraw between notches can stall the next input on
+            // dense boards. Keep their established easing and quiet interval.
+            this.applyWheelZoom(time);
+            if(this.wheelZoom.pending)this.requestDraw();
+            else{
+              const remaining=140-this.wheelZoom.idleFor(time);
+              if(remaining<=0){this.finishMotion();return;}
+              if(this.wheelSettleTimer===null)this.wheelSettleTimer=setTimeout(()=>this.finishMotion(),remaining);
             }
-            if(this.motionTimer===null)this.motionTimer=setTimeout(()=>this.finishMotion(),remaining);
+          }else{
+            const quietMs=count>=512?96:72;
+            const changed=this.applyWheelZoom(time,quietMs);
+            if(this.wheelZoom.moving(time,quietMs)){
+              this.requestDraw();
+              if(!changed&&!this.drag?.moved&&!this.touchMotion)return;
+            }else this.wheelMotion=false;
           }
         }
         if(!this.isMoving()){this.draw();return;}
@@ -2004,10 +2111,11 @@ root.KiCadWebGL2 = KiCadWebGL2;
       return [this.webgl?.canvas,this.motion?.canvas,this.canvas,this.hoverCanvas].filter(shown);
     }
     draw(){
+      this.stopWheelSettleTimer();
       this.rasterOverlayCleared=false;
       this.setHoverNet(null);
       this.wheelZoom.clear();this.bitmapSnapshot=null;this.bitmapCamera=null;
-      if(this.motionTimer!==null){clearTimeout(this.motionTimer);this.motionTimer=null;}this.wheelMotion=false;
+      this.wheelMotion=false;
       this.motionSnapshotState=null;
       if(!this.canUseMotionTexture())this.releaseMotion();
       this.motion?.hide();if(this.motion)this.motion.saved=null;this.canvas.style.opacity='';this.motionActive=false;
@@ -2080,7 +2188,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       // Selection is painted on saved geometry, never on an enclosing box.
       const picked=new Set(this.selected?.kind==='footprint-hit'?(this.ownedGeometry.get(this.selected.ownerUuid||this.selected.uuid)||[]):this.selected?[this.selected]:[]);
       const candidates=this.renderPrimitives?[]:this.candidates({x:view.x-margin,y:view.y-margin,w:view.w+2*margin,h:view.h+2*margin});
-      const denseView=candidates.length>15000&&isDefaultPaint;
+      const denseView=candidates.length>15000&&isDefaultPaint,partFocus=this.highlightMode==='part-focus';
       const previewBudget=this.primitives.length>=20000?2800:8000;
       const simplify=preview&&candidates.length>previewBudget;
       const step=simplify?Math.ceil(candidates.length/previewBudget):1;
@@ -2108,14 +2216,14 @@ root.KiCadWebGL2 = KiCadWebGL2;
         if(!this.inView(p,view))continue;
         const pinOneColor=this.pcb&&this.showPinOneMarkers&&p.pinOne&&!p.hole?root.KiCadPCBRenderer?.pinOneColor:null;
         const netColor=this.netClassColors?.get(p)||null;
-        const color=p.kind==='via'&&!(matches&&this.selectionColor?.startsWith('comparison'))?'#c5aa6c':matches&&!p.hole?(this.selectionColor==='layer'&&this.pcb&&p.layer?root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color:this.selectionColor!=='source'&&this.selectionColor!=='layer'?root.KiCadWebGL2.selectionAccent(this):pinOneColor||netColor):pinOneColor||netColor,opacity=Math.min(dim&&!p.hole&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(this.pcb?.045:.38):1,layerDim&&!p.hole?.18:1);
-        const contextGray=dim&&this.highlightMode!=='bright'&&!p.hole&&!p.frame;
+        const color=p.kind==='via'&&!(matches&&this.selectionColor?.startsWith('comparison'))?'#c5aa6c':matches&&!p.hole?(this.selectionColor==='layer'&&this.pcb&&p.layer?root.KiCadLayerColors?.reviewColorFor?.(p.layer,this.dark)||p.color:this.selectionColor!=='source'&&this.selectionColor!=='layer'?root.KiCadWebGL2.selectionAccent(this):pinOneColor||netColor):pinOneColor||netColor,opacity=Math.min(dim&&!p.hole&&this.highlightMode!=='bright'&&p.layer!=='Edge.Cuts'?(partFocus?root.KiCadWebGL2.partContextAlpha:this.pcb?.045:.38):1,layerDim&&!p.hole?.18:1);
+        const contextGray=dim&&!partFocus&&this.highlightMode!=='bright'&&!p.hole&&!p.frame;
         const style={color:contextGray?(this.pcb&&p.layer?root.KiCadLayerColors?.contextColorFor?.(p.layer,this.dark)||(this.dark?'#87919b':'#737b83'):(this.dark?'#87919b':'#737b83')):color,opacity:matches&&!p.hole?1:opacity};
         if(!p.frame&&dnpSymbols?.has(p.ownerUuid||p.uuid)&&(contextGray||!matches||this.selectionColor==='source')){
           style.color=this.dnpSymbolColor;if(contextGray)style.opacity=.65;
           if(p.fill==='background')style.fillColor=this.dark?'#32322a':'#ffffc2';
         }
-        if(isDefaultPaint&&!matches&&!p.frame&&(style.opacity===1||contextGray)&&(p.opacity===undefined||p.opacity===1)&&!(this.pcb&&this.netHighlight&&this.highlightMode!=='bright'&&p.hole)){
+        if(isDefaultPaint&&!matches&&!p.frame&&(style.opacity===1||contextGray||partFocus)&&(p.opacity===undefined||p.opacity===1)&&!(this.pcb&&this.netHighlight&&this.highlightMode!=='bright'&&p.hole)){
           if(!p.hole&&p.type==='line'&&!p.fill&&!p.lineStyle&&p.stroke!==false){batchLine(p,style.color,style.opacity);continue;}
           if((p.type==='circle'||p.type==='pad'&&p.r)&&p.r&&(p.fill===true||p.hole)&&!p.lineStyle&&!p.fillColor){batchCircle(p,style.color,style.opacity);continue;}
           if(p.type==='pad'&&!p.r&&p.fill===true&&!p.lineStyle&&!p.fillColor){batchPoly(p,style.color,style.opacity);continue;}
@@ -2185,7 +2293,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
 
     }
 
-    dispose(){this.disposed=true;if(this._spatialWarmHandle!=null){root.cancelIdleCallback?.(this._spatialWarmHandle);this._spatialWarmHandle=null;}this.webgl?.dispose();this.webgl=null;this.embeddedFontSet?.dispose();this.embeddedFontSet=null;this.hoverCanvas?.remove();this.hoverCanvas=null;this.motionSnapshot=null;this.hatchPatterns?.clear();this.releaseImages();if(this.frameRequest!==null&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(this.frameRequest);this.frameRequest=null;if(this.motionTimer!==null)clearTimeout(this.motionTimer);this.motionTimer=null;this.releaseTransientGeometry();this.observer.disconnect();for(const stop of this.handlers)stop();this.canvas.remove();}
+    dispose(){this.stopWheelSettleTimer();this.disposed=true;if(this._spatialWarmHandle!=null){root.cancelIdleCallback?.(this._spatialWarmHandle);this._spatialWarmHandle=null;}this.webgl?.dispose();this.webgl=null;this.embeddedFontSet?.dispose();this.embeddedFontSet=null;this.hoverCanvas?.remove();this.hoverCanvas=null;this.motionSnapshot=null;this.hatchPatterns?.clear();this.releaseImages();if(this.frameRequest!==null&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(this.frameRequest);this.frameRequest=null;this.releaseTransientGeometry();this.observer.disconnect();for(const stop of this.handlers)stop();this.canvas.remove();}
 
   }
 

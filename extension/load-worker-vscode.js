@@ -151,6 +151,8 @@
 
   const spaceCode=code=>code===32||(code>=9&&code<=13)||(code>127&&/\s/.test(String.fromCharCode(code)));
   const METADATA_FIELDS=new Set(["version","generator","generator_version","uuid","paper","title_block","property","sheet","symbol","footprint","module","sheet_instances","legacy_source","legacy_diagnostic"]);
+  const BOM_FIELDS=new Set([...METADATA_FIELDS,"lib_symbols","variants"]);
+  const BOM_RECORDS=new Set(["symbol","sheet","footprint","module"]);
   const METADATA_OBJECT_FIELDS=new Set(["property","uuid","path","instances"]);
   // Scan common saved contours directly into bounded numeric batches. Let the
   // ordinary parser handle unfamiliar forms without dropping their fields.
@@ -256,7 +258,7 @@
             }
           }
         }
-        if (!options.metadataOnly && stack.length && source.startsWith('(xy', i)) {
+        if (!skippedDepth && !options.metadataOnly && stack.length && source.startsWith('(xy', i)) {
           coordinate.lastIndex = i;
           const match = coordinate.exec(source);
           if (match) {
@@ -268,10 +270,10 @@
             continue;
           }
         }
-        if(options.metadataOnly&&!skippedDepth){let allowed=null;
-          if(stack.length===1)allowed=METADATA_FIELDS;
-          else if(stack.length===2&&['symbol','footprint','module'].includes(stack.at(-1)?.[0]))allowed=METADATA_OBJECT_FIELDS;
-          else if(stack.at(-1)?.[0]==='property')allowed=new Set();
+        if((options.metadataOnly||options.forBom)&&!skippedDepth){let allowed=null;
+          if(stack.length===1)allowed=options.forBom?BOM_FIELDS:METADATA_FIELDS;
+          else if(options.metadataOnly&&stack.length===2&&['symbol','footprint','module'].includes(stack.at(-1)?.[0]))allowed=METADATA_OBJECT_FIELDS;
+          else if(options.metadataOnly&&stack.at(-1)?.[0]==='property')allowed=new Set();
           if(allowed){let start=i+1;while(start<source.length&&spaceCode(source.charCodeAt(start)))start++;let end=start;while(end<source.length&&!spaceCode(source.charCodeAt(end))&&!['(',')',';'].includes(source[end]))end++;if(!allowed.has(source.slice(start,end)))skippedDepth=stack.length+1;}
         }
         const node = [];
@@ -509,7 +511,7 @@
     const rootKind = kindOf(rootForm);
     if (rootKind !== "kicad_sch" && rootKind !== "kicad_pcb") throw new Error("Expected a KiCad schematic or board.");
     if (parseOnly) return [];
-    const types = rootKind === "kicad_sch" ? SCHEMATIC : BOARD;
+    const types = options.forBom ? BOM_RECORDS : rootKind === "kicad_sch" ? SCHEMATIC : BOARD;
     const definitions = new Map();
     if (rootKind === "kicad_sch") {
       const library = child(rootForm, "lib_symbols");
@@ -524,7 +526,7 @@
       const definition = kindOf(form) === "symbol" ? definitions.get(String(second(form, "lib_name") ?? second(form, "lib_id"))) : null;
       const record = objectRecord(path, form, null, forConnectivity && definition ? () => JSON.stringify(structural(definition)) : definition, forConnectivity);
       objects.push(record);
-      if (rootKind === "kicad_pcb" && ["footprint","module"].includes(record.kind)) {
+      if (!options.forBom && rootKind === "kicad_pcb" && ["footprint","module"].includes(record.kind)) {
         for (const pad of children(form, "pad")) objects.push(objectRecord(path, pad,
           { form, position: record.metadata.position, scope: record.scope, label: record.label }, null, forConnectivity));
       }
@@ -537,8 +539,8 @@
   }
   // Job-scoped snapshots reuse validated source without retaining projects globally.
   const preparedProjects = new WeakMap();
-  function prepareProject(files, {forConnectivity = false, compactCopper = false} = {}) {
-    const parsed = new Map(), records = projectObjects(files, (file, ast) => parsed.set(file.path, ast), null, {forConnectivity, parseOnly: forConnectivity, compactCopper: forConnectivity&&compactCopper});
+  function prepareProject(files, {forConnectivity = false, compactCopper = false, forBom = false} = {}) {
+    const parsed = new Map(), records = projectObjects(files, (file, ast) => parsed.set(file.path, ast), null, {forConnectivity, parseOnly: forConnectivity, compactCopper: forConnectivity&&compactCopper, forBom});
     const snapshot = Object.freeze({});
     preparedProjects.set(snapshot, {files: files.map(file => ({path: file.path, content: file.content, libraries:JSON.stringify(file.legacyLibraries||[])})), parsed, records: forConnectivity ? null : records, compactCopper: forConnectivity&&compactCopper});
     return snapshot;
@@ -548,7 +550,7 @@
     if (!state || !state.parsed.has(path)) throw new Error('Prepared KiCad file is unavailable.');
     return state.parsed.get(path);
   }
-  function projectObjects(files, onParsed = null, snapshot = null, {forConnectivity = false, parseOnly = false, compactCopper = false} = {}) {
+  function projectObjects(files, onParsed = null, snapshot = null, {forConnectivity = false, parseOnly = false, compactCopper = false, forBom = false} = {}) {
     if (snapshot) {
       const state = preparedProjects.get(snapshot);
       if (!state || !Array.isArray(files) || files.length !== state.files.length ||
@@ -591,7 +593,7 @@
       const size = sourceByteLength(file.content);
       total += size;
       if (size > sourceByteLimit(file.path) || total > MAX_PROJECT) throw new Error("KiCad project exceeds browser comparison size limits.");
-      for (const object of collect(file.path, file.content, ast => onParsed?.(file, ast), {libraries:file.legacyLibraries, forConnectivity, parseOnly, compactCopper})) objects.push(object);
+      for (const object of collect(file.path, file.content, ast => onParsed?.(file, ast), {libraries:file.legacyLibraries, forConnectivity, parseOnly, compactCopper, forBom})) objects.push(object);
     }
     return objects;
   }
@@ -736,7 +738,7 @@
         const rules = model._rules.get(nativeVariantId(name));
         if (!rules) continue;
         const dnp = nativeFlag(variant, 'dnp'), inBom = nativeFlag(variant, 'in_bom');
-        const onBoard = nativeFlag(variant, 'on_board');
+        const onBoard = nativeFlag(variant, 'on_board'), inPosFiles = nativeFlag(variant, 'in_pos_files');
         const properties = Object.fromEntries(children(variant, 'field').flatMap(entry => {
           const key = field(entry, 'name'), value = field(entry, 'value');
           return safeText(key, MAX_SAVED_PROPERTY_NAME_CHARS) && !RESERVED.has(key.toLowerCase()) &&
@@ -745,7 +747,8 @@
         }));
         rules.push({ ids:[record.id], properties, instance, singleInstance,
           populated:dnp===null?undefined:!dnp, excludeFromBom:inBom===null?nativeFlag(variant,'exclude_from_bom'):!inBom,
-          excludeFromBoard:onBoard===null?null:!onBoard });
+          excludeFromBoard:onBoard===null?null:!onBoard,
+          excludeFromSimulation:nativeFlag(variant,'exclude_from_sim'), excludeFromPosition:inPosFiles===null?null:!inPosFiles });
       }
     };
     if(item.kind==='footprint')add(item.form,null,false);
@@ -1026,11 +1029,14 @@
     normalizeConfig(config);
     return config;
   }
-  function buildProject(files, variantConfig = null, snapshot = null, {forConnectivity = false} = {}) {
-    if (!diff?.projectObjects || !diff.parse) throw new Error("Load design-diff.js before design-model.js.");
+  function validateProjectPaths(files) {
     if (!Array.isArray(files) || files.some((file) => !validPath(file?.path))) {
       throw new Error("Project contains an unsafe or unsupported KiCad path.");
     }
+  }
+  function buildProject(files, variantConfig = null, snapshot = null, {forConnectivity = false} = {}) {
+    if (!diff?.projectObjects || !diff.parse) throw new Error("Load design-diff.js before design-model.js.");
+    validateProjectPaths(files);
     const config = normalizeConfig(variantConfig);
     const warnings = [...config.warnings];
     const sheets = [], labels = new Map(), paths = new Set(files.map((file) => file.path)), nativeNames = new Set();
@@ -1114,7 +1120,7 @@
       if (part) {
         const attributes=child(item.form,"attr")||[];
         const simulation=nativeFlag(item.form,"exclude_from_sim")===true||attributes.includes("exclude_from_sim");
-        const position=attributes.includes("exclude_from_pos_files");
+        const position=nativeFlag(item.form,"in_pos_files")===false||attributes.includes("exclude_from_pos_files");
         if(simulation||position)record.bomExclusions={simulation,position};
         record.association = sourceAssociation(item.form, projectRootUuid(item.path));
         addNativePartRules(model, item, record);
@@ -1170,6 +1176,13 @@
       if (typeof overlay.excludeFromBoard === 'boolean') {
         record.properties["Exclude from board"] = yesNo(overlay.excludeFromBoard);
       }
+      const {excludeFromSimulation,excludeFromPosition}=overlay;
+      if(typeof excludeFromSimulation==='boolean'||typeof excludeFromPosition==='boolean'){
+        record.bomExclusions={
+          simulation:excludeFromSimulation??Boolean(record.bomExclusions?.simulation),
+          position:excludeFromPosition??Boolean(record.bomExclusions?.position)
+        };
+      }
       if (overlay.populated !== undefined) {
         record.populationReason = overlay.populated ? null : record.populationReason || "DNP";
         record.populated = overlay.populated;
@@ -1182,7 +1195,7 @@
     }
     return records;
   }
-  root.KiCadDesignModel = { buildProject, applyVariant, parseVariantConfig, declareNativeVariants, projectVariantNames, isNativeVariantId };
+  root.KiCadDesignModel = { buildProject, validateProjectPaths, applyVariant, parseVariantConfig, declareNativeVariants, projectVariantNames, isNativeVariantId };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadDesignModel;
 })(typeof globalThis === "object" ? globalThis : this);
 
@@ -2359,6 +2372,20 @@
     return oval(height, width).map((p) => ({x:p.y,y:p.x}));
   }
   const pinOneColor='#c477ff';
+  function footprintMounting(footprint) {
+    const attributes = child(footprint, "attr");
+    const savedSmd = hasAtom(attributes, "smd"), savedTht = hasAtom(attributes, "through_hole");
+    if (savedSmd || savedTht) return savedSmd && savedTht ? "mixed" : savedSmd ? "smd" : "tht";
+
+    let hasSmd = false, hasTht = false;
+    for (const pad of children(footprint, "pad")) {
+      const type = value(pad[2]);
+      if (type === "smd") hasSmd = true;
+      else if (type === "thru_hole") hasTht = true;
+    }
+    if (hasSmd && hasTht) return "mixed";
+    return hasSmd ? "smd" : hasTht ? "tht" : "unknown";
+  }
   function firstCopperPadNumber(footprint){
     let ball=null;
     for(const pad of children(footprint,'pad')){
@@ -2370,6 +2397,62 @@
     return ball;
   }
 
+  function viaCopperLayers(ast, layers) {
+    const order = layers.filter(layer => layer.endsWith('.Cu'));
+    const flags = new Map([['remove_unused_layers','connected'],['keep_end_layers','connected-and-ends'],['start_end_only','ends']]);
+    const vias = new Map(), contacts = new Map();
+    const netAt = (node, at) => {
+      const net = field(node,'net');
+      return at && net && JSON.stringify([net, Math.round(at.x*1e6), Math.round(at.y*1e6)]);
+    };
+    for (const node of children(ast,'via')) {
+      const endpoints = (child(node,'layers') || []).slice(1).map(value).filter(layer => typeof layer === 'string' && layer.endsWith('.Cu'));
+      const first = order.indexOf(endpoints[0]), last = order.indexOf(endpoints.at(-1));
+      const span = endpoints.length>=2 && first>=0 && last>=0
+        ? order.slice(Math.min(first,last),Math.max(first,last)+1) : endpoints.length ? endpoints : ['F.Cu','B.Cu'];
+      let mode = 'all';
+      for (const entry of node) {
+        const name = Array.isArray(entry)?kind(entry):value(entry);
+        const enabled = !Array.isArray(entry) || entry.length===1 || ['yes','true'].includes(value(entry[1]));
+        if (enabled && flags.has(name)) mode = flags.get(name);
+      }
+      const key = netAt(node, point(node,'at'));
+      if (key && mode.startsWith('connected') && !contacts.has(key)) contacts.set(key,new Set());
+      vias.set(node,{span,mode,key});
+    }
+    if (contacts.size) {
+      for (const node of ast) {
+        const type = kind(node);
+        if (type==='segment' || type==='arc') {
+          const layer = field(node,'layer');
+          for (const end of ['start','end']) contacts.get(netAt(node,point(node,end)))?.add(layer);
+        } else if (type==='footprint' || type==='module') {
+          const origin = point(node,'at');
+          if (!origin) continue;
+          const transform = transformed(origin,rotation(node));
+          for (const pad of children(node,'pad')) {
+            if (value(pad[2])==='np_thru_hole' || !field(pad,'net')) continue;
+            const at = point(pad,'at') || {x:0,y:0};
+            const found = contacts.get(netAt(pad,transform(at)));
+            if (!found) continue;
+            for (const layer of (child(pad,'layers') || []).slice(1).map(value)) {
+              if (layer==='*.Cu') for (const copper of order) found.add(copper);
+              else if (layer==='F&B.Cu') {found.add('F.Cu');found.add('B.Cu');}
+              else found.add(layer);
+            }
+          }
+        }
+      }
+    }
+    for (const [node, entry] of vias) {
+      const {span,mode,key} = entry;
+      const zoneLayers = new Set((child(node,'zone_layer_connections') || []).slice(1).map(value));
+      const ends = layer => layer===span[0] || layer===span.at(-1);
+      entry.annuli = mode==='all' ? span : span.filter(layer =>
+        mode==='ends' ? ends(layer) : mode==='connected-and-ends' && ends(layer) || zoneLayers.has(layer) || contacts.get(key)?.has(layer));
+    }
+    return vias;
+  }
   function build(ast, path = "", options = {}) {
     const warnings = [], primitives = [];
     if (kind(ast) !== "kicad_pcb") throw new Error("Expected a KiCad PCB AST.");
@@ -2381,6 +2464,7 @@
     const netNames=new Map(children(ast,'net').filter(n=>typeof value(n[1])==='number'&&typeof value(n[2])==='string').map(n=>[value(n[1]),value(n[2])])),modernNamedNets=Number(field(ast,'version'))>=20260206;
     // Format metadata belongs to the board, not each generated primitive. In
     // large boards most graphics have no net declaration at all.
+    const viaLayers = options.silkscreenOnly ? new Map() : viaCopperLayers(ast,layerNames);
     function netMeta(node){const declaration=child(node,'net');if(!declaration)return{};const id=value(declaration[1]);if(typeof id==='number'&&Number.isSafeInteger(id)&&id>=0)return{netId:id,netCode:String(id),netName:String(value(declaration[2])??netNames.get(id)??'')};if(modernNamedNets&&declaration.length===2&&typeof id==='string'&&id)return{netId:id,netCode:'name:'+id,netName:id};return{};}
     const push = (primitive) => {
       if (primitives.length >= MAX_PRIMITIVES) throw new Error("PCB has too many render primitives.");
@@ -2404,6 +2488,7 @@
       return { layer, color: colorFor(layer), ...(["dash","dot","dash_dot","dash_dot_dot"].includes(lineStyle)?{lineStyle}:{}), uuid: uuid(node) || owner.uuid || undefined,
         ownerUuid: owner.ownerUuid || owner.uuid || undefined,
         reference: owner.reference || undefined, kind: owner.kind || kind(node),...netMeta(node),
+        ...(owner.footprintMounting ? { footprintMounting: owner.footprintMounting } : {}),
         ...(owner.kind==='pad'?{name:owner.name,pinNumber:owner.pinNumber,pinName:owner.pinName,netName:owner.netName,netId:owner.netId,netCode:owner.netCode,
           padCenter:owner.padCenter,padWidth:owner.padWidth,padHeight:owner.padHeight,padAngle:owner.padAngle,padShape:owner.padShape,...(owner.pinOne?{pinOne:true}:{})}:{}) };
     }
@@ -2490,7 +2575,7 @@
       const holeCenter = orient(drillOffset);
       for (const layer of selected) {
         const meta = { layer, color:colorFor(layer), uuid:padUUID, ownerUuid:footprint.uuid,
-          reference:footprint.reference,
+          reference:footprint.reference, footprintMounting:footprint.footprintMounting,
           kind:"pad", name:String(value(node[1]) || ""), pinNumber:String(value(node[1]) || ""),
           padCenter:{...center}, padWidth:width, padHeight:height, padAngle:-localAngle,padShape:shape,
           pinName:String(field(node,"pinfunction") || ""), ...netMeta(node), padType:String(value(node[2])||""), fill:true };
@@ -2527,7 +2612,8 @@
         }
         if (drill > 0 && drillHeight > 0) {
           const holeMeta = { layer, color:"#111b25", fill:true, hole:true,
-            uuid:padUUID, ownerUuid:footprint.uuid, reference:footprint.reference, kind:"drill", objectCategory:"pads",...netMeta(node) };
+            uuid:padUUID, ownerUuid:footprint.uuid, reference:footprint.reference, kind:"drill",
+            footprintMounting:footprint.footprintMounting, objectCategory:"pads",...netMeta(node) };
           if (ovalDrill && Math.abs(drill-drillHeight) > 1e-9) {
             const holeTransform = transformed(holeCenter,localAngle);
             push({ type:"polygon", points:oval(drill,drillHeight).map(holeTransform), ...holeMeta });
@@ -2545,18 +2631,13 @@
           width:num(field(node,"width"),.2), savedTrackWidthMm:savedTrackWidth(node), fill:false, uuid:uuid(node) || undefined, kind:"track",...netMeta(node) });
       } else if (type === "arc") {
         drawShape(node,layer);
-      } else if (type === "via") {
+      } else if (type === "via" && !options.silkscreenOnly) {
         const at = point(node,"at"), diameter = num(field(node,"size")), drill = num(field(node,"drill"));
         if (!at || diameter <= 0) { warn("Via with invalid dimensions",node); continue; }
-        const viaLayers = (child(node,"layers") || []).slice(1).map((part) => String(value(part)));
-        const copperOrder = layerNames.filter((item) => item.endsWith(".Cu"));
-        let plated = viaLayers.filter((item) => item.endsWith(".Cu"));
-        if (plated.length >= 2) {
-          const first = copperOrder.indexOf(plated[0]), last = copperOrder.indexOf(plated.at(-1));
-          if (first >= 0 && last >= 0) plated = copperOrder.slice(Math.min(first,last),Math.max(first,last)+1);
-        }
-        for (const copper of (plated.length ? plated : ["F.Cu","B.Cu"])) {
-          push({ type:"circle", ...at, r:diameter/2, layer:copper, color:"#c5aa6c", fill:true,
+        const {span,annuli} = viaLayers.get(node);
+        const plated = new Set(annuli);
+        for (const copper of span) {
+          if (plated.has(copper)) push({ type:"circle", ...at, r:diameter/2, layer:copper, color:"#c5aa6c", fill:true,
             uuid:uuid(node) || undefined, kind:"via",...netMeta(node) });
           if (drill > 0) push({ type:"circle", ...at, r:drill/2, layer:copper, color:"#111b25", fill:true,
             hole:true, uuid:uuid(node) || undefined, kind:"drill", objectCategory:"vias",...netMeta(node) });
@@ -2574,7 +2655,8 @@
         if(local.Reference!==undefined)local.REFERENCE=local.Reference;if(local.Value!==undefined)local.VALUE=local.Value;
         if(uuid(node))variableFields.set(uuid(node),local);
         const reference = local.Reference||"";
-        const owner = { uuid:uuid(node), reference, pinOneNumber:options.silkscreenOnly?null:firstCopperPadNumber(node) };
+        const owner = { uuid:uuid(node), reference, footprintMounting:footprintMounting(node),
+          pinOneNumber:options.silkscreenOnly?null:firstCopperPadNumber(node) };
         const firstPrimitive = primitives.length;
         for (const sub of node.slice(1)) {
           if (!Array.isArray(sub)) continue;
@@ -2594,7 +2676,8 @@
             minY = Math.min(...ys)-.3, maxY = Math.max(...ys)+.3;
           primitives.splice(firstPrimitive,0,{ type:"polygon", points:[{x:minX,y:minY},{x:maxX,y:minY},
             {x:maxX,y:maxY},{x:minX,y:maxY}], layer, color:"#000000", fill:false, stroke:false,
-            pick:true, uuid:owner.uuid, ownerUuid:owner.uuid, reference, kind:"footprint-hit" });
+            pick:true, uuid:owner.uuid, ownerUuid:owner.uuid, reference, kind:"footprint-hit",
+            footprintMounting:owner.footprintMounting });
         }
       } else if (type === "zone") {
         const filled = children(node,"filled_polygon");
@@ -2641,7 +2724,7 @@
     return { primitives, page, warnings, compatibility, unsupportedCoverageEdges, embeddedFonts:Compatibility?.embeddedFonts?.(ast), layers:layerNames.length ? layerNames : [...new Set(primitives.map((item) => item.layer))], path,
       ...(options.packedZones&&primitives.some(primitive=>primitive.zoneCoordinates)?{packedZones:true}:{}) };
   }
-  root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, pinOneColor, hydrateZonePoints };
+  root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, footprintMounting, pinOneColor, hydrateZonePoints, viaCopperLayers };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadPCBRenderer;
 })(typeof globalThis === "object" ? globalThis : this);
 
@@ -2675,8 +2758,10 @@
     return typeof net?.name==='string' && net.name ? net.name : 'Unnamed network';
   }
   function arcLength(node) {
-    const a = point(node,"start"), b = point(node,"mid"), c = point(node,"end");
-    if (!a || !b || !c) return null;
+    return arcLengthBetween(point(node,"start"),point(node,"mid"),point(node,"end"));
+  }
+  function arcLengthBetween(a,b,c) {
+    if(!validPoint(a)||!validPoint(b)||!validPoint(c))return null;
     // Translate to start to avoid precision loss for far-from-origin designs.
     const bx=b.x-a.x, by=b.y-a.y, cx=c.x-a.x, cy=c.y-a.y;
     const determinant=2*(bx*cy-by*cx);
@@ -2688,6 +2773,13 @@
     const start=angle(0,0), through=positive(angle(bx,by)-start), end=positive(angle(cx,cy)-start);
     const sweep=through <= end+1e-12 ? end : turn-end;
     return Math.hypot(ox,oy)*sweep;
+  }
+  function trackPrimitiveLength(primitive) {
+    if(primitive?.kind==='arc'||primitive?.kind==='track'&&primitive.type==='arc'){
+      return arcLengthBetween(primitive.start,primitive.mid,primitive.end);
+    }
+    const [start,end]=primitive?.kind==='track'?primitive.points||[]:[];
+    return validPoint(start)&&validPoint(end)?distance(start,end):null;
   }
   function pcbPrimitiveMatches(kind, primitive) {
     switch (kind) {
@@ -2754,18 +2846,24 @@
         kind:record.kind, position:record.metadata.position});
       const stat=({pad:"pads",segment:"tracks",arc:"tracks",via:"vias",zone:"zones"})[record.kind];
       net.stats[stat]++;
-      if (stat === "tracks") {
-        const width = field(record.form,"width");
-        if (Number.isFinite(width) && width > 0) net.stats.minTrackWidthMm = Math.min(net.stats.minTrackWidthMm ?? Infinity,width);
-      }
-      if (record.kind === "segment") {
-        const a=point(record.form,"start"), b=point(record.form,"end");
-        if (a && b) net.stats.lengthMm+=distance(a,b);
+      if(stat==='tracks'){
+        const width=field(record.form,'width'),layer=field(record.form,'layer');
+        const isArc=record.kind==='arc';
+        const a=point(record.form,'start'),b=point(record.form,'end');
+        const length=isArc?arcLength(record.form):a&&b?distance(a,b):null;
+        const validWidth=Number.isFinite(width)&&width>0,validLength=Number.isFinite(length);
+        if(validLength)net.stats.lengthMm+=length;
+        else if(isArc)warn(`${path}: arc ${uuid || record.label} has unsupported or degenerate geometry; length omitted.`);
         else warn(`${path}: track ${uuid || record.label} has incomplete geometry; length omitted.`);
-      } else if (record.kind === "arc") {
-        const length=arcLength(record.form);
-        if (length !== null) net.stats.lengthMm+=length;
-        else warn(`${path}: arc ${uuid || record.label} has unsupported or degenerate geometry; length omitted.`);
+        const update=stats=>{
+          if(validWidth)stats.minTrackWidthMm=Math.min(stats.minTrackWidthMm??Infinity,width);
+          if(validLength)stats.maxTrackLengthMm=Math.max(stats.maxTrackLengthMm??0,length);
+        };
+        update(net.stats);
+        if(typeof layer==='string'&&layer.endsWith('.Cu')){
+          net.stats.traceByLayer??={};
+          update(net.stats.traceByLayer[layer]??={});
+        }
       }
     }
     return [...nets.values()];
@@ -3402,7 +3500,7 @@
     }
     return {lengthMm,count,omitted};
   }
-  root.KiCadNetModel={build,createBuilder,relatedSchematicNets,displayName,selectedTrackLength};
+  root.KiCadNetModel={build,createBuilder,relatedSchematicNets,displayName,selectedTrackLength,trackPrimitiveLength};
   if(typeof module === "object" && module.exports)module.exports=root.KiCadNetModel;
 })(typeof globalThis === "object" ? globalThis : this);
 
@@ -3554,8 +3652,8 @@
     }:null;
   }
   function readStackup(text){
-    validateSize(text,64*1024*1024);
-    const tree=sexpr(text,false,true);
+    if(!Array.isArray(text))validateSize(text,64*1024*1024);
+    const tree=Array.isArray(text)?text:sexpr(text,false,true);
     if(tag(tree)!=='kicad_pcb')throw new Error('Expected a kicad_pcb board.');
     return physicalStackup(tree);
   }
@@ -4719,18 +4817,34 @@ onmessage=event=>{
     }else if(job==='workspace-search'){
       result=KiCadWorkspaceSearch.buildRecords(payload);
     }else if(job==='drawing'){
-      postMessage({stage:'Indexing saved project objects…'});
-      const {files,rootFile,pcb,projectRootFile=rootFile}=payload,snapshot=KiCadDesignDiff.prepareProject(files,{forConnectivity:true,compactCopper:pcb}),model=KiCadDesignModel.buildProject(files,null,snapshot,{forConnectivity:true}),file=files.find(f=>f.path===rootFile);
+      const {files,rootFile,pcb,projectRootFile=rootFile}=payload;
+      const phased=pcb&&event.data.previewDrawing===true;
+      postMessage({stage:phased?'Reading saved board…':'Indexing saved project objects…'});
+      if(phased)KiCadDesignModel.validateProjectPaths(files);
+      const snapshot=KiCadDesignDiff.prepareProject(files,{forConnectivity:true,compactCopper:pcb});
+      let model=phased?null:KiCadDesignModel.buildProject(files,null,snapshot,{forConnectivity:true});
+      const file=files.find(f=>f.path===rootFile);
       if(!file)throw Error('The requested drawing is absent.');
       postMessage({stage:'Building drawing geometry…'});
       const sheets=files.filter(f=>/\.(kicad_sch|sch|schdoc)$/i.test(f.path));
       const design=(pcb?KiCadPCBRenderer:KiCadSchematicRenderer).build(KiCadDesignDiff.preparedFile(snapshot,rootFile),rootFile,{packedZones:pcb,textVariables:file.textVariables,sheetNumber:sheets.findIndex(f=>f.path===rootFile)+1,sheetCount:sheets.length,sheetName:'/',...(globalThis.KiCadFileCompatibility?.textContext?.(files,rootFile,{rootFile,parse:(content,file)=>KiCadDesignDiff.preparedFile(snapshot,file.path)})||{})});
-      postMessage({stage:'Resolving saved connectivity…'});
-      const nets=KiCadNetModel.build(files,new Map([[rootFile,design]]),snapshot);
       if(design.packedZones)transfers=[...new Set(design.primitives.flatMap(primitive=>primitive.zoneCoordinates?[primitive.zoneCoordinates.buffer]:[]))];
       const rootAst=projectRootFile!==rootFile&&KiCadDesignDiff.preparedFile(snapshot,projectRootFile);
       const projectFonts=rootAst?KiCadFileCompatibility.embeddedFonts(rootAst):design.embeddedFonts;
-      result={model,rules:[...model._rules],design,nets,projectFonts};
+      if(phased){
+        postMessage({drawing:{design,projectFonts}},transfers);
+        transfers=[];
+        postMessage({stage:'Indexing saved project objects…'});
+        model=KiCadDesignModel.buildProject(files,null,snapshot,{forConnectivity:true});
+      }
+      postMessage({stage:'Resolving saved connectivity…'});
+      const nets=KiCadNetModel.build(files,new Map([[rootFile,design]]),snapshot);
+      result={model,rules:[...model._rules],nets};
+      if(phased){
+        // PCB connectivity uses primitive identities, including after geometry ownership has moved.
+        const indices=new Map(design.primitives.map((primitive,index)=>[primitive,index]));
+        for(const net of nets.nets)net.primitives=net.primitives.map(primitive=>indices.get(primitive));
+      }else Object.assign(result,{design,projectFonts});
     }else throw Error('Unknown preparation job.');
     postMessage({ok:true,result},transfers);
   }catch(error){postMessage({ok:false,error:error.message||'KiCad preparation failed.'});}

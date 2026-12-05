@@ -25,6 +25,7 @@ function harness(overrides={}){
   confirmSend:async value=>{confirmations.push(value);return true;},onRead:async(kind,number)=>reads.push({kind,number}),
   createAnnotation:(text,extra)=>comments.validateComment({id:extra.id,text,createdAt:'2026-10-27T05:00:00.000Z',severity:extra.severity,state:extra.state,anchor:{...scope,reference:'U3',uuid:'component-3',kind:'footprint'}}),
   onSaveDraft:async note=>saved.push(note),onSaveTextDraft:async draft=>savedText.push(draft),...overrides};
+ if(overrides.sessionStorage)host.sessionStorage=overrides.sessionStorage;
  const api=mount(options),find=className=>walk(doc.body).find(node=>node.className?.split(' ').includes(className)),byId=id=>walk(doc.body).find(node=>node.id===id);
  const type=text=>{const input=byId('chatMessageText');input.value=text;input.selectionStart=text.length;input.selectionEnd=text.length;input.oninput();return input;};
  return{api,doc,container,host,requests,confirmations,reads,saved,savedText,timers,events,find,byId,type,options,setScope:value=>{scope=value;},setRequest:fn=>{options.request=fn;}};
@@ -171,7 +172,10 @@ test('only explicit Send/Ctrl+Enter and approved confirmation post; ordinary Ent
 });
 test('uncertain retries reuse one mutation ID, while changed text receives a fresh one',async()=>{
  const h=harness();h.api.render(thread());h.type('A message');h.setRequest(async(type,payload)=>{h.requests.push({type,payload});throw Error('Unconfirmed network result.');});
- await h.find('chat-send').onclick();await h.find('chat-send').onclick();assert.equal(h.requests[0].payload.clientMutationId,h.requests[1].payload.clientMutationId);assert.equal(h.api.hasDraft(),true);
+ await h.find('chat-send').onclick();assert.equal(h.api.hasDraft(),false);
+ assert.equal(h.find('chat-outbox').getAttribute('data-failed'),'true');
+ await h.find('chat-outbox-retry').onclick();assert.equal(h.requests[0].payload.clientMutationId,h.requests[1].payload.clientMutationId);
+ assert.equal(h.requests[1].payload.body,'A message');
  h.type('Changed message');await h.find('chat-send').onclick();assert.notEqual(h.requests[1].payload.clientMutationId,h.requests[2].payload.clientMutationId);
 });
 test('thread switching preserves drafts and confirmation cannot send into a different conversation',async()=>{
@@ -338,7 +342,7 @@ test('compact chat groups send and draft actions and keeps attachment tools abov
  let back=0,settings=0,close=0;const h=harness({onBack:()=>back++,onSettings:()=>settings++,onClose:()=>close++,onAccount:()=>{}});h.api.render(thread());
  assert.equal(h.byId('chatMessageText').rows,2);assert.equal(h.find('chat-search').hidden,true);assert.equal(h.find('chat-options-menu').hidden,true);assert.equal(h.find('chat-composer-options'),undefined);
  assert.deepEqual(h.find('chat-compose-actions').children.map(node=>node.className),['comment-send-control']);
- assert.equal(h.byId('chatSeverity').parentElement,h.find('chat-compose-tools'));
+ assert.equal(h.byId('chatSeverity').parentElement.parentElement,h.find('chat-compose-tools'));
  const send=h.find('chat-send'),options=h.find('comment-send-options');
  assert.equal(send.parentElement,options.parentElement);
  assert.equal(send.getAttribute('data-icon'),'send');
@@ -465,12 +469,35 @@ test('mixed clipboard text and image are retained and an image alone can be sent
 
 
 test('attached review severity uses the reply selector and legacy levels remain readable',async()=>{
- const h=harness();h.api.render(thread());h.type('Review U3');await h.find('chat-attach-context').onclick();const row=h.find('chat-annotation-level');assert.equal(row.hidden,false);assert.equal(row.parentElement,h.byId('chatMessageText').parentElement);assert.ok(row.parentElement.children.indexOf(row)<row.parentElement.children.indexOf(h.byId('chatMessageText')));assert.equal(row.parentElement.contains(h.find('chat-compose-actions')),false);assert.equal(h.find('chat-compose-actions').parentElement,h.find('chat-composer'));const severity=h.byId('chatSeverity');assert.equal(severity.parentElement,h.find('chat-compose-tools'));assert.deepEqual(severity.children.map(n=>n.value),['info','minor','major','critical']);severity.value='minor';severity.onchange();assert.equal(severity.style.borderInlineStartColor,comments.severityInfo('minor').color);
+ const h=harness();h.api.render(thread());h.type('Review U3');await h.find('chat-attach-context').onclick();const row=h.find('chat-annotation-level');assert.equal(row.hidden,false);assert.equal(row.parentElement,h.find('chat-compose-tools'));assert.ok(row.parentElement.parentElement.children.indexOf(row.parentElement)<row.parentElement.parentElement.children.indexOf(h.byId('chatMessageText')));assert.equal(row.parentElement.contains(h.find('chat-compose-actions')),false);assert.equal(h.find('chat-compose-actions').parentElement,h.find('chat-composer'));const severity=h.byId('chatSeverity');assert.equal(severity.parentElement,row);assert.deepEqual(severity.children.map(n=>n.value),['info','minor','major','critical']);severity.value='minor';severity.onchange();assert.equal(severity.style.borderInlineStartColor,comments.severityInfo('minor').color);
  await h.find('chat-send').onclick();assert.equal(h.requests[0].payload.annotation.severity,'minor');
  const note={id:'remote-level',text:'Inspect this part',createdAt:'2026-10-27T05:00:00Z',severity:'level-1',anchor:{repository:'owner/board',ref:'a'.repeat(40),file:'board.kicad_pcb'}};
  h.api.render(thread(2,{comments:[{id:'13',author:'reviewer',body:comments.toMarkdown(note),createdAt:'2026-10-27T05:00:00Z'}]}));const badge=h.find('chat-review-severity');assert.equal(badge.textContent,'🟢 Level 1');assert.equal(badge.style.borderColor,comments.severityInfo('level-1').color);assert.doesNotMatch(h.find('chat-messages').textContent,/Design context/);h.api.dispose();
 });
 
+
+test('ordinary send and reply attach KiCad metadata without clicking the drawing context control',async()=>{
+ for(const provider of ['github','gitlab']){
+  const scope={repository:'owner/board',ref:'a'.repeat(40),file:'board.kicad_pcb',...(provider==='gitlab'?{provider,host:'https://gitlab.example.org'}:{})};
+  const h=harness({provider,defaultDrawingAnchor:includeSelection=>({...scope,view:'3d',commit:scope.ref,
+   ...(includeSelection?{kind:'net',netName:'FMC2_HA22_N',position:{x:2,y:3}}:{kind:'drawing'})})});
+  h.setScope(scope);h.api.render(thread());h.type('Check this net');
+  const state=h.find('chat-annotation-state'),severity=h.byId('chatSeverity');
+  assert.equal(state.hidden,false);assert.equal(state.parentElement,severity.parentElement);
+  state.value='skipped';state.onchange();severity.value='major';severity.onchange();
+  await h.find('chat-send').click();
+  const first=h.requests.at(-1).payload, note=comments.fromMarkdown(comments.toMarkdown(first.annotation))[0];
+  assert.equal(first.action,'create');assert.equal(note.anchor.netName,'FMC2_HA22_N');
+  assert.equal(note.anchor.commit,scope.ref);assert.equal(note.state,'skipped');assert.equal(note.severity,'major');
+  if(provider==='gitlab')assert.equal(note.anchor.host,scope.host);
+  h.find('chat-reply-action').click();h.find('chat-remove-context').click();h.type('General drawing reply');
+  await h.find('chat-send').click();
+  const reply=h.requests.at(-1).payload;
+  assert.equal(reply.action,'reply');assert.equal(reply.replyTo,'12');assert.equal(reply.annotation.anchor.kind,'drawing');
+  assert.equal(reply.annotation.anchor.position,undefined);assert.equal(reply.annotation.state,'open');
+  h.api.dispose();
+ }
+});
 
 test('thread state badges and message filters infer issue closure without rewriting saved review data',()=>{
  const note={id:'state-note',text:'Connector review',createdAt:'2026-10-28T00:00:00Z',severity:'minor',state:'open',anchor:{repository:'owner/board',ref:'a'.repeat(40),file:'board.kicad_pcb'}},h=harness(),value=thread(1,{state:'closed',comments:[{id:'state-message',body:comments.toMarkdown(note),author:'reviewer',createdAt:'2026-10-28T00:00:00Z'}]});h.api.render(value,{state:'closed'});assert.equal(h.find('chat-thread-badge').textContent,'Closed');assert.equal(h.find('chat-review-state').textContent,'Closed');assert.equal(h.find('chat-review-state').attributes['data-state'],'closed');h.api.render(value,{state:'open'});assert.equal(h.find('chat-review-state'),undefined);assert.equal(note.state,'open');assert.equal(h.requests.length,0);h.api.dispose();
@@ -478,7 +505,7 @@ test('thread state badges and message filters infer issue closure without rewrit
 
 test('posting during an old read waits for a fresh post-acceptance readback',async()=>{
  let finish;const h=harness();h.api.render(thread());let count=0;h.options.onRead=()=>{count++;return count===1?new Promise(resolve=>finish=resolve):Promise.resolve(true);};
- const old=h.find('chat-refresh').onclick();await new Promise(setImmediate);h.type('New accepted message');const sending=h.find('chat-send').onclick();await new Promise(setImmediate);assert.equal(count,1);finish(true);await old;await sending;assert.equal(count,2);assert.equal(h.byId('chatMessageText').value,'');assert.equal(h.find('chat-status').textContent,'Message sent.');
+ const old=h.find('chat-refresh').onclick();await new Promise(setImmediate);h.type('New accepted message');const sending=h.find('chat-send').onclick();await new Promise(setImmediate);assert.equal(count,1);finish(true);await old;await sending;await new Promise(setImmediate);assert.equal(count,2);assert.equal(h.byId('chatMessageText').value,'');assert.equal(h.find('chat-outbox').hidden,true);
 });
 test('mention lookup carries the collaboration provider and repository',async()=>{
  const h=harness({provider:'gitlab',repository:'group/subgroup/repo'});h.api.render(thread());h.type('Hi @ali');await h.timers.at(-1)();assert.equal(h.requests[0].payload.provider,'gitlab');assert.equal(h.requests[0].payload.repository,'group/subgroup/repo');
@@ -643,4 +670,61 @@ test('plain provider replies keep the displayed commit in hidden metadata',async
  assert.equal(parsed.commit,commit);assert.equal(parsed.text,'Please review the saved design');
  assert.equal(parsed.anchors.length,0);
  h.api.dispose();
+});
+
+test('slow writes queue in order, a failure stays visible, and later typing stays editable',async()=>{
+ let finish,failSecond=true,readbacks=0;
+ const h=harness({onRead:async()=>{readbacks++;return true;},getSendTransport:()=> 'website-session'});
+ h.api.render(thread());const received=[];
+ h.setRequest(async(type,payload)=>{
+  received.push(payload);
+  if(received.length===1)await new Promise(resolve=>finish=resolve);
+  if(payload.body==='Second'&&failSecond)throw Error('Sign in to send.');
+  return {messageId:String(100+received.length),author:'me',updatedAt:'2026-11-01T00:00:00Z'};
+ });
+ const sent=[];
+ h.type('First');sent.push(h.find('chat-send').click());await new Promise(setImmediate);
+ assert.equal(h.byId('chatMessageText').value,'');assert.equal(h.find('chat-send').disabled,false);
+ for(const text of ['Second','Third']){
+  h.type(text);sent.push(h.find('chat-send').click());await new Promise(setImmediate);
+  assert.equal(h.byId('chatMessageText').value,'');
+ }
+ assert.deepEqual(received.map(payload=>payload.body),['First']);
+ assert.match(h.find('chat-outbox').textContent,/3 sending or queued/);
+ h.type('Still writing');finish();await Promise.all(sent);await new Promise(setImmediate);
+ assert.deepEqual(received.map(payload=>payload.body),['First','Second','Third']);
+ assert.equal(readbacks,1);
+ assert.equal(h.find('chat-outbox').open,true);
+ assert.match(h.find('chat-outbox').textContent,/Second.*Sign in to send/);
+ assert.equal(h.byId('chatMessageText').value,'Still writing');
+ failSecond=false;await h.find('chat-outbox-retry').click();await new Promise(setImmediate);
+ assert.deepEqual(received[3],received[1]);
+ assert.equal(h.find('chat-outbox').hidden,true);
+ assert.equal(h.byId('chatMessageText').value,'Still writing');
+ h.api.dispose();
+});
+
+test('offline queue resumes on reconnect in the same viewer',async()=>{
+ const h=harness();h.host.navigator={onLine:false};h.api.render(thread());h.type('Offline message');
+ const pending=h.find('chat-send').click();await new Promise(setImmediate);
+ assert.equal(h.requests.length,0);assert.match(h.find('chat-outbox').textContent,/1 queued offline/);
+ assert.equal(h.find('chat-send').disabled,false);
+ h.host.navigator.onLine=true;h.events.get('host:online')();await pending;
+ assert.equal(h.requests[0].payload.body,'Offline message');
+ assert.equal(h.find('chat-outbox').hidden,true);h.api.dispose();
+});
+
+test('interrupted sends restore in the same tab for explicit retry with the original ID',async()=>{
+ const store=new Map(),sessionStorage={getItem:key=>store.get(key),setItem:(key,data)=>store.set(key,data),removeItem:key=>store.delete(key)};
+ const first=harness({sessionStorage,getSendTransport:()=> 'website-session'});
+ first.host.navigator={onLine:false};first.api.render(thread());first.type('Recover me');
+ const pending=first.find('chat-send').click();await new Promise(setImmediate);
+ const original=JSON.parse([...store.values()][0])[0].payload;
+ first.api.dispose();await pending;
+ const restored=harness({sessionStorage,getSendTransport:()=> 'api'});restored.api.render(thread());
+ assert.equal(restored.requests.length,0);
+ assert.match(restored.find('chat-outbox').textContent,/Recover me.*Sending was interrupted/);
+ await restored.find('chat-outbox-retry').click();await new Promise(setImmediate);
+ assert.deepEqual(restored.requests[0].payload,{...original,confirmedSend:true});
+ assert.equal(store.size,0);restored.api.dispose();
 });

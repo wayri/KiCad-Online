@@ -97,7 +97,7 @@
         const rules = model._rules.get(nativeVariantId(name));
         if (!rules) continue;
         const dnp = nativeFlag(variant, 'dnp'), inBom = nativeFlag(variant, 'in_bom');
-        const onBoard = nativeFlag(variant, 'on_board');
+        const onBoard = nativeFlag(variant, 'on_board'), inPosFiles = nativeFlag(variant, 'in_pos_files');
         const properties = Object.fromEntries(children(variant, 'field').flatMap(entry => {
           const key = field(entry, 'name'), value = field(entry, 'value');
           return safeText(key, MAX_SAVED_PROPERTY_NAME_CHARS) && !RESERVED.has(key.toLowerCase()) &&
@@ -106,7 +106,8 @@
         }));
         rules.push({ ids:[record.id], properties, instance, singleInstance,
           populated:dnp===null?undefined:!dnp, excludeFromBom:inBom===null?nativeFlag(variant,'exclude_from_bom'):!inBom,
-          excludeFromBoard:onBoard===null?null:!onBoard });
+          excludeFromBoard:onBoard===null?null:!onBoard,
+          excludeFromSimulation:nativeFlag(variant,'exclude_from_sim'), excludeFromPosition:inPosFiles===null?null:!inPosFiles });
       }
     };
     if(item.kind==='footprint')add(item.form,null,false);
@@ -387,11 +388,14 @@
     normalizeConfig(config);
     return config;
   }
-  function buildProject(files, variantConfig = null, snapshot = null, {forConnectivity = false} = {}) {
-    if (!diff?.projectObjects || !diff.parse) throw new Error("Load design-diff.js before design-model.js.");
+  function validateProjectPaths(files) {
     if (!Array.isArray(files) || files.some((file) => !validPath(file?.path))) {
       throw new Error("Project contains an unsafe or unsupported KiCad path.");
     }
+  }
+  function buildProject(files, variantConfig = null, snapshot = null, {forConnectivity = false} = {}) {
+    if (!diff?.projectObjects || !diff.parse) throw new Error("Load design-diff.js before design-model.js.");
+    validateProjectPaths(files);
     const config = normalizeConfig(variantConfig);
     const warnings = [...config.warnings];
     const sheets = [], labels = new Map(), paths = new Set(files.map((file) => file.path)), nativeNames = new Set();
@@ -475,7 +479,7 @@
       if (part) {
         const attributes=child(item.form,"attr")||[];
         const simulation=nativeFlag(item.form,"exclude_from_sim")===true||attributes.includes("exclude_from_sim");
-        const position=attributes.includes("exclude_from_pos_files");
+        const position=nativeFlag(item.form,"in_pos_files")===false||attributes.includes("exclude_from_pos_files");
         if(simulation||position)record.bomExclusions={simulation,position};
         record.association = sourceAssociation(item.form, projectRootUuid(item.path));
         addNativePartRules(model, item, record);
@@ -531,6 +535,13 @@
       if (typeof overlay.excludeFromBoard === 'boolean') {
         record.properties["Exclude from board"] = yesNo(overlay.excludeFromBoard);
       }
+      const {excludeFromSimulation,excludeFromPosition}=overlay;
+      if(typeof excludeFromSimulation==='boolean'||typeof excludeFromPosition==='boolean'){
+        record.bomExclusions={
+          simulation:excludeFromSimulation??Boolean(record.bomExclusions?.simulation),
+          position:excludeFromPosition??Boolean(record.bomExclusions?.position)
+        };
+      }
       if (overlay.populated !== undefined) {
         record.populationReason = overlay.populated ? null : record.populationReason || "DNP";
         record.populated = overlay.populated;
@@ -543,6 +554,6 @@
     }
     return records;
   }
-  root.KiCadDesignModel = { buildProject, applyVariant, parseVariantConfig, declareNativeVariants, projectVariantNames, isNativeVariantId };
+  root.KiCadDesignModel = { buildProject, validateProjectPaths, applyVariant, parseVariantConfig, declareNativeVariants, projectVariantNames, isNativeVariantId };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadDesignModel;
 })(typeof globalThis === "object" ? globalThis : this);

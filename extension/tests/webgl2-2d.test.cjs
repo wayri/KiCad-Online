@@ -58,6 +58,26 @@ test('WebGL rebuilds schematic symbol ink when DNP population changes',()=>{
   assert.deepEqual(ink(),[132,0,0,255]);
 });
 
+test('WebGL compile uploads geometry without populating the Canvas2D point cache or hydrating packed zones',()=>{
+  const {gl}=createMockWebGL2();
+  const scene=Object.create(WebGL2Scene.prototype);
+  Object.assign(scene,{gl,segBuf:{},shapeBuf:{},drillBuf:{},polyBuf:{},polyIndexBuf:{},selTex:{}});
+  let bound;
+  const uploads=new Map();
+  gl.bindBuffer=(_target,buffer)=>{bound=buffer;};
+  gl.bufferData=(_target,data)=>{uploads.set(bound,data.slice());};
+  const track={type:'line',kind:'track',points:[{x:1,y:2},{x:3,y:4}]};
+  const zone={type:'polygon',kind:'zone',fill:true,stroke:false,
+    zoneCoordinates:new Float64Array([1,2,3,2,3,4]),get points(){throw Error('Packed zone was expanded');}};
+  const viewport={primitives:[track,zone],pcb:true,primitivePoints(){throw Error('Canvas2D cache was used');}};
+  scene.compile(viewport,{points:p=>p.points,objectCategory:()=>null});
+  assert.equal(scene.segCount,1);
+  assert.deepEqual([...new Float32Array(uploads.get(scene.segBuf).buffer).slice(0,4)],[1,2,3,4]);
+  assert.equal(scene.bgPolys.length,1);
+  assert.deepEqual([...uploads.get(scene.polyBuf).slice(0,6)],[1,2,3,2,3,4]);
+  assert.deepEqual([...uploads.get(scene.polyIndexBuf)],[0,1,2]);
+});
+
 test('KiCadWebGL2 compiles instanced SDF geometry and updates selection masks in O(K)', () => {
   assert.deepEqual(parseRGBA('#2563eb', 1), [37, 99, 235, 255]);
   const { gl, texSub } = createMockWebGL2();

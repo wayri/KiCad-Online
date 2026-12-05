@@ -5,12 +5,28 @@ body{margin:0;background:var(--surface);color:var(--text);font:14px/1.5 system-u
 [hidden]{display:none!important}
 a{color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.report-header{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:clamp(12px,4vw,40px);min-height:58px;padding:8px clamp(14px,4vw,48px);background:var(--panel);border-bottom:1px solid var(--line)}
+.report-header{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:clamp(8px,2vw,22px);min-height:58px;padding:8px clamp(14px,4vw,48px);background:var(--panel);border-bottom:1px solid var(--line)}
 .report-brand{font-weight:700;white-space:nowrap}
 .report-header nav{display:flex;flex:1;min-width:0;gap:4px;overflow-x:auto;scrollbar-width:thin}
 .report-header nav a{color:var(--muted);text-decoration:none;padding:5px 9px;border-radius:6px;white-space:nowrap}
 .report-header nav a:hover{background:var(--raised);color:var(--text)}
-#closeReport{margin-inline-start:auto;align-self:center;flex:none;width:36px;height:36px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--close);font-size:25px;line-height:1;cursor:pointer}
+html{scroll-padding-top:calc(var(--report-header-height,58px) + 12px)}
+.report-tools{display:flex;align-items:center;margin-inline-start:auto;gap:5px;min-width:0}
+.report-search{display:flex;align-items:center;gap:3px;padding-inline:5px;border:1px solid var(--line);border-radius:8px;background:var(--surface);min-width:0}
+.report-search:focus-within{border-color:var(--accent)}
+.report-search input{height:34px;min-width:0;width:clamp(100px,18vw,270px);padding-inline:7px;border:0;background:transparent;color:var(--text);font:inherit}
+.report-search input:focus-visible{outline:none}
+.report-search input::placeholder{color:var(--muted)}
+.report-search button,#reportTheme{display:grid;place-items:center;flex:none;width:28px;height:30px;padding:0;border:1px solid transparent;border-radius:6px;color:var(--text);background:transparent;font:inherit;cursor:pointer}
+.report-search button:disabled{opacity:.5;cursor:default}
+.report-search button:not(:disabled):hover,#reportTheme:hover{background:var(--raised);border-color:var(--line)}
+#reportMatches{color:var(--muted);font-size:.75rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+#reportMatches:empty{display:none}
+#reportTheme{width:36px;height:36px}
+:root[data-theme=light] .theme-sun,:root:not([data-theme=light]) .theme-moon{display:none}
+.report-visually-hidden{position:absolute;width:1px;height:1px;padding:0;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+[data-search-match=true]{outline:2px solid var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 16%,var(--panel));border-radius:3px}
+#closeReport{align-self:center;flex:none;width:36px;height:36px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--close);font-size:25px;line-height:1;cursor:pointer}
 #closeReport:hover{background:var(--raised);border-color:var(--line)}
 main{max-width:1520px;margin-inline:auto;padding:clamp(18px,4vw,44px);padding-bottom:64px}
 .report-title{margin-bottom:24px}
@@ -18,7 +34,7 @@ main{max-width:1520px;margin-inline:auto;padding:clamp(18px,4vw,44px);padding-bo
 .report-title p,.muted{color:var(--muted);overflow-wrap:anywhere}
 .report-title p{margin:7px 0 0}
 #report{display:grid;gap:18px}
-.report-section{scroll-margin-top:72px;min-width:0;padding:clamp(14px,2.6vw,25px);border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.report-section{min-width:0;padding:clamp(14px,2.6vw,25px);border:1px solid var(--line);border-radius:12px;background:var(--panel)}
 .section-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}
 .section-heading h2{margin:0;font-size:1.25rem;letter-spacing:-.02em}
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:8px;margin:0 0 16px}
@@ -40,7 +56,6 @@ main{max-width:1520px;margin-inline:auto;padding:clamp(18px,4vw,44px);padding-bo
 .insight-card h3{margin:0;font-size:1rem}
 .insight-card p{margin:6px 0 12px;color:var(--muted);overflow-wrap:anywhere}
 .insight-card a{margin-top:auto}
-.report-section :is(details,h3)[id]{scroll-margin-top:72px}
 .table-wrap{min-width:0;overflow:auto;border:1px solid var(--line);border-radius:8px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{padding:8px 10px;text-align:left;vertical-align:middle}
@@ -48,6 +63,7 @@ th{white-space:nowrap;background:var(--raised);color:var(--text);font-size:.76re
 td{border-top:1px solid var(--line);overflow-wrap:anywhere}
 tr[data-selected=true]{background:color-mix(in srgb,var(--accent) 12%,var(--panel))}
 th.numeric,td.numeric{text-align:right;white-space:nowrap}
+#copper > .table-wrap td:first-child{white-space:nowrap}
 .stack-layer{display:inline-flex;align-items:center;gap:7px;text-align:start;color:var(--text);font:inherit;padding:4px;border:0;background:none;cursor:pointer}
 .swatch{width:11px;height:11px;flex:none;border:1px solid var(--line);border-radius:3px}
 .report-action{display:inline-block;padding:6px 10px;border:1px solid var(--line);border-radius:6px;color:var(--accent);text-decoration:none;background:var(--surface)}
@@ -58,4 +74,9 @@ th.numeric,td.numeric{text-align:right;white-space:nowrap}
 .report-section details{margin-top:13px;color:var(--muted)}
 .report-section summary{cursor:pointer;font-weight:600}
 @media(max-width:900px){.stack-layout,.report-columns{grid-template-columns:minmax(0,1fr)}.stack-layout{gap:16px;padding-inline-start:12px}}
-@media(max-width:550px){.report-brand{display:none}th,td{padding:7px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:875px){
+  .report-header{flex-wrap:wrap;gap:4px 8px}
+  .report-header nav{order:1;flex-basis:100%}
+  .report-search input{width:clamp(75px,32vw,230px)}
+}
+@media(max-width:550px){.report-brand{display:none}.report-tools{flex:1}.report-search{flex:1}.report-search input{flex:1;width:auto}th,td{padding:7px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}

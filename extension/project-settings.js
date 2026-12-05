@@ -145,8 +145,8 @@
     }:null;
   }
   function readStackup(text){
-    validateSize(text,64*1024*1024);
-    const tree=sexpr(text,false,true);
+    if(!Array.isArray(text))validateSize(text,64*1024*1024);
+    const tree=Array.isArray(text)?text:sexpr(text,false,true);
     if(tag(tree)!=='kicad_pcb')throw new Error('Expected a kicad_pcb board.');
     return physicalStackup(tree);
   }

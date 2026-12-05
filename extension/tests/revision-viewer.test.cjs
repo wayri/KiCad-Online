@@ -20,7 +20,7 @@ async function revision(query='',extraFiles=[],options={}){
   KiCadPairedReview:require('../paired-review.js'),KiCadOverviewConnectivity:require('../overview-connectivity.js'),KiCadReviewTools:require('../review-tools.js'),KiCadWorksheet:require('../worksheet.js'),KiCadBrowserData:require('../browser-data.js'),KiCadDesignModel:require('../design-model.js'),KiCadDesignDiff:require('../design-diff.js'),KiCadViewState:viewState,
   KiCadSchematicRenderer:{build:(_ast,file,metadata)=>{(calls.schematicBuilds||=[]).push({file,metadata});return {primitives:[],layers:[],page:{width:297,height:210},warnings:[]};}},
   KiCadPCBRenderer:{build:()=>({primitives:[],layers:options.layers||[],page:{width:297,height:210},warnings:[]})},
-  SpikeBoard3D:{mountBoard3D(_pane,_source,config){calls.sceneMounts=(calls.sceneMounts||0)+1;calls.modelOptions=config;return{createProbeViewport(holder,config){calls.probeOptions=config;return{setSelection(){},dispose(){}};},getProbeCount(){return calls.activeProbes||0;},layerViewCapabilities(){const visibility=(options.layers||[]).filter(layer=>/\.(Cu|SilkS)$/.test(layer));return{visibility,focus:visibility.filter(layer=>layer.endsWith('.Cu'))};},setLayerView({visibleLayers,focusedLayer}){calls.layerView={visibleLayers:[...visibleLayers],focusedLayer};},dispose(){calls.sceneDisposed=(calls.sceneDisposed||0)+1;},setTheme(){},setTerminalLabels(visible){calls.terminalLabels=visible;}};}},
+  SpikeBoard3D:{mountBoard3D(_pane,_source,config){calls.sceneMounts=(calls.sceneMounts||0)+1;calls.modelOptions=config;return{createProbeViewport(holder,config){calls.probeOptions=config;return{setSelection(){},dispose(){}};},getProbeCount(){return calls.activeProbes||0;},layerViewCapabilities(){const visibility=(options.layers||[]).filter(layer=>/\.(Cu|SilkS)$/.test(layer));return{visibility,focus:visibility.filter(layer=>layer.endsWith('.Cu'))};},setLayerView({visibleLayers,focusedLayer,preset}){calls.layerView={visibleLayers:[...visibleLayers],focusedLayer,preset};},dispose(){calls.sceneDisposed=(calls.sceneDisposed||0)+1;},setTheme(){},setTerminalLabels(visible){calls.terminalLabels=visible;}};}},
   KiCadOwnedCanvas:{bounds:core.bounds,mount:()=>canvas},KiCadReviewWorkspace:{sheetOverviewEntries:require('../review-workspace.js').sheetOverviewEntries,composeSheetOverview:require('../review-workspace.js').composeSheetOverview,refreshSheetOverview:require('../review-workspace.js').refreshSheetOverview,sheetPageHighlights:require('../review-workspace.js').sheetPageHighlights,mount:options=>{calls.workspaceOptions=options;return {openRightTab(tab){calls.openedRightTab=tab;},selectOverviewNet(...args){calls.overviewNetPick=args;return true;},selectOverviewObject(...args){calls.overviewObjectPick=args;return true;},draw(){},setScene(){},fitSelection(){if(!captureFits)return false;(calls.fitModes||=[]).push(get('threePane').hidden?'layout':'3d');return true;},attachCanvas(){calls.attach++;},dispose(){calls.disposed++;},highlightRelated(selection){calls.related=selection;calls.relatedLayoutVisible=get('threePane').hidden&&!canvas.canvas.hidden;options.onSelection?.(selection);return true;},refreshComments(){calls.refreshed=(calls.refreshed||0)+1;},options};}},
   addEventListener:(type,callback)=>listeners.set(type,callback),removeEventListener:(type,callback)=>{if(listeners.get(type)===callback)listeners.delete(type);}};
  if(options.lazy3d){
@@ -183,16 +183,16 @@ test('remote viewer pins branch before loading drawings and passes the same comm
 test('floating layer selector highlights with visible context, optionally isolates and restores the previous view',async()=>{
  const v=await revision('',[],{pcb:true,layers:['F.Cu','In1.Cu','In2.Cu','B.Cu','Edge.Cuts']});
  const bar=v.get('drawingHost').children.find(child=>child.id==='floatingLayerSelector');
- assert.ok(bar);assert.equal(bar.hidden,false);const toggle=bar.children[0],mode=bar.children[1].children[0],options=bar.children[1],rows=options.children.find(node=>node.className==='compact-layer-rows'),presets=options.children.find(node=>node.className==='compact-layer-presets'),buttons=[...rows.children.map(row=>row.children[0]),...presets.children,...options.children.filter(node=>node.dataset.layer)];assert.equal(toggle.attributes['aria-expanded'],'false');toggle.click();assert.equal(toggle.attributes['aria-expanded'],'true');assert.deepEqual(buttons.map(button=>button.dataset.layer),['F.Cu','In1.Cu','In2.Cu','B.Cu','Edge.Cuts','All','Overview','Filled copper','Zone outlines','Worksheet','Numbers','Net names']);
+ assert.ok(bar);assert.equal(bar.hidden,false);const toggle=bar.children[0],mode=bar.children[1].children[0],options=bar.children[1],rows=options.children.find(node=>node.className==='compact-layer-rows'),presets=options.children.find(node=>node.className==='compact-layer-presets'),buttons=[...rows.children.map(row=>row.children[0]),...presets.children,...options.children.filter(node=>node.dataset.layer)];assert.equal(toggle.attributes['aria-expanded'],'false');toggle.click();assert.equal(toggle.attributes['aria-expanded'],'true');assert.deepEqual(buttons.map(button=>button.dataset.layer),['F.Cu','In1.Cu','In2.Cu','B.Cu','Edge.Cuts','All','Copper + Silk','Filled copper','Zone outlines','Worksheet','Numbers','Net names']);
  v.canvas.visibleLayers=new Set(['F.Cu','Edge.Cuts']);
  buttons[1].click();assert.equal(toggle.attributes['aria-expanded'],'true');assert.equal(toggle.textContent,'In1.Cu');assert.equal(v.canvas.focusedLayer,'In1.Cu');assert.equal(v.canvas.layerFocusMode,'dim');assert.equal(buttons[1].attributes['aria-pressed'],'true');assert.ok(v.canvas.visibleLayers.has('F.Cu'));assert.equal(mode.value,'dim');mode.value='isolate';mode.onchange();assert.equal(v.canvas.layerFocusMode,'isolate');mode.value='dim';mode.onchange();assert.equal(v.canvas.layerFocusMode,'dim');
  buttons.find(button=>button.dataset.layer==='All').click();assert.deepEqual([...v.canvas.visibleLayers],v.canvas.design.layers);assert.equal(v.canvas.focusedLayer,null);
- buttons.find(button=>button.dataset.layer==='Overview').click();assert.deepEqual([...v.canvas.visibleLayers],['F.Cu','In1.Cu','In2.Cu','B.Cu','Edge.Cuts']);assert.equal(v.canvas.layerPresetName,'overview');assert.equal(buttons.find(button=>button.dataset.layer==='Overview').attributes['aria-pressed'],'true');assert.equal(buttons.find(button=>button.dataset.layer==='All').attributes['aria-pressed'],'false');
+ buttons.find(button=>button.dataset.layer==='Copper + Silk').click();assert.deepEqual([...v.canvas.visibleLayers],['F.Cu','In1.Cu','In2.Cu','B.Cu','Edge.Cuts']);assert.equal(v.canvas.layerPresetName,'overview');assert.equal(buttons.find(button=>button.dataset.layer==='Copper + Silk').attributes['aria-pressed'],'true');assert.equal(buttons.find(button=>button.dataset.layer==='All').attributes['aria-pressed'],'false');
  const marker=bar.children[1].children.find(node=>node.className==='pin-one-toggle').children[0];
  assert.equal(marker.type,'checkbox');assert.equal(marker.checked,true);assert.equal(v.canvas.showPinOneMarkers,true);
  marker.checked=false;marker.onchange();assert.equal(v.canvas.showPinOneMarkers,false);
  marker.checked=true;marker.onchange();assert.equal(v.canvas.showPinOneMarkers,true);
- const sidebarEye=v.get('layerList').children[1].children[0];sidebarEye.checked=false;sidebarEye.onchange();assert.equal(v.canvas.visibleLayers.has('In1.Cu'),false);assert.equal(buttons.find(button=>button.dataset.layer==='Overview').attributes['aria-pressed'],'false');
+ const sidebarEye=v.get('layerList').children[0].children[2].children[0];sidebarEye.checked=false;sidebarEye.onchange();assert.equal(v.canvas.visibleLayers.has('In1.Cu'),false);assert.equal(buttons.find(button=>button.dataset.layer==='Copper + Silk').attributes['aria-pressed'],'false');
  buttons.find(button=>button.dataset.layer==='Worksheet').click();assert.equal(v.canvas.paperVisible,true);buttons.find(button=>button.dataset.layer==='Worksheet').click();assert.equal(v.canvas.paperVisible,false);buttons.find(button=>button.dataset.layer==='Net names').click();assert.equal(v.canvas.showNetNames,true);assert.equal(v.get('showNetNames').checked,true);assert.equal(buttons.find(button=>button.dataset.layer==='Net names').attributes['aria-pressed'],'true');buttons.find(button=>button.dataset.layer==='Net names').click();assert.equal(v.canvas.showNetNames,false);
  await v.get('mode3d').click();assert.equal(bar.hidden,true);await v.get('mode3d').click();assert.equal(bar.hidden,false);
  const schematic=await revision();assert.equal(schematic.get('drawingHost').children.some(child=>child.id==='floatingLayerSelector'),false);
@@ -217,7 +217,7 @@ test('docked Layout has no floating Layers button and the shortcut opens the lay
  assert.equal(v.calls.openedRightTab,'layers');
  assert.equal(v.key(']'),true);
  assert.equal(v.canvas.focusedLayer,'F.Cu');
- const row=()=>v.get('layerList').children[1];
+ const row=()=>v.get('layerList').children[0].children[2];
  const [visibility,focus]=row().children;
  assert.equal(visibility.type,'checkbox');
  assert.equal(visibility.getAttribute('aria-label'),'Show layer In1.Cu');
@@ -228,7 +228,7 @@ test('docked Layout has no floating Layers button and the shortcut opens the lay
  assert.equal(v.canvas.focusedLayer,'In1.Cu');
  assert.deepEqual([...v.canvas.visibleLayers],visible);
  assert.equal(row().children[1].getAttribute('aria-pressed'),'true');
- const other=v.get('layerList').children[2].children[0];
+ const other=v.get('layerList').children[0].children[3].children[0];
  other.checked=false;other.onchange();
  assert.equal(v.canvas.visibleLayers.has('B.Cu'),false);
  assert.equal(v.canvas.focusedLayer,'In1.Cu');
@@ -240,13 +240,16 @@ test('3D uses the Layers sidebar state and retains it on return to Layout',async
  await v.get('mode3d').click();
  assert.deepEqual(plain(v.calls.layerView.visibleLayers),v.canvas.design.layers);
  assert.equal(v.key('l'),true);assert.equal(v.calls.openedRightTab,'layers');
- const row=i=>v.get('layerList').children[i],silk=row(3).children[0];
+ const row=i=>v.get('layerList').children.flatMap(group=>group.children.slice(1))[i],silk=row(3).children[0];
  assert.equal(row(4).children[0].disabled,true);
  assert.equal(silk.disabled,false);silk.checked=false;silk.onchange();
  assert.equal(v.calls.layerView.visibleLayers.includes('F.SilkS'),false);
  row(1).children[1].click();assert.equal(v.calls.layerView.focusedLayer,'In1.Cu');
  v.get('layersRestore').click();assert.equal(v.calls.layerView.focusedLayer,null);
  assert.equal(v.calls.layerView.visibleLayers.includes('F.SilkS'),false);
+ v.get('layersCopper').click();assert.equal(v.calls.layerView.preset,'overview');
+ assert.deepEqual(plain(v.calls.layerView.visibleLayers),['F.Cu','In1.Cu','B.Cu','F.SilkS']);
+ assert.equal(v.get('layersCopper').getAttribute('aria-pressed'),'true');
  v.get('layersAll').click();assert.equal(v.calls.layerView.visibleLayers.includes('F.SilkS'),true);
  await v.get('mode3d').click();assert.equal(row(4).children[0].disabled,false);
  assert.ok(v.canvas.visibleLayers.has('F.SilkS'));

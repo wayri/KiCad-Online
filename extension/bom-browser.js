@@ -1,6 +1,7 @@
 /* Filename discovery only: selected contents are validated by the BoM importer. */
 ((root)=>{'use strict';
  const safe=p=>typeof p==='string'&&p.length<=1024&&!/[\\:?#\u0000-\u001f]/.test(p)&&!p.startsWith('/')&&p.split('/').every(s=>s&&s!=='.'&&s!=='..');
+ const naturalOrder=new Intl.Collator(undefined,{numeric:true});
  const normalize=s=>s.toLowerCase().replace(/[^a-z0-9]/g,'');
  const fields=root.KiCadBomFieldTable||(typeof module==='object'&&module.exports?require('./bom-field-table.js'):null);
  const analytics=root.KiCadBomAnalytics||(typeof module==='object'&&module.exports?require('./bom-analytics.js'):null);
@@ -31,6 +32,7 @@
   return {objects:objects.map(object=>{if(!['symbol','footprint'].includes(object.kind))return object;
    const saved=expressions.length?{...object.properties}:object.properties;
    for(const name of expressions)if(!Object.hasOwn(saved,name)&&!['${QUANTITY}','${ITEM_NUMBER}','${DNP}','${EXCLUDE_FROM_BOM}','${EXCLUDE_FROM_BOARD}','${EXCLUDE_FROM_SIM}','${EXCLUDE_FROM_POS_FILES}'].includes(name))saved[name]=name;
+   if(!Object.values(saved||{}).some(value=>typeof value==='string'&&(value.includes('${')||value.includes('@{'))))return object;
    const resolved=resolver(object.path)?.properties(saved);if(!resolved){if(Object.values(object.properties||{}).some(value=>String(value).includes('${')))warn(object.path+': text variable resolver is unavailable.');return object;}return{...object,properties:resolved.values,variableProvenance:resolved.provenance};}),warnings};
  }
  function changedPartIds(saved,variant){
@@ -40,6 +42,8 @@
    const original=originals.get(part.id);
    if(!original)continue;
    if(part.populated!==original.populated||part.excludeFromBom!==original.excludeFromBom||Boolean(part.excludeFromBoard)!==Boolean(original.excludeFromBoard)||
+      Boolean(part.bomExclusions?.simulation)!==Boolean(original.bomExclusions?.simulation)||
+      Boolean(part.bomExclusions?.position)!==Boolean(original.bomExclusions?.position)||
       Object.keys(part.properties).some(key=>part.properties[key]!==original.properties[key]))changed.add(part.id);
   }
   return changed;
@@ -231,7 +235,7 @@
     parts.filter(part=>(!view?.excludeDnp||part.populated!==false)&&(view?.includeExcluded!==false||!part.excludeFromBom));
    if(view?.sortField){
     const direction=view.sortAscending?1:-1;
-    displayedParts.sort((a,b)=>direction*fields.nativeValue(a,view.sortField).localeCompare(fields.nativeValue(b,view.sortField),undefined,{numeric:true}));
+    displayedParts.sort((a,b)=>direction*naturalOrder.compare(fields.nativeValue(a,view.sortField),fields.nativeValue(b,view.sortField)));
    }
    for(const part of displayedParts){
     const key=grouped.checked?JSON.stringify([part.populated!==false,!!part.excludeFromBom,...grouping.map(field=>fields.nativeValue(part,field))]):partKey(part);
@@ -294,7 +298,7 @@
   }
   function installDrawing(result){
    const objects=result.objects||[],kind=objects.some(o=>o.kind==='symbol')?'symbol':'footprint',seen=new Set(),selectedKey=selected&&partKey(selected);
-   parts=objects.filter(o=>{if(o.kind!==kind||!o.reference||o.reference.startsWith('#'))return false;const key=partKey(o);if(seen.has(key))return false;seen.add(key);return true;}).sort((a,b)=>a.reference.localeCompare(b.reference,undefined,{numeric:true}));
+   parts=objects.filter(o=>{if(o.kind!==kind||!o.reference||o.reference.startsWith('#'))return false;const key=partKey(o);if(seen.has(key))return false;seen.add(key);return true;}).sort((a,b)=>naturalOrder.compare(a.reference,b.reference));
    selected=parts.find(p=>partKey(p)===selectedKey)||null;variantLabel=result.variantName||'Saved design';
    changedPartKeys=new Set(objects.filter(part=>result.changedPartIds?.has(part.id)).map(partKey));
    const variants=result.variants||[{id:'default',name:'Saved design'}];
@@ -310,8 +314,23 @@
    refreshFields();nativeLoaded=true;reportWarnings(result.warnings);
    if(showingNative){notice.textContent='';renderParts();}
   }
-  async function showNative(){if(!loadDrawing)return onDrawing?.();showingNative=true;try{if(!nativeLoaded){notice.textContent='Reading saved drawing parts…';const result=await loadDrawing();if(dead)return;installDrawing(result);}if(stage.children[0]!==tableHost){stage.replaceChildren(tableHost,companionPane);onFrame?.(drawingHost.children[0]||null);}notice.textContent='';renderParts();}catch(error){notice.textContent='Drawing parts could not be loaded: '+error.message;}}
-  async function openCompanion(mode){const ticket=++viewTicket;drawingChoice.hidden=true;for(const [name,button]of viewButtons)button.setAttribute('aria-pressed',String(name===mode));if(mode==='none'){drawingHost.hidden=true;stage.classList.remove?.('with-companion');onFrame?.(null);frame=null;drawingHost.replaceChildren();return;}try{await showNative();const result=await companion?.(mode);if(dead||ticket!==viewTicket)return;if(!result?.url){notice.textContent=result?.message||'Choose a saved companion drawing.';if(result?.choices?.length){drawingChoice.replaceChildren(make('option','Choose drawing'));drawingChoice.children[0].value='';for(const file of result.choices){const option=make('option',file);option.value=file;drawingChoice.append(option);}drawingChoice.hidden=false;drawingChoice.onchange=()=>{if(drawingChoice.value)openCompanionFile(mode,drawingChoice.value,ticket);};}return;}mountCompanion(result,mode);}catch(error){if(ticket===viewTicket)notice.textContent='Companion unavailable: '+error.message;}}
+  let drawingRequest=null;
+  async function showNative(){
+   if(!loadDrawing)return onDrawing?.();
+   showingNative=true;
+   if(stage.children[0]!==tableHost){stage.replaceChildren(tableHost,companionPane);onFrame?.(drawingHost.children[0]||null);}
+   if(nativeLoaded){notice.textContent='';renderParts();return;}
+   if(!drawingRequest){
+    notice.textContent='Reading saved drawing parts…';
+    drawingRequest=Promise.resolve().then(loadDrawing).then(result=>{
+     if(!dead&&!nativeLoaded)installDrawing(result);
+    }).catch(error=>{
+     if(!dead&&showingNative)notice.textContent='Drawing parts could not be loaded: '+error.message;
+    }).finally(()=>{drawingRequest=null;});
+   }
+   return drawingRequest;
+  }
+  async function openCompanion(mode){const ticket=++viewTicket;drawingChoice.hidden=true;for(const [name,button]of viewButtons)button.setAttribute('aria-pressed',String(name===mode));if(mode==='none'){drawingHost.hidden=true;stage.classList.remove?.('with-companion');onFrame?.(null);frame=null;drawingHost.replaceChildren();return;}try{if(!showingNative||!nativeLoaded)await showNative();if(dead||ticket!==viewTicket||!nativeLoaded)return;const result=await companion?.(mode);if(dead||ticket!==viewTicket)return;if(!result?.url){notice.textContent=result?.message||'Choose a saved companion drawing.';if(result?.choices?.length){drawingChoice.replaceChildren(make('option','Choose drawing'));drawingChoice.children[0].value='';for(const file of result.choices){const option=make('option',file);option.value=file;drawingChoice.append(option);}drawingChoice.hidden=false;drawingChoice.onchange=()=>{if(drawingChoice.value)openCompanionFile(mode,drawingChoice.value,ticket);};}return;}mountCompanion(result,mode);}catch(error){if(ticket===viewTicket)notice.textContent='Companion unavailable: '+error.message;}}
   async function openCompanionFile(mode,file,ticket){try{const result=await companion(mode,file);if(!dead&&ticket===viewTicket&&result?.url){drawingChoice.hidden=true;mountCompanion(result,mode);}}catch(error){if(ticket===viewTicket)notice.textContent=error.message;}}
   function mountCompanion(result,mode){frame=make('iframe');frame.title=mode+' · '+result.file;frame.src=result.url;drawingHost.replaceChildren(frame);drawingHost.hidden=false;stage.classList.add('with-companion');onFrame?.(frame);}
   function render(){
@@ -327,7 +346,12 @@
   }
   function openFile(){const item=entries.find(e=>e.path===select.value);if(!item)return;const frame=make('iframe');frame.title='BoM: '+item.path;frame.src=url('bom-viewer.html')+'?'+new URLSearchParams({...scope,file:item.path,embeddedBom:'1'});showingNative=false;viewTicket++;stage.replaceChildren(frame);onFrame?.(null);notice.textContent='Saved file: '+item.path;}
   select.addEventListener('change',()=>{open.disabled=!select.value;});all.addEventListener('change',render);open.addEventListener('click',openFile);
-  async function show(){if(loaded||promise)return promise;promise=(async()=>{try{if(loadDrawing){await showNative();if(companion)await openCompanion('schematic');}if(dead)return;const result=await inventory();if(dead)return;entries=rank(result.files,scope.file);loaded=true;render();if(loadDrawing)return;const matches=entries.filter(e=>e.score);notice.textContent=(matches.length?'Choose a saved BoM file.':'No likely BoM filename found. Show all CSV files, import a file below, or use BoM from drawing.');reportWarnings(result.warnings);if(matches.length===1){select.value=matches[0].path;open.disabled=false;openFile();}else if(!matches.length){const frame=make('iframe');frame.title='Import BoM';frame.src=url('bom-viewer.html')+'?embeddedBom=1';stage.replaceChildren(frame);}}catch(error){if(!dead){select.replaceChildren(option('','Unable to list saved BoMs'));notice.textContent='BoM discovery failed: '+error.message;const retry=make('button','Retry discovery');retry.addEventListener('click',()=>show());notice.append(retry);}}finally{promise=null;}})();return promise;}
+  async function show(){if(loaded||promise)return promise;promise=(async()=>{try{const initialView=viewTicket;
+    const drawing=loadDrawing?showNative().then(()=>{
+     if(!dead&&showingNative&&nativeLoaded&&companion&&initialView===viewTicket)return openCompanion('schematic');
+    }):null;
+    const result=await inventory();
+    if(loadDrawing)reportWarnings(result.warnings);if(dead)return;entries=rank(result.files,scope.file);loaded=true;render();if(loadDrawing){await drawing;return;}const matches=entries.filter(e=>e.score);notice.textContent=(matches.length?'Choose a saved BoM file.':'No likely BoM filename found. Show all CSV files, import a file below, or use BoM from drawing.');reportWarnings(result.warnings);if(matches.length===1){select.value=matches[0].path;open.disabled=false;openFile();}else if(!matches.length){const frame=make('iframe');frame.title='Import BoM';frame.src=url('bom-viewer.html')+'?embeddedBom=1';stage.replaceChildren(frame);}}catch(error){if(!dead){select.replaceChildren(option('','Unable to list saved BoMs'));select.title='BoM discovery failed: '+error.message;const retry=make('button','Retry BoM discovery');retry.addEventListener('click',()=>{retry.remove?.();void show();});saved.append(retry);}}finally{promise=null;}})();return promise;}
   return {show,hover:drawingHover,refreshDrawing(result){if(dead)return;installDrawing(result);},select(selection){if(selection?.kind==='group'){selectedReferences=parts.filter(part=>(selection.items||[]).some(item=>item.reference===part.reference&&(item.path===part.path||parts.filter(p=>p.reference===item.reference).length===1)));if(!selectedReferences.length)return false;selected=selectedReferences[0];markSelected(true);return true;}selectedReferences=[];const matching=parts.filter(part=>part.reference===selection?.reference&&(part.path===selection.path||parts.filter(p=>p.reference===selection.reference).length===1));if(matching.length!==1)return false;selected=matching[0];markSelected(true);return true;},destroy(){dead=true;viewTicket++;onFrame?.(null);holder.replaceChildren();}};
  }
  root.KiCadBomBrowser={rank,mount,resolveDrawing,changedPartIds};if(typeof module==='object'&&module.exports)module.exports=root.KiCadBomBrowser;

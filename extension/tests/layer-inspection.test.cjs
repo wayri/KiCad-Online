@@ -21,3 +21,18 @@ test('sidebar layer sets support presets without clearing copper inspection',asy
  assert.equal(view.visible('B.SilkS'),true);
  assert.equal(view.setVisibleLayers(['B.Cu','B.SilkS']),false);
 });
+
+test('Copper + Silk exposes selected stack geometry, preserves part visibility and restores assembled opacity',async()=>{
+ const {createLayerInspection}=await import('../spike/layerInspection.mjs');
+ const layers=['F.Cu','In1.Cu','In2.Cu','B.Cu','F.SilkS','B.SilkS','Edge.Cuts'],view=createLayerInspection(layers.slice(0,4));
+ view.setVisibleLayers(layers);
+ assert.equal(view.setPreset('overview'),true);
+ assert.equal(view.setPreset('overview'),false);
+ assert.deepEqual(layers.filter(view.visible),layers);
+ assert.equal(view.partsVisible(),true);
+ assert.equal(view.inspecting(),true);
+ assert.ok(view.substrateOpacity()<.1);
+ view.focus('In2.Cu');assert.deepEqual(layers.filter(view.visible),['In2.Cu','Edge.Cuts']);assert.equal(view.partsVisible(),false);
+ view.focus(null);assert.equal(view.setPreset(null),true);assert.equal(view.inspecting(),false);
+ assert.equal(view.substrateOpacity(),1);assert.equal(view.partsVisible(),true);
+});

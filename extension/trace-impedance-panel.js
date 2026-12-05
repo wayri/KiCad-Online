@@ -2,7 +2,30 @@
 ((root) => {
   "use strict";
 
-  function open(document, {ast, file, host, netName, pairName, tracks = [], highlighted = [], routeIndex, findPartner, tuningProfile, onPickMode}) {
+  const tiLayoutGuide = "https://www.ti.com/lit/an/spraar7j/spraar7j.pdf#page=16";
+  const protocols = {
+    usb2: {label: "USB 2.0 high-speed", z0: [40.5, 49.5], zdiff: [81, 99], source: tiLayoutGuide},
+    usb3: {label: "USB SuperSpeed", zdiff: [76.5, 103.5], source: "https://www.ti.com/lit/ug/sllu149e/sllu149e.pdf#page=19"},
+    pcie: {label: "PCIe high-speed data", zdiff: [70, 100], source: "https://www.ti.com/lit/an/snla426/snla426.pdf#page=7"},
+    hdmi: {label: "HDMI TMDS", zdiff: [90, 110], source: tiLayoutGuide},
+    sata: {label: "SATA", zdiff: [85, 115], source: tiLayoutGuide},
+    csi: {label: "MIPI CSI", zdiff: [85, 115], source: "https://www.ti.com/lit/an/spraar7j/spraar7j.pdf#page=19"}
+  };
+  function guessProtocol(name) {
+    const net = (name ?? "").toUpperCase();
+    if (/(?:^|[^A-Z0-9])(?:USB[ _-]?3[0-9]*[_ -](?:SS)?(?:TX|RX)|SSUSB|USB[ _-]?SS|SSTX|SSRX)/.test(net)) return "usb3";
+    if (/(?:^|[^A-Z0-9])USB(?:[ _-]?2[.]0|[0-9]*)[_ -]D(?:P|M|[+-])(?:$|[^A-Z0-9])/.test(net)) return "usb2";
+    if (/(?:^|[^A-Z0-9])PCIE[0-9]*[_ -](?:TX|RX)/.test(net)) return "pcie";
+    if (/(?:^|[^A-Z0-9])(?:HDMI[0-9]*[_ -]TMDS|TMDS)/.test(net)) return "hdmi";
+    if (/(?:^|[^A-Z0-9])SATA[0-9]*[_ -](?:TX|RX)/.test(net)) return "sata";
+    if (/(?:^|[^A-Z0-9])(?:MIPI[_ -])?CSI[0-9]*[_ -](?:DATA|CLK|D[0-9])/.test(net)) return "csi";
+    return "";
+  }
+
+  function open(document, {
+    ast, file, host, netName, pairName, tracks = [], highlighted = [], routeIndex,
+    findPartner, tuningProfile, onPickMode, onFastPI, onResistanceProfile
+  }) {
     const engine = root.KiCadTraceImpedance;
     const nets = engine.listNets(ast);
     routeIndex ??= engine.createRouteIndex(ast);
@@ -51,20 +74,57 @@
     form.className = "trace-impedance-fields";
     const tuning = make("details");
     const refs = make("details");
-    refs.append(make("summary", "Reference planes"));
+    refs.className = "trace-impedance-references";
+    refs.open = true;
+    refs.append(make("summary", "Controlled impedance reference layers"),
+      make("small", "Confirm the copper reference for each routed layer. Inner traces need symmetric references. Intervening copper must not act as a reference plane."));
     const refInputs = new Map();
+    function availableReferences(side) {
+      const plane = side.findIndex(layer => layer.type === "power");
+      return (plane === -1 ? side : side.slice(0, plane + 1)).map(layer => layer.name);
+    }
     layers.forEach((layer, index) => {
-      const adjacent = [layers[index - 1]?.name, layers[index + 1]?.name].filter(Boolean);
+      const sides = [
+        ["Above", availableReferences(layers.slice(0, index).reverse())],
+        ["Below", availableReferences(layers.slice(index + 1))]
+      ].filter(([, names]) => names.length);
+      if (!sides.length) return;
       const check = make("input");check.type = "checkbox";
-      if (!adjacent.length) return;
-      refs.append(field(layer.name + " uses " + adjacent.join(" and "), check));
-      refInputs.set(layer.name, {check, adjacent});
+      const row = make("div");
+      row.className = "trace-impedance-reference-row";
+      row.append(field(layer.name, check));
+      check.setAttribute("aria-label", "Confirm reference layers for " + layer.name);
+      const selections = sides.map(([side, names]) => {
+        const select = make("select");
+        choices(select, names.map(name => [name, name]));
+        select.value = names[0];
+        select.setAttribute("aria-label", "Reference " + side.toLowerCase() + " " + layer.name);
+        row.append(field(side, select));
+        return {select, names};
+      });
+      refs.append(row);
+      refInputs.set(layer.name, {row, check, selections});
     });
     const profileSummary = make("small");
     profileSummary.className = "trace-impedance-profile";
     const gapField = field("Pair edge gap (mm)", gap);
-    tuning.append(make("summary", "Advanced inputs"), field("Phase frequency (MHz)", frequency), gapField, refs);
-    form.append(field("Trace net", primary), field("Differential partner", secondary), field("Route scope", scope));
+    tuning.append(make("summary", "Advanced inputs"), field("Phase frequency (MHz)", frequency), gapField);
+    const protocol = make("select"), protocolBounds = make("small"), manualBounds = make("div");
+    const protocolField = field("Protocol", protocol);
+    protocolBounds.className = "trace-impedance-protocol-bounds";
+    protocolBounds.setAttribute("aria-live", "polite");
+    manualBounds.className = "trace-impedance-manual-bounds";
+    const manualInputs = {};
+    for (const [key, label] of [["z0", "Z₀"], ["zdiff", "Zdiff"]]) {
+      manualInputs[key] = ["Min", "Max"].map(limit => {
+        const input = make("input");
+        input.type = "number";input.min = "0";input.step = "any";input.placeholder = "Optional";
+        manualBounds.append(field(label + " " + limit.toLowerCase() + " (Ω)", input));
+        return input;
+      });
+    }
+    form.append(field("Trace net", primary), field("Differential partner", secondary), field("Route scope", scope),
+      protocolField, protocolBounds, manualBounds);
     copperThickness.value = "35";
     er.value = "4.2";er.min = "1";
     const copperThicknessField = field("Assumed copper thickness for missing layers (µm)", copperThickness);
@@ -91,57 +151,121 @@
     const endpoints = make("details");
     endpoints.className = "trace-impedance-endpoints";
     const lane = make("select"), padFields = make("div");
-    endpoints.append(make("summary", "Route endpoints"), field("Trace to edit", lane), padFields);
+    const resetPads = action("Use recommended endpoints", () => {
+      overrides.delete(lane.value);
+      cancelPick();refreshPadFields();run();
+    });
+    endpoints.append(make("summary", "Route endpoints"), field("Trace to edit", lane), padFields, resetPads);
     const pickPrompt = make("p"), pickBar = make("div");
     pickPrompt.setAttribute("role", "status");
     pickBar.className = "trace-impedance-pick";
     pickBar.hidden = true;
     const cancelButton = action("Cancel pick", () => cancelPick());
     pickBar.append(pickPrompt, cancelButton);
-    surface.append(pickBar, form, endpoints, tuning, profileSummary, status, output, footer);
+    status.className = "trace-impedance-status";
+    surface.append(pickBar, form, refs, endpoints, tuning, profileSummary, status, output, footer);
     const overrides = new Map(), resolvedPads = new Map(), recommendedOptions = new Map();
     let pickTarget = null;
     const touchedRefs = new Set();
     function applyProfileReferences() {
-      const selected = reportLanes().map(index => nets[Number(index)]);
-      const profiles = selected.map(net => tuningProfile?.(net?.name));
-      let changed = false;
-      for (const [layer, {check, adjacent}] of refInputs) {
+      const profiles = reportLanes().map(index => tuningProfile?.(nets[Number(index)]?.name));
+      for (const [layer, {check, selections}] of refInputs) {
         if (touchedRefs.has(layer)) continue;
-        const savedReference = profiles.length > 0 && profiles.every(profile => {
-          const saved = profile?.layers.get(layer)?.references;
-          return saved?.length === adjacent.length && adjacent.every(name => saved.includes(name));
+        const saved = profiles[0]?.layers.get(layer)?.references;
+        const matchingProfiles = saved?.length === selections.length && profiles.every(profile => {
+          const names = profile?.layers.get(layer)?.references;
+          return names?.length === saved.length && saved.every(name => names.includes(name));
         });
-        const declaredPlane = adjacent.every(name => layers.find(row => row.name === name)?.type === "power");
-        const useReference = savedReference || declaredPlane;
-        if (check.checked !== useReference) {check.checked = useReference;changed = true;}
+        const references = matchingProfiles ? selections.map(({names}) => names.find(name => saved.includes(name))) : [];
+        const useSaved = references.length > 0 && references.every(Boolean);
+        for (const [index, {select, names}] of selections.entries()) {
+          select.value = useSaved ? references[index] : names[0];
+        }
+        check.checked = useSaved || selections.every(({select}) => layers.find(row => row.name === select.value)?.type === "power");
       }
-      return changed;
+    }
+    const protocolOverrides = new Map(), manualValues = new Map();
+    function autoPreset(first, second) {
+      const a = guessProtocol(first), b = guessProtocol(second);
+      return a && b && a !== b ? null : protocols[a || b] ?? null;
+    }
+    function protocolKey() {
+      return primary.value + "/" + secondary.value;
+    }
+    function readManual() {
+      const preset = {};
+      for (const [key, inputs] of Object.entries(manualInputs)) {
+        if (inputs.every(input => input.value === "" && !input.validity?.badInput)) continue;
+        const [low, high] = inputs.map(input => Number(input.value));
+        if (low > 0 && high >= low && Number.isFinite(high)) preset[key] = [low, high];
+        else preset.invalid = true;
+      }
+      return preset;
+    }
+    function refreshProtocol() {
+      const key = protocolKey();
+      const preset = autoPreset(netOptions[primary.value]?.[1], netOptions[secondary.value]?.[1]);
+      choices(protocol, [["", "Auto · " + (preset?.label ?? "unclassified")],
+        ...Object.entries(protocols).map(([key, value]) => [key, value.label]), ["manual", "Manual / unclassified"]]);
+      protocol.value = protocolOverrides.get(key) ?? "";
+      protocol.disabled = primary.value === "";
+      for (const [keyName, inputs] of Object.entries(manualInputs)) {
+        for (const [index, input] of inputs.entries()) {
+          input.value = manualValues.get(key)?.[keyName][index] ?? "";
+        }
+      }
+    }
+    function currentPreset() {
+      if (protocol.value === "manual") return readManual();
+      return protocol.value ? protocols[protocol.value] : autoPreset(netOptions[primary.value]?.[1], netOptions[secondary.value]?.[1]);
+    }
+    function updateProtocolBounds(preset) {
+      manualBounds.hidden = protocol.value !== "manual";
+      protocolBounds.replaceChildren();
+      protocolBounds.textContent = "";
+      if (primary.value === "") return;
+      const bounds = [["Z₀", preset?.z0], ["Zdiff", preset?.zdiff]].filter(([, range]) => range)
+        .map(([label, [low, high]]) => label + " " + low + "–" + high + " Ω");
+      const message = [bounds.join(" · ") || "No impedance bounds set.",
+        preset?.invalid && "Enter positive bounds with min ≤ max."].filter(Boolean).join(" ");
+      protocolBounds.append(make("span", message));
+      if (preset?.source) {
+        const source = make("a", "TI routing guidance");
+        source.href = preset.source;source.target = "_blank";source.rel = "noopener noreferrer";
+        protocolBounds.append(source);
+      }
     }
     const selectedTracks = index => index === "" ? [] : tracks.filter(track => track.netName === nets[Number(index)]?.name).map(track => track.uuid);
     function refreshScope() {
       const canSelect = selectedTracks(primary.value).length > 0 && (secondary.value === "" || selectedTracks(secondary.value).length > 0);
       const previous = scope.value;
       const canRecommend = reportLanes().some(index => padsFor(index).length >= 2);
-      choices(scope, [["all", canRecommend ? "Pad-to-pad route" : "Entire net"],
+      choices(scope, [...(canRecommend ? [["all", "Pad-to-pad route"]] : []), ["totals", "Entire net"],
         ...(canSelect ? [["selected", "Picked traces"]] : [])]);
-      scope.value = canSelect && (previous === "selected" || (!previous && !canRecommend && secondary.value === "")) ? "selected" : "all";
-      scope.disabled = !canSelect;
+      scope.value = canSelect && (previous === "selected" || (!previous && !canRecommend && secondary.value === "")) ? "selected"
+        : canRecommend && previous !== "totals" ? "all" : "totals";
+      scope.disabled = primary.value === "" || !canSelect && !canRecommend;
       gapField.hidden = secondary.value === "";
       refreshEndpoints();
     }
-    function additionalPairs() {
-      const used = new Set([primary.value, secondary.value].filter(Boolean)), pairs = [];
+    function additionalReports() {
+      const used = new Set([primary.value, secondary.value].filter(Boolean)), reports = [];
       for (const name of highlighted) {
         const first = indexFor(name), second = indexFor(findPartner?.(name));
         if (!first || !second || used.has(first) || used.has(second)) continue;
-        pairs.push([first, second]);
+        reports.push([first, second]);
         used.add(first);used.add(second);
       }
-      return pairs;
+      for (const name of highlighted) {
+        const index = indexFor(name);
+        if (!index || used.has(index)) continue;
+        used.add(index);
+        reports.push([index]);
+      }
+      return reports;
     }
     function reportLanes() {
-      return [primary.value, secondary.value, ...additionalPairs().flat()].filter(Boolean);
+      return [primary.value, secondary.value, ...additionalReports().flat()].filter(Boolean);
     }
     function padsFor(index) {
       if (index === "") return [];
@@ -211,6 +335,7 @@
     function refreshPadFields() {
       padFields.replaceChildren();
       recommendedOptions.clear();
+      resetPads.hidden = !overrides.has(lane.value);
       if (lane.value === "") return;
       const index = lane.value, pads = padsFor(index);
       for (const [side, label] of [["start", "Source"], ["end", "Sink"]]) {
@@ -234,7 +359,7 @@
       updateRecommendedOptions();
     }
     function refreshEndpoints() {
-      const lanes = reportLanes().filter(index => (scope.value !== "selected" || index !== primary.value && index !== secondary.value)
+      const lanes = reportLanes().filter(index => (scope.value === "all" || index !== primary.value && index !== secondary.value)
         && padsFor(index).length >= 2);
       const previous = lane.value;
       choices(lane, lanes.map(index => [index, nets[Number(index)].name]));
@@ -254,22 +379,186 @@
     const formatResistance = ohms => ohms != null && ohms < 1 ? format(ohms * 1000, "mΩ") : format(ohms, "Ω");
     function metrics(items) {
       const list = make("dl");list.className = "trace-impedance-metrics";
-      for (const [label, value] of items) {
-        const cell = make("div");cell.append(make("dt", label), make("dd", value));list.append(cell);
+      for (const [label, value, bounds] of items) {
+        const cell = make("div"), reading = make("dd", typeof value === "string" ? value : undefined);
+        if (value && typeof value !== "string") reading.append(value);
+        if (bounds) {
+          reading.className = "trace-impedance-" + (bounds.inRange ? "within" : "outside");
+          const range = make("small", bounds.inRange ? "In range" : "Outside range");
+          range.title = "Design bounds " + bounds.range.join("–") + " Ω";
+          reading.append(range);
+        }
+        cell.append(make("dt", label), reading);list.append(cell);
       }
       return list;
     }
-    function renderRoute(path) {
+    function evaluate(range, ...values) {
+      if (!range || !values.length) return null;
+      if (values.some(value => Number.isFinite(value) && (value < range[0] || value > range[1]))) return {range, inRange: false};
+      return values.every(Number.isFinite) ? {range, inRange: true} : null;
+    }
+    let activeResistance = null;
+    function clearResistanceProfile() {
+      if (!activeResistance) return;
+      activeResistance(false);
+      activeResistance = null;
+      onResistanceProfile(null);
+    }
+    function resistanceToggle(path) {
+      const label = formatResistance(path.resistanceOhm);
+      if (!onResistanceProfile || !path.resistanceProfile?.length || !Number.isFinite(path.resistanceOhm)) return label;
+      const group = make("div");
+      group.className = "trace-impedance-resistance";
+      const legend = make("small", "Cumulative resistance · red 0 → light " + label +
+        (path.viaCount ? ". Via barrels add steps." : ""));
+      const setPressed = pressed => {
+        legend.hidden = !pressed;
+        button.setAttribute("aria-pressed", String(pressed));
+      };
+      const button = action(label, () => {
+        if (!result) return;
+        const wasActive = activeResistance === setPressed;
+        clearResistanceProfile();
+        if (wasActive) return;
+        activeResistance = setPressed;
+        setPressed(true);
+        onResistanceProfile(path);
+      });
+      button.title = "Toggle route resistance overlay";
+      button.setAttribute("aria-label", label + " · toggle route resistance overlay for " + path.net);
+      setPressed(false);
+      group.append(button, legend);
+      return group;
+    }
+    const plotSettings = new Map();
+    function renderDropPlot(path, assumptions) {
+      const resistance = path.resistanceOhm;
+      if (!path.startPad || !path.endPad || !Number.isFinite(resistance) || resistance <= 0) return null;
+      let state = plotSettings.get(path.net);
+      if (!state) {
+        state = {maxA: 1, tick: 10};
+        plotSettings.set(path.net, state);
+      }
+      const plot = make("section"), maxInput = make("input"), slider = make("input");
+      const chart = make(onFastPI ? "button" : "div"), point = make("span"), currentMin = make("span", "0 A");
+      const voltageMax = make("span"), currentMax = make("span"), readout = make("output");
+      const launchStatus = make("p");
+      launchStatus.className = "trace-impedance-status";
+      launchStatus.setAttribute("role", "status");
+      launchStatus.hidden = true;
+      plot.className = "trace-impedance-drop";
+      maxInput.type = "number";maxInput.min = "0";maxInput.step = "any";maxInput.value = String(state.maxA);
+      slider.type = "range";slider.min = "0";slider.max = "100";slider.step = "1";
+      chart.className = "trace-impedance-drop-chart";
+      if (onFastPI) {
+        chart.type = "button";
+        chart.setAttribute("aria-label", "Open Fast PI using the selected current for " + path.net);
+        chart.title = "Open Fast PI using the selected current";
+      }
+      const figure = make("div"), currentAxis = make("div"), voltageAxis = make("div");
+      figure.className = "trace-impedance-drop-figure";
+      currentAxis.className = "trace-impedance-drop-current";
+      voltageAxis.className = "trace-impedance-drop-voltage";
+      const maxField = field("Maximum current (A)", maxInput);
+      const sliderField = field("Current", slider);
+      const fastPIButton = onFastPI ? action("Open Fast PI", launchFastPI) : null;
+      let launching = false;
+      sliderField.className = "trace-impedance-drop-slider";
+      point.setAttribute("aria-hidden", "true");
+      chart.append(point);
+      voltageAxis.append(voltageMax, make("span", "0 mV"));
+      currentAxis.append(currentMin, currentMax);
+      figure.append(voltageAxis, chart, currentAxis);
+      const currentA = () => state.maxA * (state.tick / 100);
+      const voltage = amps => format(amps * resistance * 1000, "mV");
+      function update(tick) {
+        state.tick = Math.max(0, Math.min(100, tick));
+        slider.value = String(state.tick);
+        point.style.setProperty("--cursor-position", state.tick + "%");
+        const value = format(currentA(), "A") + " · " + voltage(currentA());
+        const copperLoss = currentA() ** 2 * resistance * 1000;
+        readout.textContent = value + (Number.isFinite(copperLoss) ? " · " + format(copperLoss, "mW") + " copper loss" : "");
+        slider.setAttribute("aria-valuetext", readout.textContent);
+        updateLaunchState();
+      }
+      function updateLaunchState() {
+        if (!fastPIButton) return;
+        fastPIButton.disabled = !(currentA() > 0) || launching;
+        chart.setAttribute("aria-disabled", String(fastPIButton.disabled));
+      }
+      function updateAxes() {
+        voltageMax.textContent = voltage(state.maxA);
+        currentMax.textContent = format(state.maxA, "A");
+        update(state.tick);
+      }
+      function pointerTick(event) {
+        const box = chart.getBoundingClientRect();
+        return box.width > 0 ? Math.round(100 * (event.clientX - box.left) / box.width) : state.tick;
+      }
+      maxInput.oninput = () => {
+        const value = Number(maxInput.value);
+        const valid = value > 0 && Number.isFinite(value * resistance * 1000);
+        maxInput.setAttribute("aria-invalid", String(!valid));
+        if (!valid) return;
+        state.maxA = value;
+        updateAxes();
+      };
+      slider.oninput = () => update(Number(slider.value));
+      chart.onpointermove = event => {if (event.pointerType !== "touch") update(pointerTick(event));};
+      chart.onwheel = event => {
+        if (!event.deltaY || event.ctrlKey) return;
+        const previous = state.tick;
+        update(previous - Math.sign(event.deltaY) * 5);
+        if (previous !== state.tick) event.preventDefault();
+      };
+      async function launchFastPI() {
+        if (!result || fastPIButton.disabled) return;
+        launchStatus.hidden = true;
+        launching = true;
+        updateLaunchState();
+        try {
+          await onFastPI({route: path, currentA: currentA(), assumptions});
+        } catch (error) {
+          launchStatus.textContent = error?.message || "Fast PI could not be opened.";
+          launchStatus.hidden = false;
+        } finally {
+          launching = false;
+          updateLaunchState();
+        }
+      }
+      if (onFastPI) {
+        chart.onkeydown = event => {
+          if (!["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const delta = event.key === "ArrowLeft" || event.key === "ArrowDown" ? -1 : 1;
+          update(event.key === "Home" ? 0 : event.key === "End" ? 100 : state.tick + delta);
+        };
+        chart.onpointerdown = event => {if (event.pointerType === "touch") update(pointerTick(event));};
+        chart.onclick = launchFastPI;
+      }
+      plot.append(make("h4", "Power drop"), maxField, figure, sliderField, readout,
+        make("small", "V = I × R · Copper at 20 °C"));
+      if (fastPIButton) plot.append(fastPIButton, launchStatus);
+      updateAxes();
+      return plot;
+    }
+    function renderRoute(path, preset, showDrop, assumptions) {
       const card = make("section");card.className = "trace-impedance-result";
       const impedance = new Set(path.sections.map(section => section.impedanceOhm));
       const scopeLabel = path.routeSelection === "recommended" ? "Recommended pad-to-pad route"
         : path.routeSelection === "picked" ? "Selected pad-to-pad route"
         : path.scope === "selected tracks" ? "Picked traces" : "Entire net";
       const scopeNote = make("small", scopeLabel + " · " + path.tracks + (path.tracks === 1 ? " trace" : " traces"));
-      card.append(make("h3", path.net), scopeNote, metrics([
-        ["Length", format(path.lengthMm, "mm")], ["Delay", format(path.delayPs, "ps")],
-        ["DC route resistance", formatResistance(path.resistanceOhm)],
-        ["Z₀", impedance.size > 1 ? "By section" : format(path.sections[0]?.impedanceOhm, "Ω")],
+      card.append(make("h3", path.net), scopeNote);
+      if (path.selectionWarning) {
+        const warning = make("p", path.selectionWarning);
+        warning.className = "trace-impedance-warning";
+        card.append(warning);
+      }
+      card.append(metrics([
+        [path.simpleRoute ? "Route length" : "Total trace length", format(path.lengthMm, "mm")], ["Delay", format(path.delayPs, "ps")],
+        ["DC route resistance", resistanceToggle(path)],
+        ["Z₀", impedance.size > 1 ? "By section" : format(path.sections[0]?.impedanceOhm, "Ω"), evaluate(preset?.z0, ...impedance)],
         ...(result.frequencyHz ? [["Phase lag", format(path.phaseDeg, "°")]] : [])
       ]));
       if (path.startPad || path.endPad) {
@@ -281,6 +570,8 @@
           ["Vias", String(path.viaCount ?? 0)], ["Via length", format(path.viaLengthMm, "mm")]
         ]));
       }
+      const plot = showDrop ? renderDropPlot(path, assumptions) : null;
+      if (plot) card.append(plot);
       const vias = path.vias ?? [];
       if (vias.length) {
         const details = make("details");
@@ -292,6 +583,7 @@
             ["Assumed plating", format(via.platingMm == null ? null : via.platingMm * 1000, "µm")],
             ["Barrel length", format(via.lengthMm, "mm")], ["DC resistance", formatResistance(via.resistanceOhm)]
           ]));
+          if (via.spanSource) row.append(make("small", "Barrel span from " + via.spanSource));
           details.append(row);
         }
         if (vias.length > 50) details.append(make("small", "First 50 via barrels shown. Export JSON for all barrels."));
@@ -306,7 +598,7 @@
           ["Length", format(row.lengthMm, "mm")],
           ["Copper thickness", format(thickness, "µm") + (row.copperThicknessSource === "user assumption" ? " assumed" : row.copperThicknessSource === "saved stackup" ? " saved" : "")],
           ["Section DC resistance", formatResistance(row.resistanceOhm)],
-          ...(row.geometry ? [["Z₀", format(row.impedanceOhm, "Ω")], ["Delay", format(row.delayPs, "ps")]] : [])
+          ...(row.geometry ? [["Z₀", format(row.impedanceOhm, "Ω"), evaluate(preset?.z0, row.impedanceOhm)], ["Delay", format(row.delayPs, "ps")]] : [])
         ]));
         if (row.geometry) {
           const g = row.geometry;
@@ -324,13 +616,17 @@
     }
     function run() {
       clearTimeout(timer);timer = null;
+      clearResistanceProfile();
+      const preset = currentPreset();
+      updateProtocolBounds(preset);
+      refs.hidden = true;
       result = null;output.replaceChildren();download.disabled = true;profileSummary.hidden = true;
       resolvedPads.clear();
       updateRecommendedOptions();
       if (primary.value === "") {status.textContent = "Select a trace, pad or routed net in the board view.";return;}
       try {
         const referenceLayers = Object.fromEntries([...refInputs].filter(([, row]) => row.check.checked)
-          .map(([name, row]) => [name, row.adjacent]));
+          .map(([name, row]) => [name, row.selections.map(({select}) => select.value)]));
         const common = {
           routeIndex, referenceLayers, assumedCopperMm: optional(copperThickness, 1e-3),
           assumedEr: optional(er, 1), frequencyHz: optional(frequency, 1e6),
@@ -339,20 +635,47 @@
         function analyze(first, second, active = false) {
           const picked = active && scope.value === "selected";
           return engine.analyze(ast, {
-            ...common, net: nets[Number(first)].id,
+            ...common, net: nets[Number(first)].id, netTotals: active && scope.value === "totals",
             ...(second ? {pairNet: nets[Number(second)].id} : {}),
             ...(picked ? {trackIds: selectedTracks(first), ...(second ? {pairTrackIds: selectedTracks(second)} : {})}
               : {endpoints: overrides.get(first), pairEndpoints: overrides.get(second)}),
             pairGapMm: active && second ? optional(gap, 1) : null
           });
         }
-        result = analyze(primary.value, secondary.value, true);
-        const additional = [], problems = [];
-        for (const [first, second] of additionalPairs()) {
-          try {additional.push(analyze(first, second));}
-          catch (error) {problems.push(nets[Number(first)].name + " / " + nets[Number(second)].name + " · " + error.message);}
+        const analyses = [], problems = [];
+        function analyzeGroup(first, second, active = false) {
+          try {analyses.push(analyze(first, second, active));return;}
+          catch (error) {
+            if (second) problems.push("Pair comparison unavailable · " + nets[Number(first)].name +
+              " / " + nets[Number(second)].name + " · " + error.message);
+          }
+          for (const index of [first, second].filter(Boolean)) {
+            try {analyses.push(analyze(index, "", active));}
+            catch (error) {
+              const net = nets[Number(index)].id;
+              if (overrides.has(index) || active && scope.value === "selected") {
+                try {
+                  const automatic = engine.analyze(ast, {...common, net});
+                  automatic.primary.selectionWarning = error.message + " Showing automatic results for this net.";
+                  analyses.push(automatic);
+                  continue;
+                } catch { /* Try saved trace totals if automatic routing also fails. */ }
+              }
+              try {
+                const totals = engine.analyze(ast, {...common, net, netTotals: true});
+                totals.primary.selectionWarning = error.message + " Showing saved trace totals for this net.";
+                analyses.push(totals);
+                continue;
+              } catch { /* Surface the original error below. */ }
+              problems.push(nets[Number(index)].name + " · " + error.message);
+            }
+          }
         }
-        const analyses = [result, ...additional];
+        analyzeGroup(primary.value, secondary.value, true);
+        for (const [first, second] of additionalReports()) analyzeGroup(first, second);
+        if (!analyses.length) throw new Error(problems[0] || "Trace analysis is unavailable for this selection.");
+        const [main, ...additional] = analyses;
+        result = main;
         const routes = analyses.flatMap(analysis => [analysis.primary, analysis.secondary].filter(Boolean));
         const detected = analysis => analysis.pair && findPartner?.(analysis.primary.net) === analysis.secondary.net;
         const pairs = analyses.filter(detected).map(analysis => analysis.pair);
@@ -377,30 +700,47 @@
         profileSummary.textContent = [...new Set(profiles.filter(Boolean).map(profile => profile.name +
           (profile.targetOhms ? " · " + format(profile.targetOhms, "Ω") + " target" : "")))].join(" / ");
         profileSummary.hidden = !profileSummary.textContent;
+        const activeNames = new Set([netOptions[primary.value]?.[1], netOptions[secondary.value]?.[1]]);
+        const assumptions = {assumedCopperMm: common.assumedCopperMm, viaPlatingMm: common.viaPlatingMm ?? 0.025};
         for (const analysis of analyses) {
+          const active = activeNames.has(analysis.primary.net);
+          const comparison = active ? preset : autoPreset(analysis.primary.net, analysis.secondary?.net);
+          const singleEnded = !analysis.secondary && (!active || secondary.value === "");
           for (const route of [analysis.primary, analysis.secondary].filter(Boolean)) {
             resolvedPads.set(indexFor(route.net), {start:route.startPad, end:route.endPad});
           }
           const pair = analysis.pair;
           if (pair) {
+            const sections = pair.sections ?? [];
+            const values = sections.map(section => section.differentialOhm).filter(Number.isFinite);
+            const min = Math.min(...values), max = Math.max(...values);
+            const low = values.length ? format(min, "Ω") : "—";
+            const high = values.length ? format(max, "Ω") : "—";
+            const impedance = pair.differentialOhm !== null ? format(pair.differentialOhm, "Ω")
+              : low === high ? low : low.replace(" Ω", "") + "–" + high;
             const card = make("section");
             card.className = "trace-impedance-result";
             card.append(make("h3", (detected(analysis) ? "Differential pair" : "Manual pair comparison") +
               " · " + analysis.primary.net + " / " + analysis.secondary.net), metrics([
-              ["Zdiff", format(pair.differentialOhm, "Ω")], ["Lane length skew", format(pair.skewMm, "mm")],
+              [pair.differentialOhm === null && values.length ? "Zdiff by section" : "Zdiff", impedance,
+                evaluate(comparison?.zdiff, ...(sections.length ? sections.map(section => section.differentialOhm) : [pair.differentialOhm]))],
+              ["Lane length skew", format(pair.skewMm, "mm")],
               ["Lane time skew", format(pair.skewPs, "ps")],
               ...(pair.gapMm != null ? [["Edge gap", format(pair.gapMm, "mm")]] : []),
               ...(analysis.frequencyHz ? [["Lane phase skew", format(pair.phaseSkewDeg, "°")]] : [])
             ]));
             if (pair.gapSource) card.append(make("small", "Gap from " + pair.gapSource));
-            const sections = pair.sections ?? [];
+            if (pair.skewMm !== null && pair.lengthBasis === "planar trace length only") {
+              card.append(make("small", "Length skew uses planar trace length."));
+            }
             if (pair.differentialOhm === null && sections.length) {
               const detail = make("details");
               detail.append(make("summary", "Differential impedance by section"));
               for (const section of sections) {
                 const row = make("section");
                 row.append(make("strong", section.layer), metrics([
-                  ["Zdiff", format(section.differentialOhm, "Ω")], ["Width", format(section.widthMm, "mm")],
+                  ["Zdiff", format(section.differentialOhm, "Ω"), evaluate(comparison?.zdiff, section.differentialOhm)],
+                  ["Width", format(section.widthMm, "mm")],
                   ["Edge gap", format(section.gapMm, "mm")]
                 ]));
                 if (section.gapSource) row.append(make("small", "Gap from " + section.gapSource));
@@ -413,43 +753,60 @@
             if (pair.endpointMatch === false) card.append(make("small", "The two routes connect different endpoint components."));
             output.append(card);
           }
-          output.append(renderRoute(analysis.primary));
-          if (analysis.secondary) output.append(renderRoute(analysis.secondary));
+          output.append(renderRoute(analysis.primary, comparison, singleEnded, assumptions));
+          if (analysis.secondary) output.append(renderRoute(analysis.secondary, comparison, false, assumptions));
         }
         updateRecommendedOptions();
-        for (const problem of problems) output.append(make("p", problem));
+        for (const problem of problems) {
+          const message = make("p", problem);message.className = "trace-impedance-warning";
+          output.append(message);
+        }
         const sections = routes.flatMap(route => route.sections);
+        const routedLayers = new Set(sections.map(section => section.layer));
+        for (const [layer, {row}] of refInputs) row.hidden = !routedLayers.has(layer);
+        refs.hidden = ![...refInputs.keys()].some(layer => routedLayers.has(layer));
         const missingReference = sections.some(section => !section.geometry);
         const estimated = sections.some(section => section.geometry?.dielectricSource === "estimated two-layer stackup");
         const missingCopper = routes.some(route => route.sections.some(section => section.copperThicknessSource !== "saved stackup"));
         copperThicknessField.hidden = !missingCopper;
         status.textContent = [
           missingCopper && (copperThickness.value ? "DC resistance uses " + copperThickness.value + " µm assumed copper where thickness is missing." : "Set a fallback copper thickness in Advanced inputs."),
-          routes.some(route => !route.simpleRoute) && "Choose endpoints on a connected, unambiguous route for end-to-end resistance and delay.",
+          routes.some(route => !route.simpleRoute) && "Net totals describe saved traces. Choose two connected pads for route resistance and delay.",
           estimated && "Signal estimates use a two-layer stackup approximation.",
-          missingReference && "Impedance and delay need valid stackup geometry and a reference plane. See Advanced inputs.",
+          missingReference && "Check the stackup and confirm reference layers for missing impedance or delay.",
           sections.some(section => section.geometry && section.impedanceOhm === null) && "Some trace geometries fall outside the impedance model’s range."
         ].filter(Boolean).join(" ") || "Estimated from saved copper and reference planes.";
-        const assumptions = make("details");
-        assumptions.append(make("summary", "Model assumptions"), ...result.limitations.map(line => make("p", line)));
-        output.append(assumptions);download.disabled = false;
+        const modelAssumptions = make("details");
+        modelAssumptions.append(make("summary", "Model assumptions"), ...result.limitations.map(line => make("p", line)));
+        output.append(modelAssumptions);download.disabled = false;
       } catch (error) {
         status.textContent = error.message;
       }
     }
     function schedule() {
+      clearResistanceProfile();
       clearTimeout(timer);
       result = null;download.disabled = true;status.textContent = "Updating estimate…";
       timer = setTimeout(run, 150);
     }
-    primary.onchange = () => {cancelPick();scope.value = "";setPartner();refreshScope();applyProfileReferences();run();};
-    secondary.onchange = () => {cancelPick();scope.value = "";refreshScope();applyProfileReferences();run();};
+    primary.onchange = () => {cancelPick();scope.value = "";setPartner();refreshScope();applyProfileReferences();refreshProtocol();run();};
+    secondary.onchange = () => {cancelPick();scope.value = "";refreshScope();applyProfileReferences();refreshProtocol();run();};
     scope.onchange = () => {cancelPick();refreshEndpoints();run();};
     form.onsubmit = event => {event.preventDefault();run();};
     frequency.oninput = gap.oninput = copperThickness.oninput = er.oninput = plating.oninput = schedule;
-    for (const [layer, {check}] of refInputs) check.onchange = () => {touchedRefs.add(layer);run();};
-    setPartner(pairName);refreshScope();applyProfileReferences();
-    function dispose() {cancelPick();disposed = true;clearTimeout(timer);surface.remove();}
+    for (const [layer, {check, selections}] of refInputs) {
+      check.onchange = () => {touchedRefs.add(layer);run();};
+      for (const {select} of selections) select.onchange = () => {check.checked = true;check.onchange();};
+    }
+    protocol.onchange = () => {protocolOverrides.set(protocolKey(), protocol.value);run();};
+    function setManualBounds() {
+      manualValues.set(protocolKey(), Object.fromEntries(Object.entries(manualInputs)
+        .map(([key, inputs]) => [key, inputs.map(input => input.value)])));
+      run();
+    }
+    for (const inputs of Object.values(manualInputs)) for (const input of inputs) input.oninput = setManualBounds;
+    setPartner(pairName);refreshScope();applyProfileReferences();refreshProtocol();
+    function dispose() {cancelPick();clearResistanceProfile();disposed = true;clearTimeout(timer);surface.remove();}
     if (host) host.replaceChildren(surface);
     else {
       surface.addEventListener("close", dispose, {once: true});
@@ -475,6 +832,7 @@
         }
         refreshScope();
         applyProfileReferences();
+        refreshProtocol();
         schedule();
       }
     };

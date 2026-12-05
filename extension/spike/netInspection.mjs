@@ -1,6 +1,6 @@
-/** Selected-net copper is independent of display filters and outline budgets.
+/** Selected-net copper can reveal hidden layers within the footprint filter.
  * Context stays in its original scene; this owned overlay is rebuilt only when
- * the exact selected net set changes. Saved XY coordinates are never altered.
+ * the selected net set or footprint filter changes. Saved XY coordinates are never altered.
  */
 import {selectionNetNames} from './selectionState.mjs';
 import {smoothPadOutline as nativePadOutline,copperStrokeBatches,smoothDrillOutline,drillWallGeometry,outerCopperPlacement} from './copperGeometry.mjs';
@@ -36,8 +36,8 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
   records.forEach((record,index)=>{object.position.set(0,0,0);object.rotation.set(0,0,0);object.scale.set(1,1,1);place(object,record,index);object.updateMatrix();mesh.setMatrixAt(index,object.matrix);});
   resources.add(mesh);mesh.userData.layer=layer;mesh.userData.records=records.map(record=>record.track||record);mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();group.add(mesh);return mesh;
  }
- function update(selection={},enabled=true){
-  const nets=[...selectionNetNames(selection,board)].sort(),key=JSON.stringify(nets);
+ function update(selection={},enabled=true,{mounting='all',padVisible=()=>true}={}){
+  const nets=[...selectionNetNames(selection,board)].sort(),key=JSON.stringify([nets,mounting]);
   if(!enabled||!nets.length){if(signature)clear();state=emptyState();return snapshot();}
   if(key===signature){group.visible=state.active;return snapshot();}
   clear();signature=key;state={active:false,nets,tracks:0,pads:0,vias:0,platedPads:0,fills:0,boundaries:0,omitted:0,sourceLimited,warnings:[...plan.warnings]};
@@ -51,6 +51,7 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
    tracksByLayer.get(track.layer).push(track);
   }
   const connectedPads=pads.filter(pad=>wanted.has(pad.net)&&pad.nativeType!=='np_thru_hole');
+  const visiblePads=mounting==='all'?connectedPads:connectedPads.filter(padVisible);
   const layerHoles=new Map(),pushHole=(layer,at,drill,outer)=>{if(!(drill>0&&outer>drill)||!Array.isArray(at))return;const[x,y]=world(at);if(!layerHoles.has(layer))layerHoles.set(layer,[]);if(layerHoles.get(layer).length<4096)layerHoles.get(layer).push({x,y,drillRadius:drill/2,outerRadius:outer/2});};
   for(const via of board.vias||[]){if(!wanted.has(via.net))continue;const span=plan.viaSpans.get(via.id);if(!span)continue;const i0=plan.layers.findIndex(l=>l.name===span.from),i1=plan.layers.findIndex(l=>l.name===span.to);if(i0>=0&&i1>=0){const lo=Math.min(i0,i1),hi=Math.max(i0,i1);for(let i=lo;i<=hi;i++)pushHole(plan.layers[i].name,via.at,via.drill,via.size);}}
   for(const pad of connectedPads){const d=pad.drillWidth||pad.drill;if(pad.nativeType==='thru_hole'&&d>0)for(const {name} of plan.layers)if(padOnCopper(pad,name))pushHole(name,pad.at,d,Math.min(pad.width||0,pad.height||0));}
@@ -63,7 +64,7 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
    if(stroke.plan?.limited)state.warnings.push(`${layer.name}: track cap tessellation reached its 128-segment display limit.`);
    for(const batch of stroke.batches)instances(batch.geometry,batch.records,layer.name,batch.place,'track');
    const batches=new Map(),seen=new Set();
-   for(const pad of connectedPads){
+   for(const pad of visiblePads){
     if(!padOnCopper(pad,layer.name))continue;
     if(!take(pad))continue;
     const dedup=`${Math.round((pad.at?.[0]||0)*1e4)},${Math.round((pad.at?.[1]||0)*1e4)},${Math.round((pad.rotation||0)*100)},${pad.shape},${pad.width},${pad.height},${pad.drill||0}`;
@@ -84,7 +85,7 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
    object.userData.record=record;object.position.z=depth;group.add(object);
    if(record.filled)state.fills++;else state.boundaries++;
   }
-  const barrels=new Map(),annuli=new Map();
+  const barrels=new Map(),annuli=new Map(),viaOutlines=new Map();
   function barrel(record,span,pad=false){
    const width=pad?(record.drillWidth||record.drill):record.drill,height=pad?(record.drillHeight||record.drill):record.drill;
    if(!(width>0&&height>0)||!span||span.zMax<=span.zMin){state.omitted++;return;}
@@ -94,12 +95,15 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
    if(!barrels.has(key)){if(!shapeBudget())return;barrels.set(key,{outline,span,records:[]});}barrels.get(key).records.push(record);
   }
   for(const via of board.vias){if(!take(via))continue;const span=plan.viaSpans.get(via.id);if(!span){state.omitted++;continue;}barrel(via,span);state.vias++;
-   // Annuli exist only at the saved span endpoints, never outside blind/buried spans.
-   for(const name of new Set([span.from,span.to])){const layer=plan.byLayer.get(name),outline=nativePadOutline({shape:'circle',width:via.size,height:via.size,drill:via.drill,drillShape:'circle'});if(!layer||!outline)continue;
-    const key=JSON.stringify([name,outline]);if(!annuli.has(key)){if(!shapeBudget())continue;annuli.set(key,{outline,layer,records:[]});}annuli.get(key).records.push(via);
+   const outlineKey=JSON.stringify([via.size,via.drill]);
+   if(!viaOutlines.has(outlineKey))viaOutlines.set(outlineKey,nativePadOutline({shape:'circle',width:via.size,height:via.size,drill:via.drill,drillShape:'circle'}));
+   const outline=viaOutlines.get(outlineKey);
+   if(!outline)continue;
+   for(const name of span.annulusLayers || [span.from,span.to]){const layer=plan.byLayer.get(name);if(!layer)continue;
+    const key=JSON.stringify([name,outlineKey]);if(!annuli.has(key)){if(!shapeBudget())continue;annuli.set(key,{outline,layer,records:[]});}annuli.get(key).records.push(via);
    }
   }
-  for(const pad of connectedPads){if(pad.nativeType!=='thru_hole'||!(pad.drill>0)||!take(pad))continue;const front=plan.byLayer.get('F.Cu'),back=plan.byLayer.get('B.Cu');if(!front||!back)continue;barrel(pad,{zMin:back.z,zMax:front.z,from:'F.Cu',to:'B.Cu'},true);state.platedPads++;}
+  for(const pad of visiblePads){if(pad.nativeType!=='thru_hole'||!(pad.drill>0)||!take(pad))continue;const front=plan.byLayer.get('F.Cu'),back=plan.byLayer.get('B.Cu');if(!front||!back)continue;barrel(pad,{zMin:back.z,zMax:front.z,from:'F.Cu',to:'B.Cu'},true);state.platedPads++;}
   for(const batch of annuli.values()){const placement=placementFor(batch.layer);instances(new THREE.ExtrudeGeometry(shapeFor(batch.outline),{depth:placement.thickness,bevelEnabled:false,curveSegments:8}),batch.records,batch.layer.name,(object,record)=>{const[x,y]=world(record.at);object.position.set(x,y,placement.base);},'via');}
   for(const batch of barrels.values()){const mesh=instances(drillWallGeometry(THREE,batch.outline,batch.span.zMax-batch.span.zMin),batch.records,batch.span.from,(object,record)=>{const[x,y]=world(record.at);object.rotation.z=(record.rotation||0)*Math.PI/180;const[dx,dy]=record.drillOffset||[0,0],c=Math.cos(object.rotation.z),s=Math.sin(object.rotation.z);object.position.set(x+dx*c+dy*s,y+dx*s-dy*c,batch.span.zMin);},'barrel');if(mesh)mesh.userData.explodeSpan=batch.span;}
   state.active=state.tracks+state.pads+state.vias+state.platedPads+state.fills+state.boundaries>0;group.visible=state.active;
@@ -109,12 +113,12 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
   return snapshot();
  }
  function withMotionDetail(render){
-  // Keep routes, pads, annuli and saved outlines during a gesture. Filled
-  // planes and bore walls return at settle, or remain for a plane-only net.
+  // Keep complete via transitions with the selected routes during motion.
+  // Filled planes return at settle, or remain for a plane-only net.
   if(!state.tracks&&!state.pads&&!state.vias)return render();
   const hidden=[];
   for(const object of group.children){
-   if(object.visible&&(object.userData.record?.filled||object.userData.explodeSpan)){
+   if(object.visible&&object.userData.record?.filled){
     object.visible=false;hidden.push(object);
    }
   }

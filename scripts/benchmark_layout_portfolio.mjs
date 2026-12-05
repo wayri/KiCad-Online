@@ -74,7 +74,8 @@ try{
    KiCadPCBRenderer.hydrateZonePoints(design);
    const viewer=KiCadOwnedCanvas.mount(host,{dark:true,pcb:true,worksheet:true});
    viewer.setDocument(design,path);
-   stats.backend='WebGL2 viewport';
+   stats.backend=host.dataset.renderer==='webgl2'?'WebGL2 viewport':'Canvas2D';
+   if(stats.backend!=='WebGL2 viewport')throw Error('The KiCad Online viewport did not initialize WebGL2');
   }finally{worker.terminate();}
  }else if(engine==='candidate'){
   const {Viewer}=await import('/candidate.js');

@@ -17,3 +17,18 @@ test('part connectivity index preserves path, direct/owner matches, ordering and
  assert.deepEqual(find(model,part),[a,c]);const once=reads;for(let i=0;i<100;i++)assert.deepEqual(find(model,part),[a,c]);assert.equal(reads,once);
  assert.deepEqual(find(model,{...part,kind:'pad'}),[a]);assert.deepEqual(find(model,{...part,path:'b'}),[b]);assert.deepEqual(find({nets:[c]},part),[c]);assert.deepEqual(find(model,null),[]);
 });
+
+test('schematic exclusion records coexist with DNP and skip internal power and PCB records',()=>{
+ const make=(id,flags={})=>({id,reference:id,kind:'symbol',path:'page',position:{x:0,y:0},populated:true,properties:{},...flags});
+ const parts=[
+  make('J1',{populated:false,excludeFromBom:true,bomExclusions:{simulation:true}}),
+  make('J2',{properties:{'Exclude from board':'Yes'},bomExclusions:{position:true}}),
+  make('J3',{kind:'footprint',excludeFromBom:true}),
+  make('#PWR01',{excludeFromBom:true,excludeFromBoard:true}),
+ ];
+ const overlay=populationOverlayCache()(parts,{objects:parts},'default','page');
+ assert.deepEqual(overlay.map(({item,exclusions})=>[item.reference,exclusions]),[
+  ['J1',['bom','simulation']],['J2',['board','position']],
+ ]);
+ assert.equal(overlay[0].item.populated,false);
+});

@@ -12,9 +12,9 @@
   if(!['light','dark'].includes(inherited))inherited=query.get('uiTheme')||document.body.dataset.uiTheme;
   applyTheme(['light','dark'].includes(inherited)?inherited:document.body.classList.contains('dark')||matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
  }
- const locate=make('button','Locate net'),drawing=make('select'),hoverProbe=make('button','Hover probe in drawing');drawing.setAttribute('aria-label','Drawing for saved signal');locate.title='Highlight the exact saved voltage net in a drawing';$('probeTools').append(drawing,locate);let resultRevision=context.ref;
- function drawingURL(file,net,probeResult,probe={}){
-  const params=new URLSearchParams({...context,ref:resultRevision,file,uiTheme:currentTheme(),...(net?{focusNet:net}:{}),...(probeResult?{probeResult,...probe}:{})});
+ const locate=make('button','Locate net'),drawing=make('select'),hoverProbe=make('button','Probe in drawing');drawing.setAttribute('aria-label','Drawing for saved signal');locate.title='Highlight the exact saved voltage net in a drawing';$('probeTools').append(drawing,locate);let resultRevision=context.ref;
+ function drawingURL(file,net,probeResult,probe={},snapshot=resultRevision){
+  const params=new URLSearchParams({...context,ref:snapshot,file,uiTheme:currentTheme(),...(net?{focusNet:net}:{}),...(probeResult?{probeResult,...probe}:{})});
   return chrome.runtime.getURL('browser-viewer.html')+'?'+params;
  }
  async function locateSignal(signal,announce){try{
@@ -27,24 +27,36 @@
  drawing.hidden=nativeEditor;
  hoverProbe.type='button';hoverProbe.hidden=true;
  $('probeTools').append(hoverProbe);
- function openProbeDrawing(path,file=drawing.value,probe={}){
-  if(!file)throw Error('Choose a schematic or PCB drawing first.');
-  if(globalThis.KiCadLocalRuntime)globalThis.KiCadLocalWorkspace.openDrawing(file,{probeResult:path,...probe});
-  else window.open(drawingURL(file,null,path,probe),'_blank','noopener');
+ const workspaceProbe=query.get('workspaceProbe')==='1'&&parent!==window;
+ const isSchematic=file=>/\.(?:kicad_sch|sch|schdoc)$/i.test(file||'');
+ function openProbeDrawing(path,file=drawing.value,probe={},focusNet=null,snapshot=resultRevision){
+  const requested=isSchematic(file)?file:null;
+  if(workspaceProbe){
+   parent.postMessage({type:'kicad-review:probe-simulation',file:requested,path,snapshot,probe,focusNet},location.origin);
+   return;
+  }
+  const schematics=[...drawing.options].map(option=>option.value).filter(isSchematic);
+  const stem=file?.replace(/\.[^.]+$/,'');
+  const schematic=requested||schematics.find(candidate=>candidate.replace(/\.[^.]+$/,'')===stem)||(schematics.length===1?schematics[0]:null);
+  if(!schematic)throw Error('Choose a schematic to probe.');
+  if(globalThis.KiCadLocalRuntime)globalThis.KiCadLocalWorkspace.openDrawing(schematic,{probeResult:path,...probe,...(focusNet?{netName:focusNet}:{})});
+  else location.assign(drawingURL(schematic,focusNet,path,probe,snapshot));
  }
- hoverProbe.onclick=()=>{
-  try{
+ function activeProbe(){
    const state=simulation?.getState();
    const active=state?.tabs.find(tab=>tab.id===state.activeTabId),binding=active?.binding;
    const path=binding?.path||report?.path;
    const cursor=state?.cursors?.A||state?.cursors?.B;
    const probe={};
    if(binding)probe.probePlot=String(binding.plotIndex);
-   if(Number.isFinite(cursor?.x)&&(active?.sweepIndex>=0||!active?.hasMultipleSweeps)){
-    probe.probeX=String(cursor.x);
-    if(active?.sweepIndex>=0)probe.probeSweep=String(active.sweepIndex);
-   }
+   if(active?.sweepIndex>=0)probe.probeSweep=String(active.sweepIndex);
+   if(Number.isFinite(cursor?.x)&&(probe.probeSweep!==undefined||!active?.hasMultipleSweeps))probe.probeX=String(cursor.x);
    if(!path||/\.wbk$/i.test(path))throw Error('Choose a saved waveform for this workbook tab first.');
+   return {path,probe};
+ }
+ hoverProbe.onclick=()=>{
+  try{
+   const {path,probe}=activeProbe();
    openProbeDrawing(path,drawing.value,probe);
   }catch(error){$('status').textContent=error.message;}
  };
@@ -215,7 +227,7 @@
     familyFilter.value='all';filterFiles(path);
     return load(path,viewMode);
    },
-   linkDrawing:!nativeEditor&&!rootAndroid()&&context.repository&&!localFiles?(path)=>openProbeDrawing(path):undefined
+   linkDrawing:!nativeEditor&&!rootAndroid()&&context.repository&&!localFiles?(path,snapshot)=>openProbeDrawing(path,drawing.value,{},null,snapshot):undefined
   });
  }
  function sourceFamily(path){return knownFamilies.get(path)||KiCadAnalysisData.family(path);}
@@ -268,10 +280,17 @@
    files:[{path,content}],theme:currentTheme(),allowLocalFiles:false,preloadedResult:workbook?null:report,
    persistenceKey:JSON.stringify([context.provider||'github',context.host||'',context.repository||'',resultRevision||'']),
    selectionLabel:'Probe drawing',probeTarget:nativeEditor||!canLocate?null:$('simulationDrawing'),
-   onSelect:canLocate?signal=>locateSignal(signal,text=>{
-    if(disposed||generation!==ticket)return;
-    $('simulationStatus').textContent=text;$('simulationStatus').hidden=false;
-   }):undefined,
+   onSelect:canLocate?signal=>{
+    const announce=text=>{
+     if(disposed||generation!==ticket)return;
+     $('simulationStatus').textContent=text;$('simulationStatus').hidden=false;
+    };
+    if(nativeEditor||rootAndroid()||signal.quantity!=='voltage'||!signal.net)return locateSignal(signal,announce);
+    try{
+     const {path:resultPath,probe}=activeProbe();
+     openProbeDrawing(resultPath,signal.sourcePath||drawing.value,probe,signal.net);
+    }catch(error){announce(error.message);}
+   }:undefined,
    resultSources:[...sources].map(path=>({path})),
    async readResult(path){
     if(disposed||generation!==ticket||!sources.has(path))throw Error('Choose a saved waveform from this project.');

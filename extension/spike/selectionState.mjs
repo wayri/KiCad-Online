@@ -28,12 +28,19 @@ export function selectionMatcher(selection = {}, board = {}) {
 export function pickSavedGeometry(raycaster, native, revealed, mode) {
   const pick = objects => {
     if (!objects.length) return null;
+    let footprintPad=null;
     for (const hit of raycaster.intersectObjects(objects, false)) {
       const {records, record} = hit.object.userData;
       const saved = records?.[hit.instanceId] || record;
-      if (selectableRecord(saved, mode)) return {hit, record:saved};
+      if (!selectableRecord(saved, mode)) continue;
+      const result={hit,record:saved};
+      if(mode==='part'&&selectableRecord(saved,'pin')){
+        footprintPad??=result;
+        continue;
+      }
+      return footprintPad&&footprintPad.record.ref!==saved.ref?footprintPad:result;
     }
-    return null;
+    return footprintPad;
   };
   const source = pick(native);
   if (source && source.record.type !== 'Board') return source;
@@ -86,7 +93,7 @@ export function selectableRecord(record, mode = 'all') {
   const terminal = record.type === 'Pad' || (typeof record.ref === 'string' && typeof record.name === 'string' && Array.isArray(record.at) && Number.isFinite(record.width) && Number.isFinite(record.height));
   if (mode === 'pin') return terminal;
   if (mode === 'object') return terminal || !(record.type === 'Component' || typeof record.library === 'string');
-  if (mode === 'part') return !terminal && (record.type === 'Component' || typeof record.library === 'string');
+  if (mode === 'part') return terminal || record.type === 'Component' || typeof record.library === 'string';
   if (mode === 'net') return typeof record.net === 'string' && Boolean(record.net);
   return true;
 }

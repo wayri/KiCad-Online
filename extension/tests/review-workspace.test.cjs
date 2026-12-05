@@ -484,10 +484,10 @@ test('Android selected-commit export and copy stop when import leaves the previo
 });
 test('Objects view filter persists choices, applies both renderers and resets independently of layer controls',async()=>{
  const saved=[],view=workspaceRuntime(async()=>[],{chromeStorage:{get:async()=>({}),set:async value=>saved.push(value)}});view.load();const canvasCalls=[],sceneCalls=[];view.canvas.setObjectVisibility=value=>canvasCalls.push(JSON.parse(JSON.stringify(value)));
- const pads=view.get('objectVisibility-pads');pads.checked=false;pads.onchange();assert.deepEqual(canvasCalls.at(-1),{hiddenTypes:['pads'],side:'all'});assert.equal(view.get('objectVisibilityAll').indeterminate,true);assert.equal(view.get('objectVisibility-rooms').disabled,true);assert.equal(view.get('objectVisibility-bodies').disabled,true);
- view.get('objectSide-bottom').click();assert.equal(canvasCalls.at(-1).side,'bottom');
- view.workspace.setScene({setPopulation(){},setSelection(){},setObjectVisibility(value){sceneCalls.push(JSON.parse(JSON.stringify(value)));return{supportedTypes:['pads','bodies']};}});assert.deepEqual(sceneCalls.at(-1),{hiddenTypes:['pads'],side:'bottom'});assert.equal(view.get('objectVisibility-bodies').disabled,false);assert.equal(view.get('objectVisibility-texts').disabled,true);
- view.workspace.setScene(null);assert.equal(view.get('objectVisibility-texts').disabled,false);view.get('objectVisibilityAll').checked=true;view.get('objectVisibilityAll').onchange();assert.deepEqual(canvasCalls.at(-1).hiddenTypes,[]);assert.equal(canvasCalls.at(-1).side,'bottom');assert.ok(saved.length>=3);
+ const pads=view.get('objectVisibility-pads');pads.checked=false;pads.onchange();assert.deepEqual(canvasCalls.at(-1),{hiddenTypes:['pads'],side:'all',mounting:'all'});assert.equal(view.get('objectVisibilityAll').indeterminate,true);assert.equal(view.get('objectVisibility-rooms').disabled,true);assert.equal(view.get('objectVisibility-bodies').disabled,true);
+ view.get('objectMounting-tht').click();assert.equal(canvasCalls.at(-1).mounting,'tht');assert.equal(view.get('objectMounting-tht').attributes['aria-pressed'],'true');
+ view.workspace.setScene({setPopulation(){},setSelection(){},setObjectVisibility(value){sceneCalls.push(JSON.parse(JSON.stringify(value)));return{supportedTypes:['pads','bodies']};}});assert.deepEqual(sceneCalls.at(-1),{hiddenTypes:['pads'],side:'all',mounting:'tht'});assert.equal(view.get('objectVisibility-bodies').disabled,false);assert.equal(view.get('objectVisibility-texts').disabled,true);
+ view.workspace.setScene(null);assert.equal(view.get('objectVisibility-texts').disabled,false);view.get('objectVisibilityAll').checked=true;view.get('objectVisibilityAll').onchange();assert.deepEqual(canvasCalls.at(-1).hiddenTypes,[]);assert.equal(canvasCalls.at(-1).mounting,'tht');view.get('objectMounting-smd').click();assert.equal(canvasCalls.at(-1).mounting,'smd');view.get('objectMounting-all').click();assert.equal(canvasCalls.at(-1).mounting,'all');assert.ok(saved.length>=5);
 });
 test('fork UI separates the destination review branch and sends no write before explicit creation',async()=>{
  let actions;const messages=[],sha='c'.repeat(40),view=workspaceRuntime(async message=>{messages.push(message);return{url:'https://github.com/account/fork',created:true};},{vscode:{canOpenHistorical:true,collaboration:{provider:'github',repository:'account/source'}},repositoryExplorer:{open:options=>{actions=options;}}});view.load();view.get('openRepositoryExplorer').click();actions.onForkRevision(sha);
@@ -1345,6 +1345,11 @@ test('resizing unified Comments changes the containing dock width',()=>{
   handle.dispatchEvent(uiEvent('keydown',{key:'End'}));
   assert.equal(inspector.style['--comments-resized-width'],'560px');
   assert.equal(handle.getAttribute('aria-valuenow'),'560');
+  const pin=view.get('workspacePin-right');
+  if(pin.getAttribute('aria-pressed')!=='true')pin.click();
+  handle.dispatchEvent(uiEvent('keydown',{key:'End'}));
+  assert.equal(inspector.style['--comments-resized-width'],'920px');
+  assert.equal(handle.getAttribute('aria-valuemax'),'920');
  }finally{view.workspace.dispose();}
 });
 test('three pinned panes retain drawing width and reuse width resizing',()=>{
@@ -2048,6 +2053,31 @@ test('photo schematic matching follows the saved symbol path and forwards exact 
  assert.equal(requested.filter(m=>m.type==='project-file').length,2);assert.ok(requested.filter(m=>m.type==='project-file').every(m=>m.repository==='wayri/fixture'&&m.ref==='main'));view.workspace.dispose();
 });
 
+test('schematic exclusion badges appear only for the hovered symbol and leave DNP crosses visible',()=>{
+ const source=`(kicad_sch
+  (lib_symbols (symbol "Device:R" (symbol "R_0_1" (rectangle (start -3 -1) (end 3 1) (stroke (width 0.2) (type default)) (fill (type none))))))
+  (symbol (lib_id "Device:R") (at 30 40 0) (unit 1) (dnp yes) (in_bom no) (on_board no) (exclude_from_sim yes) (in_pos_files no) (uuid "excluded") (property "Reference" "R1"))
+  (symbol (lib_id "Device:R") (at 45 40 0) (unit 1) (in_bom no) (uuid "other") (property "Reference" "R2")))`;
+ const view=workspaceRuntime(undefined,{pcb:false,files:[{path:'root.kicad_sch',content:source}]});
+ try{
+  view.load();
+  const overlay=view.get('reviewOverlay'),badges=()=>overlay.querySelector('.schematic-exclusion-markers');
+  const move=(uuid)=>{const hit=view.canvas.primitives.find(p=>p.uuid===uuid&&p.kind==='symbol'&&p.type!=='text');
+   view.canvas.query=(_at,_radius,accept)=>hit&&(!accept||accept(hit))?[hit]:[];
+   view.canvas.canvas.dispatchEvent(uiEvent('pointermove',{clientX:30,clientY:40,buttons:0,pointerType:'mouse'}));
+  };
+  assert.equal(badges(),null);
+  assert.ok(overlay.querySelector('.dnp-cross'));
+  assert.ok(overlay.querySelector('.schematic-exclusion-outline'));
+  move('excluded');assert.equal(badges()?.getAttribute('data-symbol-exclusions'),'R1');assert.equal(badges().children.length,4);
+  view.workspace.draw();assert.equal(badges()?.getAttribute('data-symbol-exclusions'),'R1');
+  move('other');assert.equal(badges()?.getAttribute('data-symbol-exclusions'),'R2');assert.equal(badges().children.length,1);
+  move(null);assert.equal(badges(),null);
+  move('excluded');view.canvas.canvas.dispatchEvent(new Event('pointerleave'));assert.equal(badges(),null);
+  assert.ok(overlay.querySelector('.dnp-cross'));
+ }finally{view.workspace.dispose();}
+});
+
 test('DNP crosses stay square and follow symbol-body size through zoom and rotation',()=>{
  const source=`(kicad_sch
   (lib_symbols (symbol "Device:R" (symbol "R_0_1" (rectangle (start -3 -1) (end 3 1) (stroke (width 0.2) (type default)) (fill (type none))))))
@@ -2707,14 +2737,14 @@ test('property field action opens a source-bound draft and saves field context o
  const saved=calls.find(m=>m.type==='comment-save').comment;assert.equal(saved.anchor.reference,'R1');assert.equal(saved.anchor.file,'board.kicad_pcb');assert.equal(saved.anchor.reviewTarget.surface,'property');assert.equal(saved.anchor.reviewTarget.field,'Value');assert.ok(saved.anchor.position);view.workspace.dispose();
 });
 
-test('PCB part picks focus their saved side with full board colors and only net picks activate X-ray',()=>{
+test('PCB footprint picks focus their saved side with mild context dimming while net picks activate X-ray',()=>{
  const source='(kicad_pcb (net 1 "SIGNAL") (footprint "R" (layer "B.Cu") (at 30 40) (uuid fp) (property "Reference" "R1") (pad "1" smd rect (at 1 0) (size 2 2) (layers "B.Cu") (net 1 "SIGNAL") (uuid pad))))';
  const view=workspaceRuntime(undefined,{source,savedPreferences:{'kicad:keep-context-colors:v2':'true'}});view.load();
  const part=()=>view.get('objectList').children.find(row=>row.textContent.includes('R1'));
  const net=()=>view.get('netList').children[0].click();
  net();assert.equal(view.canvas.highlightMode,'dim');
  view.canvas.viewport.camera.flipped=false;
- part().click();assert.equal(view.canvas.highlightMode,'bright');
+ part().click();assert.equal(view.canvas.highlightMode,'part-focus');
  assert.equal(view.canvas.viewport.camera.flipped,true);
  assert.ok(Math.abs(view.canvas.viewport.camera.center.x-31)<.001);
  assert.ok(Math.abs(view.canvas.viewport.camera.center.y-40)<.001);
@@ -2724,12 +2754,15 @@ test('PCB part picks focus their saved side with full board colors and only net 
  net();assert.equal(presentations.at(-1).style.dim,true);
  assert.equal(presentations.at(-1).selection.netNames[0],'SIGNAL');
  assert.equal(focuses.length,0);
- view.workspace.select3D({uuid:'fp',ref:'R1',type:'Component'});
+ view.get('selectionMode').value='part';
+ view.workspace.select3D({uuid:'pad',ref:'R1',type:'Pad',pinNumber:'1',net:'SIGNAL'});
  assert.equal(presentations.at(-1).style.dim,false);
+ assert.equal(presentations.at(-1).style.partFocus,true);
+ assert.deepEqual(Array.from(presentations.at(-1).selection.uuids),['fp']);
  assert.equal(presentations.at(-1).selection.references[0],'R1');
  assert.equal(presentations.at(-1).selection.netNames.length,0);
  assert.equal(focuses.length,1);assert.equal(focuses[0].options.side,'back');
- view.workspace.setScene(null);assert.equal(view.canvas.highlightMode,'bright');view.workspace.dispose();
+ view.workspace.setScene(null);assert.equal(view.canvas.highlightMode,'part-focus');view.workspace.dispose();
 });
 
 test('net color choice persists independently of context dimming and reaches the 3D host',()=>{
@@ -3173,7 +3206,7 @@ test('drawing download opens one compact modal without replacing the drawing',()
  const format=body.children[0].children[1],extent=body.children[1].children[0];
  assert.equal(format.focused,true);
  assert.deepEqual(format.children.map(option=>option.value),['project','files','pdf','png']);
- assert.deepEqual(extent.children.map(option=>option.value),['project','schematic','selected','current']);
+ assert.deepEqual(extent.children.map(option=>option.value),['project','schematic','selected','loaded','current']);
  assert.deepEqual(footer.children.map(button=>button.textContent),['BoM CSV…','Download']);
  assert.equal(host.hidden,false);
  dialog.children[0].children[1].click();

@@ -94,3 +94,11 @@ test('missing pad IDs remain distinct across duplicate pin numbers and modules',
  const details=padSourceDetails(ast);
  assert.deepEqual(ids.map(id=>details.get(id).drillWidth),[undefined,1.2,1.05]);
 });
+
+test('saved mounting classification follows the footprint onto its native 3D pad records',async()=>{
+ const {sourceSelectionRecords}=await import('../spike/sourceSelection.mjs'),renderer=require('../pcb-renderer.js');
+ const ast=diff.parse('(kicad_pcb (footprint "Hybrid" (uuid "part-a") (attr through_hole) (pad "1" smd rect (uuid "pad-a"))) (footprint "Hybrid" (uuid "part-b") (pad "1" smd rect) (pad "2" thru_hole circle)))');
+ const result=sourceSelectionRecords(ast,{components:[{id:'part-a'},{id:'part-b'}],pads:[{id:'pad-a'},{id:'display-pad:1:0'},{id:'display-pad:1:1'}]},renderer.firstCopperPadNumber,renderer.footprintMounting);
+ assert.deepEqual(result.components.map(record=>record.footprintMounting),['tht','mixed']);
+ assert.deepEqual(result.pads.map(record=>record.footprintMounting),['tht','mixed','mixed']);
+});

@@ -23,7 +23,7 @@ test('board fabrication counts and straight length use saved source only',()=>{
 const b=api.board('(kicad_pcb (general(thickness 1.6))(footprint "x"(pad "1" smd rect)(pad "2" thru_hole circle(drill 1)))(segment(start 0 0)(end 3 4))(arc(start 0 0)(mid 1 1)(end 2 0))(via(at 2 2)))');assert.equal(b.pads,2);assert.equal(b.drilledPads,1);assert.equal(b.smdPads,1);assert.equal(b.throughHolePads,1);assert.equal(b.straightTrackLengthMm,5);assert.equal(b.arcs,1);assert.equal(b.vias,1);assert.equal(b.boardThicknessMm,1.6);
 });
 test('unsupported and malformed data are bounded or explicitly omitted',()=>{
-assert.throws(()=>api.board('x'.repeat(8*1024*1024+1)),/8 MiB/);assert.throws(()=>api.board('(kicad_sch)'),/saved PCB/);assert.equal(api.polygonArea([{x:Infinity,y:0},{x:1,y:0},{x:0,y:1}]),null);assert.equal(api.polygonArea([{x:0,y:0}]),null);const b=api.board('(kicad_pcb(zone(polygon(pts(xy 0 0)(xy 1 1)))))');assert.equal(b.zones[0].valid,false);assert.match(b.warnings.join(' '),/invalid polygon.*no saved filled/);
+assert.throws(()=>api.board('(kicad_sch)'),/saved PCB/);assert.equal(api.polygonArea([{x:Infinity,y:0},{x:1,y:0},{x:0,y:1}]),null);assert.equal(api.polygonArea([{x:0,y:0}]),null);const b=api.board('(kicad_pcb(zone(polygon(pts(xy 0 0)(xy 1 1)))))');assert.equal(b.zones[0].valid,false);assert.match(b.warnings.join(' '),/invalid polygon.*no saved filled/);
 });
 test('arc lengths cover semicircles, major sweeps, reversal and translated origins',()=>{
  const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-8,`${actual} != ${expected}`);
@@ -52,4 +52,17 @@ test('BoM field totals keep currency buckets distinct and normalize power to wat
  const power=fieldMetric(rows,'Power (mW)','power');
  assert.equal(power.totals[0].unit,'W');assert.ok(Math.abs(power.totals[0].amount-0.25025)<1e-12);
  assert.equal(power.invalid,1);assert.equal(power.missing,1);
+});
+
+test('large saved pours retain routing and zone metrics beyond the old size and vertex cutoffs',()=>{
+ const contour='(xy 0.0000 0.0000)(xy 3.0000 0.0000)(xy 3.0000 4.0000)(xy 0.0000 4.0000)'.repeat(120000);
+ const source='(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal) (31 "B.Cu" signal))'+
+   '(net 1 "SIG") (segment (start 0 0) (end 3 4) (width .2) (layer "F.Cu") (net "SIG"))'+
+   '(zone (layer "F.Cu") (filled_polygon (layer "F.Cu") (pts '+contour+'))))';
+ assert.ok(source.length>8*1024*1024);
+ const result=api.board(source);
+ assert.deepEqual(result.layerFill,[{layer:'F.Cu',areaMm2:1440000}]);
+ assert.deepEqual(result.trackArea,[{layer:'F.Cu',areaMm2:1}]);
+ assert.deepEqual(result.layerTracks,[{layer:'F.Cu',lengthMm:5}]);
+ assert.deepEqual(result.narrowestTracks,[{layer:'F.Cu',widthMm:.2,net:'SIG'}]);
 });

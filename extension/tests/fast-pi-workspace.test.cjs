@@ -126,6 +126,46 @@ test('mounted Fast PI picks contacts, passes named nets and reviewed stackup to 
  search=picker.querySelector('input');search.value='J1';search.oninput();picker.querySelector('.fast-pi-contact-option').onclick();
  assert.equal(body.querySelector('.fast-pi-contact-picker'),undefined);assert.match(choose.querySelector('.fast-pi-status').textContent,/Contacts set/);
  chooseSession.dispose();assert.equal(body.querySelector('.fast-pi-contact-picker'),undefined);assert.equal(handlers.size,0);
+ const tracePath='trace.kicad_pcb';
+ const traceSource=`(kicad_pcb (version 20260206) (general (thickness 1.6)) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+  (setup (stackup (layer "B.Cu" (thickness .018))))
+  (footprint "source" (at 1 2) (property "Reference" "A1")
+    (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill .4) (layers "*.Cu") (net "VCC")))
+  (footprint "load" (at 8 2) (property "Reference" "B1")
+    (pad "2" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "VCC")))
+  (segment (start 1 2) (end 4 2) (width .5) (layer "B.Cu") (net "VCC"))
+  (via (at 4 2) (size .8) (drill .4) (layers "F.Cu" "B.Cu") (net "VCC"))
+  (segment (start 4 2) (end 8 2) (width .5) (layer "F.Cu") (net "VCC")))`;
+ const traceFile={path:tracePath,content:traceSource},traceAst=parse(traceSource);
+ const traceDesign=require('../pcb-renderer.js').build(traceAst,tracePath);
+ const traceView={...view,design:traceDesign,primitives:traceDesign.primitives};
+ const {analyze,createRouteIndex}=require('../trace-impedance.js');
+ const routeIndex=createRouteIndex(traceAst,traceDesign);
+ const [start,end]=routeIndex.pads('VCC').sort((a,b)=>a.label.localeCompare(b.label)).map(pad=>pad.id);
+ const assumptions={assumedCopperMm:.07,viaPlatingMm:.031};
+ const route=analyze(traceAst,{net:'VCC',routeIndex,endpoints:{start,end},...assumptions}).primary;
+ const traceSession=context.KiCadFastPIWorkspace.mount({files:[traceFile],currentFile:()=>tracePath,getCanvas:()=>traceView});
+ const tracePanel=traceSession.open();
+ const payload={file:tracePath,fileContent:traceSource,currentA:1.375,assumptions,route};
+ const preTrace=posted;
+ traceFile.content=traceSource+' ';
+ assert.throws(()=>traceSession.runTrace(payload),/PCB changed/);
+ traceFile.content=traceSource;
+ assert.throws(()=>traceSession.runTrace({...payload,route:{...route,startPad:{...route.startPad,uuid:'stale-pad'}}}),/routed pad A1/);
+ assert.equal(posted,preTrace,'a stale calculation must not start a worker');
+ await traceSession.runTrace(payload);
+ await Promise.resolve();
+ assert.equal(posted.options.net,'VCC');
+ assert.equal(posted.options.currentA,1.375);
+ assert.equal(posted.options.sourceVoltageV,0);
+ assert.equal(posted.options.viaPlatingMm,.031);
+ assert.deepEqual([posted.options.source.x,posted.options.source.y,posted.options.source.layer],[1,2,'B.Cu']);
+ assert.deepEqual([posted.options.sink.x,posted.options.sink.y,posted.options.sink.layer],[8,2,'F.Cu']);
+ assert.equal(posted.options.layers[0].thicknessMm,.07);
+ assert.equal(posted.options.layers[1].thicknessMm,.018);
+ assert.match(tracePanel.querySelector('.fast-pi-output').textContent,/Voltage drop/);
+ assert.match(tracePanel.querySelector('.fast-pi-legend').textContent,/V drop/);
+ traceSession.dispose();
  const quickSource=source.slice(0,source.lastIndexOf(')'))+'(zone (net "GND") (layer "F.Cu") (filled_polygon (layer "F.Cu") (pts (xy 0 3) (xy 10 3) (xy 10 4) (xy 0 4)))))',quickAst=parse(quickSource),quickDesign=require('../pcb-renderer.js').build(quickAst,'quick.kicad_pcb'),owned=require('../owned-canvas.js');
  const quickView={...view,draw(){},setNetHighlights(nets){this.netPrimitives=new Set(nets.flatMap(n=>n.primitives));},primitives:quickDesign.primitives,query:p=>quickDesign.primitives.filter(item=>owned.primitiveDistance(item,p)===0),pickDistance:owned.primitiveDistance};
  let activeFile='quick.kicad_pcb',activeScene=null;const quickSession=context.KiCadFastPIWorkspace.mount({files:[{path:activeFile,content:quickSource}],currentFile:()=>activeFile,getCanvas:()=>quickView,getScene:()=>activeScene}),quick=quickSession.open(),tap=(x,y)=>click({target:canvas,clientX:x,clientY:y,preventDefault(){},stopImmediatePropagation(){}});

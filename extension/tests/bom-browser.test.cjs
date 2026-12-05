@@ -154,3 +154,21 @@ test('Parts only can filter assembly differences before grouping and show newly 
  assert.equal(filter.checked,false);
  assert.deepEqual(references(),['R1','R2','R3','R4']);
 });
+
+test('native parts load and stay usable while saved-file discovery is pending',async()=>{
+ let completeInventory,completeDrawing,loads=0;
+ const h=harness([],{
+  inventory:()=>new Promise(resolve=>{completeInventory=resolve;}),
+  loadDrawing:()=>{loads++;return new Promise(resolve=>{completeDrawing=resolve;});},
+ });
+ const ready=h.api.show();
+ await new Promise(setImmediate);
+ assert.equal(typeof completeInventory,'function');
+ walk(h.holder).find(node=>node.textContent==='Drawing parts').click();
+ completeDrawing({objects:[{kind:'footprint',path:'board.kicad_pcb',reference:'R1',properties:{Value:'10k'}}]});
+ await new Promise(setImmediate);
+ assert.equal(loads,1);
+ assert.ok(walk(h.holder).some(node=>node.textContent==='10k'));
+ completeInventory({files:[]});
+ await ready;
+});

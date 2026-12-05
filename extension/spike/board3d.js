@@ -37,6 +37,10 @@ const layerThreeColor = name => Number.parseInt(globalThis.KiCadLayerColors.hexF
 import { viewportSceneIdentity } from "@spike/viewportScenePolicy";
 import { populationMask, uniqueComponentIndexes } from "./componentState.mjs";
 import { footprintProxies } from "./footprintProxies.mjs";
+import {createFootprintFocus} from './footprintFocus.mjs';
+import {LineSegments2} from 'three/addons/lines/LineSegments2.js';
+import {LineSegmentsGeometry} from 'three/addons/lines/LineSegmentsGeometry.js';
+import {LineMaterial} from 'three/addons/lines/LineMaterial.js';
 import {createAnchorProjector} from "./projectAnchor.mjs";
 import {sourceCopperPlan} from "./copperStack.mjs";
 import {createNetInspection} from "./netInspection.mjs";
@@ -106,8 +110,10 @@ export function objectVisibilityPolicy(input = {}) {
   const supportedTypes = ['arcs','pads','vias','tracks','fills','polygons','bodies','silkscreen'];
   const hiddenTypes = [...new Set((Array.isArray(input.hiddenTypes)?input.hiddenTypes:[]).filter(type=>typeof type==='string'&&type.length<=40).slice(0,64))];
   const side = ['top','bottom'].includes(input.side)?input.side:'all';
-  return {hiddenTypes,side,supportedTypes,unsupportedTypes:hiddenTypes.filter(type=>!supportedTypes.includes(type)),
-    visible(type,layer){return !hiddenTypes.includes(type)&&!(side==='top'&&layer?.startsWith('B.'))&&!(side==='bottom'&&layer?.startsWith('F.'));}};
+  const mounting = ['smd','tht'].includes(input.mounting)?input.mounting:'all';
+  const mountingVisible=type=>mounting==='all'||type===mounting||type==='mixed';
+  return {hiddenTypes,side,mounting,mountingVisible,supportedTypes,unsupportedTypes:hiddenTypes.filter(type=>!supportedTypes.includes(type)),
+    visible(type,layer,footprintMounting){return !hiddenTypes.includes(type)&&!(side==='top'&&layer?.startsWith('B.'))&&!(side==='bottom'&&layer?.startsWith('F.'))&&(footprintMounting===undefined||mountingVisible(footprintMounting));}};
 }
 
 function pathFor(points, transform) {
@@ -164,7 +170,8 @@ export function mountBoard3D(container, source, options = {}) {
   const initialDark = mechanical ? options.dark === true : options.dark !== false;
   const sourceAST=globalThis.KiCadDesignDiff.parse(source,{compactCopper:true}),savedZones=createSourceZoneIndex(sourceAST),zoneSourceStats=savedZones.stats();
   const board = parseKicadBoard(source,sourceAST,{zonePoints:false});
-  const sourceRecords=sourceSelectionRecords(sourceAST,board,globalThis.KiCadPCBRenderer?.firstCopperPadNumber);board.components=sourceRecords.components;
+  const pcbRenderer=globalThis.KiCadPCBRenderer;
+  const sourceRecords=sourceSelectionRecords(sourceAST,board,pcbRenderer?.firstCopperPadNumber,pcbRenderer?.footprintMounting);board.components=sourceRecords.components;
   const padDetails=padSourceDetails(sourceAST),nativePads=sourceRecords.pads.map(pad=>({...pad,...padDetails.get(pad.uuid||pad.id)}));board.pads=nativePads;
   const geometryDiagnostics=[],zoneBuffers=[];
   if (!board?.bounds || !Number.isFinite(board.width) || !Number.isFinite(board.height)) {
@@ -238,7 +245,8 @@ export function mountBoard3D(container, source, options = {}) {
   const thickness = board.stackup?.filter((layer) => Number.isFinite(layer.thickness))
     .reduce((sum, layer) => sum + layer.thickness, 0) || 1.6;
   const top = thickness / 2, bottom = -top;
-  const copperPlan=sourceCopperPlan(board,sourceAST,thickness);
+  const viaLayers=mechanical?null:globalThis.KiCadPCBRenderer.viaCopperLayers(sourceAST,board.layers);
+  const copperPlan=sourceCopperPlan(board,sourceAST,thickness,viaLayers);
   const scene = new THREE.Scene(); scene.background = new THREE.Color(initialDark ? 0x151820 : mechanical ? 0xffffff : 0xe7ebf1);
   let camera = new THREE.PerspectiveCamera(45, 1, 0.1, Math.max(3000, extent * 30));
   // OrbitControls captures its up basis at construction. Use the board's
@@ -337,7 +345,9 @@ export function mountBoard3D(container, source, options = {}) {
   const explode=createExplodeView(THREE,copperPlan),viaExplode=[],layerInspection=createLayerInspection(copperPlan.layers.map(layer=>layer.name));
   let objectVisibility=objectVisibilityPolicy();
   const visibilityRecords=[],measurementCategories=new WeakMap();
-  const visibilityRecord=(mesh,type,layer)=>{visibilityRecords.push({mesh,type,layer});measurementCategories.set(mesh,type==='arcs'?'tracks':type);mesh.visible=!mechanical&&objectVisibility.visible(type,layer);return mesh;};
+  const visibilityRecord=(mesh,type,layer,mounting)=>{visibilityRecords.push({mesh,type,layer,mounting});measurementCategories.set(mesh,type==='arcs'?'tracks':type);mesh.visible=!mechanical&&objectVisibility.visible(type,layer,mounting);return mesh;};
+  const padMountingVisible=pad=>objectVisibility.mountingVisible(pad.footprintMounting);
+  const silkMountingVisible=primitive=>primitive.footprintMounting===undefined||objectVisibility.mountingVisible(primitive.footprintMounting);
   const arcIds=new Set(sourceAST.filter(node=>Array.isArray(node)&&node[0]==='arc').map(node=>{const id=node.find(value=>Array.isArray(value)&&['uuid','tstamp'].includes(value[0]))?.[1];return typeof id==='object'?id?.quoted:id;}).filter(Boolean));
   const isArc=track=>arcIds.has(track.id)||arcIds.has(track.id?.replace(/:\d+$/,''))||/^track-\d+:\d+$/.test(track.id||'');
   const appearanceRecords=[];let realistic=true,selectionAppearanceReady=false;
@@ -347,7 +357,7 @@ export function mountBoard3D(container, source, options = {}) {
   const appearanceSelect=document.createElement('select');appearanceSelect.setAttribute('aria-label','3D board appearance');
   for(const [value,label]of [['realistic','Realistic'],['layers','Layer colors']]){const option=document.createElement('option');option.value=value;option.textContent=label;appearanceSelect.append(option);}appearanceLabel.append(appearanceSelect);
   const qualityHelp=document.createElement('p');qualityHelp.className='quality-help';qualityHelp.textContent='Sharp prioritizes crisp copper and model edges without ambient occlusion. High adds Studio ambient occlusion at a lower pixel budget. Universal evenly lights both faces and edges without shadows. Linked model availability is shown below the viewport.';const qualityStats=document.createElement('small');qualityStats.setAttribute('aria-label','3D render sampling');qualityStats.className='quality-help';renderingOptions.append(appearanceLabel,qualityLabel,lightingLabel,qualityHelp,qualityStats);
-  function applyAppearance(){if(selectionAppearanceReady)selectionAppearance.restore();const useRealistic=realistic&&explode.get()===0&&!layerInspection.get();for(const record of appearanceRecords){const {mesh,role,layer}=record;
+  function applyAppearance(){if(selectionAppearanceReady)selectionAppearance.restore();const useRealistic=realistic&&explode.get()===0&&!layerInspection.inspecting();for(const record of appearanceRecords){const {mesh,role,layer}=record;
     const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
     if(role==='pads'){for(const material of materials)material.color.setHex(0xffffff);record.pads.forEach((pad,index)=>mesh.setColorAt(index,new THREE.Color(showPinOneMarkers&&pad.pinOne&&pinOneColor?pinOneColor:useRealistic?(padHasMaskOpening(pad,layer)?physicalColors.exposedCopper:physicalColors.coatedCopper):layerThreeColor(layer))));if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;}
     else for(const material of materials)material.color.setHex(useRealistic?physicalColors.coatedCopper:layerThreeColor(layer));
@@ -447,7 +457,10 @@ export function mountBoard3D(container, source, options = {}) {
         silkInitTimer=null;if(!active||contextLost)return;
         try{
           silkscreen=makeSilkscreen(THREE,silk.primitives,board.bounds,copperPlan.byLayer,thickness,modelDiagnostics,renderer.capabilities.getMaxAnisotropy());
-          for(const {mesh,layer} of silkscreen){groupFor(layer).add(mesh);visibilityRecord(mesh,"silkscreen",layer);rememberProbeResources(mesh);probeRegistry.sourceAdded(mesh);}
+          for(const {mesh,layer,setArtworkFilter} of silkscreen){
+            if(objectVisibility.mounting!=='all')setArtworkFilter(silkMountingVisible);
+            groupFor(layer).add(mesh);visibilityRecord(mesh,"silkscreen",layer);rememberProbeResources(mesh);probeRegistry.sourceAdded(mesh);
+          }
           if(silkscreen.length){graphicsHealth.invalidate();invalidate();}
         }catch(error){modelDiagnostics.push("Saved silkscreen could not be rendered: "+error.message);showModelDiagnostics();}
       };
@@ -476,7 +489,21 @@ export function mountBoard3D(container, source, options = {}) {
     const pads = nativePads.filter(item=>item.nativeType!=='np_thru_hole'&&padOnCopper(item,layer))
       .sort((a,b)=>Number(padHasMaskOpening(b,layer))-Number(padHasMaskOpening(a,layer)));
     const batches=new Map(),seenLayerPads=new Set();let omittedPads=0;
-    for(const pad of pads){const exposed=padHasMaskOpening(pad,layer);const dedup=`${Math.round((pad.at?.[0]||0)*1e4)},${Math.round((pad.at?.[1]||0)*1e4)},${Math.round((pad.rotation||0)*100)},${pad.shape},${pad.width},${pad.height},${pad.drill||0}`;if(seenLayerPads.has(dedup))continue;seenLayerPads.add(dedup);const key=JSON.stringify([exposed,pad.shape,pad.width,pad.height,pad.roundrectRatio,pad.drill,pad.drillShape,pad.drillWidth,pad.drillHeight,pad.drillOffset,pad.customAnchor,pad.customPrimitives]);if(!batches.has(key)){const outline=smoothPadOutline(pad);if(!outline||batches.size>=256){omittedPads++;continue;}if(outline.tessellation.limited)geometryDiagnostics.push(`${layer}: a pad contour retains validated geometry because the 0.0025 mm tolerance could not be met within hole-containment/display limits.`);batches.set(key,{outline,exposed,pads:[]});}batches.get(key).pads.push(pad);}
+    for(const pad of pads){
+      const exposed=padHasMaskOpening(pad,layer),mounting=pad.footprintMounting??'unknown';
+      const dedup=`${Math.round((pad.at?.[0]||0)*1e4)},${Math.round((pad.at?.[1]||0)*1e4)},${Math.round((pad.rotation||0)*100)},${pad.shape},${pad.width},${pad.height},${pad.drill||0},${mounting}`;
+      if(seenLayerPads.has(dedup))continue;seenLayerPads.add(dedup);
+      const key=JSON.stringify([exposed,pad.shape,pad.width,pad.height,pad.roundrectRatio,pad.drill,pad.drillShape,pad.drillWidth,pad.drillHeight,pad.drillOffset,pad.customAnchor,pad.customPrimitives]);
+      if(!batches.has(key)){
+        const outline=smoothPadOutline(pad);
+        if(!outline||batches.size>=256){omittedPads++;continue;}
+        if(outline.tessellation.limited)geometryDiagnostics.push(`${layer}: a pad contour retains validated geometry because the 0.0025 mm tolerance could not be met within hole-containment/display limits.`);
+        batches.set(key,{outline,exposed,byMounting:new Map()});
+      }
+      const byMounting=batches.get(key).byMounting;
+      if(!byMounting.has(mounting))byMounting.set(mounting,[]);
+      byMounting.get(mounting).push(pad);
+    }
     if(omittedPads)geometryDiagnostics.push(`${layer}: ${omittedPads} unsupported/ambiguous pad shapes omitted; no rectangular stand-ins were substituted.`);
     const exposedPadMaterial=batches.size?copperCapMaterials(THREE,'pad',{color:0xffffff,...studioMaterials.copper},{logarithmicDepth:true}):null;
     const coatedPadMaterial=batches.size?copperCapMaterials(THREE,'coatedPad',{color:0xffffff,...studioMaterials.copper},{logarithmicDepth:true}):null;
@@ -484,8 +511,10 @@ export function mountBoard3D(container, source, options = {}) {
     for(const [key,batch]of batches){const geometry=padExtrusion(batch.outline,placement.thickness);
       const padMaterial=batch.exposed?exposedPadMaterial:coatedPadMaterial;
       if(batch.exposed)usedExposed=true;else usedCoated=true;
-      const padMesh=makeInstanced(groupFor(layer),geometry,padMaterial,batch.pads,(object,pad)=>{const[x,y]=world(pad.at);object.position.set(x,y,placement.base);object.rotation.z=(pad.rotation||0)*Math.PI/180;},viewportSceneIdentity('copper-pad',layer,key));
-      if(padMesh){visibilityRecord(padMesh,'pads',layer);pickables.push(padMesh);appearanceRecords.push({mesh:padMesh,role:'pads',layer,pads:batch.pads});}
+      for(const [mounting,pads] of batch.byMounting){
+        const padMesh=makeInstanced(groupFor(layer),geometry,padMaterial,pads,(object,pad)=>{const[x,y]=world(pad.at);object.position.set(x,y,placement.base);object.rotation.z=(pad.rotation||0)*Math.PI/180;},viewportSceneIdentity('copper-pad',layer,JSON.stringify([key,mounting])));
+        if(padMesh){visibilityRecord(padMesh,'pads',layer,mounting);pickables.push(padMesh);appearanceRecords.push({mesh:padMesh,role:'pads',layer,pads});}
+      }
     }
     if(exposedPadMaterial&&!usedExposed)exposedPadMaterial.forEach(m=>m.dispose());
     if(coatedPadMaterial&&!usedCoated)coatedPadMaterial.forEach(m=>m.dispose());
@@ -514,7 +543,7 @@ export function mountBoard3D(container, source, options = {}) {
       return null;
     }
     zoneBuffers.push({record,geometry,depth});
-    const useRealistic=realistic&&explode.get()===0&&!layerInspection.get();
+    const useRealistic=realistic&&explode.get()===0&&!layerInspection.inspecting();
     const mesh=zone.filled?new THREE.Mesh(geometry,
       configureCopperDepth(new THREE.MeshStandardMaterial({color:useRealistic?physicalColors.coatedCopper:color,metalness:useRealistic?.08:studioMaterials.copper.metalness,roughness:useRealistic?.52:studioMaterials.copper.roughness,side:THREE.DoubleSide,depthWrite:true}),'zone')):
       new THREE.LineLoop(geometry,new THREE.LineBasicMaterial({color:layerThreeColor(layer),transparent:true,opacity:.6}));
@@ -562,7 +591,22 @@ export function mountBoard3D(container, source, options = {}) {
     zoneSliceTimer=setTimeout(stepOuterZones,0);
   }
   const viaBatches=new Map();let omittedVias=0;
-  for(const via of board.vias){const span=copperPlan.viaSpans.get(via.id),outline=smoothPadOutline({shape:'circle',width:via.size,height:via.size,drill:via.drill,drillShape:'circle'});if(!outline||!span){omittedVias++;continue;}const key=JSON.stringify([via.size,via.drill,span.zMin,span.zMax]);if(!viaBatches.has(key)){if(viaBatches.size>=128){omittedVias++;continue;}viaBatches.set(key,{outline,span,vias:[]});}viaBatches.get(key).vias.push(via);}
+  for(const via of board.vias){
+    const span=copperPlan.viaSpans.get(via.id);
+    const key=span&&JSON.stringify([via.size,via.drill,span.zMin,span.zMax]);
+    if(!key){omittedVias++;continue;}
+    if(!viaBatches.has(key)){
+      const outline=smoothPadOutline({shape:'circle',width:via.size,height:via.size,drill:via.drill,drillShape:'circle'});
+      if(!outline||viaBatches.size>=128){omittedVias++;continue;}
+      viaBatches.set(key,{outline,span,vias:[],annuliByLayer:new Map()});
+    }
+    const batch=viaBatches.get(key);
+    batch.vias.push(via);
+    for(const layer of span.annulusLayers){
+      if(!batch.annuliByLayer.has(layer))batch.annuliByLayer.set(layer,[]);
+      batch.annuliByLayer.get(layer).push(via);
+    }
+  }
   if(omittedVias)geometryDiagnostics.push(`${omittedVias} via bodies with unsupported annuli or unknown saved spans omitted.`);
   const viaWallMaterial=viaBatches.size?configureCopperDepth(new THREE.MeshStandardMaterial({color:physicalColors.exposedCopper,...studioMaterials.copper,side:THREE.DoubleSide}),'barrel'):null;
   for(const[key,batch]of viaBatches){const geometry=drillWallGeometry(THREE,smoothDrillOutline({drill:batch.vias[0].drill,drillShape:'circle'}),batch.span.zMax-batch.span.zMin);
@@ -570,11 +614,12 @@ export function mountBoard3D(container, source, options = {}) {
     const mesh=makeInstanced(boardGroup,geometry,viaWallMaterial,batch.vias,(object,via)=>{const[x,y]=world(via.at);object.position.set(x,y,batch.span.zMin);},viewportSceneIdentity('via-barrel',batch.span.from+'-'+batch.span.to,key));if(mesh){visibilityRecord(mesh,'vias',batch.span.through?'through':batch.span.from+'-'+batch.span.to);pickables.push(mesh);viaExplode.push({mesh,span:batch.span});}}
   geometryDiagnostics.push('Outer copper uses saved plan centers/thickness (or the disclosed stackup fallback) with a 0.001 mm outward display offset; the substrate spans the outer copper inner faces. Saved zone fills are opaque zero-height display films inset by the smaller of 0.005 mm or one quarter of the copper thickness. Via bodies show the saved drill wall; plating thickness is not inferred.');
   const viaCapMaterial=viaBatches.size?copperCapMaterials(THREE,'via',{color:physicalColors.exposedCopper,...studioMaterials.copper},{logarithmicDepth:true}):null;
-  // Annuli follow only saved span endpoints, including blind/buried inner layers.
+  // Copper rings use the same layer policy as Layout. Barrel span is independent.
   for(const {name:layer} of copperPlan.layers)for(const [key,batch]of viaBatches){
-    if(batch.span.from!==layer&&batch.span.to!==layer)continue;
+    const vias=batch.annuliByLayer.get(layer);
+    if(!vias)continue;
     const saved=copperPlan.byLayer.get(layer),placement=['F.Cu','B.Cu'].includes(layer)?outerCopperPlacement(layer,thickness,saved.thickness,saved.z):{base:saved.z-saved.thickness/2,thickness:saved.thickness},geometry=padExtrusion(batch.outline,placement.thickness);
-    const cap=makeInstanced(groupFor(layer),geometry,viaCapMaterial,batch.vias,(object,via)=>{const[x,y]=world(via.at);object.position.set(x,y,placement.base);},viewportSceneIdentity('via-annulus',layer,key));
+    const cap=makeInstanced(groupFor(layer),geometry,viaCapMaterial,vias,(object,via)=>{const[x,y]=world(via.at);object.position.set(x,y,placement.base);},viewportSceneIdentity('via-annulus',layer,key));
     if(cap){visibilityRecord(cap,'vias',layer);pickables.push(cap);}
   }
   }
@@ -590,7 +635,7 @@ export function mountBoard3D(container, source, options = {}) {
       const nets=selectionNetNames(selection,board),uuids=new Set(Array.isArray(selection.uuids)?selection.uuids:[]);
       flushPendingZones(entry=>nets.has(entry.zone.net)||uuids.has(entry.zone.id));
     }
-    return rawNetInspectionUpdate(selection,enabled);
+    return rawNetInspectionUpdate(selection,enabled,{mounting:objectVisibility.mounting,padVisible:padMountingVisible});
   };
   scene.add(netInspection.group);
   let dcProbeMode=false;
@@ -635,7 +680,7 @@ export function mountBoard3D(container, source, options = {}) {
     const matrix=new THREE.Matrix4();
     const indexes=Array.isArray(changedIndex)?changedIndex:Number.isInteger(changedIndex)?[changedIndex]:board.components.map((_,index)=>index);
     for(const index of indexes){const part=board.components[index];matrix.copy(componentMatrices[index]);matrix.elements[14]+=explode.componentOffset(part.layer?.startsWith('B.')?'back':'front');componentMesh?.setMatrixAt(index,
-      population[index]&&objectVisibility.visible('bodies',part.layer)&&!modelInventoryPending&&!pendingModelCounts.has(index)&&!loadedModelIndexes.has(index)?matrix:hiddenMatrix);}
+      population[index]&&objectVisibility.visible('bodies',part.layer,part.footprintMounting??'unknown')&&!modelInventoryPending&&!pendingModelCounts.has(index)&&!loadedModelIndexes.has(index)?matrix:hiddenMatrix);}
     // Restoring a fallback after a failed load can expand the instance bounds.
     if (componentMesh) {
       componentMesh.instanceMatrix.needsUpdate = true;
@@ -644,7 +689,7 @@ export function mountBoard3D(container, source, options = {}) {
         componentMesh.computeBoundingBox();
       }
     }
-    const visibleGroup=(index,group)=>{group.visible=population[index]&&objectVisibility.visible('bodies',board.components[index].layer);explode.component(group,board.components[index].layer?.startsWith('B.')?'back':'front');};
+    const visibleGroup=(index,group)=>{const part=board.components[index];group.visible=population[index]&&objectVisibility.visible('bodies',part.layer,part.footprintMounting??'unknown');explode.component(group,part.layer?.startsWith('B.')?'back':'front');};
     if(changedIndex===undefined){for(const [index,group]of modelGroups)visibleGroup(index,group);}
     else for(const index of indexes){const group=modelGroups.get(index);if(group)visibleGroup(index,group);}
     renderer.shadowMap.needsUpdate=true;
@@ -910,9 +955,15 @@ export function mountBoard3D(container, source, options = {}) {
   const closeCompactTools=event=>{const path=event.composedPath();if(!path.includes(moreButton)&&!path.includes(secondaryTools))compactToolbar.close();};
   const escapeCompactTools=event=>{if(event.key==='Escape'&&compactToolbar.open){compactToolbar.close();moreButton.focus();event.preventDefault();event.stopImmediatePropagation();}};
   document.addEventListener('pointerdown',closeCompactTools);shadow.addEventListener('keydown',escapeCompactTools,true);
+  function syncLayerContext(){
+    const opacity=Math.min(explode.substrateOpacity(),layerInspection.substrateOpacity());
+    updateSubstrateMaterials(substrateMaterials,substrate.material,explode.get()>0||layerInspection.inspecting(),opacity);
+    edges.material.opacity=Math.min(.42*(layerInspection.overview()?1:opacity),edges.material.userData.selectionOpacityCap??1);
+    edges.visible=layerInspection.visible('Edge.Cuts');
+  }
   function applyExpand(value,syncSlider=true){if(value>0)flushPendingZones();const wasExpanded=explode.get()>0,amount=explode.set(mechanical?0:value),expanded=amount>0;if(syncSlider)explodeSlider.value=String(Math.round(amount));explodeValue.textContent=Math.round(amount)+'%';for(const [name,group]of copperGroups)explode.layer(group,name);for(const {mesh,span}of viaExplode)explode.barrels(mesh,span);
-    updateSubstrateMaterials(substrateMaterials,substrate.material,expanded||Boolean(layerInspection.get()),Math.min(explode.substrateOpacity(),layerInspection.substrateOpacity()));edges.material.opacity=Math.min(.42*Math.min(explode.substrateOpacity(),layerInspection.substrateOpacity()),edges.material.userData.selectionOpacityCap??1);
-    analysisOverlay?.boardLayerPlacement?.update(analysisOverlay.group);updateComponentVisibility();if(wasExpanded!==expanded)applyAppearance();else {explode.overlay(netInspection.group);selectionGeometry.refreshTransforms();}probeRegistry.forEach(probe=>probe.setExplode?.(amount));clipBounds.setFromObject(boardGroup);const boundsSphere=clipBounds.getBoundingSphere(new THREE.Sphere());fittedRadius=boundsSphere.radius;fittedCenter.copy(boundsSphere.center);updateClipping();renderer.shadowMap.needsUpdate=true;invalidate();return amount;}
+    syncLayerContext();
+    analysisOverlay?.boardLayerPlacement?.update(analysisOverlay.group);syncTraceResistance();updateComponentVisibility();if(wasExpanded!==expanded)applyAppearance();else {explode.overlay(netInspection.group);selectionGeometry.refreshTransforms();footprintFocus.refreshTransforms();}probeRegistry.forEach(probe=>probe.setExplode?.(amount));clipBounds.setFromObject(boardGroup);const boundsSphere=clipBounds.getBoundingSphere(new THREE.Sphere());fittedRadius=boundsSphere.radius;fittedCenter.copy(boundsSphere.center);updateClipping();renderer.shadowMap.needsUpdate=true;invalidate();return amount;}
   let explodeFrame=0;
   function setExplode(value){userAdjustedCamera=true;if(explodeFrame){cancelAnimationFrame(explodeFrame);explodeFrame=0;}return applyExpand(value);}
   explodeSlider.addEventListener('input',()=>{userAdjustedCamera=true;const target=Number(explodeSlider.value),start=explode.get();if(explodeFrame)cancelAnimationFrame(explodeFrame);let began;
@@ -926,17 +977,16 @@ export function mountBoard3D(container, source, options = {}) {
   }
   function applyLayerInspection(){
     const focused=layerInspection.get();
-    if(focused)flushPendingZones(entry=>entry.layer===focused);
+    if(focused||layerInspection.overview())flushPendingZones(entry=>layerInspection.visible(entry.layer));
     userAdjustedCamera=true;
     for(const [name,group]of copperGroups)group.visible=!mechanical&&layerInspection.visible(name);
     syncViaLayerVisibility();
-    parts.visible=layerInspection.partsVisible();
-    const faded=explode.get()>0||Boolean(layerInspection.get());updateSubstrateMaterials(substrateMaterials,substrate.material,faded,Math.min(explode.substrateOpacity(),layerInspection.substrateOpacity()));
-    edges.material.opacity=.42*Math.min(explode.substrateOpacity(),layerInspection.substrateOpacity());if(selectionAppearanceReady)applyAppearance();renderer.shadowMap.needsUpdate=true;invalidate();
+    parts.visible=layerInspection.partsVisible();syncTraceResistance();
+    syncLayerContext();if(selectionAppearanceReady)applyAppearance();renderer.shadowMap.needsUpdate=true;invalidate();
   }
-  const inspectLabel=document.createElement('label'),inspectLayer=document.createElement('select');inspectLabel.append(document.createTextNode('Inspect layer'));inspectLayer.setAttribute('aria-label','Inspect saved copper layer');inspectLayer.title='Choose a copper layer to reveal it through the board and hide component bodies. Return to Assembled board to restore display choices.';
-  for(const [value,label]of [['','Assembled board'],...copperPlan.layers.map(layer=>[layer.name,layer.name])]){const option=document.createElement('option');option.value=value;option.textContent=label;inspectLayer.append(option);}inspectLabel.append(inspectLayer);inspectLabel.hidden=mechanical;layerOptions.append(inspectLabel);inspectLayer.onchange=()=>{layerInspection.focus(inspectLayer.value);applyLayerInspection();};
-  const sidebarLayers=new Set([...copperPlan.byLayer.keys(),...copperGroups.keys()]);
+  const inspectLabel=document.createElement('label'),inspectLayer=document.createElement('select');inspectLabel.append(document.createTextNode('Inspect layer'));inspectLayer.setAttribute('aria-label','Inspect saved copper layer');inspectLayer.title='Choose Copper + Silk to see the layer stack, or choose one copper layer to isolate it. Assembled board restores the opaque substrate.';
+  for(const [value,label]of [['','Assembled board'],['overview','Copper + Silk'],...copperPlan.layers.map(layer=>[layer.name,layer.name])]){const option=document.createElement('option');option.value=value;option.textContent=label;inspectLayer.append(option);}inspectLabel.append(inspectLayer);inspectLabel.hidden=mechanical;layerOptions.append(inspectLabel);inspectLayer.onchange=()=>{const overview=inspectLayer.value==='overview';layerInspection.setPreset(overview?'overview':null);layerInspection.focus(overview?null:inspectLayer.value);applyLayerInspection();};
+  const sidebarLayers=new Set([...copperPlan.byLayer.keys(),...copperGroups.keys(),'Edge.Cuts']);
   const internalLayerControls=[inspectLabel];
   function layerToggle(layer,label){
     const input=toggle(label,true,visible=>{layerInspection.setLayer(layer,visible);applyLayerInspection();});
@@ -944,14 +994,25 @@ export function mountBoard3D(container, source, options = {}) {
   }
   for(const name of explode.layers.filter(name=>!['F.Cu','B.Cu'].includes(name)))layerToggle(name,name);
   for(const [layer,label]of [['F.Cu','Front copper'],['B.Cu','Back copper'],['F.SilkS','Front silkscreen'],['B.SilkS','Back silkscreen']])if(sidebarLayers.has(layer))layerToggle(layer,label);
-  function setLayerView({visibleLayers,focusedLayer}){
+  function setLayerView({visibleLayers,focusedLayer,preset}){
     if(mechanical)return;
     for(const control of internalLayerControls)control.style.display='none';
     const focus=copperPlan.byLayer.has(focusedLayer)?focusedLayer:null;
     const focusChanged=focus!==layerInspection.get();
     const visibilityChanged=layerInspection.setVisibleLayers(visibleLayers);
     if(focusChanged)layerInspection.focus(focus);
-    if(focusChanged||visibilityChanged)applyLayerInspection();
+    const presetChanged=layerInspection.setPreset(preset);
+    if(focusChanged||visibilityChanged||presetChanged)applyLayerInspection();
+  }
+  const mountingSelect=typeof options.onMountingChange==='function'?document.createElement('select'):null;
+  if(mountingSelect&&!mechanical){
+    const label=document.createElement('label');label.append(document.createTextNode('Component mounting'));
+    mountingSelect.setAttribute('aria-label','Component mounting');
+    for(const [value,text] of [['all','Both'],['smd','SMD'],['tht','THT']]){
+      const option=document.createElement('option');option.value=value;option.textContent=text;mountingSelect.append(option);
+    }
+    mountingSelect.onchange=()=>options.onMountingChange(mountingSelect.value);
+    label.append(mountingSelect);layerOptions.append(label);
   }
   toggle('Parts',true,visible=>{layerInspection.setParts(visible);applyLayerInspection();});
   toggle("Full net 3D", true, (enabled) => { fullNet3D=enabled;setSelection(externalSelection); });
@@ -960,7 +1021,7 @@ export function mountBoard3D(container, source, options = {}) {
   let showTerminalLabels=options.showNetNames===true;
   const terminalLabelStatus=document.createElement('p');terminalLabelStatus.className='quality-help';terminalLabelStatus.setAttribute('role','status');terminalLabelStatus.hidden=true;layerOptions.append(terminalLabelStatus);
   const terminalSurfaceZ=layer=>{const saved=copperPlan.byLayer.get(layer),sign=layer==='F.Cu'?1:-1;return (saved?.z??sign*(thickness/2-(saved?.thickness||.035)/2))+sign*((saved?.thickness||.035)/2+.0015)+explode.offset(layer);};
-  const terminalSource={records:mechanical?[]:nativePads,world,top,bottom,surfaceZ:terminalSurfaceZ,layout:padLabels.layout,layerVisible:layer=>groupFor(layer).visible&&objectVisibility.visible('pads',layer)};
+  const terminalSource={records:mechanical?[]:nativePads,world,top,bottom,surfaceZ:terminalSurfaceZ,layout:padLabels.layout,padVisible:padMountingVisible,padVisibilityKey:()=>objectVisibility.mounting,layerVisible:layer=>groupFor(layer).visible&&objectVisibility.visible('pads',layer)};
   const terminalAnnotations=createTerminalAnnotations(THREE,{scene,camera,host:canvasHost,...terminalSource,showNetNames:showTerminalLabels,showTerminalNumbers:options.showTerminalNumbers,onStatus:state=>{
     terminalLabelStatus.hidden=!(state.numbers||state.nets)||state.shown>0&&!state.overlap&&!state.budget&&!state.sourceOmitted;
     terminalLabelStatus.textContent=state.shown?`${state.shown} pad annotations shown${state.overlap?`; ${state.overlap} overlapping labels omitted`:''}${state.budget?`; ${state.budget} omitted by the label/texture budget`:''}${state.sourceOmitted?`; ${state.sourceOmitted} beyond the source-record limit`:''}.`:'Zoom in on the facing copper surface for readable saved pad annotations.';
@@ -1168,18 +1229,21 @@ export function mountBoard3D(container, source, options = {}) {
     if(result?.distance!==undefined)options.onMeasurement?.(result);
   }
   let selected = null;
-  let selectionDim=true;
+  let selectionDim=true,selectionPartFocus=false;
   rememberProbeResources(boardGroup);
   const selectionAppearance=createSelectionAppearance(THREE,()=>{const objects=[];boardGroup.traverse(object=>{if(object.material)objects.push(object);});return objects;});
   selectionAppearanceReady=true;
   const selectionManagedExternally=options.selectionManagedExternally&&typeof options.onSelect==='function';
   const selectionGeometry=createSelectionGeometry(THREE,{scene,objects:()=>pickables,limit:2000,dark:initialDark});
+  const footprintFocus=createFootprintFocus(THREE,{scene,board,world,dark:initialDark,LineSegments2,LineSegmentsGeometry,LineMaterial,
+    surfaceZ:side=>terminalSurfaceZ(side+'.Cu')+(side==='B'?-.04:.04)});
   let externalSelection = {},netHighlightColor='layer';
   const selectionNotice = document.createElement('div'); selectionNotice.className = 'hint'; selectionNotice.style.bottom = '42px'; selectionNotice.hidden = true; stage.append(selectionNotice);
-  function setSelection(selection = {}) {
+  function setSelection(selection = {}, partFocus = selectionPartFocus) {
     graphicsHealth.invalidate();invalidate();
-    if(mechanical){externalSelection={};netInspection.update({},false);netInspection.group.visible=false;selectionAppearance.restore();selectionGeometry.clear();selectionNotice.hidden=true;return {highlighted:0,matched:0,limited:false,mechanical:true};}
+    if(mechanical){externalSelection={};netInspection.update({},false);netInspection.group.visible=false;selectionAppearance.restore();selectionGeometry.clear();footprintFocus.clear();selectionNotice.hidden=true;return {highlighted:0,matched:0,limited:false,mechanical:true};}
     externalSelection = selection || {};
+    selectionPartFocus=partFocus;
     const matches = selectionMatcher(externalSelection, board),netNames=selectionNetNames(externalSelection,board);
     const netState=netInspection.update(externalSelection,fullNet3D);explode.overlay(netInspection.group);
     netInspectionHelp.hidden=!netState.active;
@@ -1187,17 +1251,24 @@ export function mountBoard3D(container, source, options = {}) {
     netInspectionHelp.title=netState.warnings.join('\n');
     hint.textContent=netState.active?'Full net 3D · '+netState.nets.join(', ')+' · '+netState.tracks+' track segments · '+netState.vias+' vias'+(netState.omitted?' · '+netState.omitted+' omitted (see Display)':''):'Drag to orbit · right-drag to pan · wheel to zoom · click to inspect';
     if(netState.active){
-      selectionGeometry.clear();
+      selectionGeometry.clear();footprintFocus.clear();
       selectionNotice.hidden=!netState.omitted;selectionNotice.style.display=netState.omitted?'block':'none';
       selectionNotice.textContent=netState.omitted+' selected primitives omitted; see Display for geometry notes.';
       selectionAppearance.update(matches,selectionDim,{translucent:selectionDim});
       const visible=netState.tracks+netState.pads+netState.vias+netState.platedPads+netState.fills+netState.boundaries;
       return {highlighted:visible,matched:visible,limited:netState.omitted>0||netState.sourceLimited,fullNet3D:true};
     }
-    const state=selectionGeometry.update(matches,{colorForRecord:netHighlightColor==='layer'?record=>record?.layer?layerThreeColor(record.layer):null:null});
+    const netContext=netNames.size>0;
+    let footprintOutlines=0;
+    if(partFocus&&!netContext&&layerInspection.partsVisible()){
+      footprintOutlines=footprintFocus.update(matches,(index,part)=>!loadedModelIndexes.has(index)&&
+        layerInspection.visible(part.layer)&&objectVisibility.visible('footprints',part.layer,part.footprintMounting??'unknown'));
+    }else footprintFocus.clear();
+    const state=selectionGeometry.update(matches,{colorForRecord:netHighlightColor==='layer'&&!footprintOutlines?record=>record?.layer?layerThreeColor(record.layer):null:null});
     selectionNotice.hidden=!state.limited;selectionNotice.textContent=`Showing ${state.highlighted} of ${state.matched} selected source meshes`;selectionNotice.style.display=state.limited?'block':'none';
-    selectionAppearance.update(matches,netNames.size>0&&state.matched>0&&selectionDim,{netContext:netNames.size>0});
-    return state;
+    selectionAppearance.update(matches,(state.matched>0||footprintOutlines>0)&&(netContext?selectionDim:partFocus),
+      {netContext,partFocus,...(footprintOutlines?{footprintFocus:true}:{})});
+    return footprintOutlines?{...state,footprintOutlines}:state;
   }
   function updateNetHighlightColor(value){
     const next=value==='layer'?'layer':'accent';
@@ -1208,17 +1279,18 @@ export function mountBoard3D(container, source, options = {}) {
     return true;
   }
   function clearSelection() {
-    selected = null; inspector.hidden = true; menu.hidden = true; selectionGeometry.clear();
-    if(!selectionManagedExternally)setSelection({});
+    selected = null; inspector.hidden = true; menu.hidden = true; selectionGeometry.clear();footprintFocus.clear();
+    if(!selectionManagedExternally)setSelection({},false);
     options.onSelect?.(null);
   }
   function select(record, point, object, instanceId, gesture) {
     if(mechanical)return;
     const mode=options.getSelectionMode?.()||selectionMode;
     if(!selectionManagedExternally){
-      const part=record.type==='Component'||typeof record.library==='string';
+      const part=record.type==='Component'||typeof record.library==='string'||
+        (!gesture?.individual&&mode==='part'&&componentIndexes.has(record.ref));
       const net=!gesture?.individual&&record.net&&(mode==='net'||!part&&mode==='all');
-      setSelection(net?{netNames:[record.net]}:part?{references:[record.ref]}:{uuids:[record.uuid||record.id]});
+      setSelection(net?{netNames:[record.net]}:part?{references:[record.ref]}:{uuids:[record.uuid||record.id]},!net&&part);
     }
     selected = { record, point: point.clone() };
     options.onSelect?.(record,gesture);
@@ -1320,7 +1392,31 @@ export function mountBoard3D(container, source, options = {}) {
   });
   const resize = sizeViewport;
   const observer = new ResizeObserver(resize); observer.observe(canvasHost); resize();
-  let analysisOverlay = null;
+  let analysisOverlay = null,traceResistanceOverlays=[];
+  function syncTraceResistance(){
+    for(const entry of traceResistanceOverlays){
+      entry.placement.update(entry.overlay.group);
+      entry.overlay.group.visible=layerInspection.visible(entry.placement.layer);
+    }
+  }
+  function clearTraceResistance(){
+    for(const entry of traceResistanceOverlays)entry.overlay.dispose();
+    traceResistanceOverlays=[];
+  }
+  function setTraceResistanceOverlay(surfaces){
+    clearTraceResistance();
+    if(!active||mechanical){invalidate();return false;}
+    try{
+      for(const surface of surfaces){
+        const placement=dcBoardLayerOverlay(surface,copperPlan.byLayer,explode,centerX,centerY);
+        if(!placement)continue;
+        const overlay=createResultOverlay(surface,placement.transform);
+        overlay.mesh.material.depthTest=false;overlay.mesh.material.opacity=.94;overlay.mesh.renderOrder=125;
+        scene.add(overlay.group);traceResistanceOverlays.push({overlay,placement});
+      }
+    }catch(error){clearTraceResistance();throw error;}
+    syncTraceResistance();graphicsHealth.invalidate();invalidate();return Boolean(traceResistanceOverlays.length);
+  }
   const layoutFrame = requestAnimationFrame(() => {
     if (!active) return;
     const w = Math.max(1, canvasHost.clientWidth), h = Math.max(1, canvasHost.clientHeight);
@@ -1371,7 +1467,10 @@ export function mountBoard3D(container, source, options = {}) {
     const moving=!capture&&(cameraMoving||cameraSettling||Boolean(explodeFrame));
     const motionPreview=moving&&selectionDim&&netInspection.group.visible&&(denseContext()||wheelPreview);
     const quickZoom=moving&&wheelPreview&&(graphics.constrained||denseContext()||netInspection.group.visible);
-    const renderRatio=quickZoom?Math.min(fullPixelRatio,.72):fullPixelRatio;
+    // The selected-net preview already removes most draw work. Keep the
+    // desktop drawing buffer allocated when its resolution is already modest.
+    const keepPreviewResolution=motionPreview&&!graphics.constrained&&fullPixelRatio<=1;
+    const renderRatio=quickZoom&&!keepPreviewResolution?Math.min(fullPixelRatio,.72):fullPixelRatio;
     if(renderer.getPixelRatio()!==renderRatio)renderer.setPixelRatio(renderRatio);
     if(measuring)updateMeasurementGraphics();
     if(motionPreview)terminalLabels.visible=false;
@@ -1382,7 +1481,7 @@ export function mountBoard3D(container, source, options = {}) {
     let rendered=false;shaderFailure=false;try{
       if(pipeline&&!moving){pipeline.composer.render();const graphicsError=(modelInventoryPending||pendingModelCounts.size||pendingZoneQueue.length)?gl.NO_ERROR:graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
       else {
-        if(motionPreview)netInspection.withMotionDetail(()=>renderNetMotion(renderer,scene,camera,boardGroup,motionOutline));
+        if(motionPreview)netInspection.withMotionDetail(()=>renderNetMotion(renderer,scene,camera,boardGroup,edges.visible?motionOutline:null));
         else renderer.render(scene,camera);
         if(shaderFailure)throw Error('Board rendering shader failed.');
       }
@@ -1464,18 +1563,25 @@ export function mountBoard3D(container, source, options = {}) {
     objectVisibilityCapabilities(){return {supportedTypes:[...objectVisibility.supportedTypes],unsupportedTypes:['graphics','texts','regions','dimensions','rooms','footprints']};},
     setObjectVisibility(input={}) {
       const next=objectVisibilityPolicy(input||{});
-      if(next.side!==objectVisibility.side||JSON.stringify(next.hiddenTypes)!==JSON.stringify(objectVisibility.hiddenTypes))userAdjustedCamera=true;
+      const mountingChanged=next.mounting!==objectVisibility.mounting;
+      if(mountingChanged||next.side!==objectVisibility.side||JSON.stringify(next.hiddenTypes)!==JSON.stringify(objectVisibility.hiddenTypes))userAdjustedCamera=true;
       objectVisibility=next;
-      for(const {mesh,type,layer}of visibilityRecords)mesh.visible=!mechanical&&objectVisibility.visible(type,layer);
+      if(mountingSelect)mountingSelect.value=next.mounting;
+      if(mountingChanged){
+        clearTimeout(silkRefreshTimer);silkRefreshTimer=null;
+        for(const face of silkscreen)face.setArtworkFilter(next.mounting==='all'?null:silkMountingVisible);
+      }
+      for(const {mesh,type,layer,mounting}of visibilityRecords)mesh.visible=!mechanical&&objectVisibility.visible(type,layer,mounting);
       syncViaLayerVisibility();
       updateComponentVisibility();
       setSelection(externalSelection);
-      return {hiddenTypes:[...objectVisibility.hiddenTypes],side:objectVisibility.side,supportedTypes:[...objectVisibility.supportedTypes],unsupportedTypes:[...objectVisibility.unsupportedTypes]};
+      return {hiddenTypes:[...objectVisibility.hiddenTypes],side:objectVisibility.side,mounting:objectVisibility.mounting,supportedTypes:[...objectVisibility.supportedTypes],unsupportedTypes:[...objectVisibility.unsupportedTypes]};
     },
     setMeasurementMode,clearMeasurements,setPinOneMarkers,setTerminalLabels,setTerminalNumbers,getTerminalLabelState:()=>terminalAnnotations.getState(),
     measurementState(){return{mode:measuring,unit:measurementUnit,...measurementSession.snapshot()};},
     setQuality(value){return applyQuality(value);},
     getRenderStats(){flushPendingZones();const plan=qualityViewport(canvasHost.clientWidth,canvasHost.clientHeight,globalThis.devicePixelRatio,graphics.maxDimension,quality,graphics);return{...plan,...modelResources.stats(),graphicsHealth:graphicsHealth.stats(),modelGraph:{...modelGraph.stats(),decodeConcurrency},padGeometryCache:sharedPadGeometry.stats(),zones:{...zoneSourceStats,...zoneStats},selectionMaterials:selectionAppearance.stats(),silkscreen:silkscreen.map(face=>face.sampling()),graphicsTier:graphics.tier,defaultQuality:graphics.defaultQuality,maxDimension:graphics.maxDimension,antialias:gl.getContextAttributes()?.antialias===true,effectiveAntialias:pipeline?.fxaa?'fxaa':pipeline?'smaa':gl.getContextAttributes()?.antialias?'native-msaa':'none',postprocessSamples:pipeline?.composer.renderTarget1.samples||0,floatTargets:graphics.premium||renderer.extensions.has('EXT_color_buffer_float'),environmentLighting:Boolean(scene.environment),ambientOcclusion:Boolean(pipeline?.passes.some(pass=>pass instanceof GTAOPass&&pass.enabled)),lighting:lightingRig.state(),renderCount,contextLost,gpuTextures:renderer.info.memory.textures,drawCalls:renderer.info.render.calls,loadedModelCount:loadedModelIndexes.size,componentCount:board.components.length};},
+    setTraceResistanceOverlay,
     setAnalysisOverlay(surface) {
       graphicsHealth.invalidate();
       if (!active) return { placed: false, reason: "3D viewer is closed." };
@@ -1498,15 +1604,15 @@ export function mountBoard3D(container, source, options = {}) {
     },
     setAnalysisProbes(probes) { analysisOverlay?.setProbes(probes);invalidate(); },
     setAnalysisOpacity(value) { analysisOverlay?.setOpacity(value);invalidate(); },
-    setSelection,
+    setSelection(selection){return setSelection(selection,false);},
     setExplode,getExplode:()=>explode.get(),
     setOrthographic,isOrthographic:()=>Boolean(camera.isOrthographicCamera),
     projectAnchor,
     setAnchor(anchor){activeAnchor=anchor&&typeof anchor==='object'?anchor:null;anchorSignature='';if(activeAnchor)notifyAnchor();else options.onAnchor?.({anchor:null,point:null});},
-    setSelectionPresentation(selection,{color,dim}={}){
+    setSelectionPresentation(selection,{color,dim,partFocus=false}={}){
       if(color!==undefined)updateNetHighlightColor(color);
       if(dim!==undefined)selectionDim=Boolean(dim);
-      return setSelection(selection);
+      return setSelection(selection,Boolean(partFocus));
     },
     setNetHighlightColor(value){if(updateNetHighlightColor(value))setSelection(externalSelection);},
     setSelectionDim(enabled){const next=Boolean(enabled);if(next!==selectionDim){selectionDim=next;setSelection(externalSelection);}return selectionDim;},
@@ -1537,7 +1643,7 @@ export function mountBoard3D(container, source, options = {}) {
       if (!active) return;
       host.dataset.theme = dark ? "dark" : "light";
       scene.background.setHex(dark ? 0x151820 : mechanical ? 0xffffff : 0xe7ebf1);
-      selectionGeometry.setTheme(dark);
+      selectionGeometry.setTheme(dark);footprintFocus.setTheme(dark);
       resize();
       invalidate();
     },
@@ -1570,8 +1676,8 @@ export function mountBoard3D(container, source, options = {}) {
         if (index != null && !population[index]) clearSelection();
       }
     },
-    dispose() { probeRegistry.dispose();probeCopperMaterials.dispose();clearTimeout(silkRefreshTimer);clearTimeout(silkInitTimer);clearTimeout(zoneSliceTimer);clearTimeout(motionSettleTimer);clearTimeout(modelBatchTimer);clearTimeout(measurementPreviewTimer);snapTint.geometry=snapPlaceholder;for(const face of silkscreen)face.dispose();terminalAnnotations.dispose();if(measuring)options.onMeasurementMode?.(false);active = false;captureAbort.abort(); analysisOverlay?.dispose(); stepClient?.dispose(); cancelAnimationFrame(frame); cancelAnimationFrame(layoutFrame);cancelAnimationFrame(explodeFrame); observer.disconnect();compactToolbar.dispose();document.removeEventListener('pointerdown',closeCompactTools);shadow.removeEventListener('keydown',escapeCompactTools,true);controls.removeEventListener('change',onControlsChange); controls.removeEventListener("change", updateClipping); controls.removeEventListener("start", cameraInteraction); controls.removeEventListener("end", cameraInteractionEnd); controls.dispose();renderer.domElement.removeEventListener('wheel',onZoomWheel,true);disposePipeline();lightingRig.dispose();environment?.dispose();renderer.domElement.removeEventListener('webglcontextlost',onContextLost);renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored);document.removeEventListener('pointerdown',closeVisibility,true);globalThis.removeEventListener?.('kicad:outside-dismiss',closeVisibility);shadow.removeEventListener('keydown',escapeVisibility,true);shadow.removeEventListener('keydown',escapeMeasurement);
-    renderer.domElement.removeEventListener('pointerdown',measurementTouchCapture,true);netInspection.dispose();selectionGeometry.dispose();selectionAppearance.dispose();const resources = new Set(); scene.traverse((object) => {object.shadow?.dispose?.(); if (object.geometry) resources.add(object.geometry);
+    dispose() { probeRegistry.dispose();probeCopperMaterials.dispose();clearTimeout(silkRefreshTimer);clearTimeout(silkInitTimer);clearTimeout(zoneSliceTimer);clearTimeout(motionSettleTimer);clearTimeout(modelBatchTimer);clearTimeout(measurementPreviewTimer);snapTint.geometry=snapPlaceholder;for(const face of silkscreen)face.dispose();terminalAnnotations.dispose();if(measuring)options.onMeasurementMode?.(false);active = false;captureAbort.abort(); analysisOverlay?.dispose();clearTraceResistance(); stepClient?.dispose(); cancelAnimationFrame(frame); cancelAnimationFrame(layoutFrame);cancelAnimationFrame(explodeFrame); observer.disconnect();compactToolbar.dispose();document.removeEventListener('pointerdown',closeCompactTools);shadow.removeEventListener('keydown',escapeCompactTools,true);controls.removeEventListener('change',onControlsChange); controls.removeEventListener("change", updateClipping); controls.removeEventListener("start", cameraInteraction); controls.removeEventListener("end", cameraInteractionEnd); controls.dispose();renderer.domElement.removeEventListener('wheel',onZoomWheel,true);disposePipeline();lightingRig.dispose();environment?.dispose();renderer.domElement.removeEventListener('webglcontextlost',onContextLost);renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored);document.removeEventListener('pointerdown',closeVisibility,true);globalThis.removeEventListener?.('kicad:outside-dismiss',closeVisibility);shadow.removeEventListener('keydown',escapeVisibility,true);shadow.removeEventListener('keydown',escapeMeasurement);
+    renderer.domElement.removeEventListener('pointerdown',measurementTouchCapture,true);netInspection.dispose();selectionGeometry.dispose();selectionAppearance.dispose();footprintFocus.dispose();const resources = new Set(); scene.traverse((object) => {object.shadow?.dispose?.(); if (object.geometry) resources.add(object.geometry);
       const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
       materials.forEach((item) => resources.add(item)); }); resources.forEach((item) => {if(!modelResources.owns(item))item.dispose();});modelResources.dispose();sharedPadGeometry.clear();hold.dispose(); renderer.dispose(); host.remove(); } };
 }

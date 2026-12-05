@@ -85,21 +85,24 @@
 
   function trackLength(node, start, end) {
     if (![...start, ...end].every(Number.isFinite)) return NaN;
-    const x = end[0] - start[0];
-    const y = end[1] - start[1];
-    if (tag(node) === "segment") return Math.hypot(x, y);
-    const mid = point(node, "mid");
-    if (!mid.every(Number.isFinite)) return NaN;
+    if(tag(node)==='segment')return Math.hypot(end[0]-start[0],end[1]-start[1]);
+    const arc=trackArc(node,start,end);
+    return arc?arc.radius*Math.abs(arc.sweep):NaN;
+  }
+
+  function trackArc(node,start,end){
+    const x=end[0]-start[0],y=end[1]-start[1],mid=point(node,'mid');
+    if(!mid.every(Number.isFinite))return null;
     const u = mid[0] - start[0];
     const v = mid[1] - start[1];
     const cross = 2 * (u * y - v * x);
-    if (Math.abs(cross) <= Number.EPSILON * Math.hypot(u, v) * Math.hypot(x, y)) return NaN;
+    if (Math.abs(cross) <= Number.EPSILON * Math.hypot(u, v) * Math.hypot(x, y)) return null;
     const centerX = ((u * u + v * v) * y - (x * x + y * y) * v) / cross;
     const centerY = (u * (x * x + y * y) - x * (u * u + v * v)) / cross;
     const first = angle(-centerX, -centerY);
     const through = positiveTurn(angle(u - centerX, v - centerY) - first);
     const last = positiveTurn(angle(x - centerX, y - centerY) - first);
-    return Math.hypot(centerX, centerY) * (through <= last ? last : fullTurn - last);
+    return {x:start[0]+centerX,y:start[1]+centerY,radius:Math.hypot(centerX,centerY),first,sweep:through<=last?last:last-fullTurn};
   }
 
   function dielectricGap(parts) {
@@ -115,15 +118,25 @@
     const index = stack.layers.findIndex(row => row.name === layer);
     const signal = stack.layers[index];
     const thickness = positive(signal?.thicknessMm) ? signal.thicknessMm : assumedCopperMm;
-    if (stack.layers.length < 2 || !positive(thickness)) return null;
-    const outer = index === 0 || index === stack.layers.length - 1;
-    const refs = outer ? [index === 0 ? 1 : index - 1] : [index - 1, index + 1];
-    const names = refs.map(i => stack.layers[i].name);
-    const supplied = referenceLayers && Object.hasOwn(referenceLayers, layer) ? referenceLayers[layer] : null;
-    if (!Array.isArray(supplied) || supplied.length !== names.length ||
-        names.some(name => !supplied.includes(name))) return null;
-    const parts = stack.gaps[Math.min(index, refs[0])];
-    let dielectric = refs.map(i => dielectricGap(stack.gaps[Math.min(i, index)]));
+    if(index<0||stack.layers.length<2||!positive(thickness))return null;
+    const outer=index===0||index===stack.layers.length-1;
+    const supplied=referenceLayers&&Object.hasOwn(referenceLayers,layer)?referenceLayers[layer]:null;
+    if(!Array.isArray(supplied)||supplied.length!==(outer?1:2))return null;
+    const refs=supplied.map(name=>stack.layers.findIndex(row=>row.name===name)).sort((a,b)=>a-b);
+    if(refs.some(ref=>ref<0||ref===index)||!outer&&!(refs[0]<index&&refs[1]>index))return null;
+    const names=refs.map(i=>stack.layers[i].name);
+    const parts=stack.gaps[Math.min(index,refs[0])];
+    let dielectric=refs.map(ref=>{
+      const from=Math.min(index,ref),to=Math.max(index,ref);
+      if(to-from===1)return dielectricGap(stack.gaps[from]);
+      const intervening=stack.layers.slice(from+1,to);
+      if(intervening.some(row=>row.type==='power'||!positive(row.thicknessMm)))return null;
+      const gaps=stack.gaps.slice(from,to);
+      if(gaps.length!==to-from||gaps.some(gap=>!gap.length))return null;
+      const result=dielectricGap(gaps.flat());
+      if(result)result.heightMm+=intervening.reduce((sum,row)=>sum+row.thicknessMm,0);
+      return result;
+    });
     let dielectricSource = "saved stackup";
     if (dielectric[0] === null && stack.layers.length === 2 &&
         (!parts?.length || parts.length === 1)) {
@@ -144,6 +157,7 @@
     return {
       topology: outer ? "microstrip" : "symmetric-stripline",
       referenceLayers: names,
+      nonAdjacentReference:refs.some(ref=>Math.abs(ref-index)>1),
       er,
       heightMm: outer ? heightMm : heightMm + lower.heightMm + thickness,
       copperMm: thickness,
@@ -309,7 +323,7 @@
     function compile(id){
       if(compiled.has(id))return compiled.get(id);
       if(!indexedPads){recordPads();indexedPads=true;}
-      const graph=new Map(), cells=new Map(), pads=new Map(), trackLocations=new Map();
+      const graph=new Map(), cells=new Map(), pads=new Map(), trackLocations=new Map(), trackLayers=new Set();
       const cellKey=(layer,x,y)=>JSON.stringify([layer,x,y]);
       const connect=(a,b,value,reverse=value)=>{
         if(!graph.has(a))graph.set(a,[]);
@@ -320,6 +334,7 @@
         const key=vertex(layer,point);
         if(!trackLocations.has(key)){
           trackLocations.set(key,{layer,point});
+          trackLayers.add(layer);
           const [x,y]=point,cell=cellKey(layer,Math.floor(x),Math.floor(y));
           if(!cells.has(cell))cells.set(cell,[]);
           cells.get(cell).push(key);
@@ -328,34 +343,64 @@
       };
       const objects=routes.get(id)||[];
       if(objects.length>maxTracks)throw new Error("Selected net routing graph exceeds the track budget.");
-      const viaContacts=new Map();
-      // Only track ends and actual ends of co-located stacked vias determine
-      // where a barrel can enter or leave the graph.
-      for(const node of objects) if(tag(node)==="via"){
-        const position=point(node,"at"), declared=(child(node,"layers")||[]).slice(1).map(value);
-        if(position.every(Number.isFinite)){
-          const key=vertex("",position);
-          if(!viaContacts.has(key))viaContacts.set(key,new Set());
-          for(const layer of declared)if(copperOrder.includes(layer))viaContacts.get(key).add(layer);
-        }
-      }
       for(const node of objects) if(["segment","arc"].includes(tag(node))){
         const start=point(node,"start"),end=point(node,"end"),layer=field(node,"layer");
         const length=trackLength(node,start,end);
-        if(copper(layer)&&positive(length))connect(at(layer,start),at(layer,end),{track:node,cost:length});
+        if(copper(layer)&&positive(length)){
+          const edge={track:node,cost:length,forward:true};
+          connect(at(layer,start),at(layer,end),edge,{...edge,forward:false});
+        }
+      }
+      const viaContacts=new Map(), vias=[];
+      const exactViaContacts=new Set(), nearbyViaContacts=new Map();
+      let remainingViaChecks=2_000_000;
+      for(const [i,node] of objects.entries()) if(tag(node)==="via"){
+        const position=point(node,"at"), declared=(child(node,"layers")||[]).slice(1).map(value);
+        if(!position.every(Number.isFinite))continue;
+        const positionKey=vertex("",position);
+        if(!viaContacts.has(positionKey))viaContacts.set(positionKey,new Set());
+        for(const layer of declared)if(copperOrder.includes(layer))viaContacts.get(positionKey).add(layer);
+        const [from,to]=declared.map(layer=>copperOrder.indexOf(layer)).sort((a,b)=>a-b);
+        if(declared.length!==2||from<0||from===to)continue;
+        vias.push({position,positionKey,from,to,drillMm:Number(field(node,"drill")),viaId:savedId(node)||"via-"+i});
+        const radius=Math.min(7,Number(field(node,"size"))/2), [x,y]=position;
+        const firstCol=Math.floor(x-radius), firstRow=Math.floor(y-radius);
+        const columns=Math.floor(x+radius)-firstCol+1, rows=Math.floor(y+radius)-firstRow+1;
+        for(let n=from;n<=to;n++){
+          const layer=copperOrder[n];
+          if(!trackLayers.has(layer))continue;
+          const viaKey=vertex(layer,position);
+          if(trackLocations.has(viaKey))exactViaContacts.add(viaKey);
+          if(!positive(radius))continue;
+          // A dangling end can terminate inside the saved via land. Keep its
+          // exact track length and admit the contact only on the barrel span.
+          for(let col=0;col<columns;col++)for(let row=0;row<rows;row++){
+            const candidates=cells.get(cellKey(layer,firstCol+col,firstRow+row))||[];
+            remainingViaChecks-=1+candidates.length;
+            if(remainingViaChecks<0)throw new Error("Selected net via contact search exceeds the geometry budget.");
+            for(const key of candidates){
+              if(key===viaKey||graph.get(key).length!==1)continue;
+              const [trackX,trackY]=trackLocations.get(key).point;
+              if(Math.hypot(x-trackX,y-trackY)>radius)continue;
+              if(!nearbyViaContacts.has(key))nearbyViaContacts.set(key,viaKey);
+              else if(nearbyViaContacts.get(key)!==viaKey)nearbyViaContacts.set(key,null);
+            }
+          }
+        }
+      }
+      const attachedViaContacts=new Set();
+      for(const [trackKey,viaKey] of nearbyViaContacts)if(viaKey&&!exactViaContacts.has(trackKey)){
+        attachedViaContacts.add(viaKey);
+        connect(viaKey,trackKey,{cost:1e-12});
       }
       // Vias connect only the layers used at this coordinate or their saved
       // ends, including stacked microvias. No charge is made for a dangling stub.
       const viaTrust=new Map();
-      for(const [i,node] of objects.entries()) if(tag(node)==="via"){
-        const position=point(node,"at"),ds=(child(node,"layers")||[]).slice(1).map(value);
-        const [from,to]=ds.map(layer=>copperOrder.indexOf(layer)).sort((a,b)=>a-b);
-        if(!position.every(Number.isFinite)||ds.length!==2||from<0||from===to)continue;
-        const drillMm=Number(field(node,"drill")),viaId=savedId(node)||"via-"+i;
+      for(const {position,positionKey,from,to,drillMm,viaId} of vias){
         const contacts=[];
         for(let n=from;n<=to;n++){
-          const layer=copperOrder[n];
-          if(viaContacts.get(vertex("",position))?.has(layer)||trackLocations.has(vertex(layer,position)))contacts.push(n);
+          const layer=copperOrder[n], key=vertex(layer,position);
+          if(viaContacts.get(positionKey).has(layer)||trackLocations.has(key)||attachedViaContacts.has(key))contacts.push(n);
         }
         for(let j=1;j<contacts.length;j++){
           const a=contacts[j-1],b=contacts[j],fromLayer=copperOrder[a],toLayer=copperOrder[b];
@@ -390,7 +435,7 @@
         }
         if(!attached.size)continue;
         if(!pads.has(padId))pads.set(padId,{id:padId,uuid,ownerUuid,reference,number,label:reference?reference+"."+number:"Pad "+number,at:[x,y]});
-        for(const key of attached)if(!graph.get(padKey)?.some(edge=>edge.to===key))connect(padKey,key,{cost:1e-12});
+        for(const key of attached)if(!graph.get(padKey)?.some(edge=>edge.to===key))connect(padKey,key,{cost:1e-12,contactLayer:p.layer});
       }
       const bound={graph,pads,latest:null};
       compiled.set(id,bound);return bound;
@@ -422,8 +467,8 @@
         if(!reverse && sinks.length<sources.length){
           const back=longest(sinks,sources,true);
           if(!back)return null;
-          const edges=back.edges.reverse().map(edge=>edge.via?{...edge,via:{...edge.via,
-            fromLayer:edge.via.toLayer,toLayer:edge.via.fromLayer}}:edge);
+          const edges=back.edges.slice().reverse().map(edge=>edge.via?{...edge,via:{...edge.via,
+            fromLayer:edge.via.toLayer,toLayer:edge.via.fromLayer}}:edge.track?{...edge,forward:!edge.forward}:edge);
           return {...back,startPad:back.endPad,endPad:back.startPad,edges};
         }
         if(sources.length>128)throw new Error("This net has many terminals. Pick a source pad to recommend an endpoint.");
@@ -443,7 +488,9 @@
               edges.push(step.edge);cursor=step.from;
             }
             if(!edges.some(edge=>edge.track))continue;
-            best={startPad:a,endPad:b,edges:edges.reverse(),distance,routeSelection:start&&end?"picked":"recommended"};
+            edges.reverse();
+            best={startPad:{...a,layer:edges[0]?.contactLayer},endPad:{...b,layer:edges.at(-1)?.contactLayer},
+              edges,distance,routeSelection:start&&end?"picked":"recommended"};
           }
         }
         return best;
@@ -495,6 +542,56 @@
     return rows.every(row=>Number.isFinite(row[property]))?rows.reduce((sum,row)=>sum+row[property],0):null;
   }
 
+  const maxProfileSteps=4096;
+  function orderedTraceEdges(traces,start){
+    const adjacency=new Map();
+    for(const [track,{a,b}]of traces){
+      if(!adjacency.has(a))adjacency.set(a,[]);
+      if(!adjacency.has(b))adjacency.set(b,[]);
+      adjacency.get(a).push({track,forward:true,next:b});
+      adjacency.get(b).push({track,forward:false,next:a});
+    }
+    const output=[];let node=start,previous=null;
+    while(output.length<traces.size){
+      const next=adjacency.get(node)?.find(edge=>edge.track!==previous);
+      if(!next)break;
+      output.push(next);previous=next.track;node=next.next;
+    }
+    return output;
+  }
+
+  function resistanceProfile(edges,traces,sections,steps,platingMm,lengthMm){
+    const copperCount=traces.size;
+    if(!copperCount||copperCount>=maxProfileSteps)return {};
+    const stepMm=Math.max(.05,lengthMm/(maxProfileSteps-copperCount));
+    const samples=[];let cumulative=0;
+    for(const edge of edges){
+      if(edge.via){cumulative+=viaSections({edges:[edge]},steps,platingMm)[0].resistanceOhm;continue;}
+      if(!edge.track)continue;
+      const {start,end,length,widthMm,layer,sectionKey}=traces.get(edge.track);
+      const section=sections.get(sectionKey);
+      const count=Math.ceil(length/stepMm),width=widthMm*section.copperThicknessMm;
+      const stepResistanceOhm=copperResistivityOhmMm*length/(count*width);
+      const arc=tag(edge.track)==='arc'?trackArc(edge.track,start,end):null;
+      const interpolate=f=>{
+        if(!edge.forward)f=1-f;
+        if(f===0)return start;
+        if(f===1)return end;
+        if(!arc)return start.map((value,i)=>value+(end[i]-value)*f);
+        const at=arc.first+arc.sweep*f;
+        return [arc.x+arc.radius*Math.cos(at),arc.y+arc.radius*Math.sin(at)];
+      };
+      let from=interpolate(0);
+      for(let step=1;step<=count;step++){
+        const to=interpolate(step/count);
+        cumulative+=stepResistanceOhm;
+        samples.push({start:from,end:to,layer,widthMm,stepResistanceOhm,cumulativeOhm:cumulative});
+        from=to;
+      }
+    }
+    return samples.length&&samples.length<=maxProfileSteps?{resistanceProfile:samples,resistanceProfileStepMm:stepMm}:{};
+  }
+
   function measure(objects, net, geometryByLayer, copperByLayer, assumedCopperMm, frequencyHz, ids, routedPath, steps, platingMm) {
     const sections = new Map();
     const vertices = new Map();
@@ -504,7 +601,7 @@
     let invalidTracks = 0;
     let lengthMm = 0;
     let routedZone = false;
-    const straightSegments = [];
+    const straightSegments = [],traceGeometry=new Map();
     const pathTracks=routedPath?new Set(routedPath.edges.flatMap(edge=>edge.track?[edge.track]:[])):null;
     for (const node of pathTracks||objects) {
       const kind = tag(node);
@@ -544,6 +641,7 @@
       vertices.get(a).push(b);
       vertices.get(b).push(a);
       const key = JSON.stringify([layer, widthMm]);
+      traceGeometry.set(node,{a,b,start,end,length,widthMm,layer,sectionKey:key});
       if (!sections.has(key)) {
         const geometry = geometryByLayer.get(layer);
         const impedance = widthMm === null ? null : singleEnded(widthMm, geometry);
@@ -595,7 +693,11 @@
     const traceResistanceOhm=simpleRoute?sumKnown(rows,"resistanceOhm"):null;
     const delayPs=trackDelayPs===null||viaDelayPs===null?null:trackDelayPs+viaDelayPs;
     const seriesResistance=traceResistanceOhm===null||routedPath&&viaResistanceOhm===null?null:traceResistanceOhm+(viaResistanceOhm??0);
+    const profile=positive(seriesResistance)&&!invalidTracks
+      ?resistanceProfile(routedPath?.edges||orderedTraceEdges(traceGeometry,endpoints[0]?.[0]),
+        traceGeometry,sections,steps,platingMm,lengthMm):{};
     const result = {
+      ...profile,
       resistanceOhm: positive(seriesResistance) ? seriesResistance : null,
       traceResistanceOhm,viaResistanceOhm,viaLengthMm,vias,
       startPad:routedPath?.startPad??null,endPad:routedPath?.endPad??null,routeSelection:routedPath?.routeSelection??null,
@@ -679,7 +781,7 @@
 
   function analyze(ast, {
     net, pairNet, frequencyHz = null, referenceLayers, pairGapMm = null, trackIds, pairTrackIds, assumedCopperMm = null, assumedEr = null,
-    routeIndex, endpoints, pairEndpoints, viaPlatingMm = .025
+    routeIndex, endpoints, pairEndpoints, viaPlatingMm = .025, netTotals = false
   } = {}) {
     if (frequencyHz !== null && !positive(frequencyHz)) throw new Error("Frequency must be positive and finite in Hz.");
     if (pairGapMm !== null && !positive(pairGapMm)) throw new Error("Pair edge gap must be positive and finite in mm.");
@@ -703,9 +805,9 @@
     const copperByLayer = new Map(stack.layers.map(({ name, thicknessMm }) => [name, thicknessMm]));
     const steps=viaSteps(stack,assumedCopperMm,assumedEr);
     const firstIds=selection(trackIds),secondIds=selection(pairTrackIds);
-    let firstPath=firstIds?null:routeIndex.route(first.id,endpoints,steps);
+    let firstPath=netTotals||firstIds?null:routeIndex.route(first.id,endpoints,steps);
     const refs=path=>path?[path.startPad.reference,path.endPad.reference]:null;
-    const secondPath=second&&!secondIds?routeIndex.route(second.id,pairEndpoints,steps,refs(firstPath)):null;
+    const secondPath=second&&!netTotals&&!secondIds?routeIndex.route(second.id,pairEndpoints,steps,refs(firstPath)):null;
     if (secondPath && (pairEndpoints?.start||pairEndpoints?.end) && !firstIds && !(endpoints?.start&&endpoints?.end)){
       firstPath=routeIndex.route(first.id,endpoints,steps,refs(secondPath));
     }
@@ -740,14 +842,40 @@
         "Route resistance is a series estimate. Copper pours, alternate paths, package and pad contact resistance are outside this estimate.",
         "DC resistance uses nominal copper resistivity at 20 °C. Via resistance uses the full annular plating area and the traversed layer-to-layer span. Confirm assumed plating with the fabricator.",
         "Via delay estimates dielectric transit only. Antipads, stubs, return current and discontinuities are outside the signal model.",
-        "Impedance assumes continuous reference planes. Differential estimates apply to sections with equal trace widths and measured or supplied spacing.",
+        "Impedance assumes continuous selected reference planes and treats intervening non-plane copper layers as dielectric. Differential estimates apply to sections with equal trace widths and measured or supplied spacing.",
         "Skew compares the calculated lengths and uncoupled per-net delays. Confirm that both legs use corresponding endpoint components.",
         "Two-layer dielectric estimates show the assumed permittivity and the derived height. Confirm the fabrication stackup and reference plane."
       ]
     };
   }
 
-  const api = { analyze, listNets, readStackup, createRouteIndex };
+  function resistanceSurfaces(route){
+    const steps=route?.resistanceProfile;
+    if(!Array.isArray(steps)||steps.length>maxProfileSteps||!positive(route.resistanceOhm))return [];
+    const layers=new Map(),range=[0,route.resistanceOhm];
+    const color=f=>{
+      const low=[210,52,54],high=[255,238,214];
+      const t=Math.round(Math.max(0,Math.min(1,f))*31)/31;
+      return low.map((value,i)=>Math.round(value+t*(high[i]-value)));
+    };
+    for(const step of steps){
+      const [x,y]=step.start,[X,Y]=step.end,dx=X-x,dy=Y-y,length=Math.hypot(dx,dy);
+      if(!positive(length))continue;
+      if(!layers.has(step.layer))layers.set(step.layer,{
+        layer:step.layer,range,points:[],triangles:[],values:[],colors:[],nodal:false,unit:'Ω'
+      });
+      const surface=layers.get(step.layer),index=surface.points.length;
+      const scale=step.widthMm/2/length,nx=-dy*scale,ny=dx*scale;
+      surface.points.push([x+nx,y+ny,0],[x-nx,y-ny,0],[X-nx,Y-ny,0],[X+nx,Y+ny,0]);
+      surface.triangles.push([index,index+1,index+2],[index,index+2,index+3]);
+      const value=step.cumulativeOhm-step.stepResistanceOhm/2;
+      const rgb=color(value/route.resistanceOhm);
+      surface.values.push(value,value);surface.colors.push(rgb,rgb);
+    }
+    return [...layers.values()];
+  }
+
+  const api = { analyze, listNets, readStackup, createRouteIndex, resistanceSurfaces };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.KiCadTraceImpedance = api;
 })(globalThis);

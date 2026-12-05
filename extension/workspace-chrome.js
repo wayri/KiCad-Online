@@ -890,9 +890,9 @@
 
   const selection=doc.getElementById('selectionMode');
   if(selection&&selection.options?.length>=3){
-   selection.setAttribute('aria-label','Select parts or nets');
+   selection.setAttribute('aria-label','Selection mode');
    selection.options[0].textContent='Smart select';
-   selection.options[1].textContent='Parts';
+   if(selection.options[1].textContent==='Part')selection.options[1].textContent='Parts';
    selection.options[2].textContent='Nets';
    if(selection.options[3])selection.options[3].textContent='Pins / pads';
   }

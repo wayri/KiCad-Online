@@ -129,6 +129,20 @@
     return oval(height, width).map((p) => ({x:p.y,y:p.x}));
   }
   const pinOneColor='#c477ff';
+  function footprintMounting(footprint) {
+    const attributes = child(footprint, "attr");
+    const savedSmd = hasAtom(attributes, "smd"), savedTht = hasAtom(attributes, "through_hole");
+    if (savedSmd || savedTht) return savedSmd && savedTht ? "mixed" : savedSmd ? "smd" : "tht";
+
+    let hasSmd = false, hasTht = false;
+    for (const pad of children(footprint, "pad")) {
+      const type = value(pad[2]);
+      if (type === "smd") hasSmd = true;
+      else if (type === "thru_hole") hasTht = true;
+    }
+    if (hasSmd && hasTht) return "mixed";
+    return hasSmd ? "smd" : hasTht ? "tht" : "unknown";
+  }
   function firstCopperPadNumber(footprint){
     let ball=null;
     for(const pad of children(footprint,'pad')){
@@ -140,6 +154,62 @@
     return ball;
   }
 
+  function viaCopperLayers(ast, layers) {
+    const order = layers.filter(layer => layer.endsWith('.Cu'));
+    const flags = new Map([['remove_unused_layers','connected'],['keep_end_layers','connected-and-ends'],['start_end_only','ends']]);
+    const vias = new Map(), contacts = new Map();
+    const netAt = (node, at) => {
+      const net = field(node,'net');
+      return at && net && JSON.stringify([net, Math.round(at.x*1e6), Math.round(at.y*1e6)]);
+    };
+    for (const node of children(ast,'via')) {
+      const endpoints = (child(node,'layers') || []).slice(1).map(value).filter(layer => typeof layer === 'string' && layer.endsWith('.Cu'));
+      const first = order.indexOf(endpoints[0]), last = order.indexOf(endpoints.at(-1));
+      const span = endpoints.length>=2 && first>=0 && last>=0
+        ? order.slice(Math.min(first,last),Math.max(first,last)+1) : endpoints.length ? endpoints : ['F.Cu','B.Cu'];
+      let mode = 'all';
+      for (const entry of node) {
+        const name = Array.isArray(entry)?kind(entry):value(entry);
+        const enabled = !Array.isArray(entry) || entry.length===1 || ['yes','true'].includes(value(entry[1]));
+        if (enabled && flags.has(name)) mode = flags.get(name);
+      }
+      const key = netAt(node, point(node,'at'));
+      if (key && mode.startsWith('connected') && !contacts.has(key)) contacts.set(key,new Set());
+      vias.set(node,{span,mode,key});
+    }
+    if (contacts.size) {
+      for (const node of ast) {
+        const type = kind(node);
+        if (type==='segment' || type==='arc') {
+          const layer = field(node,'layer');
+          for (const end of ['start','end']) contacts.get(netAt(node,point(node,end)))?.add(layer);
+        } else if (type==='footprint' || type==='module') {
+          const origin = point(node,'at');
+          if (!origin) continue;
+          const transform = transformed(origin,rotation(node));
+          for (const pad of children(node,'pad')) {
+            if (value(pad[2])==='np_thru_hole' || !field(pad,'net')) continue;
+            const at = point(pad,'at') || {x:0,y:0};
+            const found = contacts.get(netAt(pad,transform(at)));
+            if (!found) continue;
+            for (const layer of (child(pad,'layers') || []).slice(1).map(value)) {
+              if (layer==='*.Cu') for (const copper of order) found.add(copper);
+              else if (layer==='F&B.Cu') {found.add('F.Cu');found.add('B.Cu');}
+              else found.add(layer);
+            }
+          }
+        }
+      }
+    }
+    for (const [node, entry] of vias) {
+      const {span,mode,key} = entry;
+      const zoneLayers = new Set((child(node,'zone_layer_connections') || []).slice(1).map(value));
+      const ends = layer => layer===span[0] || layer===span.at(-1);
+      entry.annuli = mode==='all' ? span : span.filter(layer =>
+        mode==='ends' ? ends(layer) : mode==='connected-and-ends' && ends(layer) || zoneLayers.has(layer) || contacts.get(key)?.has(layer));
+    }
+    return vias;
+  }
   function build(ast, path = "", options = {}) {
     const warnings = [], primitives = [];
     if (kind(ast) !== "kicad_pcb") throw new Error("Expected a KiCad PCB AST.");
@@ -151,6 +221,7 @@
     const netNames=new Map(children(ast,'net').filter(n=>typeof value(n[1])==='number'&&typeof value(n[2])==='string').map(n=>[value(n[1]),value(n[2])])),modernNamedNets=Number(field(ast,'version'))>=20260206;
     // Format metadata belongs to the board, not each generated primitive. In
     // large boards most graphics have no net declaration at all.
+    const viaLayers = options.silkscreenOnly ? new Map() : viaCopperLayers(ast,layerNames);
     function netMeta(node){const declaration=child(node,'net');if(!declaration)return{};const id=value(declaration[1]);if(typeof id==='number'&&Number.isSafeInteger(id)&&id>=0)return{netId:id,netCode:String(id),netName:String(value(declaration[2])??netNames.get(id)??'')};if(modernNamedNets&&declaration.length===2&&typeof id==='string'&&id)return{netId:id,netCode:'name:'+id,netName:id};return{};}
     const push = (primitive) => {
       if (primitives.length >= MAX_PRIMITIVES) throw new Error("PCB has too many render primitives.");
@@ -174,6 +245,7 @@
       return { layer, color: colorFor(layer), ...(["dash","dot","dash_dot","dash_dot_dot"].includes(lineStyle)?{lineStyle}:{}), uuid: uuid(node) || owner.uuid || undefined,
         ownerUuid: owner.ownerUuid || owner.uuid || undefined,
         reference: owner.reference || undefined, kind: owner.kind || kind(node),...netMeta(node),
+        ...(owner.footprintMounting ? { footprintMounting: owner.footprintMounting } : {}),
         ...(owner.kind==='pad'?{name:owner.name,pinNumber:owner.pinNumber,pinName:owner.pinName,netName:owner.netName,netId:owner.netId,netCode:owner.netCode,
           padCenter:owner.padCenter,padWidth:owner.padWidth,padHeight:owner.padHeight,padAngle:owner.padAngle,padShape:owner.padShape,...(owner.pinOne?{pinOne:true}:{})}:{}) };
     }
@@ -260,7 +332,7 @@
       const holeCenter = orient(drillOffset);
       for (const layer of selected) {
         const meta = { layer, color:colorFor(layer), uuid:padUUID, ownerUuid:footprint.uuid,
-          reference:footprint.reference,
+          reference:footprint.reference, footprintMounting:footprint.footprintMounting,
           kind:"pad", name:String(value(node[1]) || ""), pinNumber:String(value(node[1]) || ""),
           padCenter:{...center}, padWidth:width, padHeight:height, padAngle:-localAngle,padShape:shape,
           pinName:String(field(node,"pinfunction") || ""), ...netMeta(node), padType:String(value(node[2])||""), fill:true };
@@ -297,7 +369,8 @@
         }
         if (drill > 0 && drillHeight > 0) {
           const holeMeta = { layer, color:"#111b25", fill:true, hole:true,
-            uuid:padUUID, ownerUuid:footprint.uuid, reference:footprint.reference, kind:"drill", objectCategory:"pads",...netMeta(node) };
+            uuid:padUUID, ownerUuid:footprint.uuid, reference:footprint.reference, kind:"drill",
+            footprintMounting:footprint.footprintMounting, objectCategory:"pads",...netMeta(node) };
           if (ovalDrill && Math.abs(drill-drillHeight) > 1e-9) {
             const holeTransform = transformed(holeCenter,localAngle);
             push({ type:"polygon", points:oval(drill,drillHeight).map(holeTransform), ...holeMeta });
@@ -315,18 +388,13 @@
           width:num(field(node,"width"),.2), savedTrackWidthMm:savedTrackWidth(node), fill:false, uuid:uuid(node) || undefined, kind:"track",...netMeta(node) });
       } else if (type === "arc") {
         drawShape(node,layer);
-      } else if (type === "via") {
+      } else if (type === "via" && !options.silkscreenOnly) {
         const at = point(node,"at"), diameter = num(field(node,"size")), drill = num(field(node,"drill"));
         if (!at || diameter <= 0) { warn("Via with invalid dimensions",node); continue; }
-        const viaLayers = (child(node,"layers") || []).slice(1).map((part) => String(value(part)));
-        const copperOrder = layerNames.filter((item) => item.endsWith(".Cu"));
-        let plated = viaLayers.filter((item) => item.endsWith(".Cu"));
-        if (plated.length >= 2) {
-          const first = copperOrder.indexOf(plated[0]), last = copperOrder.indexOf(plated.at(-1));
-          if (first >= 0 && last >= 0) plated = copperOrder.slice(Math.min(first,last),Math.max(first,last)+1);
-        }
-        for (const copper of (plated.length ? plated : ["F.Cu","B.Cu"])) {
-          push({ type:"circle", ...at, r:diameter/2, layer:copper, color:"#c5aa6c", fill:true,
+        const {span,annuli} = viaLayers.get(node);
+        const plated = new Set(annuli);
+        for (const copper of span) {
+          if (plated.has(copper)) push({ type:"circle", ...at, r:diameter/2, layer:copper, color:"#c5aa6c", fill:true,
             uuid:uuid(node) || undefined, kind:"via",...netMeta(node) });
           if (drill > 0) push({ type:"circle", ...at, r:drill/2, layer:copper, color:"#111b25", fill:true,
             hole:true, uuid:uuid(node) || undefined, kind:"drill", objectCategory:"vias",...netMeta(node) });
@@ -344,7 +412,8 @@
         if(local.Reference!==undefined)local.REFERENCE=local.Reference;if(local.Value!==undefined)local.VALUE=local.Value;
         if(uuid(node))variableFields.set(uuid(node),local);
         const reference = local.Reference||"";
-        const owner = { uuid:uuid(node), reference, pinOneNumber:options.silkscreenOnly?null:firstCopperPadNumber(node) };
+        const owner = { uuid:uuid(node), reference, footprintMounting:footprintMounting(node),
+          pinOneNumber:options.silkscreenOnly?null:firstCopperPadNumber(node) };
         const firstPrimitive = primitives.length;
         for (const sub of node.slice(1)) {
           if (!Array.isArray(sub)) continue;
@@ -364,7 +433,8 @@
             minY = Math.min(...ys)-.3, maxY = Math.max(...ys)+.3;
           primitives.splice(firstPrimitive,0,{ type:"polygon", points:[{x:minX,y:minY},{x:maxX,y:minY},
             {x:maxX,y:maxY},{x:minX,y:maxY}], layer, color:"#000000", fill:false, stroke:false,
-            pick:true, uuid:owner.uuid, ownerUuid:owner.uuid, reference, kind:"footprint-hit" });
+            pick:true, uuid:owner.uuid, ownerUuid:owner.uuid, reference, kind:"footprint-hit",
+            footprintMounting:owner.footprintMounting });
         }
       } else if (type === "zone") {
         const filled = children(node,"filled_polygon");
@@ -411,6 +481,6 @@
     return { primitives, page, warnings, compatibility, unsupportedCoverageEdges, embeddedFonts:Compatibility?.embeddedFonts?.(ast), layers:layerNames.length ? layerNames : [...new Set(primitives.map((item) => item.layer))], path,
       ...(options.packedZones&&primitives.some(primitive=>primitive.zoneCoordinates)?{packedZones:true}:{}) };
   }
-  root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, pinOneColor, hydrateZonePoints };
+  root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, footprintMounting, pinOneColor, hydrateZonePoints, viaCopperLayers };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadPCBRenderer;
 })(typeof globalThis === "object" ? globalThis : this);

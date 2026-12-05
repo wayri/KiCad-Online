@@ -145,6 +145,13 @@
         file=matching.find(path=>!isBoard(path))||matching[0]||(drawings.length===1?drawings[0]:null);
       }
       if(!file)throw Error('Open the schematic or PCB for this project before choosing BoM.');
+      const settingsReads=new Map();
+      const readSettings=path=>{
+        if(!settingsReads.has(path))settingsReads.set(path,read('project-file',path).catch(()=>null));
+        return settingsReads.get(path);
+      };
+      const nearbyProject=projectFile||(/\.kicad_(?:sch|pcb)$/i.test(file)?file.replace(/\.kicad_(?:sch|pcb)$/i,'.kicad_pro'):null);
+      if(nearbyProject)void readSettings(nearbyProject);
       let reply;
       if(/\.kicad_pcb$/i.test(file)){
         const schematic=(projectFile||file).replace(/\.kicad_(?:pro|pcb)$/i,'.kicad_sch');
@@ -157,10 +164,11 @@
       const files=reply.result;if(!Array.isArray(files)||files.length>128)throw Error('Invalid drawing project.');
       const rootFile=/\.(?:kicad_sch|sch)$/i.test(file)?data.rootSheetPath(files,file)||file:file;
       const exactProject=projectFile||(/\.kicad_(?:sch|pcb)$/i.test(rootFile)?rootFile.replace(/\.kicad_(?:sch|pcb)$/i,'.kicad_pro'):null);
-      const settings=exactProject?await read('project-file',exactProject).catch(()=>null):null;
+      const snapshot=KiCadDesignDiff.prepareProject(files,{forBom:true});
+      const model=KiCadDesignModel.buildProject(files,null,snapshot);
+      const settings=exactProject?await readSettings(exactProject):null;
       const content=settings?.ok?settings.result?.content:null;
       const views=KiCadBomFieldTable.nativeViews(content),variantNames=KiCadDesignModel.projectVariantNames(content);
-      const snapshot=KiCadDesignDiff.prepareProject(files),model=KiCadDesignModel.buildProject(files,null,snapshot);
       KiCadDesignModel.declareNativeVariants(model,variantNames);
       return {files,snapshot,model,rootFile,views,variantNames,warnings:files.map(f=>f.discoveryWarning).filter(Boolean)};
     })().catch(error=>{bomModelPromise=null;throw error;});
@@ -214,6 +222,21 @@
     }
     return drawingSources.get(file);
   }
+  const exportFrame=(child,repository,ref)=>repository===request.headRepository&&ref===request.head&&
+    ['head','pair','bom'].some(side=>{
+      const frame=frames.get(side);
+      if(frame?.contentWindow!==child)return false;
+      const source=new URL(frame.src).searchParams;
+      return source.get('repository')===repository&&source.get('ref')===ref;
+    });
+  globalThis.KiCadWorkspaceExportCache=(child,repository,ref,file)=>{
+    if(!exportFrame(child,repository,ref))return null;
+    const loaded=[...drawingSources].filter(([path])=>drawingMembers.has(path)).map(([,pending])=>pending);
+    return {
+      files:Promise.all(loaded).then(results=>results.flat()),
+      inventory:entryFile.split('/').slice(0,-1).join('/')===file.split('/').slice(0,-1).join('/')?inventoryPromise:null
+    };
+  };
   globalThis.KiCadWorkspaceDrawingSource=(child,repository,ref,file)=>{
     if(repository!==request.headRepository||ref!==request.head||
         !['head','pair','bom'].some(side=>{
@@ -243,7 +266,7 @@
     for(const [key,button]of tabs){button.classList.toggle('active',key===mode);button.setAttribute('aria-pressed',String(key===mode));}
     updateProjectIdentity();
   }
-  async function openWorkspaceView(name){if(name==='bom'){tabEpoch++;pairEpoch++;pendingViewAction=null;if(activeWorkspace!=='bom')bomReturnWorkspace=activeWorkspace;markWorkspace('bom');$('changesPanel').hidden=true;if(!bomBrowser&&globalThis.KiCadBomBrowser)bomBrowser=KiCadBomBrowser.mount({document,holder:$('bomWorkspace'),scope:{repository:request.headRepository,ref:request.head,file:entryFile,...providerContext},inventory:()=>inventory(()=>bomBrowser.show()),url:page=>chrome.runtime.getURL(page),loadDrawing:loadBomDrawing,companion:bomCompanion,onVariantChange:variant=>setBomVariant(variant,bomAssembly?.config??{schemaVersion:1,variants:[]}),onSelect:selectBomPart,onHover:hoverBomPart,onFrame:frame=>{frames.delete('bom');views.delete('bom');if(frame)frames.set('bom',frame);},onDrawing:async()=>{const mode=isBoard(request.file)?'layout':'schematic';await openWorkspaceView(mode);pendingViewAction='bom';dispatchWorkspaceView();}});await bomBrowser?.show();return;}if(name==='history'){
+  async function openWorkspaceView(name){pendingSimulationProbe=null;if(name==='bom'){tabEpoch++;pairEpoch++;pendingViewAction=null;if(activeWorkspace!=='bom')bomReturnWorkspace=activeWorkspace;markWorkspace('bom');$('changesPanel').hidden=true;if(!bomBrowser&&globalThis.KiCadBomBrowser)bomBrowser=KiCadBomBrowser.mount({document,holder:$('bomWorkspace'),scope:{repository:request.headRepository,ref:request.head,file:entryFile,...providerContext},inventory:()=>inventory(()=>bomBrowser.show()),url:page=>chrome.runtime.getURL(page),loadDrawing:loadBomDrawing,companion:bomCompanion,onVariantChange:variant=>setBomVariant(variant,bomAssembly?.config??{schemaVersion:1,variants:[]}),onSelect:selectBomPart,onHover:hoverBomPart,onFrame:frame=>{frames.delete('bom');views.delete('bom');if(frame)frames.set('bom',frame);},onDrawing:async()=>{const mode=isBoard(request.file)?'layout':'schematic';await openWorkspaceView(mode);pendingViewAction='bom';dispatchWorkspaceView();}});await bomBrowser?.show();return;}if(name==='history'){
     mountPicker();
     if(revisionPicker?.openGraph){
       if(!$('historyWorkspace').hidden){revisionPicker.closeGraph();return;}
@@ -258,7 +281,7 @@
     const holder=$('simulationWorkspace');
     if(!holder.firstElementChild){
       const frame=element('iframe');frame.title='Simulation results';
-      const query=new URLSearchParams({repository:request.headRepository,ref:request.head,file:entryFile,library:'1',...providerContext});
+      const query=new URLSearchParams({repository:request.headRepository,ref:request.head,file:entryFile,library:'1',workspaceProbe:'1',...providerContext});
       if(isDrawing(drawingFile))query.set('drawingFile',drawingFile);
       frame.src=chrome.runtime.getURL('analysis-viewer.html')+'?'+query;
       holder.append(frame);
@@ -276,7 +299,31 @@
     if(!views.has(side)||!frames.has(side))return;
     if(postToFrame(frames.get(side),{type:'kicad-review:command',command:'search-result',result}))pendingSearchResult=null;
   }
-  let pendingCommentLocation=null;
+  let pendingCommentLocation=null,pendingSimulationProbe=null,simulationReturnFrame=null;
+  function dispatchSimulationProbe(){
+    const pending=pendingSimulationProbe;
+    if(!pending||activeWorkspace!=='schematic')return;
+    const side=['head','pair'].find(key=>frameFile(key)&&!isBoard(frameFile(key)));
+    if(!side||!views.has(side))return;
+    const current=views.get(side);
+    const {file,path,snapshot,probe,focusNet}=pending;
+    if(current.ref&&/^[a-f0-9]{40}$/i.test(snapshot)&&current.ref!==snapshot){
+      pendingSimulationProbe=null;status('The waveform and schematic are from different revisions.',true);return;
+    }
+    const sheet=file&&(file===current.file||file===frameFile(side)||hasLoadedSheet(side,file))?file:null;
+    if(postToFrame(frames.get(side),{type:'kicad-review:command',command:'simulation-probe',path,snapshot,probe,focusNet,sheet})){
+      pendingSimulationProbe=null;
+    }
+  }
+  async function openSimulationProbe(pending,source){
+    pendingSimulationProbe=pending;
+    simulationReturnFrame=source;
+    if(pending.file&&(!isDrawing(request.file)||isBoard(request.file))){
+      tabEpoch++;pairEpoch++;
+      displayDrawing(pending.file);
+    }else await chooseWorkspace('schematic');
+    if(pendingSimulationProbe===pending)dispatchSimulationProbe();
+  }
   function dispatchCommentLocation(){
     if(!pendingCommentLocation)return;
     const {side,target}=pendingCommentLocation;
@@ -364,7 +411,7 @@
     }
     const page=/\.pdf$/i.test(result.path)?'pdf-viewer.html':result.kind==='report'&&!/\.kicad_pro$/i.test(result.path)?'analysis-viewer.html':'project-viewer.html';
     markWorkspace(result.kind==='report'&&!/\.kicad_pro$/i.test(result.path)?'simulation':'project');comparison.hidden=true;$('projectWorkspace').hidden=true;$('simulationWorkspace').hidden=true;
-    const frame=element('iframe');frame.title=result.label||result.path;frame.src=chrome.runtime.getURL(page)+'?'+new URLSearchParams({repository:request.headRepository,ref:request.head,file:result.path,projectOnly:'1',...providerContext});
+    const frame=element('iframe');frame.title=result.label||result.path;frame.src=chrome.runtime.getURL(page)+'?'+new URLSearchParams({repository:request.headRepository,ref:request.head,file:result.path,projectOnly:'1',...(page==='analysis-viewer.html'?{workspaceProbe:'1'}:{}),...providerContext});
     $('searchWorkspace').replaceChildren(frame);$('searchWorkspace').hidden=false;
   }
   function mountWorkspaceSearch(){
@@ -429,7 +476,7 @@
     if(!isDrawing(request.file)){request.file=path;request.oldFile=path;showProject('head',request.headRepository,request.head,path);mountPicker();}
     if(path===request.file){markWorkspace(isBoard(path)?'layout':'schematic');if(pairedFile)pairView('main');else setMode('head');}
     else{if(path!==pairedFile)openPair(path);markWorkspace(isBoard(path)?'layout':'schematic');pairView('companion');}
-    toolbar.hidden=true;status('');dispatchWorkspaceView();
+    toolbar.hidden=true;status('');dispatchWorkspaceView();dispatchSimulationProbe();
   }
   async function chooseWorkspace(name){
     const epoch=++tabEpoch;pairEpoch++;if(name==='project'){projectWorkspace();return;}
@@ -755,6 +802,28 @@
     }
     if(event.data.type==='kicad-review:project-drawing'){tabEpoch++;displayDrawing(event.data.file);}
   });
+  addEventListener('message',event=>{
+    if(event.origin!==origin())return;
+    if(event.data?.type==='kicad-review:probe-simulation'&&activeWorkspace==='simulation'){
+      const source=[$('simulationWorkspace'),$('searchWorkspace')].filter(holder=>!holder.hidden)
+        .map(holder=>holder.firstElementChild).find(frame=>frame?.contentWindow===event.source);
+      if(!source)return;
+      const url=new URL(source.src);
+      if(url.href.split('?')[0]!==chrome.runtime.getURL('analysis-viewer.html')||
+         url.searchParams.get('repository')!==request.headRepository||url.searchParams.get('ref')!==request.head)return;
+      const pending=data.simulationProbeRequest(event.data,request.head);
+      if(pending)void openSimulationProbe(pending,source);
+      else status('The saved waveform could not be linked to this revision.',true);
+    }
+    if(event.data?.type==='kicad-review:return-simulation'&&activeWorkspace==='schematic'&&
+       ['head','pair'].some(side=>frames.get(side)?.contentWindow===event.source)){
+      pendingSimulationProbe=null;
+      const search=$('searchWorkspace');
+      if(simulationReturnFrame&&search.firstElementChild===simulationReturnFrame){
+        markWorkspace('simulation');$('simulationWorkspace').hidden=true;search.hidden=false;
+      }else void openWorkspaceView('simulation');
+    }
+  });
   function normalizedFile(side, file) {
     return side === "base" && file === request.oldFile ? request.file : file;
   }
@@ -774,7 +843,7 @@
     if(event.data.phase==='ready'&&!workspaceTheme&&side==='head'&&['light','dark'].includes(event.data.uiTheme)&&['light','dark'].includes(event.data.drawingTheme))applyWorkspaceTheme({uiTheme:event.data.uiTheme,drawingTheme:event.data.drawingTheme,uiScale:workspaceScale!=='1'?workspaceScale:event.data.uiScale},false);
     if(event.data.phase==='ready'&&workspaceTheme)postToWindow(event.source,{type:'kicad-review:command',command:'set-theme',theme:workspaceTheme.drawingTheme,...workspaceTheme});
     else if(event.data.phase==='ready'&&workspaceScale!=='1')postToWindow(event.source,{type:'kicad-review:command',command:'set-theme',theme:event.data.drawingTheme||'dark',uiTheme:event.data.uiTheme||'dark',drawingTheme:event.data.drawingTheme||'dark',uiScale:workspaceScale});
-    if(event.data.phase==='ready'){syncDrawingReviewPanes();dispatchWorkspaceView();dispatchSearchResult();dispatchCommentLocation();if(side!=='base'&&bomAssembly)postToWindow(event.source,{type:'kicad-review:command',command:'assembly-variant',repository:request.headRepository,ref:request.head,file:new URL(frames.get(side).src).searchParams.get('file'),...bomAssembly});if(side==='bom'){if(bomMode==='3d')postToWindow(event.source,{type:'kicad-review:command',command:'workspace-view',mode:'3d'});if(bomSelection)postToWindow(event.source,{type:'kicad-review:command',command:'highlight-related',selection:bomSelection});}}
+    if(event.data.phase==='ready'){syncDrawingReviewPanes();dispatchWorkspaceView();dispatchSearchResult();dispatchCommentLocation();dispatchSimulationProbe();if(side!=='base'&&bomAssembly)postToWindow(event.source,{type:'kicad-review:command',command:'assembly-variant',repository:request.headRepository,ref:request.head,file:new URL(frames.get(side).src).searchParams.get('file'),...bomAssembly});if(side==='bom'){if(bomMode==='3d')postToWindow(event.source,{type:'kicad-review:command',command:'workspace-view',mode:'3d'});if(bomSelection)postToWindow(event.source,{type:'kicad-review:command',command:'highlight-related',selection:bomSelection});}}
     if(event.data.phase==='ready'&&pendingSelections.has(side)){
       const selection=pendingSelections.get(side);
       if(!pairedFile||!crossLinked||postToFrame(frames.get(side),{type:'kicad-review:command',command:'highlight-related',selection}))pendingSelections.delete(side);

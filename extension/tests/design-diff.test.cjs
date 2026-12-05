@@ -174,3 +174,18 @@ test('saved coordinate fast path preserves the AST and falls back for uncommon f
  assert.throws(()=>parse('(kicad_pcb (xy 1 2)'),/Incomplete/);
  assert.deepEqual(parseMetadata(`(kicad_pcb (version 20240108) (zone ${fast}))`),['kicad_pcb',['version',20240108]]);
 });
+
+test('BoM snapshots preserve saved part records while omitting unrelated drawable objects',()=>{
+ const diff=require('../design-diff.js'),model=require('../design-model.js');
+ const files=[{
+  path:'board.kicad_pcb',
+  content:'(kicad_pcb (version 20260206) (variants (variant (name "Assembly"))) (segment (start 0 0) (end 1 1) (width 0.2) (layer "F.Cu")) (zone (filled_polygon (pts (xy 1 1) (xy 2 2) (xy 2 1)))) (footprint "Test:R" (layer "F.Cu") (at 3 4) (property "Reference" "R1") (property "Value" "1k") (attr smd dnp) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))))',
+ },{
+  path:'root.kicad_sch',
+  content:'(kicad_sch (uuid "root") (lib_symbols (symbol "Test:R" (property "Value" "Resistor"))) (wire (pts (xy 0 0) (xy 3 0))) (symbol (lib_id "Test:R") (at 3 4 0) (unit 1) (property "Reference" "R1") (property "Value" "1k")))',
+ }];
+ const full=model.buildProject(files),snapshot=diff.prepareProject(files,{forBom:true}),bom=model.buildProject(files,null,snapshot);
+ assert.deepEqual(bom.objects,full.objects.filter(item=>['symbol','footprint'].includes(item.kind)));
+ assert.deepEqual(bom.variants,full.variants);
+ assert.ok(!diff.preparedFile(snapshot,files[0].path).some(form=>Array.isArray(form)&&form[0]==='zone'));
+});

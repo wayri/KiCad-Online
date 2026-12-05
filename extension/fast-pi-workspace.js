@@ -34,7 +34,7 @@
   const origin=copper[0]?.zMm||0;
   return copper.map(row=>({...row,zMm:row.zMm-origin}));
  }
- function stackupDefaults(ast,names=boardInfo(ast).layers){
+ function stackupDefaults(ast,names=boardInfo(ast).layers,fallbackCopperMm=nominalCopperMm){
   const saved=savedStackup(ast,names),thickness=positiveThickness(child(child(ast,'general'),'thickness'));
   if(saved.length)return {layers:saved,source:'saved',thickness,assumedCopper:false};
   const explicit=new Map();
@@ -42,7 +42,7 @@
    const name=String(value(row[1])),values=row.filter(form=>kind(form)==='thickness');
    if(names.includes(name)&&values.length===1&&positiveThickness(values[0]))explicit.set(name,positiveThickness(values[0]));
   }
-  const layers=names.map(name=>({name,zMm:null,thicknessMm:explicit.get(name)??nominalCopperMm}));
+  const layers=names.map(name=>({name,zMm:null,thicknessMm:explicit.get(name)??fallbackCopperMm}));
   const assumedCopper=layers.some(layer=>!explicit.has(layer.name));
   if(layers.length===1){layers[0].zMm=0;return {layers,source:'estimated',thickness,assumedCopper};}
   if(layers.length>1&&thickness){
@@ -112,6 +112,15 @@
   let panel=null,worker=null,result=null,ast=null,points=[],armed=false,overlay=null,canvas=null,dead=false,timer=null,sourcePath=null,sourceContent=null,isolation=null,loadingController=null,generation=0,contactValidator=null,meshCache=null,meshGroup=null,screenGroup=null;
   let touchContact=null,suppressClickUntil=0,picker=null,pickerReturn=null,pickTarget=0,contactInfo=null,contactWizard=false,quickPicking=false,showingResults=false,paletteName='wayricad';
   const candidateCache=new Map();
+  let submitTrace;
+  function runTrace({route,currentA,assumptions={},file,fileContent}){
+   if(dead||!panel||panel.hidden)throw Error('Open Fast DC drop before sending a trace calculation.');
+   if(file!==sourcePath||file!==currentFile()||fileContent!==sourceContent||
+    files.find(entry=>entry.path===file)?.content!==sourceContent){
+    throw Error('The PCB changed. Recalculate the trace on the current board.');
+   }
+   return submitTrace(route,currentA,assumptions);
+  }
   function closeContactPicker(){if(!picker)return;picker.close?.();picker.remove();picker=null;pickerReturn?.focus?.();pickerReturn=null;}
   function cancelPick(){armed=false;dcViewport?.setProbeMode?.(false);touchContact=null;if(canvas)canvas.style.cursor='';panel?.classList.remove?.('picking');syncPickControls();}const listeners=[];
   function resultMode(show){showingResults=show;if(!panel)return;for(const selector of ['.fast-pi-inputs','.fast-pi-actions','.fast-pi-intro'])for(const node of panel.querySelectorAll(selector))node.hidden=show;for(const selector of ['.fast-pi-result-metric','.fast-pi-display-control','.fast-pi-isolate','.fast-pi-result-layer','.fast-pi-palette-control']){const node=panel.querySelector(selector);if(node)node.hidden=!show;}const edit=panel.querySelector('.fast-pi-edit-inputs');if(edit)edit.hidden=!show;const back=panel.querySelector('.fast-pi-back-results');if(back)back.hidden=show||!result;panel.scrollTop=0;}
@@ -220,13 +229,17 @@
    const net=select('1 · Copper net','net',info.nets.map((n,i)=>[i,n.name])),layer=select('Pick / display layer','layer',info.layers.map(x=>[x,x]));field('Starting voltage · V','voltage','');const loadMode=select('Load type','loadMode',[['current','Current · A'],['power','Power · W']]),currentInput=field('Load current · A','current',''),powerInput=field('Load power · W','power','');powerInput.parentElement.hidden=true;loadMode.onchange=()=>{currentInput.parentElement.hidden=loadMode.value==='power';powerInput.parentElement.hidden=loadMode.value!=='power';invalidate();};const conductivity=field('Conductivity · S/m','conductivity','58000000'),copperPreset=make('button','Copper · 58 MS/m');copperPreset.type='button';copperPreset.className='fast-pi-material';copperPreset.title='Use nominal room-temperature copper conductivity; review for your material and temperature';form.append(copperPreset);copperPreset.onclick=()=>{conductivity.value='58000000';invalidate();status.textContent='Nominal room-temperature copper selected. Review source voltage, load current and saved stackup before solving.';};const meshDetails=make('details');meshDetails.append(make('summary','Advanced · material & plated holes'),make('small','Preset: nominal copper, 58 MS/m at room temperature. Adjust for your material and temperature.'),conductivity.parentElement,copperPreset);meshDetails.append(field('Via plating · mm','plating','0.025').parentElement);form.append(meshDetails);const stackup=stackupDefaults(ast,info.layers),materialNote=make('small');
    materialNote.className='fast-pi-material-note';
    const details=make('details'),summary=make('summary','Layer stackup'),table=make('div');
-   details.open=stackup.source==='manual';
-   if(stackup.source==='saved')materialNote.textContent='Saved copper stackup · automatic mesh.';
-   else if(stackup.source==='estimated'){
-    const spacing=info.layers.length>2?' Inner layers are evenly spaced.':'';
-    materialNote.textContent=(stackup.thickness?'Estimated stackup from '+stackup.thickness+' mm saved board thickness.':'One copper layer.')+
-      (stackup.assumedCopper?' Missing copper thickness uses 35 µm.':'')+spacing+' Review before relying on the result.';
-   }else materialNote.textContent='Enter copper center heights. Saved board thickness is missing or conflicts with the layer thicknesses.';
+   function describeStackup(stackup,fallbackCopperMm){
+    details.open=stackup.source==='manual';
+    const assumed=stackup.assumedCopper?' Missing copper thickness uses '+Number((fallbackCopperMm*1000).toPrecision(10))+' µm.':'';
+    if(stackup.source==='saved')materialNote.textContent='Saved copper stackup · automatic mesh.';
+    else if(stackup.source==='estimated'){
+     const spacing=info.layers.length>2?' Inner layers are evenly spaced.':'';
+     materialNote.textContent=(stackup.thickness?'Estimated stackup from '+stackup.thickness+' mm saved board thickness.':'One copper layer.')+
+      assumed+spacing+' Review before relying on the result.';
+    }else materialNote.textContent='Enter copper center heights. Saved board thickness is missing or conflicts with the layer thicknesses.'+assumed;
+   }
+   describeStackup(stackup,nominalCopperMm);
    details.append(summary,make('small','Copper center Z increases from front to back. Heights and thicknesses are in mm.'));
    table.className='fast-pi-stack';
    for(const {name,zMm,thicknessMm} of stackup.layers){
@@ -238,6 +251,10 @@
     row.dataset.layer=name;row.append(z,thickness);table.append(row);
    }
    details.append(table);form.append(materialNote,details);const metric=select('Overlay','metric',[['voltage','Voltage drop · V'],['current','Edge current · A'],['density','Edge current density · A/mm²'],['loss','Edge copper loss · W']]);panel.append(form);
+   const voltageInput=form.querySelector('[name=voltage]'),platingInput=form.querySelector('[name=plating]');
+   const sourceReference=make('small','The trace calculation uses A (source) as the 0 V reference.');
+   sourceReference.hidden=true;panel.append(sourceReference);
+   voltageInput.addEventListener('input',()=>{sourceReference.hidden=true;});
    const actions=make('div'),pickButton=make('button','Pick source + load'),solve=make('button','Run'),cancel=make('button','Clear contacts / result'),isolate=make('label'),isolateBox=make('input');actions.className='fast-pi-actions';solve.className='fast-pi-solve';isolate.className='fast-pi-isolate';isolate.hidden=true;isolateBox.type='checkbox';isolateBox.name='isolate';isolate.append(isolateBox,doc.createTextNode(' Analyzed net only'));const quickButton=make('button','Pick A → B');quickButton.className='fast-pi-quick-pick';quickButton.onclick=()=>{try{if(armed)pausePicking();else startQuick();}catch(error){status.textContent=error.message;}};pickButton.hidden=true;actions.append(quickButton,pickButton,solve,cancel);panel.append(actions,isolate);const output=make('div'),status=make('p');output.className='fast-pi-output';status.className='fast-pi-status';status.setAttribute('role','status');status.id='fastPIStatus'+(++nextFieldMask);const legend=make('p');legend.className='fast-pi-legend';legend.setAttribute('role','img');legend.setAttribute('aria-label','No result colour scale');panel.append(status,legend,output);(host||doc.body).append(panel);if(!info.nets.length){quickButton.disabled=pickButton.disabled=solve.disabled=true;status.textContent='No named or numbered copper nets were found in the saved PCB.';}
    contactInfo=info;candidateCache.clear();const contactSummary=make('p');contactSummary.className='fast-pi-contact-summary';contactSummary.hidden=true;panel.append(contactSummary);const selectedNet=getSelectedNet?.();if(selectedNet?.path===currentFile()){const matches=info.nets.map((item,index)=>({item,index})).filter(({item})=>item.name===selectedNet.name);if(matches.length===1)net.value=String(matches[0].index);}layer.parentElement.classList.add('fast-pi-pick-layer');
    const resultLayerLabel=make('label','Copper layer '),resultLayer=make('select');resultLayerLabel.className='fast-pi-result-layer';resultLayerLabel.hidden=true;resultLayer.name='resultLayer';resultLayer.setAttribute('aria-label','Fast DC drop result copper layer');for(const name of info.layers){const option=make('option',name);option.value=name;resultLayer.append(option);}resultLayer.onchange=draw;resultLayerLabel.append(resultLayer);panel.append(resultLayerLabel);const displayControls=make('label','Result display '),displaySelect=make('select');displayControls.className='fast-pi-display-control';displaySelect.name='display';displaySelect.setAttribute('aria-label','Fast DC drop result display');for(const [value,text]of [['smooth','Smooth field'],['mesh','Mesh diagnostic']]){const option=make('option',text);option.value=value;displaySelect.append(option);}displayControls.append(displaySelect);panel.append(displayControls);displaySelect.onchange=draw;displayControls.hidden=true;const paletteLabel=make('label','Colour palette '),paletteSelect=make('select');paletteLabel.className='fast-pi-palette-control';paletteLabel.hidden=true;paletteSelect.name='palette';paletteSelect.setAttribute('aria-label','Fast DC drop result colour palette');for(const [value,text]of [['wayricad','Blue / cyan / yellow / red'],['viridis','Viridis'],['inferno','Inferno'],['grayscale','Grayscale']]){const option=make('option',text);option.value=value;paletteSelect.append(option);}paletteSelect.value=paletteName;paletteSelect.onchange=()=>setPalette(paletteSelect.value);paletteLabel.append(paletteSelect);panel.append(paletteLabel);metric.parentElement.className='fast-pi-result-metric';metric.parentElement.hidden=true;panel.append(metric.parentElement);
@@ -249,6 +266,51 @@
    function invalidInput(input,message){input.setAttribute('aria-invalid','true');input.setAttribute('aria-describedby',status.id);for(let parent=input.parentElement;parent&&parent!==panel;parent=parent.parentElement)if(parent.tagName.toLowerCase()==='details')parent.open=true;input.scrollIntoView?.({block:'nearest'});input.focus?.();return Error(message);}
    solve.onclick=async()=>{cancelPick();resultMode(false);stop();const ticket=generation;result=null;output.replaceChildren();draw();try{if(points.length!==2)throw Error('Pick both contacts first.');const number=name=>{const input=form.querySelector(`[name=${name}]`),raw=input.value;const labels={voltage:'source voltage (V)',current:'load current (A)',power:'load power (W)',conductivity:'copper conductivity (S/m)',plating:'plated-hole wall thickness (mm)'};if(!raw.trim())throw invalidInput(input,'Enter '+labels[name]+'.');const n=Number(raw);if(!Number.isFinite(n)||(name!=='voltage'&&n<=0))throw invalidInput(input,'Enter '+(name==='voltage'?'a finite ':'a positive ')+labels[name]+'.');return n;};const layers=[...table.children].map(row=>{const inputs=row.querySelectorAll('input');if(!inputs[0].value.trim()||!inputs[1].value.trim())throw invalidInput(!inputs[0].value.trim()?inputs[0]:inputs[1],'Complete '+row.dataset.layer+' stackup.');const z=Number(inputs[0].value),thickness=Number(inputs[1].value);if(!Number.isFinite(z))throw invalidInput(inputs[0],'Enter a finite copper center for '+row.dataset.layer+'.');if(!Number.isFinite(thickness)||thickness<=0)throw invalidInput(inputs[1],'Enter a positive copper thickness for '+row.dataset.layer+'.');return {name:row.dataset.layer,zMm:z,thicknessMm:thickness};});if(loadMode.value==='power'&&number('voltage')<=0)throw invalidInput(form.querySelector('[name=voltage]'),'Power loads need a positive starting voltage.');for(let i=1;i<layers.length;i++)if(layers[i].zMm<=layers[i-1].zMm)throw invalidInput(table.children[i].querySelectorAll('input')[0],'Copper centers must increase from top to bottom.');const options={net:info.nets[Number(net.value)]?.id,layers,conductivitySm:number('conductivity'),...(loadMode.value==='power'?{loadPowerW:number('power')}:{currentA:number('current')}),sourceVoltageV:number('voltage'),viaPlatingMm:form.querySelector('[name=plating]').value.trim()?number('plating'):undefined,source:points[0],sink:points[1]};solve.disabled=true;status.textContent='Preparing Fast DC drop worker…';loadingController=new AbortController();timer=setTimeout(()=>{stop();solve.disabled=false;status.textContent='Automatic mesh solve exceeded 30 seconds. Use the full PI workflow for this net.';},30000);const prepared=await createWorker(root,loadingController.signal);if(ticket!==generation){prepared.terminate();return;}worker=prepared;loadingController=null;status.textContent='Sizing the mesh and solving the DC copper network…';worker.onmessage=e=>{if(ticket!==generation||dead)return;stop();solve.disabled=false;if(!e.data.ok){if(/plating/i.test(e.data.error))meshDetails.open=true;status.textContent=e.data.error;return;}result=e.data.result;resultLayer.value=points[1]?.layer||layer.value;status.textContent='Experimental result · '+result.iterations+' iterations · '+result.cellSizeMm.toPrecision(4)+' mm automatic mesh'+(result.meshAttempts>1?' · '+result.meshAttempts+' attempts':'')+' · residual '+result.residualA.toExponential(2)+' A';for(const [name,v,unit]of [['Load voltage',result.voltageV,'V'],['Voltage drop',result.dropV,'V'],['Load current',result.currentA,'A'],...(result.loadMode==='power'?[['Load power',result.loadPowerW,'W']]:[]),['Resistance',result.resistanceOhm,'Ω'],['Copper loss',result.lossW,'W'],['Peak edge current density',result.edges.reduce((m,e)=>Math.max(m,Math.abs(e.currentDensityAm2)),0)/1e6,'A/mm²']]){const row=make('p');row.append(make('span',name),make('strong',Number(v).toPrecision(5)+' '+unit));output.append(row);}for(const warning of result.warnings||[])output.append(make('p',warning));resultMode(true);draw();};worker.onerror=()=>{if(ticket!==generation||dead)return;stop();solve.disabled=false;status.textContent='Fast DC drop worker could not run in this host.';};worker.postMessage({ast,options});}catch(error){if(ticket!==generation)return;stop();solve.disabled=false;if(/plating/i.test(error.message))meshDetails.open=true;status.textContent=error.message;}};
    const solveContacts=solve.onclick;solve.onclick=()=>{if(!points[0]||!points[1]){status.textContent='Choose both Source and Load contacts first.';return;}return solveContacts();};
+   submitTrace=(route,currentA,{assumedCopperMm,viaPlatingMm})=>{
+    if(route?.scope!=='pad-to-pad'||!route.startPad||!route.endPad)throw Error('Choose a routed pad-to-pad trace first.');
+    if(!Number.isFinite(currentA)||currentA<=0)throw Error('Choose a positive current on the trace chart.');
+    const netIndex=info.nets.findIndex(item=>item.id===route.id&&item.name===route.net);
+    if(netIndex<0)throw Error('The trace net is unavailable on the current PCB.');
+    const copperMm=assumedCopperMm??nominalCopperMm;
+    const platingMm=viaPlatingMm??0.025;
+    if(![copperMm,platingMm].every(value=>Number.isFinite(value)&&value>0)){
+     throw Error('Trace copper thickness and via plating must be positive.');
+    }
+    const design=getCanvas()?.design;
+    const primitives=design?.path===sourcePath?design.primitives:root.KiCadPCBRenderer?.build(ast,sourcePath,{packedZones:true}).primitives;
+    const {validator}=currentContacts(netIndex);
+    const contacts=[route.startPad,route.endPad].map(pad=>{
+     const [x,y]=pad.at||[];
+     const point={x,y,layer:pad.layer,label:pad.label};
+     const found=Number.isFinite(x)&&Number.isFinite(y)&&info.layers.includes(pad.layer)&&primitives?.some(p=>
+      p.type==='pad'&&p.kind==='pad'&&!p.hole&&p.padType!=='np_thru_hole'&&p.layer===pad.layer&&p.netId===route.id&&
+      (p.uuid||null)===(pad.uuid||null)&&(p.ownerUuid||null)===(pad.ownerUuid||null)&&
+      (p.reference||'')===(pad.reference||'')&&p.pinNumber!=null&&String(p.pinNumber)===pad.number&&
+      p.padCenter?.x===x&&p.padCenter?.y===y);
+     if(!found||!validator(point))throw Error('The routed pad '+pad.label+' is unavailable for Fast DC drop on '+(pad.layer||'the selected copper layer')+'.');
+     return point;
+    });
+    if(contacts[0].layer===contacts[1].layer&&Math.hypot(contacts[0].x-contacts[1].x,contacts[0].y-contacts[1].y)<1e-9){
+     throw Error('The routed pads need distinct Fast DC drop contacts.');
+    }
+    const transferredStackup=stackupDefaults(ast,info.layers,copperMm);
+    closeContactPicker();cancelPick();quickPicking=false;contactWizard=false;invalidate();
+    net.value=String(netIndex);
+    points=contacts;
+    layer.value=contacts[1].layer;
+    metric.value='voltage';
+    loadMode.value='current';currentInput.parentElement.hidden=false;powerInput.parentElement.hidden=true;
+    currentInput.value=currentA;voltageInput.value='0';conductivity.value='58000000';platingInput.value=platingMm;
+    for(const [index,{zMm,thicknessMm}] of transferredStackup.layers.entries()){
+     const [height,thickness]=table.children[index].querySelectorAll('input');
+     if(zMm!==null)height.value=zMm;
+     thickness.value=thicknessMm;
+    }
+    describeStackup(transferredStackup,copperMm);
+    sourceReference.hidden=false;
+    updateContacts();syncPickControls();
+    return solve.onclick();
+   };
    form.addEventListener('input',event=>{event.target.removeAttribute?.('aria-invalid');if(['layer','metric'].includes(event.target.name))return;if(event.target.name==='net'){clear();status.textContent='Net changed. Pick source and load on the new net.';}else{invalidate();status.textContent='Inputs changed. Contacts retained; solve again.';}solve.disabled=!info.nets.length;output.replaceChildren();});attach();draw();return panel;
   }
   // Capture tool taps before the canvas touch adapter can consume them as net
@@ -264,7 +326,7 @@
   const keydown=event=>{if(event.key==='Escape'&&picker){event.preventDefault();event.stopPropagation();closeContactPicker();return;}if(event.key==='Escape'&&panel&&!panel.hidden&&armed){event.preventDefault();event.stopPropagation();pausePicking();draw();}};
   const events=[['click',click],['keydown',keydown],['pointerdown',event=>{mouseDown(event);touchDown(event);}],['pointermove',event=>{mouseMove(event);touchMove(event);}],['pointerup',event=>{mouseUp(event);touchUp(event);}],['pointercancel',touchUp]];
   for(const [name,handler]of events)doc.addEventListener(name,handler,true);
-  return {open,draw,setPalette,getPalette:()=>paletteName,viewportChanged(){attach();draw();},close:hidePanel,isPicking:()=>Boolean(armed&&panel&&!panel.hidden),dispose(){dead=true;clear();for(const [name,handler]of events)doc.removeEventListener(name,handler,true);panel?.remove();overlay?.remove();}};
+  return {open,runTrace,draw,setPalette,getPalette:()=>paletteName,viewportChanged(){attach();draw();},close:hidePanel,isPicking:()=>Boolean(armed&&panel&&!panel.hidden),dispose(){dead=true;clear();for(const [name,handler]of events)doc.removeEventListener(name,handler,true);panel?.remove();overlay?.remove();}};
  }
  const API={boardInfo,savedStackup,stackupDefaults,contactCandidates,contactTargets,overlayGeometry,isolationPrimitives,createWorker,mount};root.KiCadFastPIWorkspace=API;if(typeof module==='object'&&module.exports)module.exports=API;
 })(globalThis);

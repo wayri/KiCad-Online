@@ -16,7 +16,22 @@
   <nav aria-label="Analytics sections" id="sections" hidden>
     <a href="#overview">Overview</a><a href="#insights">Review priorities</a><a href="#stackup">Stackup</a><a href="#copper">Copper</a><a href="#bom">BoM</a>
   </nav>
-  <button id="closeReport" type="button" title="Close analytics" aria-label="Close analytics">×</button>
+  <div class="report-tools">
+    <div class="report-search" id="reportSearch" hidden role="search">
+      <label class="report-visually-hidden" for="reportQuery">Search analytics</label>
+      <input id="reportQuery" type="search" placeholder="Search analytics" autocomplete="off" maxlength="160" aria-keyshortcuts="Control+f Meta+f">
+      <span id="reportMatches" role="status" aria-live="polite"></span>
+      <button id="previousMatch" type="button" title="Previous match (Shift+Enter)" aria-label="Previous match">↑</button>
+      <button id="nextMatch" type="button" title="Next match (Enter)" aria-label="Next match">↓</button>
+    </div>
+    <button id="reportTheme" type="button" title="Switch to light theme" aria-label="Switch to light theme">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <path class="theme-sun" d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/><circle class="theme-sun" cx="12" cy="12" r="4"/>
+        <path class="theme-moon" d="M20.7 15.2A9 9 0 0 1 8.8 3.3a9 9 0 1 0 11.9 11.9Z"/>
+      </svg>
+    </button>
+    <button id="closeReport" type="button" title="Close analytics" aria-label="Close analytics">×</button>
+  </div>
 </header>
 <main>
   <div class="report-title">

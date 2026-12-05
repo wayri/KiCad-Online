@@ -214,3 +214,102 @@ test('saved branch currents probe only the exact scoped component',()=>{
  assert.equal(branch.series.signal.unit,'A');
  assert.equal(branch.series.points.at(-1).y,4);
 });
+
+test('floating waveform keeps independent cursors and scales the axis beneath the wheel',()=>{
+ const {document,all}=libraryDocument(),createElement=document.createElement,listeners=new Map(),labels=[];
+ const ctx=new Proxy({clearRect(){labels.length=0;},fillText(text,x,y){labels.push({text,x,y});}},{
+  get(target,key){return target[key]||(()=>{});}
+ });
+ document.defaultView={
+  innerWidth:900,innerHeight:700,
+  addEventListener(type,listener){listeners.set(type,listener);},
+  removeEventListener(type){listeners.delete(type);}
+ };
+ document.createElement=tag=>{
+  const node=createElement(tag),handlers=new Map();
+  node.ownerDocument=document;node.style={};node.dataset={};
+  node.addEventListener=(type,listener)=>handlers.set(type,listener);
+  node.dispatch=(type,props={})=>{
+   const event={target:node,button:0,pointerId:1,preventDefault(){this.prevented=true;},stopPropagation(){},...props};
+   handlers.get(type)?.(event);
+   return event;
+  };
+  node.getBoundingClientRect=()=>tag==='canvas'?{left:0,top:0,width:320,height:130}:{
+   left:parseFloat(node.style.left)||0,top:parseFloat(node.style.top)||0,
+   width:parseFloat(node.style.width)||355,height:parseFloat(node.style.height)||302
+  };
+  node.getContext=()=>ctx;
+  return node;
+ };
+ const host=document.createElement('main'),opened=[];
+ const inspector=simulation.mount({container:host,onOpen:entry=>opened.push(entry),openLabel:'Simulation view'});
+ const report=data.parse('saved.csv','time,V(OUT)\n0,1\n1,4\n2,8\n3,2\n');
+ const request={report,selection:{netName:'OUT',qualifiedNetName:'/OUT'},anchor:{x:20,y:30}};
+ const [entry]=inspector.show(request),[panel]=host.children,[canvas]=all(panel,node=>node.tag==='canvas');
+ const [a,b,delta]=all(panel,node=>node.tag==='output');
+ const control=name=>all(panel,node=>node.attributes['aria-label']===name)[0];
+ assert.equal(panel.hidden,false);
+ assert.equal(a.textContent,'A  0 / 1 V');
+ assert.equal(b.textContent,'B  3 / 2 V');
+ control('Cursor A').onclick();
+ canvas.dispatch('pointerdown',{clientX:216,clientY:20});
+ canvas.dispatch('pointerup');
+ assert.equal(a.textContent,'A  2 / 8 V');
+ assert.equal(b.textContent,'B  3 / 2 V');
+ assert.equal(delta.textContent,'Δ  1 / -6 V');
+ control('Cursor B').onclick();
+ canvas.dispatch('keydown',{key:'ArrowLeft'});
+ assert.equal(a.textContent,'A  2 / 8 V');
+ assert.equal(b.textContent,'B  2 / 8 V');
+ const axisLabels=()=>[labels.filter(label=>label.y===115),labels.filter(label=>label.x===53)];
+ const [x0,y0]=axisLabels();
+ assert.ok(canvas.dispatch('wheel',{clientX:180,clientY:118,deltaY:-120}).prevented);
+ const [x1,y1]=axisLabels();
+ assert.notDeepEqual(x1,x0);
+ assert.deepEqual(y1,y0);
+ canvas.dispatch('wheel',{clientX:30,clientY:54,deltaY:-120});
+ const [x2,y2]=axisLabels();
+ assert.deepEqual(x2,x1);
+ assert.notDeepEqual(y2,y1);
+ control('Pan').onclick();
+ canvas.dispatch('pointerdown',{clientX:112,clientY:58});
+ canvas.dispatch('pointermove',{clientX:130,clientY:56});
+ canvas.dispatch('pointerup');
+ assert.notDeepEqual(axisLabels(),[x2,y2]);
+ assert.equal(a.textContent,'A  2 / 8 V');
+ const heading=control('Move waveform inspector. Use arrow keys to move.');
+ heading.dispatch('pointerdown',{clientX:44,clientY:50});
+ heading.dispatch('pointermove',{clientX:144,clientY:95});
+ heading.dispatch('pointerup');
+ assert.equal(panel.style.left,'132px');
+ assert.equal(panel.style.top,'87px');
+ inspector.move({x:5,y:5});
+ assert.equal(panel.style.left,'132px');
+ const resize=control('Resize waveform inspector. Use arrow keys to adjust size.');
+ resize.dispatch('pointerdown',{clientX:460,clientY:372});
+ resize.dispatch('pointermove',{clientX:540,clientY:402});
+ resize.dispatch('pointerup');
+ assert.equal(panel.style.width,'435px');
+ assert.equal(panel.style.height,'332px');
+ control('Simulation view').onclick();
+ assert.deepEqual(opened,[entry]);
+ inspector.show({entries:[entry],anchor:{x:50,y:65}});
+ assert.equal(a.textContent,'A  2 / 8 V');
+
+ const stepped=data.parse('sweep.csv','time,V(OUT)\n0,1\n1,2\n0,5\n1,7\n');
+ stepped.probeCursor={sweep:1,x:null};
+ inspector.show({...request,report:stepped});
+ const sweep=control('Saved sweep');
+ assert.equal(sweep.hidden,false);
+ assert.equal(sweep.value,'1');
+ assert.equal(a.textContent,'A  0 / 5 V');
+ assert.equal(b.textContent,'B  1 / 7 V');
+ sweep.value='0';sweep.onchange();
+ assert.equal(a.textContent,'A  0 / 1 V');
+ assert.equal(b.textContent,'B  1 / 2 V');
+ panel.dispatch('keydown',{key:'Escape'});
+ assert.equal(panel.hidden,true);
+ inspector.dispose();
+ assert.equal(host.children.length,0);
+ assert.equal(listeners.has('resize'),false);
+});

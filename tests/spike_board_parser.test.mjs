@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 
 const require=createRequire(import.meta.url);
 const root=fileURLToPath(new URL('../',import.meta.url));
-const dep=['extension/node_modules/esbuild','.vizdiff/build-deps/node_modules/esbuild'].map(name=>path.join(root,name)).find(existsSync);
+const dep=['extension/node_modules/esbuild','.vizdiff/build-deps/node_modules/esbuild','../build-deps/node_modules/esbuild'].map(name=>path.join(root,name)).find(existsSync);
 const owner=path.join(process.env.SPIKE_SOURCE_ROOT||path.resolve(root,'../../SPIKE-Main'),'app/src/numericRange.ts');
 
 test('back-side 3D pad centres and net identities match the saved 2D drawing',{skip:!dep||!existsSync(owner)},async()=>{
