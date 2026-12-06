@@ -132,8 +132,17 @@ function openDrawing(file,focus){
   }
   target=q.href;
  }
+ if($('simulationViewer'))$('simulationViewer').hidden=true;
+ $('primaryViewer').hidden=false;
  $('primaryViewer').src=target;$('welcome').hidden=true;$('localPanes').hidden=false;
  updateHeaderState(file);list();
+}
+
+function showSimulationFrame(show){
+ const sim=$('simulationViewer');
+ if(!sim)return;
+ sim.hidden=!show;
+ $('primaryViewer').hidden=show;
 }
 
 function switchLocalView(mode){
@@ -143,6 +152,7 @@ function switchLocalView(mode){
  const curSrc=$('primaryViewer').src||'';
  const onPcbFrame=curSrc.includes('pcb-viewer.html')&&isPcbPath(curFile);
  const onSchFrame=curSrc.includes('schematic-viewer.html')&&isSchPath(curFile);
+ if(mode!=='simulation')showSimulationFrame(false);
  if(mode==='schematic'){
   const sch=findProjectDrawing(false);if(!sch)return;
   currentMode='schematic';pendingMode=null;
@@ -175,7 +185,17 @@ function switchLocalView(mode){
   if(!target)return;
   currentMode='simulation';
   pendingMode=null;
-  $('primaryViewer').src=url('analysis-viewer.html',target,{library:'1',drawingFile:target});
+  const sim=$('simulationViewer');
+  if(sim){
+   const desired=url('analysis-viewer.html',target,{library:'1',drawingFile:target,workspaceProbe:'1'});
+   if(!sim.src||sim.src==='about:blank'||!sim.src.includes('analysis-viewer.html')||sim.dataset.projectRef!==active.ref){
+    sim.dataset.projectRef=active.ref;
+    sim.src=desired;
+   }
+   showSimulationFrame(true);
+  }else{
+   $('primaryViewer').src=url('analysis-viewer.html',target,{library:'1',drawingFile:target});
+  }
   updateHeaderState(target);
  }
 }
@@ -199,7 +219,7 @@ function triggerDetachMode(mode){
  if(!active)return;
  if(mode==='simulation'){
   try{
-   const detach=currentMode==='simulation'&&$('primaryViewer').contentWindow?.KiCadDetachSimulation;
+   const detach=currentMode==='simulation'&&($('simulationViewer')?.contentWindow?.KiCadDetachSimulation||$('primaryViewer').contentWindow?.KiCadDetachSimulation);
    if(detach){detach();return;}
    const drawingFile=findProjectDrawing(false)||findProjectDrawing(true);
    const file=drawingFile||$('primaryFile').value||active.project.files[0]?.path;
@@ -285,9 +305,21 @@ $('toggleFiles').onclick=()=>{const tree=$('localTree');tree.hidden=!tree.hidden
 const restore=document.createElement('button');restore.id='restoreWorkspace';restore.type='button';restore.textContent='Restore controls';restore.hidden=true;restore.title='Restore workspace controls (Escape)';restore.onclick=()=>{focusWorkspace(false);for(const frame of [$('primaryViewer'),$('secondaryViewer')])frame.contentWindow?.postMessage({type:'kicad-review:command',command:'restore-controls'},location.origin);};document.body.append(restore);
 $('focusWorkspace').onclick=()=>focusWorkspace(!focused);document.addEventListener('keydown',event=>{if(event.key==='Escape'&&focused){restore.click();return;}if(active&&event.key?.toLowerCase?.()==='m'&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.defaultPrevented&&!event.repeat&&!event.isComposing&&!event.composedPath?.().some?.(n=>n?.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(n?.tagName||''))){event.preventDefault();$('primaryViewer')?.contentWindow?.postMessage({type:'kicad-review:command',command:'sheet-map-shortcut'},location.origin);}});
 for(const [id,icon,label]of [['chooseFiles','sheet','Open files'],['chooseFolder','folder','Open folder'],['projectView','settings','Project settings & stackup'],['localTheme','theme','Toggle light / dark theme'],['closeProject','close','Close project'],['focusWorkspace','fit','Maximize workspace']]){const node=$(id);if(!node)continue;node.title=label;node.setAttribute('aria-label',label);if(window.KiCadUIIcons){node.replaceChildren(KiCadUIIcons.icon(icon));node.classList.add('host-icon-button');}}
-$('closeProject').onclick=()=>{focusWorkspace(false);$('focusWorkspace').disabled=true;++epoch;active=null;lastSelection=null;detachedGrants.clear();delete window.KiCadLocalWorkspace;$('primaryViewer').src=$('secondaryViewer').src='about:blank';$('localPanes').hidden=$('localTree').hidden=true;$('welcome').hidden=false;for(const id of ['projectView','splitView','closeProject','toggleFiles'])$(id).disabled=true;updateHeaderState();status('Project closed. Local notes are retained; no design was modified.');};
+$('closeProject').onclick=()=>{focusWorkspace(false);$('focusWorkspace').disabled=true;++epoch;active=null;lastSelection=null;detachedGrants.clear();delete window.KiCadLocalWorkspace;$('primaryViewer').src=$('secondaryViewer').src='about:blank';if($('simulationViewer')){$('simulationViewer').src='about:blank';$('simulationViewer').hidden=true;$('primaryViewer').hidden=false;}$('localPanes').hidden=$('localTree').hidden=true;$('welcome').hidden=false;for(const id of ['projectView','splitView','closeProject','toggleFiles'])$(id).disabled=true;updateHeaderState();status('Project closed. Local notes are retained; no design was modified.');};
 document.addEventListener('dragover',e=>{if([...e.dataTransfer?.types||[]].includes('Files')){e.preventDefault();document.body.classList.add('dropping');}});document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dropping');});document.addEventListener('drop',e=>{if([...e.dataTransfer?.types||[]].includes('Files')){e.preventDefault();document.body.classList.remove('dropping');importDrop(e.dataTransfer);}});
-window.addEventListener('message',e=>{if(e.origin!==location.origin)return;const primary=$('primaryViewer').contentWindow,secondary=$('secondaryViewer').contentWindow;if(e.source!==primary&&e.source!==secondary)return;const m=e.data;
+window.addEventListener('message',e=>{if(e.origin!==location.origin)return;const primary=$('primaryViewer').contentWindow,secondary=$('secondaryViewer').contentWindow,simWin=$('simulationViewer')?.contentWindow;
+ if(simWin&&e.source===simWin){
+  const m=e.data;
+  if(m?.type==='kicad-review:close-simulation'){showSimulationFrame(false);const f=$('primaryFile').value||'';currentMode=isPcbPath(f)?'layout':'schematic';updateHeaderState(f);return;}
+  if(m?.type==='kicad-review:probe-simulation'&&active){
+   showSimulationFrame(false);
+   const target=m.file&&active.paths.has(m.file)?m.file:findProjectDrawing(false)||findProjectDrawing(true);
+   if(target)openDrawing(target,{probeResult:m.path,...(m.probe||{}),...(m.focusNet?{netName:m.focusNet}:{})});
+   return;
+  }
+  return;
+ }
+ if(e.source!==primary&&e.source!==secondary)return;const m=e.data;
  if(m?.type==='kicad-review:focus'&&active)focusWorkspace(m.focused===true);
  if(m?.type==='kicad-review:project-drawing'&&active?.paths.has(m.file))openDrawing(m.file);
  if(m?.type==='kicad-review:theme'&&['light','dark'].includes(m.uiTheme)){

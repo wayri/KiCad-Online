@@ -559,7 +559,9 @@
         [path.simpleRoute ? "Route length" : "Total trace length", format(path.lengthMm, "mm")], ["Delay", format(path.delayPs, "ps")],
         ["DC route resistance", resistanceToggle(path)],
         ["Z₀", impedance.size > 1 ? "By section" : format(path.sections[0]?.impedanceOhm, "Ω"), evaluate(preset?.z0, ...impedance)],
-        ...(result.frequencyHz ? [["Phase lag", format(path.phaseDeg, "°")]] : [])
+        ...(path.bottleneckCurrentA10C != null ? [["Max current (ΔT 10 °C)", format(path.bottleneckCurrentA10C, "A")]] : []),
+        ...(path.totalInductanceNh != null ? [["Loop L / C", format(path.totalInductanceNh, "nH") + " / " + format(path.totalCapacitancePf, "pF")]] : []),
+        ...(result.frequencyHz ? [["Phase lag", format(path.phaseDeg, "°")], ...(path.totalLossDb != null ? [["Insertion loss", format(path.totalLossDb, "dB")]] : [])] : [])
       ]));
       if (path.startPad || path.endPad) {
         card.append(metrics([["Source", path.startPad?.label ?? "—"], ["Sink", path.endPad?.label ?? "—"]]));
@@ -598,7 +600,8 @@
           ["Length", format(row.lengthMm, "mm")],
           ["Copper thickness", format(thickness, "µm") + (row.copperThicknessSource === "user assumption" ? " assumed" : row.copperThicknessSource === "saved stackup" ? " saved" : "")],
           ["Section DC resistance", formatResistance(row.resistanceOhm)],
-          ...(row.geometry ? [["Z₀", format(row.impedanceOhm, "Ω"), evaluate(preset?.z0, row.impedanceOhm)], ["Delay", format(row.delayPs, "ps")]] : [])
+          ...(row.maxCurrentA10C != null ? [["Ampacity (10 °C)", format(row.maxCurrentA10C, "A")]] : []),
+          ...(row.geometry ? [["Z₀", format(row.impedanceOhm, "Ω"), evaluate(preset?.z0, row.impedanceOhm)], ["Delay", format(row.delayPs, "ps")], ...(row.inductanceNhPerMm != null ? [["L / C per mm", format(row.inductanceNhPerMm, "nH/mm") + " / " + format(row.capacitancePfPerMm, "pF/mm")]] : []), ...(row.totalLossDb != null ? [["Loss (AC)", format(row.totalLossDb, "dB")]] : [])] : [])
         ]));
         if (row.geometry) {
           const g = row.geometry;

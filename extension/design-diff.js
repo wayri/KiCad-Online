@@ -311,13 +311,13 @@
     if (!record) return null;
     const { form, kind, metadata } = record;
     const entries = [];
-    if (kind === "symbol" || kind === "footprint") {
-      const flagNames=[["dnp","DNP"],["in_bom","In BoM"],["on_board","On board"],["exclude_from_bom","Exclude from BoM"]];
+    if (kind === "symbol" || kind === "footprint" || kind === "sheet") {
+      const flagNames=[["dnp","DNP"],["in_bom","In BoM"],["on_board","On board"],["exclude_from_bom","Exclude from BoM"],["exclude_from_board","Exclude from board"],["exclude_from_sim","Exclude from simulation"],["in_pos_files","In position files"]];
       for(const [key,label] of flagNames){
         const flag=child(form,key);
         if(flag)entries.push([label,String(value(flag[1]??"yes"))]);
       }
-      for(const [key,label] of [["dnp","DNP"],["exclude_from_bom","Exclude from BoM"],["exclude_from_pos_files","Exclude from position files"]]){
+      for(const [key,label] of [["dnp","DNP"],["exclude_from_bom","Exclude from BoM"],["exclude_from_board","Exclude from board"],["exclude_from_sim","Exclude from simulation"],["exclude_from_pos_files","Exclude from position files"]]){
         if(child(form,"attr")?.slice(1).some(item=>value(item)===key))entries.push([label,"yes"]);
       }
       const locations=[form,...children(child(form,"instances")||[],"project").flatMap(project=>children(project,"path"))];

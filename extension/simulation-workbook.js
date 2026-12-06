@@ -6,7 +6,25 @@
  const copy=value=>JSON.parse(JSON.stringify(value));
  const data=()=>{if(!root.KiCadAnalysisData)throw Error('Load the saved-analysis parser before the simulation workbook engine.');return root.KiCadAnalysisData;};
  const key=name=>String(name).replace(/^([VI])\(/,(_,f)=>f.toLowerCase()+'(');
- const kind=value=>/\bAC\b|frequency/i.test(value)?'AC':/\bTRAN\b|transient|\btime\b/i.test(value)?'TRAN':/\bDC\b|dc transfer|sweep/i.test(value)?'DC':'UNKNOWN';
+ const kind=value=>{
+  const text=String(value||'');
+  if(/\bNOISE\b|onoise|inoise/i.test(text))return 'NOISE';
+  if(/\bAC\b|\bfreq(?:uency)?\b|bode|\bhz\b/i.test(text))return 'AC';
+  if(/\bFFT\b|fourier|spectrum/i.test(text))return 'FFT';
+  if(/\bTRAN\b|transient|\btime\b/i.test(text))return 'TRAN';
+  if(/\bOP\b|operating\s+point/i.test(text))return 'OP';
+  if(/\bTF\b|transfer\s+function/i.test(text))return 'TF';
+  if(/\bPZ\b|pole[- ]?zero/i.test(text))return 'PZ';
+  if(/\bSENS\b|sensitivity/i.test(text))return 'SENS';
+  if(/\bDC\b|dc\s+transfer|v-sweep|i-sweep|temp-sweep|sweep/i.test(text))return 'DC';
+  return 'UNKNOWN';
+ };
+ const isLogAnalysis=analysis=>analysis==='AC'||analysis==='NOISE'||analysis==='FFT';
+ const analysisCompatible=(expected,actual)=>{
+  if(expected==='UNKNOWN'||actual==='UNKNOWN'||expected===actual)return true;
+  if((expected==='AC'||expected==='NOISE'||expected==='FFT')&&(actual==='AC'||actual==='NOISE'||actual==='FFT'))return true;
+  return false;
+ };
  const safeColor=(value,fallback)=>typeof value==='string'&&/^(?:#[0-9a-f]{3,8}|rgba?\([\d., %]+\))$/i.test(value)?value:fallback;
  const fileSize=content=>typeof content==='string'?new TextEncoder().encode(content).length:data().fileBytes(content)?.byteLength;
  function readWorkbook(path,content){
@@ -21,7 +39,7 @@
    if(commands.length>256||commands.some(s=>typeof s!=='string'||s.length>32768))throw Error('Invalid workbook commands.');
    const analysis=kind(saved.analysis||commands.join(' ')),traces=saved.traces||[];
    if(!Array.isArray(traces)||traces.length>limits.maxTraces||traces.some(t=>!t||typeof t.signal!=='string'||t.signal.length>2048))throw Error('Invalid workbook signals.');
-   return {id:'tab-'+index,title:typeof saved.title==='string'?saved.title.slice(0,160):analysis==='UNKNOWN'?'Plot '+(index+1):analysis+' '+(index+1),analysis,commands:[...commands],saved,sourceIndex:index,binding:null,selected:null,selectionEdited:false,cursorsEdited:false,cursorsRestored:false,xScale:analysis==='AC'?'log':'linear',yScale:'linear',view:'auto',showGrid:saved.showGrid!==false,sweepIndex:-1,range:null,cursors:{A:null,B:null}};
+   return {id:'tab-'+index,title:typeof saved.title==='string'?saved.title.slice(0,160):analysis==='UNKNOWN'?'Plot '+(index+1):analysis+' '+(index+1),analysis,commands:[...commands],saved,sourceIndex:index,binding:null,selected:null,selectionEdited:false,cursorsEdited:false,cursorsRestored:false,xScale:isLogAnalysis(analysis)?'log':'linear',yScale:'linear',view:'auto',showGrid:saved.showGrid!==false,sweepIndex:-1,range:null,cursors:{A:null,B:null}};
   });
   return {path,content,document,tabs,legacy:!content.trimStart().replace(/^\uFEFF/,'').startsWith('{'),warnings:Number(document.version)>8?['Newer workbook version; unknown settings are retained.']:[]};
  }
@@ -36,8 +54,10 @@
  }
  function vectors(plot){
   const found=new Map();for(const series of plot.series||[]){
-   const expression=series.signal?.expression||series.name,identity=key(expression);let v=found.get(identity);
-   if(!v){v={expression,signal:{...series.signal,expression},real:null,imaginary:null};found.set(identity,v);}
+   const expression=series.signal?.expression||series.name,pres=series.signal?.presentation||null;
+   const identity=key(expression)+(pres?'::pres::'+pres:'');
+   let v=found.get(identity);
+   if(!v){v={expression,signal:{...series.signal,expression},presentation:pres,real:null,imaginary:null};found.set(identity,v);}
    const component=series.signal?.component==='imaginary'?'imaginary':'real';
    if(v[component])throw Error('Ambiguous repeated waveform signal: '+expression);v[component]=series.points;
   }
@@ -46,6 +66,7 @@
  function traceValue(trace,index){
   const real=trace.real?.[index]?.y,imag=trace.imaginary?.[index]?.y;
   if(!Number.isFinite(real)||trace.imaginary&&!Number.isFinite(imag))return NaN;
+  if(trace.presentation)return real;
   if(trace.mode==='imaginary')return imag??0;
   if(trace.mode==='real')return real;
   const magnitude=Math.hypot(real,imag||0);
@@ -55,10 +76,10 @@
   const all=vectors(plot),saved=tab.saved?.traces||[],traces=[];
   for(const [i,v]of all.entries()){
    const configs=saved.filter(t=>key(t.signal)===key(v.expression)),nativePhase=configs.some(t=>(t.trace_type&8)!==0),complex=Boolean(v.imaginary);
-   const modes=tab.view==='real'?complex?['real','imaginary']:['real']:tab.view==='magnitude'?complex?['magnitude','phase']:['real']:tab.view==='db'?complex?['db','phase']:['db']:complex?(tab.analysis==='AC'||nativePhase?['db','phase']:['real','imaginary']):['real'];
+   const modes=v.presentation?[v.presentation]:tab.view==='real'?complex?['real','imaginary']:['real']:tab.view==='magnitude'?complex?['magnitude','phase']:['real']:tab.view==='db'?complex?['db','phase']:['db']:complex?(tab.analysis==='AC'||tab.analysis==='NOISE'||nativePhase?['db','phase']:['real','imaginary']):['real'];
    for(const mode of modes){
-    const phase=mode==='phase',config=configs.find(t=>phase?(t.trace_type&8)!==0:(t.trace_type&8)===0)||configs[0],unit=phase?'°':mode==='db'?'dB re 1 '+(v.signal.unit||'unit'):v.signal.unit||'';
-    traces.push({...v,id:key(v.expression)+'::'+mode,name:v.expression+(mode==='real'&&!complex?'':' · '+({db:'gain',phase:'phase',magnitude:'magnitude',real:'real',imaginary:'imaginary'})[mode]),mode,unit,axis:phase?'right':'left',color:safeColor(config?.color,palette[i%palette.length]),length:v.real?.length||0,saved:Boolean(configs.length&&(complex?phase?configs.some(t=>(t.trace_type&8)!==0):configs.some(t=>(t.trace_type&8)===0):true))});
+    const phase=mode==='phase',config=configs.find(t=>phase?(t.trace_type&8)!==0:(t.trace_type&8)===0)||configs[0],unit=phase?(v.signal.unit||'°'):mode==='db'?(v.presentation==='db'?'dB':'dB re 1 '+(v.signal.unit||'unit')):v.signal.unit||'';
+    traces.push({...v,id:key(v.expression)+'::'+mode,name:v.expression+(mode==='real'&&!complex&&!v.presentation?'':' · '+({db:'gain',phase:'phase',magnitude:'magnitude',real:'real',imaginary:'imaginary'})[mode]),mode,unit,axis:phase?'right':'left',color:safeColor(config?.color,palette[i%palette.length]),length:v.real?.length||0,saved:Boolean(configs.length&&(complex||v.presentation?phase?configs.some(t=>(t.trace_type&8)!==0):configs.some(t=>(t.trace_type&8)===0):true))});
    }
   }
   return traces;
@@ -75,14 +96,16 @@
    inputBytes??=files.reduce((total,item)=>total+fileSize(item.content),0);
    const size=fileSize(entry.content);if(inputBytes+size>limits.maxTotalBytes)throw Error('Simulation input exceeds the total byte budget.');
    const parsed=data().parse(entry.path,entry.content);
-   if(!parsed.plots.length||parsed.plots.some(plot=>plot.type))throw Error('This file has no supported circuit waveforms.');
-   for(const [plotIndex,plot]of parsed.plots.entries())availableResults.push({path:entry.path,plotIndex,title:plot.title,analysis:kind(plot.xLabel+' '+plot.title)});
+   const isOpTable=!parsed.plots.length&&parsed.tables?.length&&parsed.tables.some(t=>/operating point/i.test(t.title));
+   if((!parsed.plots.length&&!isOpTable)||parsed.plots.some(plot=>plot.type))throw Error('This file has no supported circuit waveforms.');
+   if(isOpTable)availableResults.push({path:entry.path,plotIndex:0,title:parsed.tables[0].title,analysis:'OP',operatingPoint:true});
+   else for(const [plotIndex,plot]of parsed.plots.entries())availableResults.push({path:entry.path,plotIndex,title:plot.title,analysis:kind(plot.xLabel+' '+plot.title)});
    files.push(entry);results.push(entry);byPath.set(entry.path,entry);inputBytes+=size;
    cache.set(entry.path,parsed);if(cache.size>2)cache.delete(cache.keys().next().value);
   }
-  function report(path){if(cache.has(path)){const r=cache.get(path);cache.delete(path);cache.set(path,r);return r;}const f=byPath.get(path);if(!f)throw Error('Saved result is not loaded: '+path);const r=data().parse(path,f.content);if(!r.plots.length||r.plots.some(p=>p.type))throw Error('This file has no supported circuit waveforms.');cache.set(path,r);if(cache.size>2)cache.delete(cache.keys().next().value);return r;}
+  function report(path){if(cache.has(path)){const r=cache.get(path);cache.delete(path);cache.set(path,r);return r;}const f=byPath.get(path);if(!f)throw Error('Saved result is not loaded: '+path);const r=data().parse(path,f.content);const isOpTable=!r.plots.length&&r.tables?.length&&r.tables.some(t=>/operating point/i.test(t.title));if((!r.plots.length&&!isOpTable)||r.plots.some(p=>p.type))throw Error('This file has no supported circuit waveforms.');cache.set(path,r);if(cache.size>2)cache.delete(cache.keys().next().value);return r;}
   // Preflight every result. Retain at most two parsed datasets, not all plot copies.
-  for(const f of results){const r=report(f.path);for(const [plotIndex,p]of r.plots.entries())availableResults.push({path:f.path,plotIndex,title:p.title,analysis:kind(p.xLabel+' '+p.title)});if(!workbook)for(const [index,p]of r.plots.entries()){if(tabs.length>=limits.maxTabs)throw Error('Too many simulation plots.');tabs.push({id:'tab-'+tabs.length,title:p.title||f.path,analysis:kind(p.xLabel+' '+p.title),commands:[],saved:{traces:[]},binding:{path:f.path,plotIndex:index},selected:null,selectionEdited:false,cursorsEdited:false,cursorsRestored:false,xScale:kind(p.xLabel)==='AC'?'log':'linear',yScale:'linear',view:'auto',showGrid:true,sweepIndex:-1,range:null,cursors:{A:null,B:null}});}}
+  for(const f of results){const r=report(f.path);const isOpTable=!r.plots.length&&r.tables?.length&&r.tables.some(t=>/operating point/i.test(t.title));if(isOpTable){availableResults.push({path:f.path,plotIndex:0,title:r.tables[0].title,analysis:'OP',operatingPoint:true});if(!workbook)tabs.push({id:'tab-'+tabs.length,title:r.tables[0].title||f.path,analysis:'OP',commands:[],saved:{traces:[]},binding:{path:f.path,plotIndex:0},selected:[],selectionEdited:false,cursorsEdited:false,cursorsRestored:false,xScale:'linear',yScale:'linear',view:'auto',showGrid:false,sweepIndex:-1,range:null,cursors:{A:null,B:null}});}else{for(const [plotIndex,p]of r.plots.entries())availableResults.push({path:f.path,plotIndex,title:p.title,analysis:kind(p.xLabel+' '+p.title)});if(!workbook)for(const [index,p]of r.plots.entries()){if(tabs.length>=limits.maxTabs)throw Error('Too many simulation plots.');const plotKind=kind(p.xLabel+' '+p.title);tabs.push({id:'tab-'+tabs.length,title:p.title||f.path,analysis:plotKind,commands:[],saved:{traces:[]},binding:{path:f.path,plotIndex:index},selected:null,selectionEdited:false,cursorsEdited:false,cursorsRestored:false,xScale:isLogAnalysis(plotKind)?'log':'linear',yScale:'linear',view:'auto',showGrid:true,sweepIndex:-1,range:null,cursors:{A:null,B:null}});}}}
   for(const file of sources){
    if(tabs.length>=limits.maxTabs)throw Error('Too many simulation tabs.');
    const source=data().parse(file.path,file.content);
@@ -91,12 +114,12 @@
   }
   activeTabId??=tabs[0]?.id||null;
   const getTab=id=>{const tab=tabs.find(t=>t.id===id);if(!tab)throw Error('Unknown workbook tab.');return tab;};
-  function plotFor(tab){return tab.binding?report(tab.binding.path).plots[tab.binding.plotIndex]:null;}
-  function tracesFor(tab){const plot=plotFor(tab);return plot?makeTraces(plot,tab):[];}
-  function initialize(tab){const traces=tracesFor(tab);if(tab.selected===null)tab.selected=traces.filter(t=>workbook?t.saved:true).slice(0,32).map(t=>t.id);
+  function plotFor(tab){if(!tab.binding)return null;const r=report(tab.binding.path);return r.plots[tab.binding.plotIndex]||(!r.plots.length&&r.tables?.length?{title:r.tables[0].title,operatingPoint:true,table:r.tables[0],series:[]}:null);}
+  function tracesFor(tab){const plot=plotFor(tab);return plot&&!plot.operatingPoint?makeTraces(plot,tab):[];}
+  function initialize(tab){const traces=tracesFor(tab);if(tab.selected===null){const savedMatches=traces.filter(t=>workbook?t.saved:true);tab.selected=(savedMatches.length?savedMatches:traces).slice(0,32).map(t=>t.id);}
    if(tab.binding&&!tab.cursorsRestored){tab.cursorsRestored=true;tab.cursorOrigins={};for(const [name,field]of [['A','cursor1'],['B','cursor2']]){let restored=0;for(const saved of tab.saved.traces||[]){const position=saved[field]?.position;if(!Number.isFinite(position))continue;const trace=traces.find(t=>key(t.expression)===key(saved.signal)&&((saved.trace_type&8)!==0)===(t.mode==='phase'));if(!trace)continue;if(restored++)continue;tab.cursorOrigins[name]={index:tab.saved.traces.indexOf(saved),record:copy(saved[field])};const bounds=segments(trace).flatMap(r=>[trace.real[r.start]?.x,trace.real[r.end-1]?.x]).filter(Number.isFinite);const outside=position<Math.min(...bounds)||position>Math.max(...bounds);tab.cursors[name]=outside?{traceId:trace.id,x:position,y:null,index:null,unit:trace.unit}:sample(trace,position);if(outside)warnings.push(tab.title+': saved cursor '+name+' is outside this result; no sampled value is shown.');}if(restored>1)warnings.push(tab.title+': displaying the first saved cursor '+name+'; other trace cursor records are retained.');}tab.cursorBaseline=copy(tab.cursors);}
    return traces;}
-  function bindResult(id,path,plotIndex=0){const tab=getTab(id),r=report(path),plot=r.plots[plotIndex];if(!Number.isInteger(plotIndex)||!plot)throw Error('Unknown result plot.');const actual=kind(plot.xLabel+' '+plot.title);if(tab.analysis!=='UNKNOWN'&&actual!=='UNKNOWN'&&tab.analysis!==actual)throw Error('Result analysis does not match this workbook tab.');const proposed={...tab,binding:{path,plotIndex},selected:null};const traces=tracesFor(proposed);tab.binding=proposed.binding;tab.selected=traces.filter(t=>workbook?t.saved:true).slice(0,32).map(t=>t.id);tab.range=null;tab.cursors={A:null,B:null};tab.cursorsRestored=false;tab.cursorsEdited=false;initialize(tab);return getState();}
+  function bindResult(id,path,plotIndex=0){const tab=getTab(id),r=report(path),isOp=!r.plots.length&&r.tables?.length&&plotIndex===0,plot=r.plots[plotIndex];if(!Number.isInteger(plotIndex)||(!plot&&!isOp))throw Error('Unknown result plot.');const actual=isOp?'OP':kind(plot.xLabel+' '+plot.title);if(!analysisCompatible(tab.analysis,actual))throw Error('Result analysis does not match this workbook tab.');const proposed={...tab,binding:{path,plotIndex},selected:null};const traces=tracesFor(proposed);tab.binding=proposed.binding;const savedMatches=traces.filter(t=>workbook?t.saved:true);tab.selected=(savedMatches.length?savedMatches:traces).slice(0,32).map(t=>t.id);tab.range=null;tab.cursors={A:null,B:null};tab.cursorsRestored=false;tab.cursorsEdited=false;initialize(tab);return getState();}
   if(options.bindings!==undefined){if(!options.bindings||typeof options.bindings!=='object'||Array.isArray(options.bindings))throw Error('Invalid workbook result bindings.');for(const [id,binding]of Object.entries(options.bindings)){if(!binding||typeof binding.path!=='string')throw Error('Invalid result binding.');bindResult(id,binding.path,binding.plotIndex??0);}}
   function active(){const tab=tabs.find(t=>t.id===activeTabId)||null;if(!tab)return {tab:null,plot:null,traces:[]};return {tab,plot:plotFor(tab),traces:initialize(tab)};}
   function selectTab(id){getTab(id);activeTabId=id;active();return getState();}
@@ -151,5 +174,5 @@
   return output;
  }
 
- const API={limits,palette,readWorkbook,createSession,traceValue,sample,reduced,segments,key,kind,safeColor};root.KiCadSimulationWorkbook=API;if(typeof module==='object'&&module.exports)module.exports=API;
+ const API={limits,palette,readWorkbook,createSession,traceValue,sample,reduced,segments,key,kind,isLogAnalysis,analysisCompatible,safeColor};root.KiCadSimulationWorkbook=API;if(typeof module==='object'&&module.exports)module.exports=API;
 })(typeof globalThis==='object'?globalThis:this);

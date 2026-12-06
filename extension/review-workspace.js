@@ -527,7 +527,7 @@
     position:{label:'POS',name:'Excluded from position files'}
   };
   function symbolExclusions(item){
-    if(item.kind!=='symbol'||(item.reference||item.properties?.Reference)?.startsWith('#'))return [];
+    if((item.kind!=='symbol'&&item.kind!=='sheet')||(item.reference||item.properties?.Reference)?.startsWith('#'))return [];
     const markers=[];
     if(item.excludeFromBom)markers.push('bom');
     if(item.excludeFromBoard||item.properties?.['Exclude from board']==='Yes')markers.push('board');
@@ -543,12 +543,12 @@
         source=objects;base=model;variantId=variant;paths=new Map();
         const originals=variant==='default'?null:new Map(model.objects.map(item=>[item.id,item]));
         for(const item of objects){
-          if(!['symbol','footprint'].includes(item.kind)||!item.position)continue;
+          if(!['symbol','footprint','sheet'].includes(item.kind)||!item.position)continue;
           const original=originals?.get(item.id);
           const fields=original?Object.keys(item.properties).filter(key=>item.properties[key]!==original.properties[key]):[];
           const placementChanged=Boolean(original&&(item.populated!==original.populated||item.excludeFromBoard!==original.excludeFromBoard));
           const exclusions=symbolExclusions(item);
-          if(item.populated&&!fields.length&&!placementChanged&&!exclusions.length)continue;
+          if(item.populated!==false&&!fields.length&&!placementChanged&&!exclusions.length)continue;
           if(!paths.has(item.path))paths.set(item.path,[]);
           paths.get(item.path).push({item,fields,placementChanged,exclusions});
         }
@@ -2210,9 +2210,10 @@
         $('propertyList').append(section);
       }
       const geometry=take(["layer","Layers","Angle","width","size","drill","unit"]);if(selected.position){geometry["X position"]=selected.position.x.toFixed(3)+" mm";geometry["Y position"]=selected.position.y.toFixed(3)+" mm";}propertySection("Geometry",geometry);
-      propertySection("Assembly",{...take(["DNP","Exclude from BOM","Exclude from board"]),
+      propertySection("Assembly",{...take(["DNP","Exclude from BOM","Exclude from board","Exclude from simulation","Exclude from position files"]),
         ...(selected.bomExclusions?.simulation?{"Exclude from simulation":"Yes"}:{}),
         ...(selected.bomExclusions?.position?{"Exclude from position files":"Yes"}:{}),
+        ...(selected.inheritedFromSheet?{"Exclusion source":"Inherited from parent sheet"}:{}),
         "Variant":model.variants.find(item=>item.id===variant)?.name||"Saved design"});
       propertySection("Properties",Object.fromEntries(Object.keys(entries).filter(key=>!used.has(key)).sort().map(key=>[key,entries[key]])));
       propertySection("Source",{"File":selected.path,"UUID":selected.uuid},true);
@@ -3419,8 +3420,8 @@
       notice([...model.warnings,...files.map(f=>f.discoveryWarning).filter(Boolean)].join(" "));
       if(!pcb){
         const canvas=getCanvas(),byFile=new Map();
-        for(const part of parts){
-          if(part.kind!=='symbol'||part.populated||!part.uuid)continue;
+        for(const part of objects){
+          if((part.kind!=='symbol'&&part.kind!=='sheet')||part.populated!==false||!part.uuid)continue;
           if(!byFile.has(part.path))byFile.set(part.path,new Set());
           byFile.get(part.path).add(part.uuid);
         }
@@ -3956,8 +3957,8 @@
       if(!cached||cached.primitives!==primitives||cached.length!==primitives?.length){
         const owned=getPrimitiveUuidIndex(primitives)?.get(item.uuid)||[];
         const body=owned.filter(p=>!p.hidden&&!p.hole&&p.type!=='text'&&
-          (item.kind==='symbol'?p.kind==='symbol'&&(p.stroke!==false||p.fill):p.kind==='footprint-hit'));
-        const pinKind=item.kind==='symbol'?'pin':'pad';
+          (item.kind==='symbol'?p.kind==='symbol'&&(p.stroke!==false||p.fill):item.kind==='sheet'?p.kind==='sheet'&&p.type==='polygon':p.kind==='footprint-hit'));
+        const pinKind=item.kind==='symbol'?'pin':item.kind==='sheet'?'sheet-pin':'pad';
         const box=root.KiCadOwnedCanvas?.bounds(body.length?body:owned.filter(p=>p.kind===pinKind&&!p.hole));
         // Open symbols may have only a horizontal or vertical pin span.
         const width=Math.max(.6,box?.w||2.54),height=Math.max(.6,box?.h||2.54);
@@ -3976,23 +3977,54 @@
     }
     const exclusionBadges=new WeakMap(),exclusionOutlines=new WeakMap();
     let hoveredExclusion=null,visibleExclusionBadge=null;
+    const sheetExclusionBadges=new WeakMap();
+    function buildExclusionChipGroup(item,exclusions){
+      const icons=svg('g',{class:'schematic-exclusion-markers','data-symbol-exclusions':item.reference||item.label||item.id});
+      for(const [index,key]of exclusions.entries()){
+        const {label,name}=exclusionMarkers[key];
+        const chip=svg('g',{class:'schematic-exclusion '+key,transform:'translate('+index*27+' 0)','data-exclusion':key});
+        const title=svg('title',{});title.textContent=name;
+        const text=svg('text',{x:12.5,y:10,'text-anchor':'middle'});text.textContent="−"+label;
+        chip.append(title,svg('rect',{x:.5,y:.5,width:24,height:13,rx:3}),text);
+        icons.append(chip);
+      }
+      return icons;
+    }
     function drawExclusionOutlines(overlay,records,canvas){
       const host=$('drawingHost'),{width,height}=host.getBoundingClientRect();
+      const viewW=host.clientWidth||width,viewH=host.clientHeight||height;
       for(const record of records){
-        if(!record.exclusions.includes('simulation'))continue;
+        const hasSim=record.exclusions.includes('simulation');
+        const isSheet=record.item.kind==='sheet';
+        if(!hasSim&&!(isSheet&&record.exclusions.length))continue;
         const origin=screen(record.item.position),bounds=origin&&populationMark(record,canvas,origin);
         if(!bounds)continue;
         const {p,halfWidth,halfHeight}=bounds;
-        if(p.x+halfWidth<0||p.y+halfHeight<0||p.x-halfWidth>(host.clientWidth||width)||p.y-halfHeight>(host.clientHeight||height))continue;
-        let outline=exclusionOutlines.get(record);
-        if(!outline){
-          outline=svg('rect',{class:'schematic-exclusion-outline',rx:2});
-          exclusionOutlines.set(record,outline);
+        if(p.x+halfWidth<0||p.y+halfHeight<0||p.x-halfWidth>viewW||p.y-halfHeight>viewH)continue;
+        if(hasSim){
+          let outline=exclusionOutlines.get(record);
+          if(!outline){
+            outline=svg('rect',{class:'schematic-exclusion-outline',rx:2});
+            exclusionOutlines.set(record,outline);
+          }
+          for(const [key,value]of Object.entries({x:p.x-halfWidth-2,y:p.y-halfHeight-2,width:2*halfWidth+4,height:2*halfHeight+4})){
+            outline.setAttribute(key,String(value));
+          }
+          overlay.append(outline);
         }
-        for(const [key,value]of Object.entries({x:p.x-halfWidth-2,y:p.y-halfHeight-2,width:2*halfWidth+4,height:2*halfHeight+4})){
-          outline.setAttribute(key,String(value));
+        if(isSheet&&record.exclusions.length&&halfWidth>=12){
+          let badges=sheetExclusionBadges.get(record);
+          if(!badges){
+            badges=buildExclusionChipGroup(record.item,record.exclusions);
+            badges.setAttribute('data-sheet-exclusions',record.item.label||record.item.id);
+            sheetExclusionBadges.set(record,badges);
+          }
+          const span=record.exclusions.length*27-2;
+          const left=Math.round(Math.max(4,Math.min(viewW-span-4,p.x+halfWidth-span-3)));
+          const top=Math.round(Math.max(4,Math.min(viewH-18,p.y-halfHeight+3)));
+          badges.setAttribute('transform','translate('+left+' '+top+')');
+          overlay.append(badges);
         }
-        overlay.append(outline);
       }
     }
     function drawHoveredExclusion(overlay,records,canvas){
@@ -4478,8 +4510,10 @@
             const {p:center,arm}=geometry||{p,arm:0};
             if(geometry){
               const {x,y}=center;
-              mark.append(svg('path',{class:'dnp-cross',d:`M ${x-arm} ${y-arm} L ${x+arm} ${y+arm} M ${x-arm} ${y+arm} L ${x+arm} ${y-arm}`,
-                fill:'none',stroke:markerInk,'stroke-width':Math.max(1,Math.min(3.5,arm*.22)),'stroke-linecap':'round'}));
+              const rx=item.kind==='sheet'?Math.max(arm,geometry.halfWidth-2):arm;
+              const ry=item.kind==='sheet'?Math.max(arm,geometry.halfHeight-2):arm;
+              mark.append(svg('path',{class:'dnp-cross',d:`M ${x-rx} ${y-ry} L ${x+rx} ${y+ry} M ${x-rx} ${y+ry} L ${x+rx} ${y-ry}`,
+                fill:'none',stroke:markerInk,'stroke-width':Math.max(1,Math.min(3.5,Math.min(rx,ry)*.22)),'stroke-linecap':'round'}));
             }
             if(dnpHighlight){
               const label=svg('text',{x:center.x+Math.max(8,arm)+5,y:center.y-Math.max(5,arm),fill:markerInk,'font-size':12,'font-weight':650,

@@ -172,11 +172,45 @@
  // equal local names from unrelated sheets. Expressions are not single nets.
  function signalMetadata(name,type){
   if(type==='device_current')type='current';
-  const voltage=/^v\(([^(),]+)\)(\d+)?$/i.exec(name),current=/^i\(([^(),]+)\)$/i.exec(name);
-  if(voltage&&(!type||type==='voltage'))return {expression:name,quantity:'voltage',unit:'V',net:voltage[1],...(voltage[2]?{run:voltage[2]}:{})};
-  if(current&&(!type||type==='current'))return {expression:name,quantity:'current',unit:'A',device:current[1]};
-  if(type==='voltage'&&!/[(),\s]/.test(name))return {expression:name,quantity:type,unit:'V',net:name};
-  return {expression:name,quantity:type||null,unit:({time:'s',frequency:'Hz',current:'A',voltage:'V'})[type]||null};
+  const trimmed=String(name||'').trim();
+  // Handle KiCad/SPICE AC/complex suffixed CSV headers like "V(/out) (dB)", "V(/out) (phase)", "V(/out) (mag)", "V(/out) (real)", "V(/out) (imag)"
+  let base=trimmed,presentation=null,component=null,explicitUnit=null;
+  const suffix=/^(.*?)\s*\((db|mag|magnitude|phase|deg|rad|real|re|imag|im|v|a|hz|s)\)\s*$/i.exec(base);
+  if(suffix){
+   base=suffix[1].trim();
+   const tag=suffix[2].toLowerCase();
+   if(tag==='db'){presentation='db';explicitUnit='dB';}
+   else if(tag==='mag'||tag==='magnitude'){presentation='magnitude';}
+   else if(tag==='phase'||tag==='deg'){presentation='phase';explicitUnit='°';}
+   else if(tag==='rad'){presentation='phase';explicitUnit='rad';}
+   else if(tag==='real'||tag==='re'){component='real';}
+   else if(tag==='imag'||tag==='im'){component='imaginary';}
+   else if(tag==='v')explicitUnit='V';
+   else if(tag==='a')explicitUnit='A';
+   else if(tag==='hz')explicitUnit='Hz';
+   else if(tag==='s')explicitUnit='s';
+  }
+  // Handle function-wrapped SPICE expressions like db(v(/out)), ph(v(/out)), mag(v(/out)), re(v(/out)), im(v(/out))
+  const fnWrap=/^(db|mag|ph|phase|cph|re|real|im|imag)\((.+)\)$/i.exec(base);
+  if(fnWrap){
+   const fn=fnWrap[1].toLowerCase();
+   base=fnWrap[2].trim();
+   if(fn==='db'){presentation='db';explicitUnit='dB';}
+   else if(fn==='mag'){presentation='magnitude';}
+   else if(fn==='ph'||fn==='phase'||fn==='cph'){presentation='phase';explicitUnit='°';}
+   else if(fn==='re'||fn==='real'){component='real';}
+   else if(fn==='im'||fn==='imag'){component='imaginary';}
+  }
+  const extra={...(presentation?{presentation}:{}),...(component?{component}:{})};
+  const voltage=/^v\(([^(),]+)\)(\d+)?$/i.exec(base);
+  const current=/^i\(([^(),]+)\)$/i.exec(base)||/^@([^[\]\s]+)\[i[^\]]*\]$/i.exec(base);
+  if(voltage&&(!type||type==='voltage'))return {expression:base,quantity:'voltage',unit:explicitUnit||'V',net:voltage[1].trim(),...(voltage[2]?{run:voltage[2]}:{}),...extra};
+  if(current&&(!type||type==='current')){
+   const rawDev=current[1].trim(),devMatch=/^([^:]+):(.+)$/.exec(rawDev);
+   return {expression:base,quantity:'current',unit:explicitUnit||'A',device:(devMatch?devMatch[1]:rawDev),...(devMatch?{pin:devMatch[2]}:{}),...extra};
+  }
+  if(type==='voltage'&&!/[(),\s]/.test(base))return {expression:base,quantity:type,unit:explicitUnit||'V',net:base,...extra};
+  return {expression:base||trimmed,quantity:type||null,unit:explicitUnit||({time:'s',frequency:'Hz',current:'A',voltage:'V'})[type]||null,...extra};
  }
  function* nonemptyLines(text,start=0,end=text.length){
   while(start<end){let next=text.indexOf('\n',start);if(next<0||next>end)next=end;const line=text.slice(start,next).trim();start=next+1;if(line)yield line;}

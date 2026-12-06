@@ -37,7 +37,7 @@
   }
   const schematics=[...drawing.options].map(option=>option.value).filter(isSchematic);
   const stem=file?.replace(/\.[^.]+$/,'');
-  const schematic=requested||schematics.find(candidate=>candidate.replace(/\.[^.]+$/,'')===stem)||(schematics.length===1?schematics[0]:null);
+  const schematic=requested||schematics.find(candidate=>candidate.replace(/\.[^.]+$/,'')===stem)||schematics[0]||null;
   if(!schematic)throw Error('Choose a schematic to probe.');
   if(globalThis.KiCadLocalRuntime)globalThis.KiCadLocalWorkspace.openDrawing(schematic,{probeResult:path,...probe,...(focusNet?{netName:focusNet}:{})});
   else location.assign(drawingURL(schematic,focusNet,path,probe,snapshot));
@@ -75,6 +75,28 @@
  libraryHost.className='simulation-library-host';libraryHost.hidden=true;
  libraryBack.type='button';libraryBack.hidden=true;libraryBack.onclick=()=>showLibrary();
  reportMain.before(libraryHost);header.append(libraryBack);
+ const runBrowserSim=make('button','Run browser SPICE');
+ runBrowserSim.type='button';runBrowserSim.hidden=true;runBrowserSim.title='Run linear OP / DC / AC / Transient simulation directly in browser';
+ header.append(runBrowserSim);
+ let lastRawSource='';
+ runBrowserSim.onclick=()=>{
+  if(!globalThis.KiCadCircuitSimulator||!lastRawSource)return;
+  try{
+   const simReport=KiCadCircuitSimulator.simulate(lastRawSource,currentResultPath||'browser-sim.cir');
+   report=simReport;
+   closeSimulation();
+   showAnalysisNotes(simReport.warnings||[]);
+   if(simReport.plots.length){
+    openSimulation(currentResultPath||'browser-sim.cir',lastRawSource,ticket,false,simReport);
+    activateTab('graphs');
+   }else if(simReport.tables.length){
+    $('table').replaceChildren();simReport.tables.forEach((t,i)=>option($('table'),t.title,i));
+    renderTable();activateTab('tables');
+   }
+   $('fieldList').replaceChildren();renderFields();
+   $('status').textContent='Browser SPICE simulation finished ('+(simReport.plots.map(p=>p.title).concat(simReport.tables.map(t=>t.title)).join(', ')||'done')+').';
+  }catch(err){$('status').textContent='Browser SPICE error: '+err.message;}
+ };
  const localInput=make('input'),localButton=make('button','Open files');
  localInput.type='file';localInput.hidden=true;localInput.multiple=true;
  localInput.accept=[KiCadAnalysisData.simulationExtensions,'.egres','.json',...Array.from({length:32},(_,i)=>'.s'+(i+1)+'p')].join(',');
@@ -268,16 +290,18 @@
   $('simulationGraph').hidden=true;$('legacyGraph').hidden=false;
   $('probeTools').insertBefore(drawing,locate);$('probeTools').append(hoverProbe);
  }
- function openSimulation(path,content,generation,local){
-  const workbook=/\.wbk$/i.test(path);
-  const lines=report.plots.length>0&&report.plots.every(plot=>!plot.type);
-  const voltage=lines&&report.plots.some(plot=>plot.series.some(trace=>trace.signal?.quantity==='voltage'&&trace.signal.net));
-  const eligible=workbook?report.kind==='KiCad simulation workbook':lines&&(report.spice||KiCadAnalysisData.rawPath(path)||KiCadAnalysisData.waveformPath(path)&&(local||voltage));
+ function openSimulation(path,content,generation,local,preloadedOverride=null){
+  const workbook=!preloadedOverride&&/\.wbk$/i.test(path);
+  const activeReport=preloadedOverride||report;
+  const lines=activeReport.plots.length>0&&activeReport.plots.every(plot=>!plot.type);
+  const voltage=lines&&activeReport.plots.some(plot=>plot.series.some(trace=>trace.signal?.quantity==='voltage'&&trace.signal.net));
+  const eligible=preloadedOverride?lines:workbook?activeReport.kind==='KiCad simulation workbook':lines&&(activeReport.spice||KiCadAnalysisData.rawPath(path)||KiCadAnalysisData.waveformPath(path)&&(local||voltage));
   if(!eligible)return;
   const sources=workbook?new Set((local?[...localFiles.keys()]:resultFiles).filter(KiCadAnalysisData.waveformPath)):new Set();
   const canLocate=nativeEditor||drawing.options.length>0;
+  const sessionPath=preloadedOverride?path.replace(/\.[^.]+$/,'')+'.raw':path;
   simulation=KiCadSimulationWorkspace.mount($('simulationMount'),{
-   files:[{path,content}],theme:currentTheme(),allowLocalFiles:false,preloadedResult:workbook?null:report,
+   files:[{path:sessionPath,content}],theme:currentTheme(),allowLocalFiles:false,preloadedResult:workbook?null:activeReport,
    persistenceKey:JSON.stringify([context.provider||'github',context.host||'',context.repository||'',resultRevision||'']),
    selectionLabel:'Probe drawing',probeTarget:nativeEditor||!canLocate?null:$('simulationDrawing'),
    onSelect:canLocate?signal=>{
@@ -285,10 +309,11 @@
      if(disposed||generation!==ticket)return;
      $('simulationStatus').textContent=text;$('simulationStatus').hidden=false;
     };
-    if(nativeEditor||rootAndroid()||signal.quantity!=='voltage'||!signal.net)return locateSignal(signal,announce);
+    const targetName=signal.quantity==='voltage'?signal.net:signal.quantity==='current'?signal.device:null;
+    if(nativeEditor||rootAndroid()||!targetName)return locateSignal(signal,announce);
     try{
      const {path:resultPath,probe}=activeProbe();
-     openProbeDrawing(resultPath,signal.sourcePath||drawing.value,probe,signal.net);
+     openProbeDrawing(resultPath,signal.sourcePath||drawing.value||drawing.options[0]?.value||'',probe,targetName);
     }catch(error){announce(error.message);}
    }:undefined,
    resultSources:[...sources].map(path=>({path})),
@@ -322,6 +347,8 @@
   const warnings=[...report.warnings];
   let simulationError=null;
   const preview=typeof source==='string'?source:report.kind==='Binary SPICE simulation'?'Binary waveform. See Graphs and Data for the decoded samples.':KiCadAnalysisData.decodeText(new Uint8Array(source,0,Math.min(source.byteLength,512000)));
+  lastRawSource=typeof source==='string'?source:preview;
+  runBrowserSim.hidden=!globalThis.KiCadCircuitSimulator||!KiCadAnalysisData.spiceSourcePath(path)||/\.(asc|qsch|plt)$/i.test(path);
   $('sourceText').textContent=preview.slice(0,512000);
   if(preview.length>512000||typeof source!=='string'&&source.byteLength>512000&&report.kind!=='Binary SPICE simulation')$('sourceText').append(make('p','Source preview truncated.'));
   try{if(report.family!=='emerge')openSimulation(path,source,generation,Boolean(localFile));}catch(error){closeSimulation();simulationError=error.message;}
@@ -417,6 +444,7 @@
  $('file').onchange=()=>{browse.open=false;return load($('file').value);};$('plot').onchange=selectPlot;$('table').onchange=()=>{rowLimit=100;renderTable();};$('moreRows').onclick=()=>{rowLimit+=100;renderTable();};$('search').oninput=()=>{fieldLimit=200;renderFields();};$('xScale').onchange=$('yScale').onchange=draw;
  $('back').onclick=()=>{
   if(detached){window.close();return;}
+  if(workspaceProbe){parent.postMessage({type:'kicad-review:close-simulation'},location.origin);return;}
   if(nativeEditor)void request('close-analysis-viewer',{file:query.get('file')}).catch(error=>{$('status').textContent=error.message;});
   else if(rootAndroid())window.top.KiCadAndroid.openProject(query.get('file')||'');
   else if(history.length>1)history.back();

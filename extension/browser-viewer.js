@@ -275,6 +275,7 @@
     status('Open a repository drawing to browse history.');return;
   }if(name==='simulation'){
     tabEpoch++;pairEpoch++;pendingViewAction=null;
+    if(activeWorkspace&&activeWorkspace!=='simulation')simulationReturnWorkspace=activeWorkspace;
     const drawingFile=activeWorkspaceFile();
     markWorkspace('simulation');
     $('changesPanel').hidden=true;
@@ -299,7 +300,7 @@
     if(!views.has(side)||!frames.has(side))return;
     if(postToFrame(frames.get(side),{type:'kicad-review:command',command:'search-result',result}))pendingSearchResult=null;
   }
-  let pendingCommentLocation=null,pendingSimulationProbe=null,simulationReturnFrame=null;
+  let pendingCommentLocation=null,pendingSimulationProbe=null,simulationReturnFrame=null,simulationReturnWorkspace=null;
   function dispatchSimulationProbe(){
     const pending=pendingSimulationProbe;
     if(!pending||activeWorkspace!=='schematic')return;
@@ -814,6 +815,11 @@
       const pending=data.simulationProbeRequest(event.data,request.head);
       if(pending)void openSimulationProbe(pending,source);
       else status('The saved waveform could not be linked to this revision.',true);
+    }
+    if(event.data?.type==='kicad-review:close-simulation'&&activeWorkspace==='simulation'){
+      const target=simulationReturnWorkspace&&simulationReturnWorkspace!=='simulation'?simulationReturnWorkspace:(isBoard(request.file)?'layout':'schematic');
+      void openWorkspaceView(target);
+      return;
     }
     if(event.data?.type==='kicad-review:return-simulation'&&activeWorkspace==='schematic'&&
        ['head','pair'].some(side=>frames.get(side)?.contentWindow===event.source)){

@@ -167,7 +167,7 @@ test("outer pair reports skew and uses the coupled microstrip approximation", ()
 test("standalone script exposes the same browser-safe API", () => {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync(require.resolve("../trace-impedance.js"), "utf8"), context);
-  assert.deepEqual(Object.keys(context.KiCadTraceImpedance), ["analyze", "listNets", "readStackup", "createRouteIndex", "resistanceSurfaces"]);
+  assert.deepEqual(Object.keys(context.KiCadTraceImpedance), ["analyze", "listNets", "readStackup", "createRouteIndex", "resistanceSurfaces", "differentialPair", "skinDepthMm", "ipc2221Ampacity"]);
 });
 
 test("two-layer defaults use saved thickness and require a chosen reference for signal estimates", () => {

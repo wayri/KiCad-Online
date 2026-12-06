@@ -136,7 +136,11 @@
    const {tab}=session.active();
    if(!tab||!restorePending.has(tab.id))return;
    const saved=readSaved(tab.id),binding=saved?.binding;
-   if(typeof binding?.path!=='string'||!Number.isInteger(binding.plotIndex)||binding.plotIndex<0){restorePending.delete(tab.id);return;}
+   if(typeof binding?.path!=='string'||!Number.isInteger(binding.plotIndex)||binding.plotIndex<0){
+    restorePending.delete(tab.id);
+    await autoBindActive(tab);
+    return;
+   }
    const supplied=explicitBindings[tab.id];
    if(supplied&&(supplied.path!==binding.path||(supplied.plotIndex??0)!==binding.plotIndex)){restorePending.delete(tab.id);return;}
    const token=generation;
@@ -151,6 +155,48 @@
     if(!tab.binding||tab.binding.path!==binding.path||tab.binding.plotIndex!==binding.plotIndex)session.bindResult(tab.id,binding.path,binding.plotIndex);
     restorePresentation(tab,saved);restorePending.delete(tab.id);refresh();
    }catch(error){if(!disposed&&token===generation)status.textContent=error.message;}
+  }
+  async function autoBindActive(tab){
+   if(!tab||tab.binding||tab.analysis==='SOURCE'||!session.workbook)return;
+   const compatible=session.availableResults.filter(item=>core.analysisCompatible(tab.analysis,item.analysis));
+   if(compatible.length){
+    bindResult(tab.id,compatible[0].path,compatible[0].plotIndex);
+    return;
+   }
+   if(typeof options.readResult!=='function'||!Array.isArray(options.resultSources)||!options.resultSources.length)return;
+   const wbkBase=(session.workbook.path||'').split(/[\\/]/).at(-1).replace(/\.wbk$/i,'').toLowerCase();
+   const wbkDir=(session.workbook.path||'').replace(/[^\\/]*$/,'').toLowerCase();
+   const score=src=>{
+    const p=String(src.path||''),name=p.split(/[\\/]/).at(-1).toLowerCase(),stem=name.replace(/\.[^.]+$/,'');
+    if(/bom/i.test(name))return -10;
+    let s=0;
+    if(/\.(raw|qraw|fft|prn)$/i.test(name))s+=6;
+    else if(/\.(csv|tsv)$/i.test(name))s+=3;
+    if(wbkBase&&stem===wbkBase)s+=10;
+    else if(wbkBase&&stem.includes(wbkBase))s+=5;
+    if(wbkDir&&p.toLowerCase().startsWith(wbkDir))s+=4;
+    if(tab.analysis==='AC'&&/\bac\b|bode|freq/i.test(name))s+=6;
+    if(tab.analysis==='DC'&&/\bdc\b|sweep/i.test(name))s+=6;
+    if(tab.analysis==='TRAN'&&/\btran\b/i.test(name))s+=6;
+    if(tab.analysis==='NOISE'&&/\bnoise\b/i.test(name))s+=6;
+    return s;
+   };
+   const candidates=options.resultSources.filter(item=>!session.files.some(f=>f.path===item.path)).map(item=>({item,s:score(item)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,4);
+   const token=generation;
+   for(const {item}of candidates){
+    try{
+     status.textContent='Checking saved result '+item.path.split(/[\\/]/).at(-1)+'…';
+     const content=await options.readResult(item.path);
+     if(disposed||token!==generation)return;
+     session.addResult({path:item.path,content});
+     const matches=session.availableResults.filter(r=>r.path===item.path&&core.analysisCompatible(tab.analysis,r.analysis));
+     if(matches.length){
+      bindResult(tab.id,item.path,matches[0].plotIndex);
+      return;
+     }
+    }catch{}
+   }
+   if(!disposed&&token===generation)refresh();
   }
   const toolbar=make('div'),tabs=make('div'),body=make('div'),side=make('aside'),plotPane=make('div'),rowsHost=make('div'),readouts=make('div'),status=make('div'),help=make('details'),helpSummary=make('summary','Plot help'),helpText=make('p','Drag to pan. Shift-drag or Z zooms to a box. Wheel zooms around the pointer. Press A or B to choose a cursor, then click the plot. Arrow keys step the active cursor through saved samples. Home fits the plot.'),commands=make('pre');
   toolbar.className='sim-toolbar';tabs.className='sim-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Workbook plots');body.className='sim-body';side.className='sim-sidebar';plotPane.className='sim-plot-pane';readouts.className='sim-readouts';status.className='sim-status';status.setAttribute('role','status');help.className='sim-help';help.append(helpSummary,helpText,commands);plotPane.append(rowsHost,readouts);body.append(side,plotPane);element.append(toolbar,tabs,body,status,help);
@@ -181,7 +227,7 @@
   controls=group('Schematic probe');
   const locate=button(options.selectionLabel||'Select signal',options.selectionLabel||'Select signal',()=>{const {traces}=session.active(),trace=traces.find(t=>t.id===probeId);if(trace&&options.onSelect)options.onSelect({...trace.signal,expression:trace.expression,unit:trace.unit,component:trace.mode});});controls.hidden=typeof options.onSelect!=='function';
   if(options.probeTarget)traceSection.append(options.probeTarget);
-  function canProbe(traces){const signal=traces.find(trace=>trace.id===probeId)?.signal;return signal?.quantity==='voltage'&&Boolean(signal.net);}
+  function canProbe(traces){const signal=traces.find(trace=>trace.id===probeId)?.signal;return Boolean((signal?.quantity==='voltage'&&signal.net)||(signal?.quantity==='current'&&signal.device));}
  function setMode(value){mode=value;for(const [key,b]of Object.entries(modeButtons))b.setAttribute('aria-pressed',String(key===value));for(const row of plotRows)row.canvas.style.cursor=value==='pan'?'grab':'crosshair';}
   function assertLive(){if(disposed)throw Error('Simulation workspace is disposed.');}
   function load(files,settings={}){assertLive();const next=core.createSession(files,settings),previous=session;session=next;layouts.clear();plotCache=new WeakMap();generation++;previous.dispose();activeRow=0;hover=null;configurePersistence(settings);refresh();void restoreActive();return session.getState();}
@@ -197,7 +243,7 @@
      const content=await options.readResult(path);
      if(disposed||token!==generation)return;
      session.addResult({path,content});
-     const matches=session.availableResults.filter(item=>item.path===path&&(tab.analysis==='UNKNOWN'||item.analysis==='UNKNOWN'||item.analysis===tab.analysis));
+     const matches=session.availableResults.filter(item=>item.path===path&&core.analysisCompatible(tab.analysis,item.analysis));
      if(matches.length===1)bindResult(tab.id,path,matches[0].plotIndex);
      else {refresh(false);status.textContent=matches.length?'Choose the analysis from the saved result menu.':'This file has no analysis matching the selected workbook tab.';}
     }else{
@@ -214,7 +260,7 @@
     if(show){check.checked=true;check.onchange();}
    };makeDraggable(name,trace);check.onchange=()=>{if(check.checked&&tab.selected.length>=32){check.checked=false;status.textContent='Show up to 32 traces at once.';return;}tab.selected=check.checked?[...tab.selected,trace.id]:tab.selected.filter(id=>id!==trace.id);tab.selectionEdited=true;remember(tab);syncLegends(tab,traces);draw();};label.append(check,name);signalList.append(label);}}
   function refresh(clearStatus=true){const {tab,plot,traces}=session.active();save.disabled=!session.workbook;tabs.replaceChildren();for(const t of session.tabs){const b=make('button',t.title);b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(t===tab));b.tabIndex=t===tab?0:-1;b.onclick=()=>changeTab(t.id);b.onkeydown=event=>{const index=session.tabs.indexOf(t),next=event.key==='ArrowRight'?index+1:event.key==='ArrowLeft'?index-1:event.key==='Home'?0:event.key==='End'?session.tabs.length-1:null;if(next!==null){event.preventDefault();changeTab(session.tabs[(next+session.tabs.length)%session.tabs.length].id);tabs.children[(next+session.tabs.length)%session.tabs.length]?.focus();}};tabs.append(b);}
-   result.replaceChildren();const prompt=make('option','Choose result…');prompt.value='';result.append(prompt);for(const [index,r]of session.availableResults.entries()){const o=make('option',r.path.split(/[\\/]/).at(-1)+(r.plotIndex?' · '+r.title:''));o.value=String(index);o.disabled=Boolean(tab&&tab.analysis!=='UNKNOWN'&&r.analysis!=='UNKNOWN'&&tab.analysis!==r.analysis);result.append(o);}const bindingIndex=session.availableResults.findIndex(r=>tab?.binding?.path===r.path&&tab.binding.plotIndex===r.plotIndex);if(typeof options.readResult==='function')for(const item of options.resultSources||[]){if(session.files.some(f=>f.path===item.path))continue;const o=make('option',item.title||item.path);o.value='remote:'+item.path;result.append(o);}result.value=bindingIndex<0?'':String(bindingIndex);result.disabled=!tab||tab.analysis==='SOURCE';
+   result.replaceChildren();const prompt=make('option','Choose result…');prompt.value='';result.append(prompt);for(const [index,r]of session.availableResults.entries()){const o=make('option',r.path.split(/[\\/]/).at(-1)+(r.plotIndex?' · '+r.title:''));o.value=String(index);o.disabled=Boolean(tab&&!core.analysisCompatible(tab.analysis,r.analysis));result.append(o);}const bindingIndex=session.availableResults.findIndex(r=>tab?.binding?.path===r.path&&tab.binding.plotIndex===r.plotIndex);if(typeof options.readResult==='function')for(const item of options.resultSources||[]){if(session.files.some(f=>f.path===item.path))continue;const o=make('option',item.title||item.path);o.value='remote:'+item.path;result.append(o);}result.value=bindingIndex<0?'':String(bindingIndex);result.disabled=!tab||tab.analysis==='SOURCE';
    if(tab){view.value=tab.view;xScale.value=tab.xScale;yScale.value=tab.yScale;}probeId=(traces.find(t=>tab.selected.includes(t.id))||traces[0])?.id||'';
    settings.hidden=!plot;traceSection.hidden=!plot;view.parentNode.hidden=!traces.some(t=>t.imaginary?.length);locate.disabled=!canProbe(traces);
    sweep.replaceChildren();const all=make('option','All saved sweeps');all.value='-1';sweep.append(all);const count=traces.length?core.segments(traces[0]).length:0;for(let i=0;i<count;i++){const o=make('option','Sweep '+(i+1));o.value=String(i);sweep.append(o);}sweep.value=String(tab?.sweepIndex??-1);sweep.parentNode.hidden=count<2;commands.textContent=tab?.commands.join('\n')||'No stored simulator commands.';if(clearStatus)status.textContent=session.warnings.join(' ');renderSignals();renderRows(tab,plot,traces);draw();}
@@ -381,7 +427,7 @@
    const range={xmin,xmax,...(row.model.range||{ymin,ymax,rmin,rmax})};
    const sx=x=>area.x+(tx(x)-range.xmin)/(range.xmax-range.xmin)*area.w,sy=(y,right=false)=>area.y+area.h-((right?y:ty(y))-(right?range.rmin:range.ymin))/((right?range.rmax:range.ymax)-(right?range.rmin:range.ymin))*area.h;
    ctx.font='11px system-ui';ctx.fillStyle=ink;ctx.lineWidth=1;for(let i=0;i<=5;i++){const x=area.x+i*area.w/5,y=area.y+i*area.h/5;if(tab.showGrid){ctx.strokeStyle=line;ctx.beginPath();ctx.moveTo(x,area.y);ctx.lineTo(x,area.y+area.h);ctx.moveTo(area.x,y);ctx.lineTo(area.x+area.w,y);ctx.stroke();}ctx.textAlign='center';const xt=range.xmin+i*(range.xmax-range.xmin)/5;ctx.fillText(axisFormat(tab.xScale==='log'?10**xt:xt),x,area.y+area.h+18);ctx.textAlign='right';const yt=range.ymax-i*(range.ymax-range.ymin)/5;ctx.fillText(axisFormat(tab.yScale==='log'?10**yt:yt),area.x-7,y+4);if(sets.some(s=>s.trace.axis==='right')){ctx.textAlign='left';ctx.fillText(axisFormat(range.rmax-i*(range.rmax-range.rmin)/5)+'°',area.x+area.w+7,y+4);}}
-   ctx.textAlign='center';ctx.fillText(tab.analysis==='TRAN'?'Time (s)':tab.analysis==='AC'?'Frequency (Hz)':plot.xLabel,area.x+area.w/2,height-6);ctx.textAlign='left';ctx.fillText([...new Set(selected.filter(t=>t.axis==='left').map(t=>t.unit))].join(' / '),area.x,14);
+   ctx.textAlign='center';ctx.fillText(tab.analysis==='TRAN'?'Time (s)':core.isLogAnalysis?.(tab.analysis)?'Frequency (Hz)':plot.xLabel,area.x+area.w/2,height-6);ctx.textAlign='left';ctx.fillText([...new Set(selected.filter(t=>t.axis==='left').map(t=>t.unit))].join(' / '),area.x,14);
    ctx.save();ctx.beginPath();ctx.rect(area.x,area.y,area.w,area.h);ctx.clip();for(const {trace,points}of sets){ctx.strokeStyle=trace.color;ctx.lineWidth=1.65;ctx.setLineDash(trace.axis==='right'?[5,3]:[]);ctx.beginPath();let connected=false;for(const p of points){if(!p){connected=false;continue;}const x=sx(p.x),y=sy(p.y,trace.axis==='right');if(!Number.isFinite(x)||!Number.isFinite(y)){connected=false;continue;}if(connected)ctx.lineTo(x,y);else ctx.moveTo(x,y);connected=true;}ctx.stroke();}ctx.setLineDash([]);
 
    ctx.restore();
@@ -424,7 +470,7 @@
    ctx.restore();
   }
   function updateMeasurements(tab,traces){
-   const unit=tab.analysis==='TRAN'?' s':tab.analysis==='AC'?' Hz':'';
+   const unit=tab.analysis==='TRAN'?' s':core.isLogAnalysis?.(tab.analysis)?' Hz':'';
    const traceName=id=>traces.find(trace=>trace.id===id)?.name||'';
    const nameValue=c=>traceName(c.traceId)+' \u00b7 '+format(c.x)+unit+' \u00b7 '+format(c.y)+(c.unit?' '+c.unit:'')+(c.index===null?' (outside saved range)':'');
    const {A,B}=tab.cursors;

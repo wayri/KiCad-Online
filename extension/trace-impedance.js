@@ -212,16 +212,57 @@
     return a;
   }
 
+  function differentialPair(width, gap, geometry) {
+    if (!positive(gap) || !geometry) return null;
+    const { heightMm, er, topology } = geometry;
+    if (!positive(heightMm) || Math.max(width, gap) / heightMm > 10) return null;
+    if (topology === "symmetric-stripline") {
+      const scale = Math.PI / (2 * heightMm);
+      const complementary = Math.tanh(scale * width) / Math.tanh(scale * (width + gap));
+      if (!(complementary > 0 && complementary < 1)) return null;
+      const modulus = Math.sqrt((1 - complementary) * (1 + complementary));
+      const diff = eta * ellipticMean(modulus) / (2 * Math.sqrt(er) * ellipticMean(complementary));
+      const se = singleEnded(width, geometry);
+      if (!positive(diff)) return null;
+      const oddModeOhm = diff / 2;
+      const evenModeOhm = se ? (se.impedanceOhm * se.impedanceOhm) / oddModeOhm : null;
+      const couplingFactor = evenModeOhm && evenModeOhm > oddModeOhm ? (evenModeOhm - oddModeOhm) / (evenModeOhm + oddModeOhm) : null;
+      return { differentialOhm: diff, oddModeOhm, evenModeOhm, couplingFactor };
+    }
+    if (topology === "microstrip") {
+      const se = singleEnded(width, geometry);
+      if (!se || !positive(se.impedanceOhm)) return null;
+      // IPC-2141 / Hammerstad-Jensen edge-coupled microstrip approximation.
+      const k = 0.48 * Math.exp(-0.96 * (gap / heightMm));
+      const diff = 2 * se.impedanceOhm * (1 - k);
+      if (!positive(diff)) return null;
+      const oddModeOhm = diff / 2;
+      const evenModeOhm = (se.impedanceOhm * se.impedanceOhm) / oddModeOhm;
+      const couplingFactor = evenModeOhm > oddModeOhm ? (evenModeOhm - oddModeOhm) / (evenModeOhm + oddModeOhm) : 0;
+      return { differentialOhm: diff, oddModeOhm, evenModeOhm, couplingFactor };
+    }
+    return null;
+  }
+
   function idealPair(width, gap, geometry) {
-    if (!positive(gap) || geometry?.topology !== "symmetric-stripline") return null;
-    const { heightMm, er } = geometry;
-    if (Math.max(width, gap) / heightMm > 10) return null;
-    const scale = Math.PI / (2 * heightMm);
-    const complementary = Math.tanh(scale * width) / Math.tanh(scale * (width + gap));
-    if (!(complementary > 0 && complementary < 1)) return null;
-    const modulus = Math.sqrt((1 - complementary) * (1 + complementary));
-    const estimate = eta * ellipticMean(modulus) / (2 * Math.sqrt(er) * ellipticMean(complementary));
-    return positive(estimate) ? estimate : null;
+    return differentialPair(width, gap, geometry)?.differentialOhm ?? null;
+  }
+
+  const MU0 = 4e-7 * Math.PI;
+  function skinDepthMm(frequencyHz) {
+    if (!positive(frequencyHz)) return null;
+    // copperResistivityOhmMm is Ohm*mm; convert to Ohm*m (1e-3), result in m -> mm (*1e3).
+    const rhoOhmM = copperResistivityOhmMm * 1e-3;
+    const deltaM = Math.sqrt(rhoOhmM / (Math.PI * MU0 * frequencyHz));
+    return positive(deltaM) ? deltaM * 1e3 : null;
+  }
+
+  function ipc2221Ampacity(widthMm, thicknessMm, outerLayer, riseC) {
+    if (!positive(widthMm) || !positive(thicknessMm) || !positive(riseC)) return null;
+    const areaMil2 = (widthMm / 0.0254) * (thicknessMm / 0.0254);
+    const k = outerLayer ? 0.048 : 0.024;
+    const current = k * Math.pow(riseC, 0.44) * Math.pow(areaMil2, 0.725);
+    return positive(current) ? current : null;
   }
 
   function phase(delayPs, frequencyHz) {
@@ -663,12 +704,45 @@
       const thicknessMm = positive(savedThickness) ? savedThickness : assumedCopperMm;
       section.copperThicknessMm = thicknessMm;
       section.copperThicknessSource = positive(savedThickness) ? "saved stackup" : thicknessMm !== null ? "user assumption" : null;
+      const isOuter = section.layer === "F.Cu" || section.layer === "B.Cu";
       if (positive(section.widthMm) && positive(thicknessMm)) {
         const resistance = copperResistivityOhmMm * section.lengthMm / (section.widthMm * thicknessMm);
         if (positive(resistance)) section.resistanceOhm = resistance;
+        section.maxCurrentA10C = ipc2221Ampacity(section.widthMm, thicknessMm, isOuter, 10);
+        section.maxCurrentA20C = ipc2221Ampacity(section.widthMm, thicknessMm, isOuter, 20);
+        section.maxCurrentA30C = ipc2221Ampacity(section.widthMm, thicknessMm, isOuter, 30);
       }
       if (section.effectivePermittivity !== null) {
         section.delayPs = section.lengthMm * 1e9 * Math.sqrt(section.effectivePermittivity) / c;
+        section.velocityMmPerNs = (c * 1e-6) / Math.sqrt(section.effectivePermittivity);
+        if (positive(section.impedanceOhm)) {
+          // L' (nH/mm) = Z0 * sqrt(er_eff) / c * 1e6; C' (pF/mm) = sqrt(er_eff) / (Z0 * c) * 1e9
+          const delayNsPerMm = Math.sqrt(section.effectivePermittivity) / (c * 1e-6);
+          section.inductanceNhPerMm = section.impedanceOhm * delayNsPerMm;
+          section.capacitancePfPerMm = (delayNsPerMm / section.impedanceOhm) * 1e3;
+          section.inductanceNh = section.inductanceNhPerMm * section.lengthMm;
+          section.capacitancePf = section.capacitancePfPerMm * section.lengthMm;
+        }
+      }
+      if (positive(frequencyHz) && positive(section.widthMm) && positive(thicknessMm)) {
+        const deltaMm = skinDepthMm(frequencyHz);
+        if (positive(deltaMm)) {
+          section.skinDepthUm = deltaMm * 1e3;
+          // AC resistance with skin effect transition (quadrature blend of DC and high-frequency skin resistance).
+          const rDc = section.resistanceOhm || 0;
+          const perimeterMm = 2 * (section.widthMm + thicknessMm);
+          const rSkin = copperResistivityOhmMm * section.lengthMm / (perimeterMm * deltaMm);
+          section.acResistanceOhm = Math.hypot(rDc, rSkin);
+          if (positive(section.impedanceOhm)) {
+            const conductorLossDb = 8.685889638 * section.acResistanceOhm / (2 * section.impedanceOhm);
+            const tanD = positive(section.geometry?.lossTangent) ? section.geometry.lossTangent : 0.02;
+            const erEff = section.effectivePermittivity || section.geometry?.er || 1;
+            const dielectricLossDb = 8.685889638 * (Math.PI * frequencyHz * Math.sqrt(erEff) / c) * tanD * (section.lengthMm * 1e-3);
+            section.conductorLossDb = conductorLossDb;
+            section.dielectricLossDb = dielectricLossDb;
+            section.totalLossDb = conductorLossDb + dielectricLossDb;
+          }
+        }
       }
     }
     const endpoints = [...vertices].filter(([, edges]) => edges.length === 1);
@@ -696,10 +770,16 @@
     const profile=positive(seriesResistance)&&!invalidTracks
       ?resistanceProfile(routedPath?.edges||orderedTraceEdges(traceGeometry,endpoints[0]?.[0]),
         traceGeometry,sections,steps,platingMm,lengthMm):{};
+    const totalInductanceNh = simpleRoute ? sumKnown(rows, "inductanceNh") : null;
+    const totalCapacitancePf = simpleRoute ? sumKnown(rows, "capacitancePf") : null;
+    const totalLossDb = simpleRoute ? sumKnown(rows, "totalLossDb") : null;
+    const ampacities10 = rows.map(r => r.maxCurrentA10C).filter(positive);
+    const bottleneckCurrentA10C = ampacities10.length ? Math.min(...ampacities10) : null;
     const result = {
       ...profile,
       resistanceOhm: positive(seriesResistance) ? seriesResistance : null,
       traceResistanceOhm,viaResistanceOhm,viaLengthMm,vias,
+      totalInductanceNh, totalCapacitancePf, totalLossDb, bottleneckCurrentA10C,
       startPad:routedPath?.startPad??null,endPad:routedPath?.endPad??null,routeSelection:routedPath?.routeSelection??null,
       net: net.name, id: net.id, lengthMm: invalidTracks ? null : lengthMm+(viaLengthMm??0),
       traceLengthMm:invalidTracks?null:lengthMm,
@@ -875,7 +955,7 @@
     return [...layers.values()];
   }
 
-  const api = { analyze, listNets, readStackup, createRouteIndex, resistanceSurfaces };
+  const api = { analyze, listNets, readStackup, createRouteIndex, resistanceSurfaces, differentialPair, skinDepthMm, ipc2221Ampacity };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.KiCadTraceImpedance = api;
 })(globalThis);

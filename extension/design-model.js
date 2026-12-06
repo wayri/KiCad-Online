@@ -46,9 +46,11 @@
     const marked = names => children(form,"property").some(p => names.includes(String(textValue(p[1])).trim().toLowerCase()) && affirmative(textValue(p[2])));
     const dni = marked(["dni", "do not install"]), dnp = nativeDnp || marked(["dnp", "do not populate"]) || dni;
     const populationReason = nativeDnp ? "DNP" : dni ? "DNI" : dnp ? "DNP" : null;
-    const excludeFromBom = nativeFlag(form, "in_bom") === false || attributes.includes("exclude_from_bom");
-    const excludeFromBoard = nativeFlag(form, "on_board") === false || attributes.includes("exclude_from_board");
-    return { populated: !dnp, populationReason, excludeFromBom, excludeFromBoard };
+    const excludeFromBom = nativeFlag(form, "in_bom") === false || nativeFlag(form, "exclude_from_bom") === true || attributes.includes("exclude_from_bom");
+    const excludeFromBoard = nativeFlag(form, "on_board") === false || nativeFlag(form, "exclude_from_board") === true || attributes.includes("exclude_from_board");
+    const excludeFromSim = nativeFlag(form, "exclude_from_sim") === true || attributes.includes("exclude_from_sim");
+    const excludeFromPos = nativeFlag(form, "in_pos_files") === false || nativeFlag(form, "exclude_from_pos_files") === true || attributes.includes("exclude_from_pos_files");
+    return { populated: !dnp, populationReason, excludeFromBom, excludeFromBoard, excludeFromSim, excludeFromPos };
   }
   function childPath(parent, name) {
     if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) || name.startsWith("/") || name.includes("\\")) return null;
@@ -81,7 +83,7 @@
     } catch { return []; }
   }
   function addNativePartRules(model, item, record) {
-    const placements = item.kind === 'symbol'
+    const placements = (item.kind === 'symbol' || item.kind === 'sheet')
       ? children(child(item.form, 'instances'), 'project').flatMap(project => children(project, 'path'))
       : [];
     const rootPrefix = record.association?.rootUuid ? '/' + record.association.rootUuid : null;
@@ -110,7 +112,7 @@
           excludeFromSimulation:nativeFlag(variant,'exclude_from_sim'), excludeFromPosition:inPosFiles===null?null:!inPosFiles });
       }
     };
-    if(item.kind==='footprint')add(item.form,null,false);
+    if(item.kind==='footprint'||item.kind==='sheet')add(item.form,null,false);
     for(const placement of scoped){
       const instance=textValue(placement[1]);
       if(safeText(instance,1800))add(placement,instance,scoped.length===1);
@@ -456,39 +458,49 @@
       if (number > 1) warnings.push(`${item.path}: duplicate saved identity ${item.key}; object IDs were disambiguated.`);
       const props = ownProps(item.metadata.properties);
       const part = PARTS.has(item.kind);
-      const flags = part ? partFlags(item.form) : null;
+      const isSheet = item.kind === "sheet";
+      const flags = (part || isSheet) ? partFlags(item.form) : null;
       const parentKey = item.kind === "pad" ? item.key.slice(0, item.key.lastIndexOf("/pad:")) : null;
       const parent = parentKey ? byRawKey.get(parentKey) : null;
-      if (part) {
+      const sheetTarget = isSheet ? childPath(item.path, props.Sheetfile ?? props['Sheet file']) : null;
+      if (part || isSheet) {
         props.DNP = yesNo(!flags.populated);
         props["Exclude from BOM"] = yesNo(flags.excludeFromBom);
         props["Exclude from board"] = yesNo(flags.excludeFromBoard);
-        const unit = field(item.form, "unit");
-        if (unit !== undefined) props.Unit = String(unit);
-        const library = item.kind === "symbol" ? field(item.form, "lib_id") : textValue(item.form[1]);
-        if (library !== undefined) props["Library ID"] = String(library);
+        if (flags.excludeFromSim) props["Exclude from simulation"] = "Yes";
+        if (flags.excludeFromPos) props["Exclude from position files"] = "Yes";
+        if (part) {
+          const unit = field(item.form, "unit");
+          if (unit !== undefined) props.Unit = String(unit);
+          const library = item.kind === "symbol" ? field(item.form, "lib_id") : textValue(item.form[1]);
+          if (library !== undefined) props["Library ID"] = String(library);
+        }
       }
       const record = { id, path: item.path, kind: item.kind, label: item.label,
         uuid: item.metadata.uuid, position: item.metadata.position, properties: props,
         saved: savedSettings(item, definitionsByPath.get(item.path), savedBudget, libraryCache),
         reference: part ? props.Reference || null : parent?.reference || null,
         parentId: parent?.id || null,
-        populated: part ? flags.populated : parent ? parent.populated : null,
-        populationReason: part ? flags.populationReason : parent?.populationReason || null,
-        excludeFromBom: part ? flags.excludeFromBom : parent ? parent.excludeFromBom : null };
-      if (part) {
-        const attributes=child(item.form,"attr")||[];
-        const simulation=nativeFlag(item.form,"exclude_from_sim")===true||attributes.includes("exclude_from_sim");
-        const position=nativeFlag(item.form,"in_pos_files")===false||attributes.includes("exclude_from_pos_files");
-        if(simulation||position)record.bomExclusions={simulation,position};
-        record.association = sourceAssociation(item.form, projectRootUuid(item.path));
+        ...(sheetTarget ? { sheetTarget } : {}),
+        populated: (part || isSheet) ? flags.populated : parent ? parent.populated : null,
+        populationReason: (part || isSheet) ? flags.populationReason : parent?.populationReason || null,
+        excludeFromBom: (part || isSheet) ? flags.excludeFromBom : parent ? parent.excludeFromBom : null,
+        excludeFromBoard: (part || isSheet) ? flags.excludeFromBoard : parent ? parent.excludeFromBoard : null };
+      if (part || isSheet) {
+        const simulation = flags.excludeFromSim;
+        const position = flags.excludeFromPos;
+        if (simulation || position) record.bomExclusions = { simulation, position };
+        if (part) {
+          record.association = sourceAssociation(item.form, projectRootUuid(item.path));
+          const names = componentClasses(item.form, item.kind);
+          if (names.length) record.savedComponentClasses = Object.freeze(names);
+        }
         addNativePartRules(model, item, record);
-        const names = componentClasses(item.form, item.kind);
-        if (names.length) record.savedComponentClasses = Object.freeze(names);
       }
       objects.push(record);
       if (!byRawKey.has(item.key)) byRawKey.set(item.key, record);
     }
+    propagateSheetFlags(objects);
     for (const variant of config.variants) {
       const selected = [];
       for (const rule of variant.parts) {
@@ -533,6 +545,7 @@
         record.properties["Exclude from BOM"] = yesNo(overlay.excludeFromBom);
       }
       if (typeof overlay.excludeFromBoard === 'boolean') {
+        record.excludeFromBoard = overlay.excludeFromBoard;
         record.properties["Exclude from board"] = yesNo(overlay.excludeFromBoard);
       }
       const {excludeFromSimulation,excludeFromPosition}=overlay;
@@ -541,6 +554,8 @@
           simulation:excludeFromSimulation??Boolean(record.bomExclusions?.simulation),
           position:excludeFromPosition??Boolean(record.bomExclusions?.position)
         };
+        if(record.bomExclusions.simulation)record.properties["Exclude from simulation"]="Yes";
+        if(record.bomExclusions.position)record.properties["Exclude from position files"]="Yes";
       }
       if (overlay.populated !== undefined) {
         record.populationReason = overlay.populated ? null : record.populationReason || "DNP";
@@ -552,7 +567,64 @@
       const parent = byId.get(record.parentId);
       if (parent) { record.populated = parent.populated; record.populationReason = parent.populationReason; record.excludeFromBom = parent.excludeFromBom; }
     }
+    propagateSheetFlags(records);
     return records;
+  }
+  function propagateSheetFlags(records) {
+    const sheetsByTarget = new Map();
+    for (const r of records) {
+      if (r.kind !== "sheet" || !r.sheetTarget) continue;
+      if (!sheetsByTarget.has(r.sheetTarget)) sheetsByTarget.set(r.sheetTarget, []);
+      sheetsByTarget.get(r.sheetTarget).push(r);
+    }
+    if (!sheetsByTarget.size) return;
+    // Propagate sheet-level DNP and exclusions down the hierarchy when all parent instances agree.
+    for (let pass = 0; pass < 8; pass++) {
+      let changed = false;
+      for (const [targetPath, parents] of sheetsByTarget) {
+        const allDnp = parents.every((p) => p.populated === false);
+        const allNoBom = parents.every((p) => p.excludeFromBom === true);
+        const allNoBoard = parents.every((p) => p.excludeFromBoard === true || p.properties?.["Exclude from board"] === "Yes");
+        const allNoSim = parents.every((p) => Boolean(p.bomExclusions?.simulation));
+        const allNoPos = parents.every((p) => Boolean(p.bomExclusions?.position));
+        if (!allDnp && !allNoBom && !allNoBoard && !allNoSim && !allNoPos) continue;
+        for (const r of records) {
+          if (r.path !== targetPath || (r.kind !== "symbol" && r.kind !== "sheet")) continue;
+          if (allDnp && r.populated !== false) {
+            r.populated = false;
+            r.populationReason = r.populationReason || "Sheet DNP";
+            r.properties.DNP = "Yes";
+            r.inheritedFromSheet = true;
+            changed = true;
+          }
+          if (allNoBom && !r.excludeFromBom) {
+            r.excludeFromBom = true;
+            r.properties["Exclude from BOM"] = "Yes";
+            r.inheritedFromSheet = true;
+            changed = true;
+          }
+          if (allNoBoard && !r.excludeFromBoard) {
+            r.excludeFromBoard = true;
+            r.properties["Exclude from board"] = "Yes";
+            r.inheritedFromSheet = true;
+            changed = true;
+          }
+          if (allNoSim && !r.bomExclusions?.simulation) {
+            r.bomExclusions = { simulation: true, position: Boolean(r.bomExclusions?.position) };
+            r.properties["Exclude from simulation"] = "Yes";
+            r.inheritedFromSheet = true;
+            changed = true;
+          }
+          if (allNoPos && !r.bomExclusions?.position) {
+            r.bomExclusions = { simulation: Boolean(r.bomExclusions?.simulation), position: true };
+            r.properties["Exclude from position files"] = "Yes";
+            r.inheritedFromSheet = true;
+            changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+    }
   }
   root.KiCadDesignModel = { buildProject, validateProjectPaths, applyVariant, parseVariantConfig, declareNativeVariants, projectVariantNames, isNativeVariantId };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadDesignModel;
