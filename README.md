@@ -10,17 +10,19 @@
 
 <p align="center">
   <a href="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0"><img alt="Release v0.30.0" src="https://img.shields.io/badge/version-0.30.0-2a7b68"></a>
+  <a href="https://github.com/wayri/KiCad-Online/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/wayri/KiCad-Online?color=2a7b68"></a>
   <a href="docs/DOWNLOAD-STATS.md"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=downloads&color=2ea44f"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-source--available-slate"></a>
 </p>
 
 <p align="center">
   <a href="https://wayri.github.io/kicad-online/">Website</a> ·
+  <a href="https://wayri.github.io/kicad-viewer/">Viewer Guide</a> ·
   <a href="USER-GUIDE.md">User Guide</a> ·
   <a href="docs/INSTALL.md">Install</a> ·
   <a href="docs/COMPARISON.md">Detailed Comparison</a> ·
   <a href="https://github.com/wayri/KiCad-Online/releases">Releases</a> ·
+  <a href="https://wayri.github.io/llms.txt">LLM Index</a> ·
   <a href="https://github.com/wayri/KiCad-Online/issues">Issues</a>
 </p>
 
@@ -96,11 +98,22 @@ Primary sources for the feature descriptions are the [KiCAD Prism project](https
 | :---: | :---: | :---: |
 | ![Project dashboard](docs/images/0.20.8/dashboard-neutral-dark.jpg) | ![BoM and assembly review](docs/images/0.20.8/bom-neutral-dark.jpg) | ![View and page setup with UI scale](docs/images/0.20.8/settings-ui-scale.jpg) |
 
+## Frequently Asked Questions (FAQ)
+
+- **How do I view KiCad `.kicad_sch` and `.kicad_pcb` files online on GitHub or GitLab without installing KiCad?**
+  Install **KiCad Online** for Chrome/Edge/Brave or Firefox, open any KiCad repository on GitHub or GitLab (or pick a local folder/ZIP in the dashboard), and cross-probe 2D schematics, PCB layouts, interactive 3D boards, Gerbers, and BoMs directly in browser memory.
+- **Does KiCad Online work with private repositories, organization-managed repos, and SAML SSO?**
+  Yes. Browser-session mode reads project files through your signed-in GitHub or GitLab tab session with zero cloud upload and zero GitHub API token quota (with optional Fine-Grained PAT + ETag caching and self-managed HTTPS GitLab support).
+- **Should I use KiCad Online or KiCad WebView?**
+  Use **KiCad Online** (`wayri/KiCad-Online`) as your personal/team review workspace in Chrome, Firefox, VS Code, or Android (GitHub/GitLab PR visual diffs, Issue/Discussion coordinate comments, PrintView sheets). Use **[KiCad WebView](https://github.com/wayri/kicad-webview)** (`@wayrisignals/kicad-webview`, MPL-2.0) when you want to **embed** an interactive KiCad viewer inside your own website, documentation site, or web app.
+- **Can I view KiCad schematics, PCBs, and visual Git diffs inside VS Code?**
+  Yes — install [`wayri.kicad-visual-review`](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) from the Visual Studio Marketplace to cross-probe schematics, PCBs, 3D boards, and visual Git revision diffs right beside firmware code.
+
 ## Compatibility, Limits & Documentation
 
 - **KiCad coverage:** KiCad **8–10** `.kicad_sch` / `.kicad_pcb` (limited coverage for KiCad 4–7; see [format matrix](docs/KICAD-COMPATIBILITY.md)).
 - **Read-only inspection:** Displays saved ERC/DRC, EMerge (`.egres`, Touchstone `.sNp`), and simulation outputs without running native KiCad engines. Validate sign-off decisions in native tools.
-- **Guides:** [User Guide](USER-GUIDE.md) · [Install](docs/INSTALL.md) · [Comments](docs/COMMENTS.md) · [Fast PI](docs/FAST-PI.md) · [VS Code Guide](vscode-extension/GUIDE.md) · [Security](SECURITY.md)
+- **Guides:** [User Guide](USER-GUIDE.md) · [Install](docs/INSTALL.md) · [Comments](docs/COMMENTS.md) · [Fast PI](docs/FAST-PI.md) · [VS Code Guide](vscode-extension/GUIDE.md) · [Security](SECURITY.md) · [AI/LLM Reference (`llms-full.txt`)](https://wayri.github.io/llms-full.txt)
 
 ## License & Acknowledgements
 
