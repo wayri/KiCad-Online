@@ -301,7 +301,7 @@
   const canLocate=nativeEditor||drawing.options.length>0;
   const sessionPath=preloadedOverride?path.replace(/\.[^.]+$/,'')+'.raw':path;
   simulation=KiCadSimulationWorkspace.mount($('simulationMount'),{
-   files:[{path:sessionPath,content}],theme:currentTheme(),allowLocalFiles:false,preloadedResult:workbook?null:activeReport,
+   files:[{path:sessionPath,content}],theme:currentTheme(),allowLocalFiles:false,preloadedResult:workbook?null:{...activeReport,path:sessionPath},
    persistenceKey:JSON.stringify([context.provider||'github',context.host||'',context.repository||'',resultRevision||'']),
    selectionLabel:'Probe drawing',probeTarget:nativeEditor||!canLocate?null:$('simulationDrawing'),
    onSelect:canLocate?signal=>{
