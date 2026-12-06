@@ -431,9 +431,41 @@
  $('chart').addEventListener('pointerdown',event=>{const plot=report?.plots[Number($('plot').value)];if(plot?.type!=='mechanical')return;drag={x:event.clientX,y:event.clientY};$('chart').setPointerCapture(event.pointerId);});
  const endDrag=()=>{drag=null;};$('chart').addEventListener('pointerup',endDrag);$('chart').addEventListener('pointercancel',endDrag);
  $('chart').addEventListener('pointermove',event=>{if(drag){rotation+=(event.clientX-drag.x)*.01;tilt=Math.max(-1.5,Math.min(1.5,tilt+(event.clientY-drag.y)*.01));drag={x:event.clientX,y:event.clientY};draw();return;}const point=probeAt(event);$('cursor').textContent=point?describeProbe(point):'';});
+ let simStudio=null;
+ function ensureSimStudio(){
+  if(simStudio||!globalThis.KiCadSimStudio||!$('studio'))return;
+  simStudio=KiCadSimStudio.mount($('studio'),{
+   async readSchematicFiles(){
+    const schPaths=[...drawing.options].map(o=>o.value).filter(isSchematic);
+    if(!schPaths.length)throw Error('No .kicad_sch files are available in this project.');
+    const loaded=[];
+    for(const p of schPaths.slice(0,32)){
+     const raw=localFiles?.get(p)?await localFiles.get(p).text():await readProjectFile(p);
+     const content=typeof raw==='string'?raw:KiCadAnalysisData.decodeText(KiCadAnalysisData.fileBytes(raw));
+     loaded.push({path:p,content});
+    }
+    return loaded;
+   },
+   onResult(simReport,netlistText){
+    report=simReport;
+    closeSimulation();
+    showAnalysisNotes(simReport.warnings||[]);
+    if(netlistText)$('sourceText').textContent=netlistText;
+    if(simReport.plots.length){
+     openSimulation(simReport.path||'sim-studio.cir',netlistText||' ',ticket,false,simReport);
+     activateTab('graphs');
+    }else if(simReport.tables.length){
+     $('table').replaceChildren();simReport.tables.forEach((t,i)=>option($('table'),t.title,i));
+     renderTable();activateTab('tables');
+    }
+    $('fieldList').replaceChildren();renderFields();
+   }
+  });
+ }
  function activateTab(tab){
   for(const node of document.querySelectorAll('nav button'))node.setAttribute('aria-pressed',String(node.dataset.tab===tab));
-  for(const name of ['graphs','tables','fields','source'])$(name).hidden=name!==tab;
+  for(const name of ['graphs','tables','fields','source','studio'])if($(name))$(name).hidden=name!==tab;
+  if(tab==='studio')ensureSimStudio();
   if(tab==='fields')renderFields();if(tab==='tables')renderTable();
   if(report){
    $('status').textContent='';
