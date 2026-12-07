@@ -111,7 +111,7 @@ test('motion keeps selected routes, via rings and barrels and restores plane det
  const via=view.group.children.find(object=>!object.userData.explodeSpan&&object.material.userData.netRole==='via');
  assert.ok(fill&&barrel&&boundary&&track&&via);
  assert.throws(()=>view.withMotionDetail(()=>{
-  assert.equal(fill.visible,false);
+  assert.equal(fill.visible,true);
   assert.ok(boundary.visible&&track.visible&&via.visible&&barrel.visible);
   throw Error('draw failed');
  }),/draw failed/);

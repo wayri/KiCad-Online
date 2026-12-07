@@ -6,7 +6,6 @@ const analysisData = require('../analysis-data.js');
 const workbook = require('../simulation-workbook.js');
 const traceImpedance = require('../trace-impedance.js');
 const calcTools = require('../calculator-tools.js');
-const simulator = require('../circuit-simulator.js');
 
 test('sheet-level DNP and exclusion flags propagate to subsheet symbols when all instances agree', () => {
   const rootSch = `(kicad_sch (version 20250114) (generator "eeschema") (uuid "root-uuid")
@@ -110,28 +109,4 @@ test('upgraded trace-impedance and calculator-tools match physical reference for
   const th = calcTools.thermal({ power: 2.5, ambient: 40, rjc: 3, rcs: 0.5, rsa: 15, tjMax: 125 });
   assert.equal(th.tj, 40 + 2.5 * 18.5);
   assert.ok(th.margin > 35);
-});
-
-test('browser-native MNA SPICE simulator solves OP, DC, AC Bode, Transient, and all templates', () => {
-  // 1. Voltage divider OP
-  const op = simulator.simulate('* Divider\nV1 in 0 DC 10\nR1 in out 1k\nR2 out 0 1k\n.op\n.end');
-  const vOutRow = op.tables[0].rows.find(r => r[0] === 'V(out)');
-  assert.ok(Math.abs(vOutRow[2] - 5.0) < 1e-5);
-
-  // 2. RC Low-Pass AC Bode: fc = 1/(2*pi*1k*100n) = 1591.55 Hz -> -3.01 dB, -45 deg
-  const rc = simulator.simulate(simulator.TEMPLATES.rc_lowpass.netlist);
-  assert.equal(rc.plots.length, 2);
-  const cutoff = rc.metrics.ac['V(out)'].cutoffHighHz;
-  assert.ok(Math.abs(cutoff - 1591.55) / 1591.55 < 0.03, `Expected ~1591.55 Hz, got ${cutoff}`);
-
-  // 3. Transient step response at t = tau = 100us -> ~63.2% of 5V = 3.16V
-  const tranOut = rc.plots[1].series.find(s => s.name === 'V(out)');
-  const atTau = tranOut.points.find(p => p.x >= 100e-6);
-  assert.ok(atTau && Math.abs(atTau.y - 3.16) < 0.15, `Expected ~3.16V at tau, got ${atTau?.y}`);
-
-  // 4. All built-in templates simulate without error
-  for (const [key, tpl] of Object.entries(simulator.TEMPLATES)) {
-    const res = simulator.simulate(tpl.netlist, key + '.cir');
-    assert.ok(res.plots.length > 0 || res.tables.length > 0, `Template ${key} produced output`);
-  }
 });

@@ -53,9 +53,9 @@
     return { populated: !dnp, populationReason, excludeFromBom, excludeFromBoard, excludeFromSim, excludeFromPos };
   }
   function childPath(parent, name) {
-    if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) || name.startsWith("/") || name.includes("\\")) return null;
+    if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) || /[\x00-\x1f\x7f:]/.test(name) || name.startsWith("/") || name.startsWith("\\")) return null;
     const parts = parent.split("/").slice(0, -1);
-    for (const part of name.split("/")) {
+    for (const part of name.replace(/\\/g, "/").split("/")) {
       if (part === "..") { if (!parts.length) return null; parts.pop(); }
       else if (part && part !== ".") parts.push(part);
     }
@@ -421,7 +421,14 @@
     },snapshot,{forConnectivity});
     const parentPaths = new Map();
     for (const item of raw) if (item.kind === "sheet") {
-      const target = childPath(item.path, item.metadata.properties.Sheetfile ?? item.metadata.properties['Sheet file']);
+      const rawTarget = item.metadata.properties.Sheetfile ?? item.metadata.properties['Sheet file'];
+      let target = childPath(item.path, rawTarget);
+      if (target && !rootUuids.has(target)) {
+        const lower = target.toLowerCase();
+        const ci = [...rootUuids.keys()].filter(k => k.toLowerCase() === lower);
+        if (ci.length === 1) target = ci[0];
+        else if (root.KiCadBrowserData?.resolveSheetPath) target = root.KiCadBrowserData.resolveSheetPath(item.path, rawTarget, rootUuids) || target;
+      }
       if (target && paths.has(target)) {
         labels.set(target, item.metadata.properties.Sheetname || item.metadata.properties['Sheet name'] || target.split("/").at(-1));
         if (!parentPaths.has(target)) parentPaths.set(target, []);
@@ -571,11 +578,28 @@
     return records;
   }
   function propagateSheetFlags(records) {
+    const recordPaths = [...new Set(records.map((r) => r.path).filter(Boolean))];
+    const pathSet = new Set(recordPaths);
+    const byLower = new Map();
+    for (const p of recordPaths) {
+      const key = p.toLowerCase();
+      if (!byLower.has(key)) byLower.set(key, []);
+      byLower.get(key).push(p);
+    }
     const sheetsByTarget = new Map();
     for (const r of records) {
       if (r.kind !== "sheet" || !r.sheetTarget) continue;
-      if (!sheetsByTarget.has(r.sheetTarget)) sheetsByTarget.set(r.sheetTarget, []);
-      sheetsByTarget.get(r.sheetTarget).push(r);
+      let target = r.sheetTarget;
+      if (!pathSet.has(target)) {
+        const ci = byLower.get(target.toLowerCase());
+        if (ci?.length === 1) target = ci[0];
+        else if (root.KiCadBrowserData?.resolveSheetPath) {
+          const rawName = r.properties?.Sheetfile ?? r.properties?.["Sheet file"] ?? target;
+          target = root.KiCadBrowserData.resolveSheetPath(r.path, rawName, recordPaths) || target;
+        }
+      }
+      if (!sheetsByTarget.has(target)) sheetsByTarget.set(target, []);
+      sheetsByTarget.get(target).push(r);
     }
     if (!sheetsByTarget.size) return;
     // Propagate sheet-level DNP and exclusions down the hierarchy when all parent instances agree.

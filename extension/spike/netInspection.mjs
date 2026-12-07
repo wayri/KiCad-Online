@@ -113,16 +113,8 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
   return snapshot();
  }
  function withMotionDetail(render){
-  // Keep complete via transitions with the selected routes during motion.
-  // Filled planes return at settle, or remain for a plane-only net.
-  if(!state.tracks&&!state.pads&&!state.vias)return render();
-  const hidden=[];
-  for(const object of group.children){
-   if(object.visible&&object.userData.record?.filled){
-    object.visible=false;hidden.push(object);
-   }
-  }
-  try{return render();}finally{for(const object of hidden)object.visible=true;}
+  // Keep selected routes, vias, and filled zones visible during panning and orbiting.
+  return render();
  }
  function snapshot(){return {...state,colorMode,nets:[...state.nets],warnings:[...state.warnings],layers:plan.layers.map(({name,z})=>({name,z})),meshes:group.children.length};}
  return {group,update,setColorMode,clear,dispose:clear,state:snapshot,withMotionDetail};

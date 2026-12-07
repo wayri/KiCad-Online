@@ -77,4 +77,4 @@ Inspect 3D board assemblies (STEP/VRML) and pinned review threads across Dark an
 
 Thanks to the wayri/KERO, KiCad PIC Programmer, OLIMEX ESP32-P4 / ESP32-PoE, Berkeley Lab Marble, and Ttl/FMCW3 authors for the public designs used in benchmarks and screenshots ([board credits](https://github.com/wayri/KiCad-Online/blob/main/docs/DEMO-BOARD-CREDITS.md); no endorsement implied).
 
-Copyright © 2026 Yawar B (wayri). Source-available license; paid software distribution and monetized hosting require written permission. See packaged `LICENSE.txt`. Third-party licenses remain applicable.
+Copyright © 2026 Yawar B (wayri). Licensed under the Mozilla Public License 2.0 (MPL-2.0). See packaged `LICENSE.txt`. Third-party licenses remain applicable.

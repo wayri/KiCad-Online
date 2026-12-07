@@ -127,6 +127,98 @@
     const folded=lookup(net,foldedComplements,true);
     return folded.length===1?folded[0]:null;
   }
+  const PROTOCOL_RULES=[
+    {id:'rgmii',label:'RGMII',prefix:/(?:^|[_./-])(RGMII\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD\d|RXD\d|TXC|TX_?CLK|RXC|RX_?CLK|TX_?CTL|RX_?CTL|TX_?EN|RX_?DV|GTX_?CLK)(?:$|[_./-])/i,minNets:2},
+    {id:'rmii',label:'RMII',prefix:/(?:^|[_./-])(RMII\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD\d|RXD\d|TX_?EN|CRS_?DV|REF_?CLK|RX_?ER)(?:$|[_./-])/i,minNets:2},
+    {id:'sgmii',label:'SGMII',prefix:/(?:^|[_./-])(Q?SGMII\d*|XGMII\d*|XAUI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|CLK|REFCLK|S?IN|S?OUT)/i,minNets:2},
+    {id:'gmii',label:'GMII',prefix:/(?:^|[_./-])(GMII\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD\d|RXD\d|GTX_?CLK|TX_?CLK|RX_?CLK|TX_?EN|TX_?ER|RX_?DV|RX_?ER|COL|CRS)(?:$|[_./-])/i,minNets:2},
+    {id:'mii',label:'MII',prefix:/(?:^|[_./-])(MII\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD\d|RXD\d|TX_?CLK|TXC|RX_?CLK|RXC|TX_?EN|TX_?ER|RX_?DV|RX_?ER|COL|CRS)(?:$|[_./-])/i,minNets:2},
+    {id:'mdio',label:'MDIO',prefix:/(?:^|[_./-])(ETH\d*|PHY\d*|MAC\d*|GMAC\d*|SMI\d*|MDIO\d*)?(?:[_./-]|^)(MDC|MDIO)\d*(?:$|[_./-])/i,role:/(?:^|[_./-])(MDC|MDIO)\d*(?:$|[_./-])/i,minNets:2},
+    {id:'ethernet',label:'Ethernet',prefix:/(?:^|[_./-])(ETH\d*|ENET\d*|LAN\d*|PHY\d*|MDI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|TD|RD|MDI|MDIO|MDC|CLK|INT|RST|LED|LINK)/i,minNets:2},
+    {id:'pcie',label:'PCIe',prefix:/(?:^|[_./-])(PCIE\d*|PCI_?E\d*|PEG\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|PET|PER|REFCLK|CLK|PERST|RST|WAKE|CLKREQ|PRSNT)/i,minNets:2},
+    {id:'pxi',label:'PXI',prefix:/(?:^|[_./-])(PXIE?\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(AD\d+|CBE\d|CLK|TRIG\d*|STAR|GA\d|RST|REQ|GNT|INT|TX|RX|FRAME|IRDY|TRDY)/i,minNets:2},
+    {id:'pci',label:'PCI',prefix:/(?:^|[_./-])(C?PCI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(AD\d+|CBE\d|FRAME|IRDY|TRDY|DEVSEL|STOP|IDSEL|PAR|CLK|RST|REQ|GNT|INT|LOCK|PERR|SERR)(?:$|[_./-])/i,minNets:2},
+    {id:'sata',label:'SATA',prefix:/(?:^|[_./-])(E?SATA\d*|SAS\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|CLK|DEVSLP|DAS|ACT)/i,minNets:2},
+    {id:'m2',label:'M.2',prefix:/(?:^|[_./-])(M\.?2\d*|M_2\d*|NGFF\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|PET|PER|CLK|SUSCLK|PERST|CLKREQ|WAKE|PEDET|DEVSLP|DAS|SMB|USB|W_?DISABLE|RST)/i,minNets:2},
+    {id:'serdes',label:'SerDes',prefix:/(?:^|[_./-])(SERDES\d*|JESD\d*|AURORA\d*|MGT\d*|GT[XHY]\d*|XCVR\d*|HSSI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|REFCLK|CLK|SYNC|SYSREF|LANE)/i,minNets:2},
+    {id:'lvds',label:'LVDS',prefix:/(?:^|[_./-])(LVDS\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(CLK|CK|D\d+|DATA|TX|RX|CH\d+|LANE\d+|A|B|C|Y|Z)/i,minNets:2},
+    {id:'rs485',label:'RS-485',prefix:/(?:^|[_./-])(RS_?485\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX[PN+-]?|RX[PN+-]?|A|B|D[+-]?|DE|RE|RO|DI|EN|DIR|P|N)(?:$|[_./-])/i,minNets:2},
+    {id:'rs422',label:'RS-422',prefix:/(?:^|[_./-])(RS_?422\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX[PN+-]?|RX[PN+-]?|A|B|Y|Z|P|N|D[+-]?)(?:$|[_./-])/i,minNets:2},
+    {id:'rs232',label:'RS-232',prefix:/(?:^|[_./-])(RS_?232\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD?|RXD?|RTS|CTS|DTR|DSR|DCD|RI)(?:$|[_./-])/i,minNets:2},
+    {id:'uart',label:'UART',prefix:/(?:^|[_./-])(LP?U?S?ART\d*|CONSOLE\d*|DEBUG_?UART\d*|DBG_?UART\d*|TTL_?UART\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD?|RXD?|N?RTS|N?CTS|DTR|DSR|DCD|RI|DOUT|DIN)(?:$|[_./-])/i,minNets:2},
+    {id:'qspi',label:'QSPI',prefix:/(?:^|[_./-])([QO]SPI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(CLK|SCLK|SCK|CS\d*|SS\d*|N?CS\d*|IO\d|D\d|DQ\d|DQS|MOSI|MISO|WP|HOLD|RST)(?:$|[_./-])/i,minNets:2},
+    {id:'spi',label:'SPI',prefix:/(?:^|[_./-])([DFHV]?SPI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(MOSI|MISO|COPI|CIPO|SDO|SDI|SCK|SCLK|CLK|N?CS\d*|N?SS\d*|SSEL\d*|CE\d*|WP|HOLD|IRQ|INT|RST)(?:$|[_./-])/i,minNets:2},
+    {id:'i3c',label:'I3C',prefix:/(?:^|[_./-])(I3C\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(SDA|SCL|DAT|CLK|INT)(?:$|[_./-])/i,minNets:2},
+    {id:'smbus',label:'SMBus/PMBus',prefix:/(?:^|[_./-])(SMBUS\d*|PMBUS\d*|SMB\d*|PMB\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(SDA|SCL|DAT|DATA|CLK|ALERT|SMBA|CTRL|RST)(?:$|[_./-])/i,minNets:2},
+    {id:'i2c',label:'I2C',prefix:/(?:^|[_./-])(I2C\d*|IIC\d*|TWI\d*|DDC\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(SDA|SCL|DAT|DATA|CLK|INT|RST|SMBA|ALERT)(?:$|[_./-])/i,minNets:2},
+    {id:'i2s',label:'I2S/Audio',prefix:/(?:^|[_./-])(I2S\d*|IIS\d*|SAI\d*|TDM\d*|PCM\d*|AUD\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(BCLK|BCK|SCK|SCLK|LRCLK|LRCK|WS|FS|FSYNC|MCLK|MCK|SD|SDOUT|SDIN|DOUT|DIN|DATA|TX|RX)(?:$|[_./-])/i,minNets:2},
+    {id:'can',label:'CAN',prefix:/(?:^|[_./-])(CAN_?FD\d*|CAN\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(H|L|HI|LO|P|N|TXD?|RXD?|STB|SHDN|EN|SILENT|SPLIT)(?:$|[_./-])/i,minNets:2},
+    {id:'lin',label:'LIN',prefix:/(?:^|[_./-])(LIN\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD?|RXD?|BUS|SLP|EN|WAKE|CS)(?:$|[_./-])/i,minNets:2},
+    {id:'usb',label:'USB',prefix:/(?:^|[_./-])(SS?USB\d*|USB\d*|ULPI\d*|UTMI\d*|OTG\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(D[PMN+-]|SSTX|SSRX|TX|RX|CC[12]|SBU[12]|VBUS|ID|CLK|DIR|STP|NXT|DATA\d|OC|EN)(?:$|[_./-])/i,minNets:2},
+    {id:'hdmi',label:'HDMI/DP',prefix:/(?:^|[_./-])(HDMI\d*|TMDS\d*|E?DP\d*|DVI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|D\d|CLK|AUX|HPD|CEC|DDC|SDA|SCL|LANE\d)/i,minNets:2},
+    {id:'mipi',label:'MIPI CSI/DSI',prefix:/(?:^|[_./-])(MIPI\d*|CSI\d*|DSI\d*|DPHY\d*|CAM\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(CLK|CK|D\d|DATA\d|LANE\d|MCLK|RST|PWDN|SCL|SDA)/i,minNets:2},
+    {id:'ddr',label:'DDR/Memory',prefix:/(?:^|[_./-])(LP?DDR\d*|SDRAM\d*|SRAM\d*|FMC\d*|FSMC\d*|QDR\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(DQ\d+|DQS\d*|DM\d*|DQM\d*|A\d+|ADDR\d*|BA\d|BG\d|CK|CLK|CKE|CS\d*|RAS|CAS|WE|ODT|RESET|ACT|PAR|ALERT|VREF)/i,minNets:3},
+    {id:'sdio',label:'SDIO/eMMC',prefix:/(?:^|[_./-])(SDIO\d*|SDMMC\d*|EMMC\d*|MMC\d*|SD\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(CLK|CMD|D\d|DAT\d|DATA\d|CD|DET|WP|RST|DS|RCLK)(?:$|[_./-])/i,minNets:2},
+    {id:'jtag',label:'JTAG/SWD',prefix:/(?:^|[_./-])(JTAG\d*|SWD\d*|TRACE\d*|ETM\d*|DBG\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TCK|TMS|TDI|TDO|N?TRST|N?SRST|NRST|SWDIO|SWCLK|SWO|TRACECLK|TRACED\d)(?:$|[_./-])/i,minNets:2},
+    {id:'spacewire',label:'SpaceWire',prefix:/(?:^|[_./-])(SPW\d*|SPACEWIRE\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(D|S|DI|DO|SI|SO|DIN|DOUT|SIN|SOUT)/i,minNets:2},
+    {id:'mil1553',label:'MIL-STD-1553',prefix:/(?:^|[_./-])(1553\w*|MIL1553\w*|ARINC\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|A|B|P|N|BUS)/i,minNets:2},
+    {id:'encoder',label:'Encoder/Hall',prefix:/(?:^|[_./-])(ENC\d*|QEI\d*|HALL\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(A|B|Z|IDX|INDEX|U|V|W|H[123])(?:$|[_./-])/i,minNets:2}
+  ];
+  const IMPLICIT_ROLE_RULES=[
+    {id:'i2c',label:'I2C',re:/^(.*?)(?:^|[_./-])(SDA|SCL)\d*(?:$|[_./-])/i,minNets:2},
+    {id:'spi',label:'SPI',re:/^(.*?)(?:^|[_./-])(MOSI|MISO|COPI|CIPO|SCLK|SCK|N?CS\d*|N?SS\d*)(?:$|[_./-])/i,minNets:3},
+    {id:'uart',label:'UART',re:/^(.*?)(?:^|[_./-])(TXD|RXD|N?RTS|N?CTS)(?:$|[_./-])/i,minNets:2},
+    {id:'jtag',label:'JTAG/SWD',re:/^(.*?)(?:^|[_./-])(TCK|TMS|TDI|TDO|N?TRST|SWDIO|SWCLK|SWO)(?:$|[_./-])/i,minNets:2},
+    {id:'mdio',label:'MDIO',re:/^(.*?)(?:^|[_./-])(MDC|MDIO)(?:$|[_./-])/i,minNets:2},
+    {id:'i2s',label:'I2S/Audio',re:/^(.*?)(?:^|[_./-])(BCLK|LRCLK|LRCK|MCLK|SDOUT|SDIN)(?:$|[_./-])/i,minNets:2}
+  ];
+  function classifyProtocolNet(raw){
+    const s=String(raw||'').replace(/~\{([^}]*)\}/g,'$1').trim();
+    if(!s||s.startsWith('Unnamed network (')||/^Net-\(/i.test(s))return null;
+    const slash=s.lastIndexOf('/'),ns=slash>=0?s.slice(0,slash+1):'',leaf=s.slice(slash+1);
+    if(!leaf)return null;
+    for(const rule of PROTOCOL_RULES){
+      const pm=rule.prefix.exec(leaf);
+      if(pm&&rule.role.test(leaf)){
+        const token=(pm[1]||rule.label).toUpperCase().replace(/[^A-Z0-9._-]/g,'');
+        const before=leaf.slice(0,pm.index).replace(/[_./-]+$/,'');
+        const inst=(ns+(before?before+'_':'')+token).replace(/^\/+/,'');
+        return {id:rule.id,label:rule.label,groupKey:`${rule.id}:${inst.toLowerCase()}`,displayName:`${rule.label} · ${inst}`,minNets:rule.minNets};
+      }
+    }
+    for(const rule of IMPLICIT_ROLE_RULES){
+      const m=rule.re.exec(leaf);
+      if(m){
+        const stem=(ns+(m[1]||'')).replace(/^\/+|[_./-]+$/g,'');
+        const inst=stem||rule.label;
+        return {id:rule.id,label:rule.label,groupKey:`${rule.id}:implicit:${inst.toLowerCase()}`,displayName:stem?`${rule.label} · ${stem}`:rule.label,minNets:rule.minNets};
+      }
+    }
+    return null;
+  }
+  function detectProtocolGroups(nets,path=null){
+    const buckets=new Map();
+    for(const net of nets||[]){
+      if(!net||net.busLane||(path&&net.path!==path))continue;
+      const names=differentialNames(net);
+      let hit=null;
+      for(const nm of names){hit=classifyProtocolNet(nm);if(hit)break;}
+      if(!hit)continue;
+      const fullKey=`${net.path}\0${hit.groupKey}`;
+      let grp=buckets.get(fullKey);
+      if(!grp){grp={id:fullKey,protocol:hit.id,label:hit.label,name:hit.displayName,path:net.path,minNets:hit.minNets,nets:[],netIds:new Set()};buckets.set(fullKey,grp);}
+      if(!grp.netIds.has(net.id)){grp.netIds.add(net.id);grp.nets.push(net);}
+    }
+    const groups=[],byNetId=new Map();
+    for(const grp of buckets.values()){
+      if(grp.nets.length<grp.minNets)continue;
+      grp.nets.sort((a,b)=>String(a.name).localeCompare(String(b.name),undefined,{numeric:true}));
+      groups.push(grp);
+      for(const n of grp.nets)if(!byNetId.has(n.id))byNetId.set(n.id,grp);
+    }
+    groups.sort((a,b)=>a.label.localeCompare(b.label)||a.name.localeCompare(b.name));
+    return {groups,byNetId};
+  }
   const schematicLabelKinds=new Set(['label','global_label','hierarchical_label','sheet-pin']);
   function schematicTuningProfile(net,config,objects){
     const search=root.KiCadProjectSearch;
@@ -173,7 +265,7 @@
     }
     return result;
   }
-  function parseBusLabel(raw){
+  function parseBusLabel(raw,aliases){
     const s=String(raw??'').trim();if(!s||s.length>256)return null;
     const cleaned=s.replace(/~\{([^}]*)\}/g,'$1');
     const range=/^(.+?)\[(\d+)(?:\.\.|:)(\d+)\]$/.exec(cleaned);
@@ -187,18 +279,53 @@
     if(s.includes('${'))return null;
     const group=/^([^~]*?)\{([^}]+)\}$/.exec(s);
     if(group&&!group[1].endsWith('~')&&!group[1].endsWith('$')){
-      const rawPrefix=group[1].trim(),prefix=rawPrefix?rawPrefix.replace(/[._-]+$/,'')+'_':'';
-      const tokens=group[2].trim().split(/[\s,]+/).map(t=>t.trim()).filter(Boolean).slice(0,256);
-      if(!tokens.length||(tokens.length===1&&!/\[\d+(?:\.\.|:)\d+\]/.test(tokens[0])))return null;
-      const members=[];
-      for(const tok of tokens){
-        const sub=parseBusLabel(tok);
-        if(sub)for(const m of sub.members)members.push(prefix?`${prefix}${m}`:m);
-        else members.push(prefix?`${prefix}${tok}`:tok);
+      const rawPrefix=group[1].trim();
+      const aliasLookup=tok=>{
+        if(!aliases)return null;
+        if(aliases instanceof Map)return aliases.get(tok)||null;
+        return Array.isArray(aliases[tok])?aliases[tok]:null;
+      };
+      const rawTokens=group[2].trim().split(/[\s,]+/).map(t=>t.trim()).filter(Boolean).slice(0,256);
+      if(!rawTokens.length)return null;
+      const expandedTokens=[];
+      let resolvedAlias=false;
+      for(const tok of rawTokens){
+        const fromAlias=aliasLookup(tok);
+        if(fromAlias&&fromAlias.length){resolvedAlias=true;for(const item of fromAlias)expandedTokens.push(item);}
+        else expandedTokens.push(tok);
       }
-      return {busName:s,prefix:rawPrefix,members:members.slice(0,256)};
+      const isSingleGroupAlias=rawTokens.length===1&&!/\[\d+(?:\.\.|:)\d+\]/.test(rawTokens[0]);
+      if(isSingleGroupAlias&&!resolvedAlias&&!rawPrefix)return null;
+      const sep=resolvedAlias||rawPrefix.endsWith('.')?'.':'_';
+      const prefix=rawPrefix?rawPrefix.replace(/[._-]+$/,'')+sep:'';
+      const members=[];
+      for(const tok of expandedTokens.slice(0,256)){
+        const sub=parseBusLabel(tok,aliases);
+        if(sub&&sub.members.length)for(const m of sub.members)members.push(prefix?`${prefix}${m}`:m);
+        else if(!isSingleGroupAlias||resolvedAlias)members.push(prefix?`${prefix}${tok}`:tok);
+      }
+      return {busName:s,prefix:rawPrefix,alias:isSingleGroupAlias?rawTokens[0]:null,members:members.slice(0,256)};
     }
     return null;
+  }
+  function serializeSexpr(node,depth=0){
+    if(depth>48)return '';
+    if(node===null||node===undefined)return '';
+    if(typeof node==='object'&&!Array.isArray(node)){
+      if(node.quoted!==undefined)return JSON.stringify(String(node.quoted));
+      if(node.omitted!==undefined)return '';
+      return '';
+    }
+    if(!Array.isArray(node)){
+      const s=String(node);
+      return /^[^\s()"\\]+$/.test(s)&&s.length?s:JSON.stringify(s);
+    }
+    const parts=[];
+    for(const item of node){
+      const chunk=serializeSexpr(item,depth+1);
+      if(chunk)parts.push(chunk);
+    }
+    return '('+parts.join(' ')+')';
   }
 
   function touchNetIndex(nets, path) {
@@ -254,9 +381,47 @@
     const tokens=String(query).slice(0,2000).match(/-?(?:[^\s" ]+:)?"[^"]*"|\S+/g)||[];
     return tokens.every(token=>{const exclude=token[0]==='-';if(exclude)token=token.slice(1);const colon=token.indexOf(':');const key=colon>0?token.slice(0,colon).toLowerCase():null;const term=(key?token.slice(colon+1):token).replace(/^"|"$/g,'').toLowerCase();const found=String(key?fields[key]??'':all).toLowerCase().includes(term);return exclude?!found:found;});
   }
-  function sheetTarget(item) {
-    const name=item.properties?.Sheetfile??item.properties?.['Sheet file'];if(typeof name!=='string'||!name||/[\\:]/.test(name)||name.startsWith('/'))return null;
-    const parts=item.path.split('/');parts.pop();for(const part of name.split('/')){if(part==='..'){if(!parts.length)return null;parts.pop();}else if(part!=='.'&&part)parts.push(part);}return parts.join('/');
+  function sheetTarget(item, availablePaths = null) {
+    const name=item?.properties?.Sheetfile??item?.properties?.['Sheet file'];
+    if(typeof name!=='string'||!name||/[\x00-\x1f\x7f:]/.test(name)||name.startsWith('/')||name.startsWith('\\'))return null;
+    const normalized=name.replace(/\\/g,'/');
+    const parts=String(item.path||'').split('/');parts.pop();
+    let exactValid=true;
+    for(const part of normalized.split('/')){if(part==='..'){if(!parts.length){exactValid=false;break;}parts.pop();}else if(part!=='.'&&part)parts.push(part);}
+    const exact=exactValid&&parts.length?parts.join('/'):null;
+    if(!availablePaths)return exact;
+    if(root.KiCadBrowserData?.resolveSheetPath){
+      const resolved=root.KiCadBrowserData.resolveSheetPath(item.path,name,availablePaths);
+      if(resolved)return resolved;
+    }
+    const list=Array.isArray(availablePaths)?availablePaths:availablePaths instanceof Map?[...availablePaths.keys()]:[...availablePaths];
+    if(!list.length)return exact;
+    const exactSet=new Set(list);
+    if(exact&&exactSet.has(exact))return exact;
+    const byLower=new Map();
+    for(const p of list){const key=String(p).toLowerCase();if(!byLower.has(key))byLower.set(key,[]);byLower.get(key).push(p);}
+    if(exact){const ci=byLower.get(exact.toLowerCase());if(ci?.length===1)return ci[0];}
+    const stripped=normalized.split('/').filter(s=>s&&s!=='.'&&s!=='..').join('/');
+    for(const candidate of [exact,stripped].filter(Boolean)){
+      const suffix='/'+candidate.toLowerCase();
+      const matches=list.filter(p=>String(p).toLowerCase()===candidate.toLowerCase()||String(p).toLowerCase().endsWith(suffix));
+      if(matches.length===1)return matches[0];
+    }
+    const base=(exact||stripped).split('/').at(-1)?.toLowerCase();
+    if(base){
+      const baseMatches=list.filter(p=>String(p).split('/').at(-1).toLowerCase()===base);
+      if(baseMatches.length===1)return baseMatches[0];
+      if(baseMatches.length>1){
+        const parentDirs=String(item.path||'').split('/').slice(0,-1);
+        const scored=baseMatches.map(p=>{
+          const candDirs=String(p).split('/').slice(0,-1);
+          let common=0;while(common<parentDirs.length&&common<candDirs.length&&parentDirs[common].toLowerCase()===candDirs[common].toLowerCase())common++;
+          return {path:p,common,hops:(parentDirs.length-common)+(candDirs.length-common)};
+        }).sort((a,b)=>b.common-a.common||a.hops-b.hops);
+        if(scored[0].common!==scored[1].common||scored[0].hops!==scored[1].hops)return scored[0].path;
+      }
+    }
+    return exact;
   }
   // File hierarchy, with query ancestors retained and bounded cycle traversal.
   // Gallery canvases use their own rendered primitives, never primitive identities
@@ -375,7 +540,7 @@
   function sheetOverviewEntries(sheets,links){
     const entries=sheetEntries(sheets,links),byPath=new Map(entries.filter(e=>e.sheet).map(e=>[e.sheet.path,e]));
     const outgoing=new Map(),incoming=new Set();
-    for(const [index,link]of links.entries()){const target=sheetTarget(link);if(!byPath.has(link.path)||!byPath.has(target))continue;if(!outgoing.has(link.path))outgoing.set(link.path,[]);outgoing.get(link.path).push({link,target,index});incoming.add(target);}
+    for(const [index,link]of links.entries()){const target=sheetTarget(link,byPath);if(!byPath.has(link.path)||!byPath.has(target))continue;if(!outgoing.has(link.path))outgoing.set(link.path,[]);outgoing.get(link.path).push({link,target,index});incoming.add(target);}
     for(const entry of byPath.values()){entry.instanceCount=0;entry.instances=[];entry.placements=[];}
     let placements=0,truncated=false;
     const visit=(path,names,ancestors,chain=[path],parentId=null,sheetId=null,sheetPosition=null,nativePath=null)=>{if(ancestors.has(path))return;if(placements>=4096){truncated=true;return;}placements++;const entry=byPath.get(path),id=JSON.stringify(chain);entry.instanceCount++;if(entry.instances.length<256)entry.instances.push(names.join(' / '));entry.placements.push({id,path,parentId,sheetId,nativePath,depth:names.length-1,...(sheetPosition?{sheetPosition}:{}),label:names.join(' / ')});const next=new Set(ancestors);next.add(path);for(const {link,target,index}of outgoing.get(path)||[])visit(target,[...names,link.label||byPath.get(target).sheet.label||target],next,[...chain,`${link.uuid||link.id||index}:${target}`],id,link.uuid||link.id||null,link.position,nativePath&&link.uuid?nativePath+'/'+link.uuid:null);};
@@ -411,7 +576,7 @@
     const byPath = new Map(sheets.map(sheet => [sheet.path, sheet]));
     const outgoing = new Map(), incoming = new Map();
     for (const link of links) {
-      const target = sheetTarget(link);
+      const target = sheetTarget(link, byPath);
       if (!target) continue;
       if (!outgoing.has(link.path)) outgoing.set(link.path, []);
       outgoing.get(link.path).push({link, target});
@@ -424,9 +589,10 @@
         if (`${sheet.path} ${sheet.label}`.toLowerCase().includes(term)) visible.add(sheet.path);
       }
       for (const link of links) {
-        if (`${link.label} ${sheetTarget(link)}`.toLowerCase().includes(term)) {
+        const resolved = sheetTarget(link, byPath);
+        if (`${link.label} ${resolved}`.toLowerCase().includes(term)) {
           visible.add(link.path);
-          if (byPath.has(sheetTarget(link))) visible.add(sheetTarget(link));
+          if (byPath.has(resolved)) visible.add(resolved);
         }
       }
       const queue = [...visible];
@@ -466,8 +632,9 @@
     const children=(node,tag)=>Array.isArray(node)?node.filter(item=>Array.isArray(item)&&item[0]===tag):[];
     const add=(path,page)=>{page=value(page);if(typeof page!=="string"&&typeof page!=="number")return;page=String(page).trim();if(!page||page.length>64)return;if(!pages.has(path))pages.set(path,new Set());pages.get(path).add(page);};
     const rootFile=files.find(file=>file.path===rootPath);let rootUuid=null;
-    try {if(rootFile){const ast=parseSource(rootFile.content,rootFile);rootUuid=value(children(ast,'uuid')[0]?.[1]);for(const group of children(ast,'sheet_instances'))for(const item of children(group,'path')){const instance=value(item[1]);if(typeof instance!=='string'||!instance.startsWith('/'))continue;const parts=instance.split('/').filter(Boolean);if(parts[0]===rootUuid)parts.shift();let target=rootPath;for(const id of parts){const matches=links.filter(link=>link.path===target&&link.uuid===id&&sheetTarget(link));if(matches.length!==1){target=null;break;}target=sheetTarget(matches[0]);}if(target)for(const page of children(item,'page'))add(target,page[1]);}}}catch{};
-    for(const link of links){const target=sheetTarget(link),tree=link.saved?.tree;if(!target||link.saved?.truncated)continue;for(const instances of children(tree,'instances'))for(const project of children(instances,'project'))for(const path of children(project,'path')){const instance=value(path[1]);if(typeof rootUuid!=='string'||!rootUuid||typeof instance!=='string'||instance.split('/').filter(Boolean)[0]!==rootUuid)continue;for(const page of children(path,'page'))add(target,page[1]);}}
+    const filePaths=new Set(files.map(f=>f.path));
+    try {if(rootFile){const ast=parseSource(rootFile.content,rootFile);rootUuid=value(children(ast,'uuid')[0]?.[1]);for(const group of children(ast,'sheet_instances'))for(const item of children(group,'path')){const instance=value(item[1]);if(typeof instance!=='string'||!instance.startsWith('/'))continue;const parts=instance.split('/').filter(Boolean);if(parts[0]===rootUuid)parts.shift();let target=rootPath;for(const id of parts){const matches=links.filter(link=>link.path===target&&link.uuid===id&&sheetTarget(link,filePaths));if(matches.length!==1){target=null;break;}target=sheetTarget(matches[0],filePaths);}if(target)for(const page of children(item,'page'))add(target,page[1]);}}}catch{};
+    for(const link of links){const target=sheetTarget(link,filePaths),tree=link.saved?.tree;if(!target||link.saved?.truncated)continue;for(const instances of children(tree,'instances'))for(const project of children(instances,'project'))for(const path of children(project,'path')){const instance=value(path[1]);if(typeof rootUuid!=='string'||!rootUuid||typeof instance!=='string'||instance.split('/').filter(Boolean)[0]!==rootUuid)continue;for(const page of children(path,'page'))add(target,page[1]);}}
     return pages;
   }
   function sheetHistory(limit=256) {
@@ -943,10 +1110,24 @@
     $('rulesPane').replaceChildren(reportHint,reportSources,$('ruleProvenance'),ruleFilters,ruleActions,$('ruleCount'),$('ruleStatus'),$('ruleResults'));
 
     const ruleKind=pcb?'DRC':'ERC';
+    let ruleReportSummary={reportCount:0,visibleCount:0,totalCount:0};
     const ruleButton=button(ruleKind,()=>{$('androidToolsSheet')?.close?.();if(ruleWindow.hidden)showRuleWindow();else ruleClose.click();});ruleButton.id='viewRuleChecks';ruleButton.setAttribute('data-icon',ruleKind.toLowerCase());ruleButton.setAttribute('aria-label',`View ${ruleKind} findings`);ruleButton.title=`Show or hide saved ${ruleKind} findings`;ruleButton.setAttribute('aria-expanded','false');ruleButton.setAttribute('aria-controls','ruleWindow');$('settingsButton').parentElement.insertBefore(ruleButton,$('settingsButton'));
-    const ruleMarkerButton=button('',()=>{const check=$('showRuleMarkers');check.checked=!check.checked;check.onchange?.();syncRuleMarkers();});ruleMarkerButton.id='toggleRuleMarkers';ruleMarkerButton.className='icon-caption';ruleMarkerButton.setAttribute('aria-controls','commentPins reviewOverlay');
-    function syncRuleMarkers(){const shown=$('showRuleMarkers').checked,label=`${shown?'Hide':'Show'} ${ruleKind} markers`;ruleMarkerButton.setAttribute('data-icon',shown?'eye':'eye-off');ruleMarkerButton.setAttribute('aria-pressed',String(shown));ruleMarkerButton.setAttribute('aria-label',label);ruleMarkerButton.title=label+' from saved reports';if(root.KiCadUIIcons)root.KiCadUIIcons.label(ruleMarkerButton,`${ruleKind} markers`);else ruleMarkerButton.textContent=`${ruleKind} markers`;root.KiCadUIIcons?.decorate();}
-    ruleButton.parentElement.insertBefore(ruleMarkerButton,$('settingsButton'));$('showRuleMarkers').addEventListener('change',syncRuleMarkers);syncRuleMarkers();
+    function toggleRuleVisibility(){const check=$('showRuleMarkers');check.checked=!check.checked;check.onchange?.();syncRuleMarkers();}
+    const ruleMarkerButton=button('',toggleRuleVisibility);ruleMarkerButton.id='toggleRuleMarkers';ruleMarkerButton.className='icon-caption';ruleMarkerButton.setAttribute('aria-controls','commentPins reviewOverlay');
+    const ruleCanvasToggle=button('',toggleRuleVisibility);ruleCanvasToggle.id='ruleCanvasToggle';ruleCanvasToggle.className='rule-canvas-toggle';ruleCanvasToggle.hidden=true;ruleCanvasToggle.setAttribute('aria-controls','commentPins reviewOverlay');
+    function syncRuleMarkers(){
+      const shown=$('showRuleMarkers').checked,count=ruleReportSummary.visibleCount,hasReports=ruleReportSummary.reportCount>0;
+      const label=`${shown?'Hide':'Show'} ${ruleKind} markers`;
+      const caption=hasReports?`${ruleKind} (${count})`:`${ruleKind} markers`;
+      ruleMarkerButton.setAttribute('data-icon',shown?'eye':'eye-off');ruleMarkerButton.setAttribute('aria-pressed',String(shown));ruleMarkerButton.setAttribute('aria-label',label);ruleMarkerButton.title=label+' from saved reports';
+      if(root.KiCadUIIcons)root.KiCadUIIcons.label(ruleMarkerButton,caption);else ruleMarkerButton.textContent=caption;
+      ruleCanvasToggle.hidden=!hasReports;
+      ruleCanvasToggle.setAttribute('data-icon',shown?'eye':'eye-off');ruleCanvasToggle.setAttribute('aria-pressed',String(shown));ruleCanvasToggle.setAttribute('aria-label',label);ruleCanvasToggle.title=label+' from saved reports';
+      const pillText=shown?`${ruleKind} (${count})`:`${ruleKind} hidden (${count})`;
+      if(root.KiCadUIIcons)root.KiCadUIIcons.label(ruleCanvasToggle,pillText);else ruleCanvasToggle.textContent=pillText;
+      root.KiCadUIIcons?.decorate();
+    }
+    $('frameControls').append(ruleMarkerButton);$('drawingHost')?.append(ruleCanvasToggle);$('showRuleMarkers').addEventListener('change',syncRuleMarkers);syncRuleMarkers();
     const commentMarkerPreference='kicad:comment-markers-visible:v1';
     let commentMarkersVisible=true;
     try{commentMarkersVisible=root.localStorage?.getItem(commentMarkerPreference)!=='false';}catch{}
@@ -2019,11 +2200,12 @@
           }
         }
       }
+      const aliases=netModel.busAliases||null;
       const labelObjects=objects.filter(o=>o.path===path&&['label','global_label','hierarchical_label','sheet_pin'].includes(o.kind));
       const standalone=[];
       for(const lo of labelObjects){
         const raw=lo.properties?.Text||lo.label||'';
-        const parsed=parseBusLabel(raw);
+        const parsed=parseBusLabel(raw,aliases);
         if(!parsed)continue;
         const lPrims=lo.uuid?primitivesForUuids(prims,[lo.uuid]):[];
         const pt=lo.position||lPrims[0]?.connectPoint||lPrims[0];
@@ -2039,7 +2221,7 @@
       }
       for(const p of prims){
         if(!['label','global_label','hierarchical_label','sheet-pin'].includes(p.electricalKind||p.kind))continue;
-        const parsed=parseBusLabel(p.text||p.name||'');if(!parsed)continue;
+        const parsed=parseBusLabel(p.text||p.name||'',aliases);if(!parsed)continue;
         const pt=p.connectPoint||(Number.isFinite(p.x)?{x:p.x,y:p.y}:null);
         let attached=false;
         if(pt){
@@ -2055,26 +2237,46 @@
           standalone.push({name:parsed.busName,members:parsed.members,prims:[p],uuids:new Set([p.uuid,p.pinUuid].filter(Boolean)),tappedNets:new Set()});
         }
       }
+      const pathBusLanes=(netModel.busNets||[]).filter(lane=>lane.path===path);
+      const localNetById=new Map(localNets.map(n=>[n.id,n]));
+      for(const lane of pathBusLanes){
+        const lanePrims=new Set(lane.primitives||[]);
+        let matchedIsland=null;
+        for(const isl of islands.values()){
+          if(isl.prims.some(p=>lanePrims.has(p))){matchedIsland=isl;break;}
+        }
+        if(!matchedIsland)continue;
+        matchedIsland.lanes=matchedIsland.lanes||[];
+        matchedIsland.lanes.push(lane);
+        if(lane.name&&!lane.name.startsWith('bus-lane:'))matchedIsland.laneNames=(matchedIsland.laneNames||new Set()).add(lane.name);
+        for(const lid of lane.localNetIds||[]){const ln=localNetById.get(lid);if(ln)matchedIsland.tappedNets.add(ln);}
+      }
       const groups=[],byUuid=new Map(),byPrimitive=new WeakMap();
       let ordinal=0;
-      const finalizeGroup=(name,members,groupPrims,extraUuids,tapped)=>{
-        const uniqMembers=[...new Set(members)];
-        const memberFold=new Set(uniqMembers.map(m=>m.replace(/^\/+/,'').toLowerCase()));
+      const finalizeGroup=(name,members,groupPrims,extraUuids,tapped,lanes=[])=>{
+        const uniqMembers=[...new Set([...members,...lanes.map(l=>l.name).filter(n=>n&&!n.startsWith('bus-lane:')&&!n.includes('/schematic:'))])];
+        const memberFold=new Set();
+        for(const m of uniqMembers){
+          const clean=m.replace(/^\/+/,'').toLowerCase();
+          memberFold.add(clean);
+          memberFold.add(clean.replace(/\./g,'_'));
+          memberFold.add(clean.replace(/_/g,'.'));
+        }
         const netSet=new Set(tapped);
         for(const n of localNets){
-          if(parseBusLabel(n.name)&&!n.members?.some(m=>m.kind==='pin'||m.kind==='wire'))continue;
+          if(parseBusLabel(n.name,aliases)&&!n.members?.some(m=>m.kind==='pin'||m.kind==='wire'))continue;
           const names=[n.name,...(n.names||[]),...(n.globalNames||[])].filter(Boolean);
           if(names.some(nm=>{const clean=nm.replace(/^\/+/,'').toLowerCase(),leaf=nm.slice(nm.lastIndexOf('/')+1).toLowerCase();return memberFold.has(clean)||memberFold.has(leaf);})){
             netSet.add(n);
           }
         }
-        for(const n of netSet)if(!parseBusLabel(n.name)){const leaf=n.name.slice(n.name.lastIndexOf('/')+1);if(leaf&&!memberFold.has(leaf.toLowerCase())){uniqMembers.push(leaf);memberFold.add(leaf.toLowerCase());}}
+        for(const n of netSet)if(!parseBusLabel(n.name,aliases)){const leaf=n.name.slice(n.name.lastIndexOf('/')+1);if(leaf&&!memberFold.has(leaf.toLowerCase())){uniqMembers.push(leaf);memberFold.add(leaf.toLowerCase());}}
         const uuids=new Set(extraUuids);
         const cleanPrims=[...new Set(groupPrims.filter(Boolean))];
         for(const gp of cleanPrims){if(gp.uuid)uuids.add(gp.uuid);if(gp.pinUuid)uuids.add(gp.pinUuid);}
         const busObjects=objects.filter(o=>o.path===path&&o.uuid&&uuids.has(o.uuid));
         const pos=cleanPrims[0]?.points?.[0]||cleanPrims[0]?.start||(Number.isFinite(cleanPrims[0]?.x)?{x:cleanPrims[0].x,y:cleanPrims[0].y}:busObjects[0]?.position||null);
-        const grp={id:`${path}/bus:${++ordinal}:${name}`,path,kind:'bus',name,busName:name,members:uniqMembers,nets:[...netSet],primitives:cleanPrims,uuids,objects:busObjects,position:pos};
+        const grp={id:`${path}/bus:${++ordinal}:${name}`,path,kind:'bus',name,busName:name,members:uniqMembers,nets:[...netSet],lanes,primitives:cleanPrims,uuids,objects:busObjects,position:pos};
         groups.push(grp);
         for(const id of uuids)if(!byUuid.has(id))byUuid.set(id,grp);
         for(const gp of cleanPrims)if(typeof gp==='object')byPrimitive.set(gp,grp);
@@ -2085,9 +2287,9 @@
         const fallbackName=names[0]||(isl.tappedNets.size?`Bus (${[...isl.tappedNets].slice(0,3).map(netDisplayName).join(', ')}${isl.tappedNets.size>3?'…':''})`:`Bus #${ordinal+1}`);
         const primList=[...isl.prims,...isl.entries,...isl.labels.filter(x=>x&&!x.properties)];
         const uuids=isl.labels.filter(x=>x?.uuid).map(x=>x.uuid);
-        finalizeGroup(fallbackName,members,primList,uuids,isl.tappedNets);
+        finalizeGroup(fallbackName,members,primList,uuids,isl.tappedNets,isl.lanes||[]);
       }
-      for(const st of standalone)finalizeGroup(st.name,st.members,st.prims,st.uuids,st.tappedNets);
+      for(const st of standalone)finalizeGroup(st.name,st.members,st.prims,st.uuids,st.tappedNets,[]);
       const value={groups,byUuid,byPrimitive};
       busIndexCache={model:netModel,design,path,value};
       return value;
@@ -2133,25 +2335,64 @@
         const netByFold=new Map();
         for(const n of activeBus.nets){
           for(const nm of [n.name,...(n.names||[]),...(n.globalNames||[])].filter(Boolean)){
-            netByFold.set(nm.replace(/^\/+/,'').toLowerCase(),n);
-            netByFold.set(nm.slice(nm.lastIndexOf('/')+1).toLowerCase(),n);
+            const f=nm.replace(/^\/+/,'').toLowerCase(),leaf=nm.slice(nm.lastIndexOf('/')+1).toLowerCase();
+            netByFold.set(f,n);netByFold.set(leaf,n);
+            netByFold.set(f.replace(/\./g,'_'),n);netByFold.set(f.replace(/_/g,'.'),n);
+          }
+        }
+        const laneByFold=new Map();
+        for(const lane of activeBus.lanes||[]){
+          const k=String(lane.name||'').replace(/^\/+/,'').toLowerCase();
+          if(k){laneByFold.set(k,lane);laneByFold.set(k.replace(/\./g,'_'),lane);laneByFold.set(k.replace(/_/g,'.'),lane);}
+        }
+        const projectNetByFold=new Map();
+        for(const n of netModel.nets){
+          if(n.kind!=='schematic')continue;
+          for(const nm of [n.name,...(n.names||[]),...(n.globalNames||[])].filter(Boolean)){
+            const f=nm.replace(/^\/+/,'').toLowerCase(),leaf=nm.slice(nm.lastIndexOf('/')+1).toLowerCase();
+            if(!projectNetByFold.has(f))projectNetByFold.set(f,n);
+            if(!projectNetByFold.has(leaf))projectNetByFold.set(leaf,n);
           }
         }
         const namesToShow=activeBus.members.length?activeBus.members:activeBus.nets.map(netDisplayName);
+        if(!activeBus.nets.length&&namesToShow.length){
+          const resolvedAll=namesToShow.map(s=>{const k=s.replace(/^\/+/,'').toLowerCase();return projectNetByFold.get(k)||projectNetByFold.get(k.slice(k.lastIndexOf('.')+1))||null;}).filter(Boolean);
+          if(resolvedAll.length){
+            const highlightAll=button(`Highlight all bus signals (${resolvedAll.length})`,()=>{
+              pinnedNets.clear();for(const n of resolvedAll)if(pinnedNets.size<200)pinnedNets.set(n.id,n);
+              selectedBus=activeBus;selectedNet=null;updateHighlights();renderNets();emitHighlightGroup();
+            });
+            highlightAll.className='bus-highlight-all-btn';
+            busSection.append(highlightAll);
+          }
+        }
         for(const sigName of namesToShow.slice(0,256)){
-          const key=sigName.replace(/^\/+/,'').toLowerCase();
+          const key=sigName.replace(/^\/+/,'').toLowerCase(),shortKey=key.includes('.')?key.slice(key.lastIndexOf('.')+1):key;
           const matchedNet=netByFold.get(key)||activeBus.nets.find(n=>netDisplayName(n)===sigName)||null;
-          const pinCount=matchedNet?matchedNet.members.filter(m=>m.kind==='pin').length:0;
+          const matchedLane=laneByFold.get(key)||null;
+          const remoteNet=!matchedNet?(projectNetByFold.get(key)||projectNetByFold.get(shortKey)||null):null;
+          const targetNet=matchedNet||remoteNet;
+          const pinCount=targetNet?targetNet.members.filter(m=>m.kind==='pin').length:0;
           const row=button('',event=>{
-            if(!matchedNet){notice(`${sigName} is declared in ${activeBus.name} but has no separate wire tapped on this sheet.`);return;}
+            if(!targetNet&&!matchedLane){notice(`${sigName} is declared in ${activeBus.name} but has no wired net found in loaded sheets.`);return;}
             const addMulti=Boolean($('multiHighlight').checked||event?.ctrlKey||event?.metaKey||event?.shiftKey);
             selectedBus=activeBus;
-            selectNet(matchedNet,!scene,true,addMulti,true);
+            if(matchedNet)selectNet(matchedNet,!scene,true,addMulti,true);
+            else if(remoteNet){
+              if(!addMulti){pinnedNets.clear();pinnedClasses.clear();}
+              pinnedNets.set(remoteNet.id,remoteNet);selectedNet=null;updateHighlights();renderNets();emitHighlightGroup();
+              notice(`Highlighted ${sigName} through bus (${remoteNet.path}). Click again or open ${remoteNet.path} to inspect.`);
+            }else if(matchedLane){
+              const related=netSheetMatches([matchedLane]);
+              const firstRemote=[...related.values()].flat().find(n=>!n.busLane);
+              if(firstRemote){if(!addMulti){pinnedNets.clear();pinnedClasses.clear();}pinnedNets.set(firstRemote.id,firstRemote);selectedNet=null;updateHighlights();renderNets();emitHighlightGroup();}
+            }
           });
-          row.className='net-sheet-link bus-signal-row'+(matchedNet?' is-wired':' is-unwired')+(matchedNet&&(selectedNet?.id===matchedNet.id||pinnedNets.has(matchedNet.id))?' selected':'');
-          row.disabled=!matchedNet;
-          row.title=matchedNet?`Highlight ${netDisplayName(matchedNet)} (${pinCount} pin${pinCount===1?'':'s'})`:`${sigName} · declared in bus range, not tapped on this sheet`;
-          row.append(make('strong',sigName),make('small',matchedNet?` · ${pinCount} pin${pinCount===1?'':'s'}`:' · declared only'));
+          const activeSel=targetNet&&(selectedNet?.id===targetNet.id||pinnedNets.has(targetNet.id));
+          row.className='net-sheet-link bus-signal-row'+(matchedNet?' is-wired':remoteNet||matchedLane?' is-remote':' is-unwired')+(activeSel?' selected':'');
+          row.disabled=!targetNet&&!matchedLane;
+          row.title=matchedNet?`Highlight ${netDisplayName(matchedNet)} (${pinCount} pin${pinCount===1?'':'s'})`:remoteNet?`Highlight ${sigName} across bus · wired on ${remoteNet.path} (${pinCount} pin${pinCount===1?'':'s'})`:matchedLane?`Bus lane ${sigName}`:`${sigName} · declared in bus, not tapped in loaded sheets`;
+          row.append(make('strong',sigName),make('small',matchedNet?` · ${pinCount} pin${pinCount===1?'':'s'}`:remoteNet?` · ${remoteNet.path.split('/').at(-1)} (${pinCount} pin${pinCount===1?'':'s'})`:matchedLane?' · bus lane':' · declared only'));
           signalList.append(row);
         }
         if(!namesToShow.length)signalList.append(make('p','No named bus member signals found on this bus segment.'));
@@ -2196,6 +2437,10 @@
       const entries={...fields};delete entries["Source fingerprint"];
       const linked=netsForObject(selected);if(linked.length){entries.Net=linked.length===1?netDisplayName(linked[0]):`${linked.length} connected nets`;$("selectObjectNet").hidden=false;root.KiCadUIIcons?.label($("selectObjectNet"),linked.length===1?"Highlight net":`${linked.length} nets`);}
       if(entries.Value)chip(entries.Value);if(["symbol","footprint","pad"].includes(selected.kind))chip(selected.populated?"Fitted":"Do not populate",selected.populated?"population":"dnp");
+      const copyActions=make('div');copyActions.className='property-copy-actions';copyActions.style.cssText='display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px';
+      const copyPartBtn=button('Copy part',()=>copySelectedPart(selected));copyPartBtn.title='Copy selected part KiCad S-expression / details to clipboard (Ctrl+C)';
+      const copyCircuitBtn=button('Copy circuit',()=>copySelectedCircuit());copyCircuitBtn.title='Copy selected part/highlights and connected circuit as KiCad S-expression';
+      copyActions.append(copyPartBtn,copyCircuitBtn);$('propertyList').append(copyActions);
       const used=new Set();const take=keys=>Object.fromEntries(keys.filter(k=>entries[k]!==undefined&&(used.add(k),true)).map(k=>[k,entries[k]]));
       propertySection("Identity",take(["Reference","Value","Description","Library ID","lib_id","Number","Type","Shape"]));
       propertySection("Electrical",take(["Net","Sim.Device","Sim.Pins"]));
@@ -2237,8 +2482,79 @@
       } finally {filterProperties();}
     }
     const busExplorerBox=make('div');busExplorerBox.id='busExplorerBox';busExplorerBox.className='bus-explorer-box';busExplorerBox.hidden=true;$('netsPane').insertBefore(busExplorerBox,$('netList'));
+    const protocolExplorerBox=make('div');protocolExplorerBox.id='protocolExplorerBox';protocolExplorerBox.className='protocol-explorer-box';protocolExplorerBox.hidden=true;$('netsPane').insertBefore(protocolExplorerBox,$('netList'));
+    const bulkNetBox=make('div');bulkNetBox.id='bulkNetBox';bulkNetBox.className='bulk-net-box';bulkNetBox.hidden=true;$('netsPane').insertBefore(bulkNetBox,$('netList'));
     let netRows=null;
-    function renderNets(){
+      const expandedBuses=new Set(),expandedProtocols=new Set();
+      function copySelectionText(text,label){
+        if(!text){notice(`Nothing to copy for ${label}.`);return;}
+        const fallback=()=>{
+          try{const ta=document.createElement('textarea');ta.value=text;ta.style.cssText='position:fixed;opacity:0';document.body.append(ta);ta.select();document.execCommand?.('copy');ta.remove();notice(`Copied ${label} to clipboard.`);}
+          catch{notice(`Clipboard unavailable; could not copy ${label}.`);}
+        };
+        if(root.navigator?.clipboard?.writeText)root.navigator.clipboard.writeText(text).then(()=>notice(`Copied ${label} to clipboard.`),fallback);
+        else fallback();
+      }
+      function copySelectedPart(item=selected){
+        if(!item)return;
+        if(item.saved?.tree){copySelectionText(serializeSexpr(item.saved.tree),`${item.reference||item.label||item.kind} (KiCad S-expression)`);return;}
+        const lines=[`${item.kind}: ${item.reference||item.label||''}`,...Object.entries(item.properties||{}).filter(([k,v])=>v!==undefined&&k!=='Source fingerprint').map(([k,v])=>`${k}: ${v}`)];
+        copySelectionText(lines.join('\n'),`${item.reference||item.label||item.kind}`);
+      }
+      function copySelectedCircuit(){
+        const path=currentFile();
+        const pickedParts=[...new Map([...highlightObjects.filter(o=>o.path===path),...(selected?.path===path?[selected]:[])].map(o=>[o.id,o])).values()];
+        const pickedNets=highlightedNets();
+        const collected=new Map();
+        const addObj=o=>{if(o?.saved?.tree&&o.uuid&&!collected.has(o.uuid))collected.set(o.uuid,serializeSexpr(o.saved.tree));};
+        for(const o of pickedParts)addObj(o);
+        if(pickedNets.length){
+          const netUuids=new Set();
+          for(const n of pickedNets)for(const u of n.uuids||[])netUuids.add(u);
+          for(const o of objects)if(o.path===path&&o.uuid&&netUuids.has(o.uuid))addObj(o);
+        }else if(pickedParts.length){
+          for(const p of pickedParts){
+            for(const n of netsForObject(p)){
+              for(const u of n.uuids||[]){const o=objects.find(item=>item.path===path&&item.uuid===u);if(o)addObj(o);}
+            }
+          }
+        }
+        if(!collected.size){
+          const fileEntry=files.find(f=>f.path===path);
+          if(fileEntry?.content&&!pcb){copySelectionText(fileEntry.content,`sheet ${path}`);return;}
+          if(selected){copySelectedPart(selected);return;}
+          notice('Select a part, net, or highlighted circuit to copy.');return;
+        }
+        const header=pcb?'kicad_pcb':'kicad_sch';
+        const payload=`(${header} (version 20231120) (generator "kicad-online")\n${[...collected.values()].slice(0,2000).join('\n')}\n)`;
+        copySelectionText(payload,`circuit (${collected.size} object${collected.size===1?'':'s'})`);
+      }
+      let bulkHighlightOpen=false;
+      function applyBulkNetHighlight(rawText,additive=false){
+        const tokens=String(rawText||'').split(/[\n,;]+/).map(s=>s.trim()).filter(Boolean);
+        if(!tokens.length)return 0;
+        const path=currentFile()||rootFile;
+        const pool=netModel.nets.filter(n=>n.path===path);
+        const matchers=tokens.map(tok=>{
+          const escaped=tok.replace(/[.+^${}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*').replace(/\?/g,'.');
+          return new RegExp('^'+escaped+'$','i');
+        });
+        const matched=pool.filter(n=>{
+          const names=[netDisplayName(n),n.name,...(n.names||[]),...(n.globalNames||[])].filter(Boolean);
+          return names.some(nm=>{
+            const leaf=nm.slice(nm.lastIndexOf('/')+1);
+            return matchers.some(rx=>rx.test(nm)||rx.test(leaf));
+          });
+        });
+        if(!matched.length){notice('No nets matched the bulk list on this drawing.');return 0;}
+        if(!additive){pinnedNets.clear();pinnedClasses.clear();selectedNet=null;followedNet=null;}
+        let added=0;
+        for(const n of matched){if(pinnedNets.size>=200)break;pinnedNets.set(n.id,n);added++;}
+        updateHighlights();renderNets();emitHighlightGroup();
+        notice(`Highlighted ${added} net${added===1?'':'s'}${matched.length>added?' (first 200)':''}.`);
+        return added;
+      }
+      function renderNets(){
       const list=$("netList"),highlighted=new Set(highlightedNets().map(n=>n.id));const query=$("netSearch").value.trim().toLowerCase(),path=currentFile()||rootFile;
       if(!pcb){
         const buses=sheetBusIndex(path).groups.filter(b=>!query||`${b.name} ${b.members.join(' ')}`.toLowerCase().includes(query));
@@ -2247,15 +2563,91 @@
         if(buses.length){
           const sec=collapsible(`Buses (${buses.length})`,[],true,'explorer:buses');
           for(const b of buses.slice(0,100)){
+            const wrap=make('div');wrap.className='bus-explorer-item';
+            const rowBar=make('div');rowBar.className='bus-explorer-header';rowBar.style.cssText='display:flex;align-items:center;gap:4px';
+            const isExpanded=expandedBuses.has(b.id);
+            const expBtn=button(isExpanded?'▾':'▸',ev=>{ev.stopPropagation();if(expandedBuses.has(b.id))expandedBuses.delete(b.id);else expandedBuses.add(b.id);renderNets();});
+            expBtn.className='bus-expand-toggle';expBtn.title=isExpanded?'Collapse bus signals':'Expand bus to see all nets inside';expBtn.setAttribute('aria-expanded',String(isExpanded));
             const bRow=button('',()=>selectBus(b));
             bRow.className='object-row net-row bus-explorer-row'+(selectedBus?.id===b.id?' selected':'');
+            bRow.style.flex='1';
             const copy=make('span');copy.className='row-copy';
             copy.append(make('strong',b.name),make('small',`${b.members.length} signals · ${b.nets.length} wired`));
-            bRow.append(copy);sec.append(bRow);
+            bRow.append(copy);
+            rowBar.append(expBtn,bRow);
+            wrap.append(rowBar);
+            if(isExpanded){
+              const subList=make('div');subList.className='bus-explorer-members';subList.style.cssText='padding-left:22px;display:grid;gap:2px;margin:2px 0 6px';
+              const names=b.members.length?b.members:b.nets.map(netDisplayName);
+              const netByFold=new Map();
+              for(const n of [...b.nets,...netModel.nets.filter(x=>x.kind==='schematic')]){
+                for(const nm of [n.name,...(n.names||[]),...(n.globalNames||[])].filter(Boolean)){
+                  const f=nm.replace(/^\/+/,'').toLowerCase(),leaf=f.slice(f.lastIndexOf('/')+1);
+                  if(!netByFold.has(f))netByFold.set(f,n);
+                  if(!netByFold.has(leaf))netByFold.set(leaf,n);
+                }
+              }
+              for(const sig of names.slice(0,128)){
+                const k=sig.replace(/^\/+/,'').toLowerCase(),shortK=k.includes('.')?k.slice(k.lastIndexOf('.')+1):k;
+                const target=netByFold.get(k)||netByFold.get(shortK)||null;
+                const sBtn=button('',ev=>{
+                  if(!target){notice(`${sig} has no wired net in loaded sheets.`);return;}
+                  const addMulti=Boolean($('multiHighlight').checked||ev?.ctrlKey||ev?.metaKey||ev?.shiftKey);
+                  if(target.path===path)selectNet(target,!scene,true,addMulti,false);
+                  else{if(!addMulti){pinnedNets.clear();pinnedClasses.clear();}pinnedNets.set(target.id,target);selectedNet=null;updateHighlights();renderNets();emitHighlightGroup();}
+                });
+                sBtn.className='object-row net-row bus-member-row'+(target&&highlighted.has(target.id)?' selected':'');
+                sBtn.style.cssText='padding:2px 6px;font-size:11px';
+                sBtn.append(make('strong',sig),make('small',target?` · ${target.path===path?'on sheet':target.path.split('/').at(-1)}`:' · declared'));
+                subList.append(sBtn);
+              }
+              if(!names.length)subList.append(make('small','No named signals found in this bus.'));
+              wrap.append(subList);
+            }
+            sec.append(wrap);
           }
           busExplorerBox.append(sec);
         }
       }else busExplorerBox.hidden=true;
+      const protoGroups=protocolIndexForPath(path).groups.filter(g=>!query||`${g.name} ${g.label} ${g.nets.map(netDisplayName).join(' ')}`.toLowerCase().includes(query));
+      protocolExplorerBox.hidden=!protoGroups.length;
+      protocolExplorerBox.replaceChildren();
+      if(protoGroups.length){
+        const pSec=collapsible(`Protocols (${protoGroups.length})`,[],false,'explorer:protocols');
+        for(const g of protoGroups.slice(0,100)){
+          const wrap=make('div');wrap.className='protocol-explorer-item';
+          const rowBar=make('div');rowBar.style.cssText='display:flex;align-items:center;gap:4px';
+          const isExp=expandedProtocols.has(g.id);
+          const expBtn=button(isExp?'▾':'▸',ev=>{ev.stopPropagation();if(expandedProtocols.has(g.id))expandedProtocols.delete(g.id);else expandedProtocols.add(g.id);renderNets();});
+          expBtn.className='bus-expand-toggle';expBtn.title=isExp?'Collapse protocol nets':'Expand protocol to see all nets';expBtn.setAttribute('aria-expanded',String(isExp));
+          const allActive=g.nets.every(n=>highlighted.has(n.id));
+          const pRow=button('',ev=>{
+            const additive=Boolean($('multiHighlight').checked||ev?.ctrlKey||ev?.metaKey||ev?.shiftKey);
+            if(!additive){pinnedNets.clear();pinnedClasses.clear();selectedNet=null;followedNet=null;}
+            for(const n of g.nets)if(pinnedNets.size<200)pinnedNets.set(n.id,n);
+            updateHighlights();renderNets();navigation?.renderSearch();emitHighlightGroup();
+          });
+          pRow.className='object-row net-row protocol-explorer-row'+(allActive?' selected':'');
+          pRow.style.flex='1';
+          const copy=make('span');copy.className='row-copy';
+          copy.append(make('strong',g.name),make('small',`${g.nets.length} nets · ${g.label}`));
+          pRow.append(copy);pRow.title=`Highlight ${g.name} (${g.nets.map(netDisplayName).slice(0,8).join(', ')}${g.nets.length>8?'…':''})`;
+          rowBar.append(expBtn,pRow);wrap.append(rowBar);
+          if(isExp){
+            const sub=make('div');sub.style.cssText='padding-left:22px;display:grid;gap:2px;margin:2px 0 6px';
+            for(const n of g.nets.slice(0,64)){
+              const sBtn=button('',ev=>{const multi=Boolean($('multiHighlight').checked||ev?.ctrlKey||ev?.metaKey||ev?.shiftKey);selectNet(n,!scene,true,multi);});
+              sBtn.className='object-row net-row'+(highlighted.has(n.id)?' selected':'');
+              sBtn.style.cssText='padding:2px 6px;font-size:11px';
+              sBtn.append(make('strong',netDisplayName(n)));
+              sub.append(sBtn);
+            }
+            wrap.append(sub);
+          }
+          pSec.append(wrap);
+        }
+        protocolExplorerBox.append(pSec);
+      }
       const press=(row,net)=>{
         const active=selectedNet?.id===net.id||highlighted.has(net.id);
         const value=String(active);
@@ -2263,16 +2655,39 @@
         row.classList.toggle('selected',active);row.setAttribute('aria-pressed',value);
       };
       $('clearNet').disabled=!selectedNet&&!pinnedNets.size&&!netFilterObject;
-      if(netRows?.model===netModel&&netRows.path===path&&netRows.query===query&&netRows.filter===netFilterObject){
+      if(netRows?.model===netModel&&netRows.path===path&&netRows.query===query&&netRows.filter===netFilterObject&&netRows.bulkOpen===bulkHighlightOpen){
         for(const [row,net] of netRows.rows)press(row,net);
         return;
       }
       list.replaceChildren();
-      netRows={model:netModel,path,query,filter:netFilterObject,rows:[]};
+      netRows={model:netModel,path,query,filter:netFilterObject,bulkOpen:bulkHighlightOpen,rows:[]};
       const linked=netFilterObject?new Set(netsForObject(objects.find(o=>o.id===netFilterObject)).map(n=>n.id)):null;
       const nets=netModel.nets.filter(n=>n.path===path&&(!linked||linked.has(n.id))&&(!query||`${netDisplayName(n)} ${n.name} ${n.code} ${n.members.map(m=>m.reference).join(" ")}`.toLowerCase().includes(query)));
       $("netCount").textContent=`${nets.length} net${nets.length===1?"":"s"}${nets.length>500?" · first 500":""}`;
-      for(const net of nets.slice(0,500)){const row=button("",()=>selectNet(net,!scene));row.className="object-row net-row";press(row,net);netRows.rows.push([row,net]);const dot=make("span");dot.className="net-chip";const copy=make("span");copy.className="row-copy";copy.append(make("strong",netDisplayName(net)),make("small",net.kind==="pcb"?`${net.stats.pads} pads · ${net.stats.tracks} tracks · ${net.stats.lengthMm.toFixed(1)} mm`:`${net.members.filter(m=>m.kind==="pin").length} pins · sheet-local`));row.append(dot,copy);row.title=netDisplayName(net);list.append(row);}
+      bulkNetBox.replaceChildren();
+      bulkNetBox.hidden=!nets.length;
+      if(nets.length){
+        const bulkBar=make('div');bulkBar.className='bulk-net-bar';bulkBar.style.cssText='display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 6px;align-items:center';
+        const hlMatchBtn=button(`Highlight ${query?'matching':'all'} (${Math.min(nets.length,200)})`,ev=>{
+          const additive=Boolean($('multiHighlight').checked||ev?.ctrlKey||ev?.metaKey||ev?.shiftKey);
+          if(!additive){pinnedNets.clear();pinnedClasses.clear();selectedNet=null;followedNet=null;}
+          for(const n of nets.slice(0,200)){if(pinnedNets.size>=200)break;pinnedNets.set(n.id,n);}
+          updateHighlights();renderNets();emitHighlightGroup();
+        });
+        hlMatchBtn.className='bulk-net-highlight-btn';hlMatchBtn.title='Highlight all currently listed nets (hold Shift/Ctrl to add)';
+        const bulkToggle=button(bulkHighlightOpen?'Close bulk':'Bulk…',()=>{bulkHighlightOpen=!bulkHighlightOpen;renderNets();});
+        bulkToggle.className='bulk-net-toggle-btn';bulkToggle.title='Paste net names or wildcards (*, ?) to highlight in bulk';
+        bulkBar.append(hlMatchBtn,bulkToggle);
+        if(bulkHighlightOpen){
+          const bulkBox=make('div');bulkBox.className='bulk-net-panel';bulkBox.style.cssText='width:100%;display:grid;gap:4px;margin-top:4px';
+          const ta=make('textarea');ta.rows=3;ta.placeholder='Net names or wildcards, comma or newline separated (e.g. SPI_*, I2C_SDA, UART_TX)';ta.style.cssText='width:100%;font-size:11px;resize:vertical';
+          const rowBtns=make('div');rowBtns.style.cssText='display:flex;gap:4px';
+          rowBtns.append(button('Highlight list',()=>applyBulkNetHighlight(ta.value,false)),button('Add to highlight',()=>applyBulkNetHighlight(ta.value,true)));
+          bulkBox.append(ta,rowBtns);bulkBar.append(bulkBox);
+        }
+        bulkNetBox.append(bulkBar);
+      }
+      for(const net of nets.slice(0,500)){const row=button("",ev=>{const multi=Boolean($('multiHighlight').checked||ev?.ctrlKey||ev?.metaKey||ev?.shiftKey);selectNet(net,!scene,true,multi);});row.className="object-row net-row";press(row,net);netRows.rows.push([row,net]);const dot=make("span");dot.className="net-chip";const copy=make("span");copy.className="row-copy";copy.append(make("strong",netDisplayName(net)),make("small",net.kind==="pcb"?`${net.stats.pads} pads · ${net.stats.tracks} tracks · ${net.stats.lengthMm.toFixed(1)} mm`:`${net.members.filter(m=>m.kind==="pin").length} pins · sheet-local`));row.append(dot,copy);row.title=netDisplayName(net);list.append(row);}
       if(!nets.length)list.append(make("p","No networks match this search."));
       const warnings=netModel.warnings.filter(message=>message.startsWith(path+": "));$("netWarnings").hidden=!warnings.length;$("netWarningCount").textContent=`${warnings.length} connectivity note${warnings.length===1?"":"s"}`;$("netWarningList").replaceChildren();for(const warning of warnings.slice(0,20))$("netWarningList").append(make("p",warning.slice(path.length+2)));if(warnings.length>20)$("netWarningList").append(make("p",`First 20 of ${warnings.length} notes shown.`));
     }
@@ -2604,8 +3019,11 @@
       const graph=overviewConnectivity(networks);if(graph){const result=new Map();for(const {net}of graph.matches){if(!result.has(net.path))result.set(net.path,[]);if(!result.get(net.path).some(n=>n.id===net.id))result.get(net.path).push(net);}return result;}
       const selected=(networks??netHighlightSources()).filter(n=>n.kind==='schematic'),key=selected.map(n=>n.id).sort().join('\n');
       if(sheetMatchCache?.model===netModel&&sheetMatchCache.objects===objects&&sheetMatchCache.key===key)return sheetMatchCache.result;
-      const result=new Map(),links=objects.filter(o=>o.kind==='sheet').map(o=>({path:o.path,target:sheetTarget(o),sheetId:o.uuid||o.id}));
-      for(const net of selected)for(const match of root.KiCadNetModel?.relatedSchematicNets(netModel.nets,net.id,links)?.matches||[net]){
+      const loadedPaths=new Set(files.map(f=>f.path));
+      const result=new Map(),links=objects.filter(o=>o.kind==='sheet').map(o=>({path:o.path,target:sheetTarget(o,loadedPaths),sheetId:o.uuid||o.id}));
+      const allNets=netModel.busNets?netModel.nets.concat(netModel.busNets):netModel.nets;
+      for(const net of selected)for(const match of root.KiCadNetModel?.relatedSchematicNets(allNets,net.id,links)?.matches||[net]){
+        if(match.busLane)continue;
         if(!result.has(match.path))result.set(match.path,[]);
         if(!result.get(match.path).some(n=>n.id===match.id))result.get(match.path).push(match);
       }
@@ -2615,20 +3033,34 @@
     let localHighlightFit=false,sheetHighlightSignature='',highlightMenuActions=null,highlightMenuConnections=null;
     const differentialOffer=button('Highlight DP',highlightDifferentialPair);
     differentialOffer.id='highlightDifferentialPair';differentialOffer.className='differential-pair-offer';differentialOffer.hidden=true;
-    ($('frameControls')?.querySelector?.('.frame-actions')||$('frameControls')||$('drawingHost')).append(differentialOffer);
-    resizeCleanups.push(()=>differentialOffer.remove());
+    const protocolOffer=button('Highlight protocol',highlightProtocolGroup);
+    protocolOffer.id='highlightProtocolGroup';protocolOffer.className='differential-pair-offer protocol-group-offer';protocolOffer.hidden=true;
+    ($('frameControls')?.querySelector?.('.frame-actions')||$('frameControls')||$('drawingHost')).append(differentialOffer,protocolOffer);
+    resizeCleanups.push(()=>{differentialOffer.remove();protocolOffer.remove();});
 
-    let netBadgeModel=null,pairIndex=null,pairCache=new WeakMap(),profileCache=new WeakMap(),profileConfig=null;
+    let netBadgeModel=null,pairIndex=null,pairCache=new WeakMap(),profileCache=new WeakMap(),profileConfig=null,protocolIndexCache=new Map();
     let savedTuningConfig=null,tuningLoad=null,activeHoverNet=null,projectSettingsRead=null;
+    function protocolIndexForPath(path){
+      if(netBadgeModel!==netModel){netBadgeModel=netModel;pairCache=new WeakMap();pairIndex=differentialIndex(netModel.nets);protocolIndexCache.clear();}
+      const key=path||'';
+      if(!protocolIndexCache.has(key))protocolIndexCache.set(key,detectProtocolGroups(netModel.nets,path));
+      return protocolIndexCache.get(key);
+    }
+    function protocolForNet(net){
+      if(!net?.id)return null;
+      return protocolIndexForPath(net.path).byNetId.get(net.id)||null;
+    }
     function pairForNet(net){
       if(!net?.id)return null;
-      if(netBadgeModel!==netModel){netBadgeModel=netModel;pairCache=new WeakMap();pairIndex=differentialIndex(netModel.nets);}
+      if(netBadgeModel!==netModel){netBadgeModel=netModel;pairCache=new WeakMap();pairIndex=differentialIndex(netModel.nets);protocolIndexCache.clear();}
       if(!pairCache.has(net))pairCache.set(net,differentialPartner(netModel.nets,net,pairIndex));
       return pairCache.get(net);
     }
     function netBadges(net,layer){
       const badges=[],partner=pairForNet(net);
       if(partner)badges.push({kind:'pair',label:'DP',title:'Differential pair · '+netDisplayName(partner)});
+      const proto=protocolForNet(net);
+      if(proto)badges.push({kind:'protocol',label:proto.label,title:`${proto.name} (${proto.nets.length} nets)`});
       const config=classConfig||savedTuningConfig;
       if(profileConfig!==config){profileConfig=config;profileCache=new WeakMap();}
       if(!profileCache.has(net))profileCache.set(net,net.kind==='pcb'?
@@ -2683,6 +3115,24 @@
       navigation?.renderSearch();
       emitHighlightGroup();
     }
+    function offeredProtocolGroup(nets){
+      if(!nets.length||nets.length>=200)return null;
+      const first=nets.includes(selectedNet)?selectedNet:nets[0];
+      if(first?.path!==currentFile())return null;
+      const group=protocolForNet(first);
+      if(!group)return null;
+      const missing=group.nets.some(n=>!nets.some(item=>item.id===n.id));
+      return missing?group:null;
+    }
+    function highlightProtocolGroup(){
+      const group=offeredProtocolGroup(highlightedNets());
+      if(!group)return;
+      for(const net of group.nets)if(pinnedNets.size<200)pinnedNets.set(net.id,net);
+      updateHighlights();
+      renderNets();
+      navigation?.renderSearch();
+      emitHighlightGroup();
+    }
     function syncHighlightFitAvailability(overviewAvailable){const enabled=typeof overviewAvailable==='boolean'?overviewAvailable:localHighlightFit;$('fitHighlights').disabled=!enabled;root.KiCadWorkspaceChrome?.setFitAvailability?.(document,enabled);}
     function updateHighlights(){
       const canvas=getCanvas(),path=currentFile(),nets=highlightedNets();
@@ -2691,6 +3141,13 @@
       if(differentialPair){
         differentialOffer.setAttribute('data-view3d',String(Boolean(scene)));
         differentialOffer.title='Highlight differential pair: '+differentialPair.map(netDisplayName).join(' and ');
+      }
+      const protocolGroup=offeredProtocolGroup(nets);
+      protocolOffer.hidden=!protocolGroup;
+      if(protocolGroup){
+        protocolOffer.textContent=`Highlight ${protocolGroup.label} (${protocolGroup.nets.length})`;
+        protocolOffer.setAttribute('data-view3d',String(Boolean(scene)));
+        protocolOffer.title=`Highlight ${protocolGroup.name}: `+protocolGroup.nets.map(netDisplayName).slice(0,12).join(', ')+(protocolGroup.nets.length>12?'…':'');
       }
       const dnp=dnpHighlight?objects.filter(o=>o.path===path&&['symbol','footprint'].includes(o.kind)&&o.populated===false):[];
       const testpoints=testpointHighlight?testpointsForPath(path).slice(0,200):[];
@@ -2704,7 +3161,20 @@
         const nativePath=options.getSheetInstance?.(path);
         const instance=placements.find(item=>item.nativePath===nativePath)||placements[0];
         for(const match of overviewConnectivity()?.matches||[]){
-          if(match.net.busLane&&match.net.path===path&&match.instanceId===instance?.id)addBusPrims(match.net);
+          if(match.net.busLane&&match.net.path===path&&(!instance||match.instanceId===instance.id))addBusPrims(match.net);
+        }
+        const activeNetIds=new Set([...nets.map(n=>n.id),...pinnedNets.keys()]);
+        const activeNetNames=new Set();
+        for(const n of [...nets,...pinnedNets.values()]){
+          for(const nm of [n.name,...(n.names||[]),...(n.globalNames||[])].filter(Boolean)){
+            const clean=nm.replace(/^\/+/,'').toLowerCase(),leaf=clean.slice(clean.lastIndexOf('/')+1);
+            activeNetNames.add(clean);activeNetNames.add(leaf);
+          }
+        }
+        for(const lane of netModel.busNets||[]){
+          if(lane.path!==path)continue;
+          const ln=String(lane.name||'').replace(/^\/+/,'').toLowerCase();
+          if((lane.localNetIds||[]).some(id=>activeNetIds.has(id))||(ln&&(activeNetNames.has(ln)||activeNetNames.has(ln.slice(ln.lastIndexOf('.')+1)))))addBusPrims(lane);
         }
       }
       const terminals=selectedPin?.path===path?selectedPin.primitives:[];
@@ -2844,7 +3314,7 @@
     }
     function selectSearchObject(object,multi,event,move=true){
       multi=Boolean(multi||event?.ctrlKey||event?.metaKey||event?.shiftKey);
-      if(object.kind==='sheet'){selectObject(object,true,true,false,multi,true);highlightSheet(sheetTarget(object),object,multi);return;}
+      if(object.kind==='sheet'){selectObject(object,true,true,false,multi,true);highlightSheet(sheetTarget(object,files.map(f=>f.path)),object,multi);return;}
       if(/\.(?:kicad_pcb|pcbdoc)$/i.test(object.path)!==pcb){request(root.KiCadVSCodeContext?'open-project-drawing':'open-viewer-window',{repository,ref,file:object.path}).catch(error=>notice(error.message));notice(`Opening ${object.path} in another viewer; this result belongs to the other drawing type.`);return;}
       if(object.kind==='bus'){
         if(object.path!==currentFile())openSheet(object.path);
@@ -3084,17 +3554,19 @@
 
       if(selection?.kind==='group'){
         if(!root.KiCadPairedReview?.validSelection(selection))return false;
-        if(selection.items.every(item=>/\.(?:kicad_pcb|pcbdoc)$/i.test(item.path)===pcb))return applyWindowSelectionState(selection);
+        if(selection.items.every(item=>/\.(?:kicad_pcb|brd|pcbdoc)$/i.test(item.path)===pcb))return applyWindowSelectionState(selection);
+        refreshNets();
         const result=root.KiCadPairedReview?.relatedGroup?.(objects,netModel.nets,selection,currentFile()||rootFile);
         if(!result)return false;
         const matched=[...result.objects,...result.nets],path=matched.some(o=>o.path===currentFile())?currentFile():matched[0]?.path;
         if(path&&path!==currentFile())openSheet(path);
         pinnedClasses.clear();pinnedNets.clear();selectedNet=null;highlightObjects=result.objects.slice(0,200);for(const net of result.nets)pinnedNets.set(net.id,net);
         selected=highlightObjects.find(o=>o.path===currentFile())||null;activeConnection=null;connectionCursor=-1;
-        updateHighlights();renderObjects();renderNets();properties();navigation?.renderSearch();
+        updateHighlights();renderObjects();renderNets();properties();navigation?.renderSearch();draw();
         notice(result.errors.length?`${matched.length} related objects/networks highlighted; ${result.errors.length} mapping warnings (missing or ambiguous selections).`:'');return true;
       }
       if (selection?.kind === "net") {
+        refreshNets();
         const result=root.KiCadPairedReview?.relatedNet?.(netModel.nets,objects,selection,currentFile()||rootFile);
         if(!result?.net){notice(result?.error||'The related net could not be found unambiguously.');return false;}
         const id=result.net.id;if(result.net.path!==currentFile())openSheet(result.net.path);
@@ -3103,10 +3575,11 @@
       }
       // BoM and same-surface panes carry an exact saved object, not a request
       // to map to the opposite schematic/PCB representation.
-      const sameSurface=root.KiCadPairedReview?.validSelection(selection)&&selection.kind==='part'&&selection.uuid&&(pcb?/\.(?:kicad_pcb|pcbdoc)$/i.test(selection.path):/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path))
+      const sameSurface=root.KiCadPairedReview?.validSelection(selection)&&selection.kind==='part'&&selection.uuid&&(pcb?/\.(?:kicad_pcb|brd|pcbdoc)$/i.test(selection.path):/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path))
         ?objects.filter(object=>object.path===selection.path&&object.uuid===selection.uuid&&object.reference===selection.reference&&object.kind===(pcb?'footprint':'symbol')):[];
       const result = sameSurface.length===1?{object:sameSurface[0]}:root.KiCadPairedReview?.relatedPart?.(objects,selection) || relatedFallback(objects,selection);
       if (!result?.object) { notice(result?.error || "The related part could not be found unambiguously."); return false; }
+      if(result.object.path&&result.object.path!==currentFile()&&model.sheets.some(s=>s.path===result.object.path))openSheet(result.object.path);
       notice("");pinnedNets.clear();pinnedClasses.clear();highlightObjects=[result.object];selectObject(result.object,true,true,false,true);return true;
     }
     let renderedObjects=null,explorerIndex=null;
@@ -4666,15 +5139,17 @@
     }
     function openSubsheet(item = selected) {
       if(pcb||item?.kind!=='sheet')return;
-      const path = sheetTarget(item);
-      if (path && files.some(file=>file.path===path)) {followSheet(path,undefined,{viaSheet:item});pointerWorld=null;}
+      const loadedPaths = new Set(files.map(f => f.path));
+      const path = sheetTarget(item, loadedPaths);
+      if (path && loadedPaths.has(path)) {followSheet(path,undefined,{viaSheet:item});pointerWorld=null;}
       else notice("The referenced subsheet is missing from this revision.");
     }
     function sheetParent(){
       const path=currentFile(),instancePath=options.getSheetInstance?.(path),key=JSON.stringify([path,instancePath]);if(parentContexts.has(key))return parentContexts.get(key);
       const context=root.KiCadFileCompatibility?.textContext?.(files,path,{rootFile,instancePath,parse:parseVariableSource});
       let result;
-      const incoming=new Set(objects.filter(o=>o.kind==='sheet'&&sheetTarget(o)===path&&files.some(f=>f.path===o.path)).map(o=>o.path));
+      const loadedPaths=new Set(files.map(f=>f.path));
+      const incoming=new Set(objects.filter(o=>o.kind==='sheet'&&sheetTarget(o,loadedPaths)===path&&loadedPaths.has(o.path)).map(o=>o.path));
       if(!instancePath&&incoming.size>1)result={error:'This sheet has multiple parents; choose the active sheet instance first.'};
       else if(context?.contextStatus==='resolved')result=context.parentPath?{path:context.parentPath,instancePath:context.parentInstancePath}:{error:'This is the root sheet.'};
       else if(context?.instances?.length){
@@ -4682,7 +5157,7 @@
         if(!instancePath&&parents.size===1){const parent=[...parents.values()][0];result=parent.parentPath?{path:parent.parentPath,instancePath:parent.parentInstancePath}:{error:'This is the root sheet.'};}
         else result={error:'This sheet has multiple parents or an unresolved instance; choose the active sheet instance first.'};
       }else{
-        const parents=[...new Set(objects.filter(o=>o.kind==='sheet'&&sheetTarget(o)===path&&files.some(f=>f.path===o.path)).map(o=>o.path))];
+        const parents=[...new Set(objects.filter(o=>o.kind==='sheet'&&sheetTarget(o,loadedPaths)===path&&loadedPaths.has(o.path)).map(o=>o.path))];
         result=parents.length===1&&!instancePath?{path:parents[0]}:{error:parents.length?'This sheet has multiple parents; choose one in the sheet browser.':'No loaded parent sheet. Choose a sheet in the sheet browser.'};
       }
       if(parentContexts.size>=1024)parentContexts.delete(parentContexts.keys().next().value);parentContexts.set(key,result);return result;
@@ -5004,11 +5479,12 @@
         }
       });
     }
-    const filesPane=make('section'),filesTab=button('Files',()=>navigate('files')),projectFileSearch=make('input'),projectFileStatus=make('p'),projectFileTree=make('div');filesPane.id='filesPane';filesPane.className='navigator-pane';filesPane.hidden=true;filesTab.id='navFiles';filesTab.setAttribute('role','tab');filesTab.setAttribute('aria-selected','false');filesTab.setAttribute('data-icon','folder');$('navParts').parentElement.insertBefore(filesTab,$('navParts'));projectFileSearch.type='search';projectFileSearch.placeholder='Find project file…';projectFileSearch.setAttribute('aria-label','Find project file');projectFileTree.className='project-files-tree';projectFileTree.setAttribute('aria-label','Project directory tree');projectFileStatus.className='hint';filesPane.append(projectFileSearch,projectFileStatus,projectFileTree);$('designNavigator').append(filesPane);let projectFilePaths=files.map(f=>f.path),exportInventory=null,projectFilesLoaded=false,projectFilesDisposed=false;const projectFolders=new Map();
+    const filesPane=make('section'),filesTab=button('Files',()=>navigate('files')),projectFileSearch=make('input'),projectFileStatus=make('p'),projectFileTree=make('div'),projectFileFilters=make('div');filesPane.id='filesPane';filesPane.className='navigator-pane';filesPane.hidden=true;filesTab.id='navFiles';filesTab.setAttribute('role','tab');filesTab.setAttribute('aria-selected','false');filesTab.setAttribute('data-icon','folder');$('navParts').parentElement.insertBefore(filesTab,$('navParts'));projectFileSearch.type='search';projectFileSearch.placeholder='Find project file…';projectFileSearch.setAttribute('aria-label','Find project file');projectFileFilters.className='files-filter-pills';projectFileFilters.setAttribute('role','group');projectFileFilters.setAttribute('aria-label','Filter project files by type');let projectFileKindFilter='all';const fileFilterButtons=new Map();for(const [kind,label]of [['all','All'],['schematic','Schematics'],['board','Boards'],['report','Reports']]){const pill=button(label,()=>{projectFileKindFilter=kind;for(const [k,b]of fileFilterButtons)b.setAttribute('aria-pressed',String(k===kind));renderProjectFiles();});pill.className='files-filter-pill';pill.setAttribute('aria-pressed',String(kind==='all'));fileFilterButtons.set(kind,pill);projectFileFilters.append(pill);}projectFileTree.className='project-files-tree';projectFileTree.setAttribute('aria-label','Project directory tree');projectFileStatus.className='hint';filesPane.append(projectFileSearch,projectFileFilters,projectFileStatus,projectFileTree);$('designNavigator').append(filesPane);let projectFilePaths=files.map(f=>f.path),exportInventory=null,projectFilesLoaded=false,projectFilesDisposed=false;const projectFolders=new Map();
     function renderProjectFiles(){
-      const query=projectFileSearch.value.trim().toLowerCase(),paths=[...new Set(projectFilePaths)].filter(path=>typeof path==='string'&&path.length<=2048&&path[0]!=='/'&&![...path].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===92||c.charCodeAt(0)===127)&&path.split('/').every(p=>p&&p!=='.'&&p!=='..')&&(!query||path.toLowerCase().includes(query))).sort(),tree={folders:new Map(),files:[]};
+      const query=projectFileSearch.value.trim().toLowerCase(),kindOf=p=>/\.(?:kicad_sch|sch|schdoc)$/i.test(p)?'schematic':/\.(?:kicad_pcb|brd|pcbdoc)$/i.test(p)?'board':/\.(?:json|csv|tsv|wbk|raw|pdf|gbr|gerber|drl)$/i.test(p)?'report':'other';
+      const paths=[...new Set(projectFilePaths)].filter(path=>typeof path==='string'&&path.length<=2048&&path[0]!=='/'&&![...path].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===92||c.charCodeAt(0)===127)&&path.split('/').every(p=>p&&p!=='.'&&p!=='..')&&(projectFileKindFilter==='all'||kindOf(path)===projectFileKindFilter)&&(!query||path.toLowerCase().includes(query))).sort(),tree={folders:new Map(),files:[]};
       for(const path of paths.slice(0,1000)){const parts=path.split('/'),name=parts.pop();let cursor=tree;for(const part of parts){if(!cursor.folders.has(part))cursor.folders.set(part,{folders:new Map(),files:[]});cursor=cursor.folders.get(part);}cursor.files.push({path,name});}
-      projectFileTree.replaceChildren();const render=(node,parent,prefix='')=>{for(const [name,child]of node.folders){const key=prefix+name+'/',details=make('details'),summary=make('summary',name);details.open=Boolean(query)||projectFolders.get(key)!==false;details.ontoggle=()=>{if(!query)projectFolders.set(key,details.open);};details.append(summary);render(child,details,key);parent.append(details);}for(const item of node.files){const current=item.path===currentFile(),supported=/\.(kicad_(sch|pcb|pro)|sch|pro|prjpcb|schdoc|pcbdoc|csv|tsv|wbk|raw|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl)$/i.test(item.path),action=button(item.name,async()=>{try{if(files.some(f=>f.path===item.path)&&/\.(?:kicad_sch|sch|schdoc)$/i.test(item.path)){followSheet(item.path);renderProjectFiles();return;}await request(root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime?(/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i.test(item.path)?'open-project-drawing':'open-project-file'):'open-viewer-window',{repository,ref,file:item.path});}catch(error){projectFileStatus.textContent=error.message;}});action.className='project-file-tree-row';action.setAttribute('data-path',item.path);action.classList.toggle('net-occurrence',netSheetMatches().has(item.path));action.title=item.path+(supported?'':' · source asset');action.disabled=!supported;action.setAttribute('aria-current',current?'page':'false');parent.append(action);}};render(tree,projectFileTree);projectFileStatus.textContent=paths.length+' project files'+(paths.length>1000?' · first 1,000 shown':'');
+      projectFileTree.replaceChildren();const render=(node,parent,prefix='')=>{for(const [name,child]of node.folders){const key=prefix+name+'/',details=make('details'),summary=make('summary',name);details.open=Boolean(query)||projectFileKindFilter!=='all'||projectFolders.get(key)!==false;details.ontoggle=()=>{if(!query&&projectFileKindFilter==='all')projectFolders.set(key,details.open);};details.append(summary);render(child,details,key);parent.append(details);}for(const item of node.files){const current=item.path===currentFile(),supported=/\.(kicad_(sch|pcb|pro)|sch|pro|prjpcb|schdoc|pcbdoc|csv|tsv|wbk|raw|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl)$/i.test(item.path),action=button(item.name,async()=>{try{if(files.some(f=>f.path===item.path)&&/\.(?:kicad_sch|sch|schdoc)$/i.test(item.path)){followSheet(item.path);renderProjectFiles();return;}await request(root.KiCadVSCodeContext&&!root.KiCadAndroidRuntime?(/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i.test(item.path)?'open-project-drawing':'open-project-file'):'open-viewer-window',{repository,ref,file:item.path});}catch(error){projectFileStatus.textContent=error.message;}});action.className='project-file-tree-row';action.setAttribute('data-path',item.path);action.setAttribute('data-kind',kindOf(item.path));action.classList.toggle('net-occurrence',netSheetMatches().has(item.path));action.title=item.path+(supported?'':' · source asset');action.disabled=!supported;action.setAttribute('aria-current',current?'page':'false');parent.append(action);}};render(tree,projectFileTree);projectFileStatus.textContent=paths.length+' project files'+(paths.length>1000?' · first 1,000 shown':'');
     }
     async function loadProjectFiles(){renderProjectFiles();if(projectFilesLoaded)return;projectFilesLoaded=true;try{const inventory=await request('project-inventory',{repository,ref,file:rootFile});if(projectFilesDisposed)return;if(inventory.snapshotRef===ref)exportInventory=inventory;projectFilePaths=[...projectFilePaths,...(inventory.files||[]).map(f=>f.path)];renderProjectFiles();}catch(error){if(!projectFilesDisposed)projectFileStatus.textContent=error.message;}}
     projectFileSearch.oninput=renderProjectFiles;
@@ -5636,6 +6112,7 @@
       if(event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='f'&&!event.altKey&&!event.metaKey){event.preventDefault();const focused=document.body?.classList?.toggle('drawing-focused');focusCaption(focused?'Restore controls':'Focus view');try{root.parent?.postMessage({type:'kicad-review:focus',focused:Boolean(focused)},location.origin);}catch{}if(!rightDockApi){showNavigator(false);hideInspector();}return;}
       if(event.altKey&&!event.ctrlKey&&!event.metaKey&&!pcb&&!scene&&['ArrowLeft','ArrowRight','Home'].includes(event.key)){event.preventDefault();if(event.key==='Home')homeSheet();else historySheet(event.key==='ArrowLeft'?-1:1);return;}
       if(event.altKey&&event.key==='ArrowUp'&&!event.ctrlKey&&!event.metaKey&&!pcb&&!scene){event.preventDefault();parentSheet();return;}
+      if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='c'&&!(root.getSelection?.()?.toString?.())){event.preventDefault();if(highlightObjects.length>1||highlightedNets().length)copySelectedCircuit();else if(selected)copySelectedPart(selected);return;}
       if(event.ctrlKey||event.altKey||event.metaKey)return;
       const key=event.key.toLowerCase();
       if(scene&&['x','y','z'].includes(key)){event.preventDefault();scene.setView?.(({x:event.shiftKey?'left':'right',y:event.shiftKey?'front':'back',z:event.shiftKey?'bottom':'top'})[key]);}
@@ -5671,7 +6148,7 @@
     narrowPanels.addEventListener?.("change", keepDrawingVisible);
     if(root.KiCadReviewNavigation&&root.KiCadProjectSearch&&root.KiCadRuleReports)navigation=root.KiCadReviewNavigation.mount({
       repository,ref,rootFile,request,getFiles:()=>files,getObjects:()=>objects,getNets:()=>netModel.nets,currentFile,
-      onSearchResults:renderUniversalSearch,is3D:()=>Boolean(scene),redraw:draw,showRules:showRuleWindow,onRuleReportLoaded:result=>{if(!result?.automatic){reportSources.open=false;showRuleWindow();}},selectSearchObject,highlightSearchObjects,
+      onSearchResults:renderUniversalSearch,is3D:()=>Boolean(scene),redraw:draw,showRules:showRuleWindow,onRuleReportLoaded:result=>{if(!result?.automatic){reportSources.open=false;showRuleWindow();}},onRuleSummaryChange:summary=>{ruleReportSummary=summary;syncRuleMarkers();},selectSearchObject,highlightSearchObjects,
       isHighlighted:o=>o.kind==='net'?highlightedNets().some(n=>n.path===o.path&&n.name===o.netName):o.kind==='netclass'?pinnedClasses.has(JSON.stringify([o.path,o.className])):highlightObjects.some(item=>item.id===o.id)||(testpointHighlight&&o.path===currentFile()&&testpointsForPath(o.path).slice(0,200).some(item=>item.id===o.id)),setMultiHighlight:on=>{if(!on){const keep=selectedNet||highlightedNets()[0]||netHighlightSources()[0];pinnedNets.clear();pinnedClasses.clear();followedNet=null;selectedNet=keep?.path===currentFile()?keep:null;if(keep&&!selectedNet)pinnedNets.set(keep.id,keep);highlightObjects=keep?[]:highlightObjects.slice(0,1);activeConnection=null;connectionCursor=-1;updateHighlights();renderObjects();emitHighlightGroup();renderNets();renderNetClasses();navigation?.renderSearch();}},
       setNetClasses:config=>{classConfig=config;if(activeHoverNet)renderNetHover(...activeHoverNet);traceImpedanceView?.refreshProfiles();pinnedClasses.clear();renderNetClasses();applyNetColors();updateNetColorToggle();updateHighlights();},
       followSheet,
@@ -6044,6 +6521,6 @@
     const nearby=!constrain&&canvas.candidates?canvas.candidates({x:at.x-radius,y:at.y-radius,w:2*radius,h:2*radius}):all;
     return nearby.filter(p=>p.type!=='text'&&!p.frame&&canvas.geometryVisible?.(p)!==false&&(!p.layer||p.hole||canvas.visibleLayers.has(p.layer))&&(!canvas.focusedLayer||canvas.layerFocusMode!=='isolate'||p.hole||p.layer===canvas.focusedLayer||p.layer==='Edge.Cuts'));
   }
-  root.KiCadReviewWorkspace={mountNavigationHelp,measurementCandidates,mount,objectNetLookup,populationOverlayCache,resolveObject,savedNetFor3D,touchNetIndex,touchNetCandidates,selectionCandidates,measurement,matchesSearch,sheetTarget,sheetEntries,sheetOverviewEntries,sheetHistory,rootSheetPath,sheetPageHighlights,overviewNetLinks,composeSheetOverview,refreshSheetOverview,differentialPartner,schematicNetBadges,copperHoverMetrics,parseBusLabel};
+  root.KiCadReviewWorkspace={mountNavigationHelp,measurementCandidates,mount,objectNetLookup,populationOverlayCache,resolveObject,savedNetFor3D,touchNetIndex,touchNetCandidates,selectionCandidates,measurement,matchesSearch,sheetTarget,sheetEntries,sheetOverviewEntries,sheetHistory,rootSheetPath,sheetPageHighlights,overviewNetLinks,composeSheetOverview,refreshSheetOverview,differentialPartner,detectProtocolGroups,classifyProtocolNet,schematicNetBadges,copperHoverMetrics,parseBusLabel,serializeSexpr};
   if(typeof module==="object"&&module.exports)module.exports=root.KiCadReviewWorkspace;
 })(globalThis);

@@ -168,7 +168,7 @@
     infoIcon.setAttribute("aria-label", "Trace impedance assumptions and warnings");infoIcon.title = "Assumptions and warnings";
     infoPanel.className = "analysis-info-content";
     disclosure.append(infoIcon, infoPanel);statusRow.append(status, disclosure);
-    surface.append(pickBar, form, refs, endpoints, tuning, profileSummary, statusRow, output, footer);
+    surface.append(pickBar, form, endpoints, tuning, profileSummary, refs, statusRow, output, footer);
     const overrides = new Map(), resolvedPads = new Map(), recommendedOptions = new Map();
     let pickTarget = null;
     const touchedRefs = new Set();
@@ -242,12 +242,12 @@
     }
     const selectedTracks = index => index === "" ? [] : tracks.filter(track => track.netName === nets[Number(index)]?.name).map(track => track.uuid);
     function refreshScope() {
-      const canSelect = selectedTracks(primary.value).length > 0 && (secondary.value === "" || selectedTracks(secondary.value).length > 0);
+      const canSelect = selectedTracks(primary.value).length > 0;
       const previous = scope.value;
       const canRecommend = reportLanes().some(index => padsFor(index).length >= 2);
       choices(scope, [...(canRecommend ? [["all", "Pad-to-pad route"]] : []), ["totals", "Entire net"],
         ...(canSelect ? [["selected", "Picked traces"]] : [])]);
-      scope.value = canSelect && (previous === "selected" || (!previous && !canRecommend && secondary.value === "")) ? "selected"
+      scope.value = canSelect && (previous === "selected" || (!previous && !canRecommend)) ? "selected"
         : canRecommend && previous !== "totals" ? "all" : "totals";
       scope.disabled = primary.value === "" || !canSelect && !canRecommend;
       gapField.hidden = secondary.value === "";
@@ -409,15 +409,53 @@
       activeResistance = null;
       onResistanceProfile(null);
     }
-    function resistanceToggle(path) {
-      const label = formatResistance(path.resistanceOhm);
+    function buildHeatmapStrip(path, dropCurrentA = null) {
+      const steps = path.resistanceProfile || [];
+      if (!steps.length || !Number.isFinite(path.resistanceOhm) || path.resistanceOhm <= 0) return null;
+      const wrap = make("div");
+      wrap.className = "trace-resistance-heatmap";
+      wrap.style.cssText = "display:grid;gap:4px;margin-top:4px";
+      const bar = make("div");
+      bar.className = "trace-resistance-heatmap-bar";
+      bar.style.cssText = "display:flex;width:100%;height:12px;border-radius:3px;overflow:hidden;border:1px solid var(--border,#444)";
+      const palette = [[34,94,168],[29,145,192],[65,182,196],[161,218,180],[254,217,118],[253,141,60],[227,26,28]];
+      const colorAt = f => {
+        const clamped = Math.max(0, Math.min(1, f));
+        const pos = clamped * (palette.length - 1), idx = Math.min(palette.length - 2, Math.floor(pos)), frac = pos - idx;
+        const rgb = palette[idx].map((v, i) => Math.round(v + frac * (palette[idx + 1][i] - v)));
+        return `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+      };
+      const maxCells = Math.min(steps.length, 160);
+      const stride = Math.max(1, Math.ceil(steps.length / maxCells));
+      for (let i = 0; i < steps.length; i += stride) {
+        const s = steps[i];
+        const frac = s.cumulativeOhm / path.resistanceOhm;
+        const cell = make("span");
+        cell.style.cssText = `flex:1;min-width:1px;background:${colorAt(frac)}`;
+        cell.title = dropCurrentA
+          ? `Step ${i + 1}/${steps.length} · ${format(s.cumulativeOhm * dropCurrentA * 1000, "mV")} drop (${s.layer})`
+          : `Step ${i + 1}/${steps.length} · ${formatResistance(s.cumulativeOhm)} (${s.layer}, ${format(path.resistanceProfileStepMm ?? 0.02, "mm")} steps)`;
+        bar.append(cell);
+      }
+      const scaleRow = make("small");
+      scaleRow.textContent = dropCurrentA
+        ? `Drop heat map (${steps.length} steps @ ${format(path.resistanceProfileStepMm ?? 0.02, "mm")}): 0 mV → ${format(dropCurrentA * path.resistanceOhm * 1000, "mV")}`
+        : `Resistance heat map (${steps.length} steps @ ${format(path.resistanceProfileStepMm ?? 0.02, "mm")}): 0 Ω → ${formatResistance(path.resistanceOhm)}`;
+      wrap.append(bar, scaleRow);
+      return wrap;
+    }
+    function resistanceToggle(path, valueOverride = null) {
+      const label = formatResistance(valueOverride ?? path.resistanceOhm);
       if (!onResistanceProfile || !path.resistanceProfile?.length || !Number.isFinite(path.resistanceOhm)) return label;
       const group = make("div");
       group.className = "trace-impedance-resistance";
       const legend = make("small", "Cumulative resistance · red 0 → light " + label +
         (path.viaCount ? ". Via barrels add steps." : ""));
+      const heatmap = buildHeatmapStrip(path);
+      if (heatmap) heatmap.hidden = true;
       const setPressed = pressed => {
         legend.hidden = !pressed;
+        if (heatmap) heatmap.hidden = !pressed;
         button.setAttribute("aria-pressed", String(pressed));
       };
       const button = action(label, () => {
@@ -433,6 +471,7 @@
       button.setAttribute("aria-label", label + " · toggle route resistance overlay for " + path.net);
       setPressed(false);
       group.append(button, legend);
+      if (heatmap) group.append(heatmap);
       return group;
     }
     const plotSettings = new Map();
@@ -516,13 +555,70 @@
         update(previous - Math.sign(event.deltaY) * 5);
         if (previous !== state.tick) event.preventDefault();
       };
-      async function launchFastPI() {
-        if (!result || fastPIButton.disabled) return;
+      const dropAnalysisBox = make("div");
+      dropAnalysisBox.className = "trace-drop-auto-analysis";
+      dropAnalysisBox.hidden = true;
+      function renderDropAutoAnalysis(amps) {
+        dropAnalysisBox.replaceChildren();
+        if (!(amps > 0)) { dropAnalysisBox.hidden = true; return; }
+        dropAnalysisBox.hidden = false;
+        const totalDropMv = amps * resistance * 1000;
+        const totalLossMw = amps * amps * resistance * 1000;
+        const header = make("strong", `Drop-only auto analysis @ ${format(amps, "A")}`);
+        const summary = make("small", `Total drop: ${format(totalDropMv, "mV")} · Copper loss: ${format(totalLossMw, "mW")} · ${path.startPad?.label || "Source"} → ${path.endPad?.label || "Sink"}`);
+        dropAnalysisBox.append(header, summary);
+        const steps = path.resistanceProfile || [];
+        if (steps.length) {
+          const w = 240, h = 76, padL = 28, padB = 16, padT = 8, padR = 8;
+          const plotW = w - padL - padR, plotH = h - padT - padB;
+          const pts = ["0,0"];
+          const n = steps.length;
+          const stride = Math.max(1, Math.floor(n / 120));
+          for (let i = 0; i < n; i += stride) {
+            const x = ((i + 1) / n) * plotW;
+            const y = (steps[i].cumulativeOhm / resistance) * plotH;
+            pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+          }
+          pts.push(`${plotW.toFixed(1)},${plotH.toFixed(1)}`);
+          const polyPts = pts.map(p => {
+            const [x, y] = p.split(",").map(Number);
+            return `${(padL + x).toFixed(1)},${(padT + plotH - y).toFixed(1)}`;
+          }).join(" ");
+          const svg = document.createElementNS ? document.createElementNS("http://www.w3.org/2000/svg", "svg") : make("svg");
+          svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+          svg.setAttribute("class", "trace-drop-profile-svg");
+          svg.style && (svg.style.width = "100%", svg.style.height = "84px", svg.style.display = "block", svg.style.marginTop = "4px");
+          const mkSvg = (tag, attrs) => {
+            const el = document.createElementNS ? document.createElementNS("http://www.w3.org/2000/svg", tag) : make(tag);
+            for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+            return el;
+          };
+          svg.append(
+            mkSvg("line", {x1: padL, y1: padT, x2: padL, y2: padT + plotH, stroke: "currentColor", "stroke-opacity": "0.35"}),
+            mkSvg("line", {x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, stroke: "currentColor", "stroke-opacity": "0.35"}),
+            mkSvg("polyline", {points: polyPts, fill: "none", stroke: "#ef5350", "stroke-width": "2"})
+          );
+          const yTop = mkSvg("text", {x: 2, y: padT + 7, "font-size": "8", fill: "currentColor"});
+          yTop.textContent = format(totalDropMv, "mV");
+          const xEnd = mkSvg("text", {x: padL + plotW - 36, y: h - 3, "font-size": "8", fill: "currentColor"});
+          xEnd.textContent = format(path.lengthMm ?? 0, "mm");
+          svg.append(yTop, xEnd);
+          dropAnalysisBox.append(svg);
+          const strip = buildHeatmapStrip(path, amps);
+          if (strip) dropAnalysisBox.append(strip);
+        }
+      }
+      async function launchFastPI(dropOnly = false) {
+        if (!result || (fastPIButton && fastPIButton.disabled)) return;
+        const amps = currentA();
+        if (!(amps > 0)) return;
+        if (dropOnly) renderDropAutoAnalysis(amps);
+        if (!onFastPI) return;
         launchStatus.hidden = true;
         launching = true;
         updateLaunchState();
         try {
-          await onFastPI({route: path, currentA: currentA(), assumptions});
+          await onFastPI({route: path, currentA: amps, assumptions, ...(dropOnly ? {mode: "drop-only"} : {})});
         } catch (error) {
           launchStatus.textContent = error?.message || "Fast PI could not be opened.";
           launchStatus.hidden = false;
@@ -539,10 +635,12 @@
           update(event.key === "Home" ? 0 : event.key === "End" ? 100 : state.tick + delta);
         };
         chart.onpointerdown = event => {if (event.pointerType === "touch") update(pointerTick(event));};
-        chart.onclick = launchFastPI;
+        chart.onclick = () => launchFastPI(true);
+      } else {
+        chart.onclick = () => renderDropAutoAnalysis(currentA());
       }
       plot.append(make("h4", "Power drop"), maxField, figure, sliderField, readout,
-        make("small", "V = I × R · Copper at 20 °C"));
+        make("small", "V = I × R · Copper at 20 °C · Click chart for drop-only auto analysis"), dropAnalysisBox);
       if (fastPIButton) plot.append(fastPIButton, launchStatus);
       updateAxes();
       return plot;
@@ -568,7 +666,7 @@
       }
       if (path.startPad || path.endPad || path.viaCount) {
         card.append(metrics([
-          ["Trace resistance", formatResistance(path.traceResistanceOhm)], ["Via resistance", formatResistance(path.viaResistanceOhm)],
+          ["Trace resistance", resistanceToggle(path, path.traceResistanceOhm)], ["Via resistance", formatResistance(path.viaResistanceOhm)],
           ["Vias", String(path.viaCount ?? 0)], ["Via length", format(path.viaLengthMm, "mm")]
         ]));
       }
@@ -637,10 +735,11 @@
         };
         function analyze(first, second, active = false) {
           const picked = active && scope.value === "selected";
+          const pairSelected = second ? selectedTracks(second) : [];
           return engine.analyze(ast, {
             ...common, net: nets[Number(first)].id, netTotals: active && scope.value === "totals",
             ...(second ? {pairNet: nets[Number(second)].id} : {}),
-            ...(picked ? {trackIds: selectedTracks(first), ...(second ? {pairTrackIds: selectedTracks(second)} : {})}
+            ...(picked ? {trackIds: selectedTracks(first), ...(pairSelected.length ? {pairTrackIds: pairSelected} : {})}
               : {endpoints: overrides.get(first), pairEndpoints: overrides.get(second)}),
             pairGapMm: active && second ? optional(gap, 1) : null
           });

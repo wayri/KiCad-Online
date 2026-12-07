@@ -34,8 +34,27 @@
 /* The normal path is two board contacts and two electrical inputs. */
 .fast-pi-inputs label[hidden]{display:none!important}
 .fast-pi-panel .fast-pi-result-metric[hidden],.fast-pi-panel .fast-pi-display-control[hidden],.fast-pi-panel .fast-pi-isolate[hidden]{display:none!important}
-.fast-pi-result-metric{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0}.fast-pi-result-metric select{max-width:180px}
-.fast-pi-result-layer{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0}.fast-pi-result-layer select{max-width:180px}
+.fast-pi-isolate{display:inline-flex;align-items:center;gap:7px;margin:4px 0 6px;font-size:11px;color:var(--text,#eaedf1);white-space:nowrap;cursor:pointer}
+.fast-pi-isolate input{width:14px;height:14px;min-height:14px;margin:0;flex:0 0 14px}
+.fast-pi-result-layer,.fast-pi-display-control,.fast-pi-palette-control,.fast-pi-result-metric{display:grid;grid-template-columns:98px minmax(0,1fr);align-items:center;gap:8px;margin:6px 0;font-size:11px;color:var(--muted,#9da5b0)}
+.fast-pi-result-layer select,.fast-pi-display-control select,.fast-pi-palette-control select,.fast-pi-result-metric select{width:100%;max-width:none;min-width:0;color:var(--text,#eaedf1)}
+.fast-pi-legend{margin:6px 0 10px}
+.fast-pi-legend-strip{display:flex;height:9px;border-radius:999px;overflow:hidden;border:1px solid var(--line,#363b42);margin:4px 0}
+.fast-pi-legend-scale{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:var(--muted,#9da5b0);font-variant-numeric:tabular-nums}
+.fast-pi-output{display:flex;flex-direction:column;gap:8px;margin:6px 0 10px}
+.fast-pi-kpi-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.fast-pi-kpi{display:flex;flex-direction:column;gap:2px;padding:7px 9px;border:1px solid var(--line,#363b42);border-left:3px solid var(--accent,#79d7c0);border-radius:7px;background:color-mix(in srgb,var(--raised,#282c31) 60%,var(--panel,#202327));min-width:0}
+.fast-pi-kpi.tone-elevated{border-left-color:#d78a16}
+.fast-pi-kpi.tone-high{border-left-color:#ee5959}
+.fast-pi-kpi>span{font-size:10px;color:var(--muted,#9da5b0);line-height:1.25}
+.fast-pi-kpi>strong{font-size:13px;font-weight:700;color:var(--text,#eaedf1);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.fast-pi-kpi-sub{margin:0!important;font-size:10px;color:var(--muted,#9da5b0);line-height:1.25;font-variant-numeric:tabular-nums}
+.fast-pi-metrics-card{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--line,#363b42);border-radius:7px;background:color-mix(in srgb,var(--panel,#202327) 85%,transparent)}
+.fast-pi-metrics-card>p{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:0;padding:2px 0;border-bottom:1px solid color-mix(in srgb,var(--line,#363b42) 45%,transparent);font-size:11px}
+.fast-pi-metrics-card>p:last-child{border-bottom:0}
+.fast-pi-metrics-card>p>span{color:var(--muted,#9da5b0)}
+.fast-pi-metrics-card>p>strong{color:var(--text,#eaedf1);font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.fast-pi-contact-summary{font-size:11px;color:var(--muted,#9da5b0);padding:5px 8px;border-radius:6px;background:color-mix(in srgb,var(--raised,#282c31) 55%,transparent);margin:4px 0 8px}
 .fast-pi-panel .fast-pi-result-layer[hidden],.fast-pi-panel .fast-pi-back-results[hidden],.fast-pi-panel .fast-pi-solve[hidden],.fast-pi-panel .fast-pi-replace-b[hidden]{display:none!important}
 .fast-pi-panel header{flex-wrap:wrap}.fast-pi-panel header strong{min-width:100px}.fast-pi-panel .fast-pi-back-results{font-size:11px}
 .fast-pi-contact-filters{flex-wrap:wrap}.fast-pi-contact-filters [name=contactNet]{width:100%;max-width:none}

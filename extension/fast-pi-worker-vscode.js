@@ -18,6 +18,42 @@ function meshError(reason,message,suggestedStep){
 }
 function positive(x,name){if(!Number.isFinite(x)||x<=0)fail(name+' must be explicitly supplied and positive');return x;}
 function polygonContains(p,points){let inside=false;for(let i=0,j=points.length-1;i<points.length;j=i++){const a=points[i],b=points[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)inside=!inside;}return inside;}
+function createPolygonTester(points,minY,maxY){
+ if(points.length<=48||!(maxY>minY))return p=>polygonContains(p,points);
+ const count=Math.min(128,Math.max(8,Math.ceil(points.length/12)));
+ const span=maxY-minY,buckets=Array.from({length:count},()=>[]);
+ for(let i=0,j=points.length-1;i<points.length;j=i++){
+  const a=points[i],b=points[j];
+  if(a.y===b.y)continue;
+  const lo=Math.min(a.y,b.y),hi=Math.max(a.y,b.y);
+  const b0=Math.max(0,Math.min(count-1,Math.floor((lo-minY)/span*count)));
+  const b1=Math.max(0,Math.min(count-1,Math.floor((hi-minY)/span*count)));
+  const edge=[a.x,a.y,b.x,b.y];
+  for(let k=b0;k<=b1;k++)buckets[k].push(edge);
+ }
+ return p=>{
+  const k=Math.max(0,Math.min(count-1,Math.floor((p.y-minY)/span*count)));
+  const edges=buckets[k];let inside=false;
+  for(let i=0;i<edges.length;i++){
+   const e=edges[i],ay=e[1],by=e[3];
+   if((ay>p.y)!==(by>p.y)&&p.x<(e[2]-e[0])*(p.y-ay)/(by-ay)+e[0])inside=!inside;
+  }
+  return inside;
+ };
+}
+function extractPts(ptsNode,xy){
+ if(!Array.isArray(ptsNode))return [];
+ const out=[];
+ for(let i=1;i<ptsNode.length;i++){
+  const item=ptsNode[i],k=tag(item);
+  if(k==='xy')out.push(xy(item));
+  else if(k==='arc'){
+   const s=one(item,'start'),m=one(item,'mid'),e=one(item,'end');
+   if(s)out.push(xy(s));if(m)out.push(xy(m));if(e)out.push(xy(e));
+  }
+ }
+ return out;
+}
 function distance(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);}
 function routedArc(start,mid,end,halfWidth){
  if(![start,mid,end].every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)))fail('Invalid routed arc coordinates');
@@ -48,8 +84,8 @@ const holeContains=(hole,p)=>hole.test?hole.test(p):Math.hypot(p.x-hole.p.x,p.y-
 function geometry(ast,net,layers){
  // Match the bounded design parser's one-million-node input ceiling. Mesh and
  // selected copper budgets below remain independent of unrelated board objects.
- if(ast.length>1000000)fail('Board object budget exceeded');let polygonPoints=0,featureMm=.2;
- const shapes=[],vias=[],unsupported=[];let holes=[];const names=layers.map(l=>l.name);const selected=n=>val(one(n,'net')?.[1])===net;const xy=n=>({x:num(n),y:num(n,2)});
+ if(ast.length>1000000)fail('Board object budget exceeded');let polygonPoints=0,zoneWork=0,featureMm=.2;
+ const shapes=[],vias=[],unsupported=[];let holes=[];const names=layers.map(l=>l.name);const selected=n=>{const nv=val(one(n,'net')?.[1]);if(nv===net)return true;if(typeof net==='string'&&str(one(n,'net_name'))===net)return true;return false;};const xy=n=>({x:num(n),y:num(n,2)});
  const add=(layer,test,box,width)=>{if(!names.includes(layer))fail('Missing explicit copper-layer context for '+layer);if(!box.every(Number.isFinite))fail('Non-finite copper geometry');shapes.push({layer,test,box});if(width>0)featureMm=Math.min(featureMm,width);};
  const circle=(layer,p,r)=>add(layer,q=>Math.hypot(p.x-q.x,p.y-q.y)<=r,[p.x-r,p.y-r,p.x+r,p.y+r],2*r);
  for(const n of ast){const kind=tag(n);if(kind==='segment'&&selected(n)){const a=xy(one(n,'start')),b=xy(one(n,'end')),r=positive(num(one(n,'width')),'trace width')/2;add(str(one(n,'layer')),p=>distance(p,a,b)<=r,[Math.min(a.x,b.x)-r,Math.min(a.y,b.y)-r,Math.max(a.x,b.x)+r,Math.max(a.y,b.y)+r],2*r);}
@@ -58,11 +94,11 @@ function geometry(ast,net,layers){
   const {contains,bounds}=routedArc(xy(one(n,'start')),xy(one(n,'mid')),xy(one(n,'end')),width/2);
   add(str(one(n,'layer')),contains,bounds,width);
  }
- else if(kind==='zone'&&selected(n)){const fills=kids(n,'filled_polygon');if(!fills.length)fail('Selected net has an unfilled zone; refill and save in KiCad first');for(const fill of fills){const points=kids(one(fill,'pts'),'xy').map(xy);polygonPoints+=points.length;if(points.length<3||points.length>10000||polygonPoints>100000)fail('Invalid or excessive filled zone geometry');add(str(one(fill,'layer'))||str(one(n,'layer')),p=>polygonContains(p,points),[Math.min(...points.map(p=>p.x)),Math.min(...points.map(p=>p.y)),Math.max(...points.map(p=>p.x)),Math.max(...points.map(p=>p.y))]);}}
+ else if(kind==='zone'&&selected(n)){if(one(n,'keepout'))continue;const fills=kids(n,'filled_polygon');if(!fills.length)fail('Selected net has an unfilled zone; refill and save in KiCad first');const fallbackLayer=str(one(n,'layer'))||(one(n,'layers')||[]).slice(1).map(val).find(l=>names.includes(l))||'';for(const fill of fills){const points=extractPts(one(fill,'pts'),xy);polygonPoints+=points.length;if(points.length<3||points.length>100000||polygonPoints>500000)fail('Invalid or excessive filled zone geometry');let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;for(const pt of points){if(pt.x<minX)minX=pt.x;if(pt.y<minY)minY=pt.y;if(pt.x>maxX)maxX=pt.x;if(pt.y>maxY)maxY=pt.y;}zoneWork+=Math.min(points.length,32);add(str(one(fill,'layer'))||fallbackLayer,createPolygonTester(points,minY,maxY),[minX,minY,maxX,maxY]);}}
  else if(kind==='via'){const p=xy(one(n,'at')),r=num(one(n,'size'))/2,drill=positive(num(one(n,'drill')),'via drill'),ends=(one(n,'layers')||[]).slice(1).map(val),a=names.indexOf(ends[0]),b=names.indexOf(ends.at(-1));if(a<0||b<0)fail('Via layer span is unavailable in the supplied stackup');if(a===b)fail('Via needs a positive layer span');const span=names.slice(Math.min(a,b),Math.max(a,b)+1);if(!Number.isFinite(r)||r<=drill/2||!Number.isFinite(p.x)||!Number.isFinite(p.y))fail('Invalid via geometry');for(const layer of span)holes.push({layer,p,r:drill/2});if(selected(n)){positive(drill,'via drill');positive(r,'via radius');for(const layer of span)circle(layer,p,r);vias.push({p,drill,span,r});}}
- else if(kind==='footprint'){const at=one(n,'at'),origin=xy(at),angle=-(Number.isFinite(num(at,3))?num(at,3):0)*Math.PI/180;for(const pad of kids(n,'pad')){const position=xy(one(pad,'at')),p={x:origin.x+position.x*Math.cos(angle)-position.y*Math.sin(angle),y:origin.y+position.x*Math.sin(angle)+position.y*Math.cos(angle)},raw=(one(pad,'layers')||[]).slice(1).map(val),span=raw.includes('*.Cu')?names:raw.filter(l=>l.endsWith('.Cu')),drillNode=one(pad,'drill'),slotted=drillNode&&str(drillNode)==='oval',offset=one(drillNode,'offset'),pa=one(pad,'at'),theta=-(Number.isFinite(num(pa,3))?num(pa,3):0)*Math.PI/180,drill=drillNode?positive(num(drillNode,slotted?2:1),'pad drill'):0;
-  if(drillNode){const width=drill,height=slotted?positive(num(drillNode,3),'pad slot height'):drill,ox=offset?num(offset):0,oy=offset?num(offset,2):0;if(![p.x,p.y,ox,oy].every(Number.isFinite))fail('Non-finite pad drill geometry');const center={x:p.x+ox*Math.cos(theta)-oy*Math.sin(theta),y:p.y+ox*Math.sin(theta)+oy*Math.cos(theta)},extent=Math.max(width,height)/2;const test=q=>{const dx=q.x-center.x,dy=q.y-center.y,x=dx*Math.cos(theta)+dy*Math.sin(theta),y=-dx*Math.sin(theta)+dy*Math.cos(theta);return width>=height?distance({x,y},{x:-(width-height)/2,y:0},{x:(width-height)/2,y:0})<height/2:distance({x,y},{x:0,y:-(height-width)/2},{x:0,y:(height-width)/2})<width/2;};for(const layer of span)holes.push({layer,p:center,r:extent,test});}
-  if(!selected(pad))continue;if(slotted){unsupported.push('selected slotted drilled pads (plated slot barrel resistance is not modeled)');continue;}if(offset){unsupported.push('selected offset drilled pads');continue;}
+ else if(kind==='footprint'){const at=one(n,'at'),origin=xy(at),angle=-(Number.isFinite(num(at,3))?num(at,3):0)*Math.PI/180;for(const pad of kids(n,'pad')){const position=xy(one(pad,'at')),p={x:origin.x+position.x*Math.cos(angle)-position.y*Math.sin(angle),y:origin.y+position.x*Math.sin(angle)+position.y*Math.cos(angle)},raw=(one(pad,'layers')||[]).slice(1).map(val),span=raw.includes('*.Cu')?names:raw.filter(l=>l.endsWith('.Cu')),padType=str(pad,2),drillNode=one(pad,'drill'),slotted=drillNode&&str(drillNode)==='oval',offset=one(drillNode,'offset'),pa=one(pad,'at'),theta=-(Number.isFinite(num(pa,3))?num(pa,3):0)*Math.PI/180,rawDrill=drillNode?num(drillNode,slotted?2:1):0,drillOnlyMeta=Boolean(drillNode&&!slotted&&drillNode.slice(1).every(Array.isArray)),hasDrill=Boolean(drillNode&&!drillOnlyMeta&&rawDrill!==0&&padType!=='smd'&&padType!=='connect'),drill=hasDrill?positive(rawDrill,'pad drill'):0;
+  if(hasDrill){const width=drill,slotHeightMissing=drillNode[3]===undefined||Array.isArray(drillNode[3]),height=slotted&&!slotHeightMissing?positive(num(drillNode,3),'pad slot height'):drill,ox=offset?num(offset):0,oy=offset?num(offset,2):0;if(![p.x,p.y,ox,oy].every(Number.isFinite))fail('Non-finite pad drill geometry');const center={x:p.x+ox*Math.cos(theta)-oy*Math.sin(theta),y:p.y+ox*Math.sin(theta)+oy*Math.cos(theta)},extent=Math.max(width,height)/2;const test=q=>{const dx=q.x-center.x,dy=q.y-center.y,x=dx*Math.cos(theta)+dy*Math.sin(theta),y=-dx*Math.sin(theta)+dy*Math.cos(theta);return width>=height?distance({x,y},{x:-(width-height)/2,y:0},{x:(width-height)/2,y:0})<height/2:distance({x,y},{x:0,y:-(height-width)/2},{x:0,y:(height-width)/2})<width/2;};for(const layer of span)holes.push({layer,p:center,r:extent,test});}
+  if(!selected(pad))continue;if(hasDrill&&slotted){unsupported.push('selected slotted drilled pads (plated slot barrel resistance is not modeled)');continue;}if(hasDrill&&offset){unsupported.push('selected offset drilled pads');continue;}
   const size=one(pad,'size'),w=positive(num(size),'pad width'),h=positive(num(size,2),'pad height'),shape=str(pad,3);if(!['rect','circle','oval','roundrect'].includes(shape)){unsupported.push(shape+' pads');continue;}for(const layer of span){const extent=Math.hypot(w,h)/2;add(layer,q=>{const dx=q.x-p.x,dy=q.y-p.y,x=dx*Math.cos(theta)+dy*Math.sin(theta),y=-dx*Math.sin(theta)+dy*Math.cos(theta);if(shape==='circle')return x*x+y*y<=(w/2)**2;if(shape==='rect')return Math.abs(x)<=w/2&&Math.abs(y)<=h/2;if(shape==='roundrect'){const ratio=num(one(pad,'roundrect_rratio'));if(!Number.isFinite(ratio)||ratio<0||ratio>.5)fail('Invalid rounded pad corner ratio');const radius=Math.min(w,h)*ratio;return Math.hypot(Math.max(0,Math.abs(x)-(w/2-radius)),Math.max(0,Math.abs(y)-(h/2-radius)))<=radius;}return w>=h?distance({x,y},{x:-(w-h)/2,y:0},{x:(w-h)/2,y:0})<=h/2:distance({x,y},{x:0,y:-(h-w)/2},{x:0,y:(h-w)/2})<=w/2;},[p.x-extent,p.y-extent,p.x+extent,p.y+extent],Math.min(w,h));}if(drill>0&&str(pad,2)==='thru_hole')vias.push({p,drill,span,r:Math.min(w,h)/2});}}
  }
  // Drill voids from every net matter physically, but only on a selected copper
@@ -72,7 +108,7 @@ function geometry(ast,net,layers){
  holes=holes.filter(h=>{const b=bounds.get(h.layer);return b&&h.p.x+h.r>=b[0]&&h.p.y+h.r>=b[1]&&h.p.x-h.r<=b[2]&&h.p.y-h.r<=b[3];});
  if(shapes.length+holes.length>10000||vias.length>1000)fail('Copper geometry budget exceeded');if(unsupported.length)fail('Unsupported selected-net geometry: '+[...new Set(unsupported)].join(', '));if(!shapes.length)fail('No supported copper on the selected net');
  const boxes=[...bounds.values()],box=[Math.min(...boxes.map(b=>b[0])),Math.min(...boxes.map(b=>b[1])),Math.max(...boxes.map(b=>b[2])),Math.max(...boxes.map(b=>b[3]))];
- return {shapes,vias,holes,polygonPoints,box,featureMm,activeLayers:bounds.size};
+ return {shapes,vias,holes,polygonPoints,zoneWork,box,featureMm,activeLayers:bounds.size};
 }
 function solveBoard(ast,options){
  if(options?.loadPowerW!==undefined)fail('Use solveAdaptive with loadPowerW and omit currentA for a constant-power load');
@@ -93,7 +129,7 @@ function prepareBoard(ast,options){
 }
 function meshGrid(g,step){
  const [left,top,right,bottom]=g.box,minX=Math.floor(left/step)*step,minY=Math.floor(top/step)*step,nx=Math.ceil((right-minX)/step),ny=Math.ceil((bottom-minY)/step);
- const budgetRatio=Math.max(nx*ny*g.activeLayers/150000,nx*ny*(g.shapes.length+g.holes.length+g.polygonPoints)/10000000);
+ const budgetRatio=Math.max(nx*ny*g.activeLayers/150000,nx*ny*(g.shapes.length+g.holes.length+(g.zoneWork??g.polygonPoints))/10000000);
  if(!Number.isFinite(budgetRatio)||budgetRatio>1)meshError('budget','Mesh budget exceeded at the tested resolution',step*Math.max(1.1,Math.sqrt(budgetRatio)*1.05));
  return {minX,minY,nx,ny};
 }
@@ -167,12 +203,12 @@ function solveAdaptive(ast,options){
  const requested=options?.cellSizeMm;
  if(requested!==undefined)positive(requested,'cell size (mm)');
  const prepared=prepareBoard(ast,{...options,...(powerMode?{currentA:1,sourceVoltageV:0}:{})});
- const {box,featureMm,activeLayers,shapes,holes,polygonPoints}=prepared.g;
+ const {box,featureMm,activeLayers,shapes,holes,polygonPoints,zoneWork}=prepared.g;
  const initial=requested??featureMm/2;
  const area=(box[2]-box[0])*(box[3]-box[1]);
  // Aim well below the hard budgets initially so a dense plane can converge
  // within interactive time. Connectivity errors can still refine this size.
- const estimatedStep=Math.sqrt(area*Math.max(activeLayers/12000,(shapes.length+holes.length+polygonPoints)/2500000));
+ const estimatedStep=Math.sqrt(area*Math.max(activeLayers/18000,(shapes.length+holes.length+(zoneWork??polygonPoints))/2500000));
  let step=requested??Math.max(initial,estimatedStep),last,tooFine=0,tooCoarse=Infinity,attempts=0;
  for(;attempts<8&&Number.isFinite(step)&&step>0;){
   attempts++;

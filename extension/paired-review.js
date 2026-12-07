@@ -36,9 +36,13 @@
  // Only the known root UUID may be absent in a PCB path (root or subsheets).
  function sameInstancePath(a,b,rootUuid){
   if(a===b)return true;
-  if(!nativePath(a)||!nativePath(b)||!rootUuid)return false;
+  if(!nativePath(a)||!nativePath(b))return false;
   const short=a.split('/').length<b.split('/').length?a:b,long=short===a?b:a;
-  return short.split('/').length>=2&&long==='/'+rootUuid+short;
+  if(rootUuid&&short.split('/').length>=2&&long==='/'+rootUuid+short)return true;
+  // KiCad 6-10 PCB footprints often omit the root sheet UUID prefix when saved from subsheets.
+  const shortSegs=short.split('/').filter(Boolean),longSegs=long.split('/').filter(Boolean);
+  if(shortSegs.length>=2&&longSegs.length===shortSegs.length+1&&long.endsWith(short))return true;
+  return false;
  }
  function unitContext(symbol){
   const unit=Number(symbol.saved?.library?.unit??symbol.properties?.Unit);
@@ -180,11 +184,11 @@
    return true;
   }
   if(!value||typeof value!=='object'||!['part','net','pin','object'].includes(value.kind))return false;
-  if(!bounded(value.path,1000)||!/^.+\.(?:kicad_(?:sch|pcb)|schdoc|pcbdoc)$/i.test(value.path)||value.path.startsWith('/')||value.path.split('/').some(p=>!p||p==='.'||p==='..'||/[\\:]/.test(p)))return false;
+  if(!bounded(value.path,1000)||!/^.+\.(?:kicad_(?:sch|pcb)|sch|brd|schdoc|pcbdoc)$/i.test(value.path)||value.path.startsWith('/')||value.path.split('/').some(p=>!p||p==='.'||p==='..'||/[\\:]/.test(p)))return false;
   if(value.kind==='object')return Object.keys(value).every(k=>['kind','path','uuid'].includes(k))&&bounded(value.uuid,200);
   const keys=value.kind==='pin'?['kind','reference','path','uuid','ownerUuid','symbolUuid','pinNumber','tstampPath','rootUuid','unitPaths']:value.kind==='part'?['kind','reference','path','uuid','symbolUuid','tstampPath','rootUuid','unitPaths']:['kind','netName','qualifiedNetName','path','terminals'];if(Object.keys(value).some(k=>!keys.includes(k)))return false;
   if(value.rootUuid!==undefined&&(typeof value.rootUuid!=='string'||value.rootUuid.length<1||value.rootUuid.length>200||/[\\/:\x00-\x1f\x7f]/.test(value.rootUuid)))return false;
-  if(value.tstampPath!==undefined&&(!nativePath(value.tstampPath)||value.symbolUuid&&value.tstampPath.split('/').at(-1)!==value.symbolUuid||/\.(?:kicad_sch|schdoc)$/i.test(value.path)&&value.kind==='part'&&value.uuid&&value.tstampPath.split('/').at(-1)!==value.uuid))return false;
+  if(value.tstampPath!==undefined&&(!nativePath(value.tstampPath)||value.symbolUuid&&value.tstampPath.split('/').at(-1)!==value.symbolUuid||/\.(?:kicad_sch|sch|schdoc)$/i.test(value.path)&&value.kind==='part'&&value.uuid&&value.tstampPath.split('/').at(-1)!==value.uuid))return false;
   if(value.kind==='net')return bounded(value.netName,500)&&(value.qualifiedNetName===undefined||bounded(value.qualifiedNetName,500))&&
    (value.terminals===undefined||validTerminals(value.terminals,value.path));
   if(value.kind==='pin'&&(!bounded(value.pinNumber,200)||(value.ownerUuid!==undefined&&!bounded(value.ownerUuid,200))))return false;
@@ -193,7 +197,7 @@
  }
  function unitPathText(paths){return paths?.reduce((size,path)=>size+path.length,0)||0;}
  function validUnitPaths(paths,selection){
-  if(!/\.(?:kicad_sch|schdoc)$/i.test(selection.path)||!nativePath(selection.tstampPath)||
+  if(!/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path)||!nativePath(selection.tstampPath)||
    !Array.isArray(paths)||!paths.length||paths.length>MAX_UNIT_PATHS)return false;
   const segments=selection.tstampPath.split('/'),uuid=selection.kind==='pin'?selection.ownerUuid:(selection.uuid);
   if(segments.length<3||!uuid||segments.at(-1)!==uuid)return false;
@@ -257,7 +261,7 @@
  const identityConflict=error=>({error,identityConflict:true});
  function relatedPart(objects,selection){
   if(!validSelection(selection)||selection.kind!=='part')return {error:'Invalid cross-highlight selection.'};
-  const board=/\.(?:kicad_sch|schdoc)$/i.test(selection.path),idx=getObjectIndex(objects);
+  const board=/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path),idx=getObjectIndex(objects);
   const parts=board?idx.footprints:idx.symbols;
   const incomplete=board?idx.incompleteFootprints:idx.incompleteSymbols;
   if(incomplete.some(o=>o.uuid===selection.symbolUuid||o.reference===selection.reference))return identityConflict('Saved component association exceeds its identity budget; select the target explicitly.');
@@ -273,7 +277,7 @@
     const candidates=new Set([...linked,...byRef]);
     for(const uid of unitIds)for(const o of idx.bySymbolUuid.get(uid)||[])candidates.add(o);
     if(!candidates.size)for(const o of parts)if(matchesBoardPath(tstampPath(o),selection,unitPaths))candidates.add(o);
-    linked=[...candidates].filter(o=>matchesBoardPath(tstampPath(o),selection,unitPaths));
+    linked=[...candidates].filter(o=>matchesBoardPath(tstampPath(o),selection,unitPaths));if(!linked.length){const exactLeaf=sourceId?(idx.bySymbolUuid.get(sourceId)||[]).filter(o=>o.kind==='footprint'&&o.reference===selection.reference):[];const unitLeaf=!exactLeaf.length&&unitIds.size?[...unitIds].flatMap(uid=>(idx.bySymbolUuid.get(uid)||[]).filter(o=>o.kind==='footprint'&&o.reference===selection.reference)):[];if(exactLeaf.length===1)linked=exactLeaf;else if(unitLeaf.length===1)linked=unitLeaf;else if(byRef.length===1&&!tstampPath(byRef[0])&&!symbolUuid(byRef[0]))linked=byRef;}
    }else{
     const leafUuid=selection.tstampPath.split('/').at(-1);
     const candidates=(idx.byUuid.get(leafUuid)||[]).filter(o=>o.kind==='symbol');
@@ -303,7 +307,7 @@
  // Pin numbers establish electrical terminals only after resolving a unique saved parent.
  function relatedPin(objects,designs,selection){
   if(!validSelection(selection)||selection.kind!=='pin')return {error:'Invalid cross-highlight pin.'};
-  const fromSchematic=/\.(?:kicad_sch|schdoc)$/i.test(selection.path);
+  const fromSchematic=/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path);
   const match=relatedPart(objects,{kind:'part',reference:selection.reference,path:selection.path,
    ...(fromSchematic&&(selection.ownerUuid||selection.uuid)?{uuid:selection.ownerUuid||selection.uuid}:{}),
    ...(!fromSchematic&&selection.symbolUuid?{symbolUuid:selection.symbolUuid}:{}),...(selection.tstampPath?{tstampPath:selection.tstampPath}:{}),...(selection.rootUuid?{rootUuid:selection.rootUuid}:{}),
@@ -327,9 +331,9 @@
  }
  function sheetTarget(object){
   const name=object.properties?.Sheetfile??object.properties?.['Sheet file'];
-  if(typeof name!=='string'||!name||name.startsWith('/')||/[\\:\x00-\x1f]/.test(name))return null;
+  if(typeof name!=='string'||!name||name.startsWith('/')||name.startsWith('\\')||/[:\x00-\x1f]/.test(name))return null;
   const parts=object.path.split('/');parts.pop();
-  for(const part of name.split('/')){if(part==='..'){if(!parts.length)return null;parts.pop();}else if(part&&part!=='.')parts.push(part);}
+  for(const part of name.replace(/\\/g,'/').split('/')){if(part==='..'){if(!parts.length)return null;parts.pop();}else if(part&&part!=='.')parts.push(part);}
   return parts.join('/');
  }
  function reusedSheet(path,objects){
@@ -363,7 +367,7 @@
  }
  function sourceTerminals(net,objects,{instancePath}={},limit=MAX_TERMINALS){
   if(!Array.isArray(net.members)||net.members.length>MAX_NET_MEMBERS)return [];
-  const schematic=/\.(?:kicad_sch|schdoc)$/i.test(net.path),kind=schematic?'symbol':'footprint';
+  const schematic=/\.(?:kicad_sch|sch|schdoc)$/i.test(net.path),kind=schematic?'symbol':'footprint';
   const parents=new Map(),terminals=new Map();
   const key=(ref,uuid)=>JSON.stringify([ref,schematic?uuid:null]);
   for(const object of objects){
@@ -399,13 +403,18 @@
  }
  function relatedNet(nets,objects,selection,currentPath){
   if(!validSelection(selection)||selection.kind!=='net')return {error:'Invalid cross-highlight network.'};
-  const board=/\.(?:kicad_sch|schdoc)$/i.test(selection.path),nIdx=getNetIndex(nets);
+  const board=/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path),nIdx=getNetIndex(nets);
   const targets=board?nIdx.pcb:nIdx.schematic;
   const nameMap=board?nIdx.pcbByName:nIdx.schByName;
   const exact=nameMap.get(selection.netName)||[];
   let qualified=[];
   if(board){
    if(selection.qualifiedNetName)qualified=nameMap.get(selection.qualifiedNetName)||[];
+   if(!qualified.length&&!exact.length&&selection.netName&&!selection.netName.startsWith('Unnamed network (')){
+    const slashAlt=selection.netName.startsWith('/')?selection.netName.slice(1):'/'+selection.netName;
+    const alt=nameMap.get(slashAlt)||[];
+    if(alt.length===1)qualified=alt;
+   }
   }else if(selection.netName?.startsWith('/')){
    const names=n=>[n.name,...(Array.isArray(n.names)?n.names:[])];
    qualified=targets.filter(n=>{const prefix=sheetPrefix(n.path,objects);return prefix&&selection.netName.startsWith(prefix)&&names(n).some(name=>prefix+name===selection.netName);});
@@ -434,7 +443,7 @@
  }
  // Match terminal numbers only after resolving the corresponding saved part.
  function matchTerminalNet(targets,objects,path,terminals,namedPath,nIdx=null){
-  const board=/\.(?:kicad_sch|schdoc)$/i.test(path),kind=board?'footprint':'symbol';
+  const board=/\.(?:kicad_sch|sch|schdoc)$/i.test(path),kind=board?'footprint':'symbol';
   const scoped=!board&&namedPath?objects.filter(o=>o.kind==='sheet'||o.kind===kind&&o.path===namedPath):objects;
   const oIdx=getObjectIndex(scoped);
   const partRefs=new Map();
@@ -482,7 +491,7 @@
   if(!validSelection(selection)||selection.kind!=='net'||sourceNet?.path!==selection.path||
    sourceNet.name!==undefined&&sourceNet.name!==selection.netName||
    !Array.isArray(sourceNet.members)||sourceNet.members.length>MAX_NET_MEMBERS)return {error:'No source-bound terminal evidence for this net.'};
-  const board=/\.(?:kicad_sch|schdoc)$/i.test(selection.path),targets=nets.filter(n=>board?n.kind==='pcb':n.kind==='schematic');
+  const board=/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path),targets=nets.filter(n=>board?n.kind==='pcb':n.kind==='schematic');
   return matchTerminalNet(targets,objects,selection.path,sourceTerminals(sourceNet,objects,context,MAX_NET_MEMBERS));
  }
  function relatedGroup(objects,nets,selection,currentFile){

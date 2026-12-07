@@ -12,7 +12,7 @@
   <a href="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0"><img alt="Release v0.30.0" src="https://img.shields.io/badge/version-0.30.0-2a7b68"></a>
   <a href="docs/DOWNLOAD-STATS.md"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=downloads&color=2ea44f"></a>
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-source--available-slate"></a>
+  <a href="LICENSE"><img alt="License: MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue"></a>
 </p>
 
 <p align="center">
@@ -100,6 +100,6 @@ Primary sources for the feature descriptions are the [KiCAD Prism project](https
 
 ## License & Acknowledgements
 
-Copyright © 2026 **Yawar B (wayri)**. Licensed under the [KiCad Online Source-Available License 1.0](LICENSE) (personal and internal professional use permitted; paid distribution and monetized hosting require written permission; [details](LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
+Copyright © 2026 **Yawar B (wayri)**. Licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE) ([details](LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
 
 Built with **Three.js, PDF.js, fzstd, Open CASCADE, occt-import-js, and Emscripten** ([notices](THIRD-PARTY-NOTICES.md)). Public demo boards credited in [docs/DEMO-BOARD-CREDITS.md](docs/DEMO-BOARD-CREDITS.md). Support & commercial inquiries: **support.kivi@sigharmonic.com**.

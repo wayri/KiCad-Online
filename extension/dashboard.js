@@ -74,7 +74,7 @@
    if(button)button.disabled=true;
    try{
     if(entry.kind==='remote')await ensureHostAccess(entry.host||'https://github.com');
-    await request('dashboard-open-recent',{id:entry.id,...(entry.kind==='remote'&&typeof chrome?.permissions?.request==='function'?{ensureSession:true}:{})});
+    await request('dashboard-open-recent',{id:entry.id});
    }catch(error){status(error.message,true);}
    finally{if(button)button.disabled=false;}
   }
@@ -260,7 +260,7 @@
    if(kind==='repository'){
     status('Opening repository…');
     await ensureHostAccess(rawUrl);
-    await request('dashboard-open-project',{url:rawUrl,...(typeof chrome?.permissions?.request==='function'?{ensureSession:true}:{})});
+    await request('dashboard-open-project',{url:rawUrl});
     status('Project workspace opened in a new tab.');
     return;
    }

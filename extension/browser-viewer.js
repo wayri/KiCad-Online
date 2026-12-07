@@ -259,7 +259,7 @@
     const side=[...frames.keys()].find(side=>side!=='base'&&views.has(side)&&isBoard(views.get(side).file)===board);
     if(!side)return;const mode=pendingViewAction;
     const frame=frames.get(side);
-    const selection=crossLinked&&['schematic','layout','3d'].includes(mode)&&workspaceSelection?.frame!==frame?workspaceSelection?.selection:undefined;
+    const selection=crossLinked&&['schematic','layout','3d'].includes(mode)?(pendingSelections.get(side)||(workspaceSelection?.frame!==frame?workspaceSelection?.selection:undefined)):undefined;
     if(!postToFrame(frame,{type:'kicad-review:command',command:'workspace-view',mode,...(selection?{selection}:{})}))return;
     pendingViewAction=null;drawingMode=mode;
     if(selection)pendingSelections.delete(side);
@@ -896,7 +896,8 @@
     workspaceSelection={frame:frames.get(side),selection:event.data.selection};
     if(!pairedFile)return;
     const target=side==='head'?'pair':'head';
-    if(!views.has(target)||!postToFrame(frames.get(target),{type:'kicad-review:command',command:'highlight-related',selection:event.data.selection})){
+    const targetHidden=target==='pair'?Boolean($('pairPanel')?.hidden):Boolean($('headPanel')?.hidden);
+    if(targetHidden||!views.has(target)||!postToFrame(frames.get(target),{type:'kicad-review:command',command:'highlight-related',selection:event.data.selection})){
       pendingSelections.set(target,event.data.selection);
     }
   });

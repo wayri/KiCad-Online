@@ -199,8 +199,7 @@ def firefox(package, source, version, notes, license_text):
     version_url = versions + str(int(result['id'])) + '/'
     request(version_url, amo_token(), 'PATCH', json.dumps({
         'release_notes': {'en-US': notes},
-        'custom_license': {'name': {'en-US': 'KiCad Online Source-Available License 1.0'},
-                           'text': {'en-US': license_text}},
+        'license': 'MPL-2.0',
         'approval_notes': f'Exact audited release {version}; matching readable source attached. Altium beta excluded.',
     }).encode())
     final = request(version_url, amo_token())

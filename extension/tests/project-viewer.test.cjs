@@ -227,3 +227,36 @@ test('project loaders identify Altium at startup and announce a mixed inventory 
  assert.equal(badge.textContent,'KiCad + A!');
  assert.match(badge.title,/contains KiCad and Altium projects.*experimental/);
 });
+
+test('Projects home exposes searchable Schematics & subsheets browser and sidebar locates missing/unlinked sheets',async()=>{
+ const files=[{path:'TSMC.kicad_pro'},{path:'TSMC.kicad_sch'},{path:'TSMC.kicad_pcb'},{path:'Subsheets/HDRM.kicad_sch'},{path:'Subsheets/BPCR.kicad_sch'},{path:'Legacy/Extra.kicad_sch'}];
+ const view=runtime(async path=>path.endsWith('.kicad_pro')?'{}':'(kicad_sch)',files,null,{file:'TSMC.kicad_pro',projectOnly:true});
+ await tick();
+ const all=n=>[n,...(n.children||[]).flatMap(all)];
+ const homeNodes=all(view.get('overviewContent'));
+ assert.match(view.get('overviewContent').textContent,/Schematics & subsheets/);
+ assert.match(view.get('overviewContent').textContent,/HDRM\.kicad_sch/);
+ const filter=homeNodes.find(n=>n.className==='project-home-sheet-filter');
+ assert.ok(filter);
+ filter.value='BPCR';filter.oninput();
+ const sheetButtons=all(view.get('overviewContent')).filter(n=>n.title==='Subsheets/BPCR.kicad_sch');
+ assert.equal(sheetButtons.length,1);
+ await sheetButtons[0].onclick();
+ assert.equal(view.requests.filter(m=>m.type==='project-file').at(-1).file,'Subsheets/BPCR.kicad_sch');
+ // Hierarchy with a case-mismatched link resolved + an unavailable link + unlinked schematic in sidebar:
+ const hierarchy={
+  sheets:[{path:'TSMC.kicad_sch',label:'TSMC'},{path:'Subsheets/HDRM.kicad_sch',label:'HDRM'}],
+  links:[
+   {path:'TSMC.kicad_sch',label:'HDRM',properties:{Sheetfile:'subsheets/HDRM.kicad_sch'}},
+   {path:'TSMC.kicad_sch',label:'BPCR',properties:{Sheetfile:'subsheets/BPCR.kicad_sch'}}
+  ],
+  active:'TSMC.kicad_sch',
+  highlighted:[]
+ };
+ view.handlers.message({source:view.context.parent,origin:'https://viewer.test',data:{type:'kicad-review:hierarchy',repository:'wayri/review',ref:'a'.repeat(40),hierarchy}});
+ const treeText=view.get('fileTree').textContent;
+ assert.match(treeText,/HDRM/);
+ assert.match(treeText,/Other schematics \(2\)/);
+ const openMatch=all(view.get('fileTree')).find(n=>n.className==='sheet-locate-btn'&&n.textContent==='Open BPCR.kicad_sch');
+ assert.ok(openMatch,'unavailable subsheet with matching inventory file offers one-click Open button');
+});

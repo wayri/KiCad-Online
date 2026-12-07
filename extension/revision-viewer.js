@@ -1005,22 +1005,47 @@
         miniSourceKey=sourceKey;miniNodes.clear();miniFoldedNodes.clear();
 
         const canFold=meta.maxDepth>=1||meta.hasWideParent;
+        const levelCounts=new Map();
+        for(const d of meta.depth)levelCounts.set(d,(levelCounts.get(d)||0)+1);
+        const activeDepth=meta.depth[baseEntries.findIndex(e=>e.path===selectedBlockPath)]??0;
         miniFoldBar.hidden=!canFold;
         if(canFold){
           const focused=[...miniFoldBar.children].find(button=>button===document.activeElement);
           const focusedLevel=focused?.getAttribute('data-level');
           miniFoldBar.replaceChildren();
+          const rootPill=document.createElement('button');
+          rootPill.type='button';
+          rootPill.className='sheet-tree-level-pill sheet-tree-level-root'+(activeDepth===0?' is-active-level':'');
+          rootPill.setAttribute('data-level','1');
+          rootPill.textContent='L1'+(levelCounts.get(0)>1?` · ${levelCounts.get(0)}`:'');
+          rootPill.setAttribute('aria-pressed','true');
+          rootPill.setAttribute('aria-label','Root level 1 (click to fit root level, Shift+click to fold deeper levels)');
+          rootPill.title='Level 1 (Root) · click to unfold all, Shift+click to fold deeper levels';
+          rootPill.onclick=ev=>{
+            if(ev?.shiftKey){for(let d=1;d<=meta.maxDepth;d++)foldedLevels.add(d);}
+            else{foldedLevels.clear();foldedParents.clear();compactWideSiblings=false;}
+            saveMiniState();renderMiniature({fit:true});
+          };
+          miniFoldBar.append(rootPill);
           for(let d=1;d<=Math.min(8,meta.maxDepth);d++){
             const pill=document.createElement('button');
             pill.type='button';
-            pill.className='sheet-tree-level-pill';
-            pill.setAttribute('data-level',String(d+1));
             const unfolded=!foldedLevels.has(d);
-            pill.textContent='L'+(d+1);
+            const count=levelCounts.get(d)||0;
+            pill.className='sheet-tree-level-pill'+(unfolded?'':' is-folded')+(activeDepth===d?' is-active-level':'');
+            pill.setAttribute('data-level',String(d+1));
+            pill.textContent=`L${d+1}${count?` · ${count}`:''}`;
             pill.setAttribute('aria-pressed',String(unfolded));
-            pill.setAttribute('aria-label',(unfolded?'Fold':'Unfold')+' level '+(d+1)+' sheets');
-            pill.title=(unfolded?'Fold':'Unfold')+' Level '+(d+1)+' (keeps level summary visible)';
-            pill.onclick=()=>{if(foldedLevels.has(d))foldedLevels.delete(d);else foldedLevels.add(d);saveMiniState();renderMiniature(focusAfterFold(selectedBlockPath));};
+            pill.setAttribute('aria-label',(unfolded?'Fold':'Unfold')+' level '+(d+1)+' sheets ('+count+')');
+            pill.title=(unfolded?'Fold':'Unfold')+' Level '+(d+1)+' ('+count+' sheet'+(count===1?'':'s')+') · Shift+click to show up to L'+(d+1);
+            pill.onclick=ev=>{
+              if(ev?.shiftKey){
+                for(let k=1;k<=meta.maxDepth;k++){if(k>d)foldedLevels.add(k);else foldedLevels.delete(k);}
+              }else{
+                if(foldedLevels.has(d))foldedLevels.delete(d);else foldedLevels.add(d);
+              }
+              saveMiniState();renderMiniature(focusAfterFold(selectedBlockPath));
+            };
             miniFoldBar.append(pill);
           }
           const anyFolded=foldedParents.size>0||foldedLevels.size>0||compactWideSiblings;
@@ -1096,22 +1121,56 @@
         const defs=document.createElementNS('http://www.w3.org/2000/svg','defs'),arrow=document.createElementNS('http://www.w3.org/2000/svg','marker'),tip=document.createElementNS('http://www.w3.org/2000/svg','path');arrow.setAttribute('id','sheetTreeArrow');arrow.setAttribute('viewBox','0 0 6 6');arrow.setAttribute('refX','6');arrow.setAttribute('refY','3');arrow.setAttribute('markerUnits','userSpaceOnUse');arrow.setAttribute('markerWidth','14');arrow.setAttribute('markerHeight','14');arrow.setAttribute('orient','auto');tip.setAttribute('d','M 0 0 L 6 3 L 0 6 Z');tip.setAttribute('fill','#58a89f');arrow.append(tip);defs.append(arrow);svg.append(defs);
 
         if(hasLevelRail){
-          const rankYByLevel=new Map();
+          const levelSpans=new Map();
           mini.pages.forEach((p,idx)=>{
             const lvl=(entries[idx]?.hierarchyDepth||0)+1;
-            if(!rankYByLevel.has(lvl))rankYByLevel.set(lvl,p.y);
+            const span=levelSpans.get(lvl);
+            if(!span)levelSpans.set(lvl,{minY:p.y,maxY:p.y+p.h});
+            else{span.minY=Math.min(span.minY,p.y);span.maxY=Math.max(span.maxY,p.y+p.h);}
           });
           const railGroup=document.createElementNS('http://www.w3.org/2000/svg','g');
           railGroup.setAttribute('class','sheet-tree-level-rail');
-          railGroup.setAttribute('aria-hidden','true');
-          for(const [lvl,ry]of [...rankYByLevel.entries()].sort((a,b)=>a[0]-b[0])){
+          const sortedLevels=[...levelSpans.entries()].sort((a,b)=>a[0]-b[0]);
+          for(let li=0;li<sortedLevels.length;li++){
+            const [lvl,span]=sortedLevels[li];
+            const d=lvl-1,isFolded=foldedLevels.has(d),isActive=activeDepth===d,count=levelCounts.get(d)||0;
+            const midY=(span.minY+span.maxY)/2;
+            const band=document.createElementNS('http://www.w3.org/2000/svg','rect');
+            band.setAttribute('class','sheet-tree-level-band'+(li%2?' is-alt':'')+(isActive?' is-active-level':''));
+            band.setAttribute('x',String(-leftPad+2));band.setAttribute('y',String(span.minY-8));
+            band.setAttribute('width',String(width+leftPad+12));band.setAttribute('height',String(span.maxY-span.minY+16));
+            band.setAttribute('rx','6');
+            railGroup.append(band);
+            if(li>0){
+              const prevSpan=sortedLevels[li-1][1];
+              const divY=(prevSpan.maxY+span.minY)/2;
+              const divider=document.createElementNS('http://www.w3.org/2000/svg','line');
+              divider.setAttribute('class','sheet-tree-level-divider');
+              divider.setAttribute('x1',String(-leftPad+6));divider.setAttribute('x2',String(width+8));
+              divider.setAttribute('y1',String(divY));divider.setAttribute('y2',String(divY));
+              railGroup.append(divider);
+            }
+            const badge=document.createElementNS('http://www.w3.org/2000/svg','g');
+            badge.setAttribute('class','sheet-tree-level-badge'+(isFolded?' is-folded':'')+(isActive?' is-active-level':'')+(d>=1?' is-toggleable':''));
             const badgeRect=document.createElementNS('http://www.w3.org/2000/svg','rect');
             const badgeText=document.createElementNS('http://www.w3.org/2000/svg','text');
-            badgeRect.setAttribute('x','-46');badgeRect.setAttribute('y',String(ry+18));
-            badgeRect.setAttribute('width','34');badgeRect.setAttribute('height','24');badgeRect.setAttribute('rx','5');
-            badgeText.setAttribute('x','-29');badgeText.setAttribute('y',String(ry+30));
+            badgeRect.setAttribute('x','-50');badgeRect.setAttribute('y',String(midY-15));
+            badgeRect.setAttribute('width','40');badgeRect.setAttribute('height','30');badgeRect.setAttribute('rx','6');
+            badgeText.setAttribute('x','-30');badgeText.setAttribute('y',String(midY-(count>0?2:0)));
             badgeText.textContent='L'+lvl;
-            railGroup.append(badgeRect,badgeText);
+            badge.append(badgeRect,badgeText);
+            if(count>0){
+              const subText=document.createElementNS('http://www.w3.org/2000/svg','text');
+              subText.setAttribute('class','sheet-tree-level-count');
+              subText.setAttribute('x','-30');subText.setAttribute('y',String(midY+10));
+              subText.textContent=isFolded?`+${count}`:`${count}`;
+              badge.append(subText);
+            }
+            if(d>=1){
+              badge.style.cursor='pointer';
+              badge.addEventListener('click',ev=>{ev.stopPropagation();if(foldedLevels.has(d))foldedLevels.delete(d);else foldedLevels.add(d);saveMiniState();renderMiniature(focusAfterFold(selectedBlockPath));});
+            }
+            railGroup.append(badge);
           }
           svg.append(railGroup);
         }
@@ -1651,7 +1710,7 @@
           const transferred=globalThis.KiCadPairedReview?.validSelection(msg.selection);
           const switching=(msg.mode==='3d'&&pcb&&!scene)||(msg.mode!=='3d'&&Boolean(scene));
           const fit=()=>{
-            if(transferred){if(related(msg.selection)&&(msg.selection.kind==='object'||msg.selection.kind==='group'&&msg.selection.items.length))workspace.fitSelection?.();}
+            if(transferred){if(related(msg.selection)&&(scene||msg.selection.kind==='object'||msg.selection.kind==='group'&&msg.selection.items.length))workspace.fitSelection?.();}
             else if(!switching)workspace.fitSelection?.();
           };
           if(switching)void Promise.resolve($('mode3d').onclick?.({fitSelection:!transferred})).then(fit);

@@ -81,16 +81,82 @@
     return {path:message.path,snapshot,file:file||null,probe:simulationProbeOptions(options),focusNet:focusNet||null};
   }
 
+  const schematicPattern = /(?:\.kicad_sch|\.sch|\.schdoc)$/i;
+  function normalizeSheetRef(name) {
+    if (typeof name !== "string" || !name || /[\x00-\x1f\x7f:]/.test(name)) return null;
+    if (name.startsWith("/") || name.startsWith("\\")) return null;
+    const normalized = name.replace(/\\/g, "/");
+    return schematicPattern.test(normalized) ? normalized : null;
+  }
+
   function childPath(parent, name) {
-    if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) ||
-        name.startsWith("/") || /[\\\0:]/.test(name)) return null;
+    const normalized = normalizeSheetRef(name);
+    if (!normalized) return null;
     const parts = parent.split("/").slice(0, -1);
-    for (const part of name.split("/")) {
+    for (const part of normalized.split("/")) {
       if (part === "..") { if (!parts.length) return null; parts.pop(); }
       else if (part && part !== ".") parts.push(part);
     }
     const result = parts.join("/");
     return validPath(result) ? result : null;
+  }
+
+  function pathProximity(parentPath, candidatePath) {
+    const parentDirs = String(parentPath || "").split("/").slice(0, -1);
+    const candDirs = String(candidatePath || "").split("/").slice(0, -1);
+    let common = 0;
+    while (common < parentDirs.length && common < candDirs.length &&
+      parentDirs[common].toLowerCase() === candDirs[common].toLowerCase()) common++;
+    const hops = (parentDirs.length - common) + (candDirs.length - common);
+    return { common, hops };
+  }
+
+  // Deterministic multi-tier subsheet resolver for messy repositories:
+  // 1) exact path, 2) case-insensitive exact path, 3) unique suffix match,
+  // 4) unique or strictly closest case-insensitive basename match.
+  function resolveSheetPath(parentPath, rawName, availablePaths) {
+    if (!availablePaths) return null;
+    const list = Array.isArray(availablePaths)
+      ? availablePaths
+      : availablePaths instanceof Map
+        ? [...availablePaths.keys()]
+        : [...availablePaths];
+    if (!list.length) return null;
+    const schematics = list.filter(p => typeof p === "string" && validPath(p) && schematicPattern.test(p));
+    if (!schematics.length) return null;
+    const exact = childPath(parentPath, rawName);
+    const exactSet = new Set(schematics);
+    if (exact && exactSet.has(exact)) return exact;
+    const normalizedRef = normalizeSheetRef(rawName);
+    if (!exact && !normalizedRef) return null;
+    const byLower = new Map();
+    for (const p of schematics) {
+      const key = p.toLowerCase();
+      if (!byLower.has(key)) byLower.set(key, []);
+      byLower.get(key).push(p);
+    }
+    if (exact) {
+      const ciExact = byLower.get(exact.toLowerCase());
+      if (ciExact?.length === 1) return ciExact[0];
+    }
+    const strippedRef = (normalizedRef || "").split("/").filter(seg => seg && seg !== "." && seg !== "..").join("/");
+    for (const suffixTarget of [exact, strippedRef].filter(Boolean)) {
+      const suffix = "/" + suffixTarget.toLowerCase();
+      const matches = schematics.filter(p => p.toLowerCase() === suffixTarget.toLowerCase() || p.toLowerCase().endsWith(suffix));
+      if (matches.length === 1) return matches[0];
+    }
+    const baseName = (exact || strippedRef).split("/").at(-1)?.toLowerCase();
+    if (!baseName) return null;
+    const baseMatches = schematics.filter(p => p.split("/").at(-1).toLowerCase() === baseName);
+    if (baseMatches.length === 1) return baseMatches[0];
+    if (baseMatches.length > 1) {
+      const scored = baseMatches.map(p => ({ path: p, ...pathProximity(parentPath, p) }))
+        .sort((a, b) => b.common - a.common || a.hops - b.hops);
+      if (scored[0].common !== scored[1].common || scored[0].hops !== scored[1].hops) {
+        return scored[0].path;
+      }
+    }
+    return null;
   }
 
   function sheetFiles(source) {
@@ -136,12 +202,10 @@
   function rootSheetPath(files, start = null) {
     if (files.length > PROJECT_MAX_FILES) return null;
     const sources = new Map(files.filter(file => /(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(file.path)).map(file => [file.path, file.content]));
-    const byLower = new Map([...sources.keys()].map(p => [p.toLowerCase(), p]));
     if (start !== null && !sources.has(start)) return null;
     const parents = new Map([...sources.keys()].map(path => [path, new Set()]));
     for (const [path, content] of sources) for (const name of sheetFiles(content)) {
-      const rawTarget = childPath(path, name);
-      const target = rawTarget && (sources.has(rawTarget) ? rawTarget : byLower.get(rawTarget.toLowerCase()));
+      const target = resolveSheetPath(path, name, sources);
       if (target && sources.has(target)) parents.get(target).add(path);
     }
     const state = new Map(), roots = new Set();
@@ -160,12 +224,15 @@
     return roots.size === 1 ? [...roots][0] : null;
   }
 
-  async function loadProject(repository, ref, file, readFile, listDirectory = null, provider = "github", listSchematics = null) {
+  async function loadProject(repository, ref, file, readFile, listDirectory = null, provider = "github", listSchematics = null, listEntries = null) {
     if (!validRepository(repository, provider) || !validPath(file) || !validRef(ref)) {
       throw new Error("Invalid GitHub project location.");
     }
-    const cache = new Map(), sizes = new Map(), inFlight = new Map(), sheetCache = new Map(), encoder = new TextEncoder();
-    let totalBytes = 0, readCount = 0;
+    const cache = new Map(), sizes = new Map(), inFlight = new Map(), sheetCache = new Map(), rawSheetCache = new Map(), encoder = new TextEncoder();
+    const knownSchematics = new Set([file]), dirEntryCache = new Map();
+    let totalBytes = 0, readCount = 0, probeCount = 0;
+    const MAX_DIR_PROBES = 24;
+    const sheetDirHint = /(?:^|[_./ -])(?:sub)?sheets?(?=$|[_./ -])|(?:^|[_./ -])schematics?(?=$|[_./ -])|(?:^|[_./ -])(?:sch|pages|blocks|modules)(?=$|[_./ -])/i;
     async function read(path, budget = PROJECT_MAX_BYTES) {
       if (cache.has(path)) return cache.get(path);
       if (inFlight.has(path)) return inFlight.get(path);
@@ -188,10 +255,85 @@
       inFlight.set(path, work);
       try { return await work; } finally { inFlight.delete(path); }
     }
-    function descendants(path, content) {
-      if (!sheetCache.has(path)) sheetCache.set(path, content === null || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path) ? [] :
-        sheetFiles(content).map(name => childPath(path, name)).filter(Boolean));
-      return sheetCache.get(path);
+    async function fetchDirEntries(directory) {
+      if (dirEntryCache.has(directory)) return dirEntryCache.get(directory);
+      if (probeCount >= MAX_DIR_PROBES) return null;
+      probeCount++;
+      let entries = null;
+      try {
+        if (listEntries) {
+          const raw = await listEntries(repository, ref, directory);
+          if (Array.isArray(raw) && raw.length <= 1000) {
+            entries = raw.filter(e => e && typeof e.path === "string" && safePath(e.path) &&
+              e.path.split("/").slice(0, -1).join("/") === directory &&
+              (e.type === "file" || e.type === "directory"));
+          }
+        } else if (listDirectory) {
+          const raw = await listDirectory(repository, ref, directory);
+          if (Array.isArray(raw) && raw.length <= 1000) {
+            entries = raw.filter(p => typeof p === "string" && validPath(p) &&
+              p.split("/").slice(0, -1).join("/") === directory).map(p => ({ path: p, type: "file" }));
+          }
+        }
+      } catch { entries = null; }
+      if (entries) {
+        for (const e of entries) if (e.type === "file" && schematicPattern.test(e.path)) knownSchematics.add(e.path);
+      }
+      dirEntryCache.set(directory, entries);
+      return entries;
+    }
+    async function resolveMissingChild(parentPath, rawName, expectedPath) {
+      const fromKnown = resolveSheetPath(parentPath, rawName, knownSchematics);
+      if (fromKnown && fromKnown !== expectedPath) return fromKnown;
+      if (!listEntries && !listDirectory) return null;
+      const target = expectedPath || normalizeSheetRef(rawName);
+      if (target) {
+        const segments = target.split("/");
+        let currentDir = "";
+        let ok = true;
+        for (let i = 0; i < segments.length - 1; i++) {
+          const seg = segments[i];
+          const entries = await fetchDirEntries(currentDir);
+          if (!entries) { ok = false; break; }
+          const match = entries.find(e => e.type === "directory" && e.path.split("/").at(-1).toLowerCase() === seg.toLowerCase());
+          if (!match) { ok = false; break; }
+          currentDir = match.path;
+        }
+        if (ok) {
+          const entries = await fetchDirEntries(currentDir);
+          const leaf = segments.at(-1).toLowerCase();
+          const match = entries?.find(e => e.type === "file" && e.path.split("/").at(-1).toLowerCase() === leaf && schematicPattern.test(e.path));
+          if (match) return match.path;
+        }
+      }
+      if (listEntries) {
+        const parentDir = parentPath.includes("/") ? parentPath.slice(0, parentPath.lastIndexOf("/")) : "";
+        const dirsToCheck = [parentDir, ...(parentDir ? [""] : [])];
+        for (const dir of dirsToCheck) {
+          const entries = await fetchDirEntries(dir);
+          if (!entries) continue;
+          const subdirs = entries.filter(e => e.type === "directory");
+          const prioritized = subdirs.filter(e => sheetDirHint.test(e.path.split("/").at(-1)));
+          for (const sub of (prioritized.length ? prioritized : subdirs.slice(0, 4)).slice(0, 6)) {
+            await fetchDirEntries(sub.path);
+          }
+          const found = resolveSheetPath(parentPath, rawName, knownSchematics);
+          if (found && found !== expectedPath) return found;
+        }
+      }
+      return null;
+    }
+    function rawDescendants(path, content) {
+      if (!rawSheetCache.has(path)) rawSheetCache.set(path, content === null || !schematicPattern.test(path) ? [] :
+        sheetFiles(content).map(rawName => ({ rawName, expected: childPath(path, rawName) })).filter(item => item.expected || normalizeSheetRef(item.rawName)));
+      return rawSheetCache.get(path);
+    }
+    function descendants(path, content, pool = null) {
+      if (!pool) {
+        if (!sheetCache.has(path)) sheetCache.set(path, rawDescendants(path, content).map(item => item.expected).filter(Boolean));
+        return sheetCache.get(path);
+      }
+      return rawDescendants(path, content).map(item => resolveSheetPath(path, item.rawName, pool) || item.expected).filter(Boolean);
     }
     async function readBatch(paths, budget = PROJECT_MAX_BYTES) {
       let next = 0, failure = null;
@@ -217,9 +359,12 @@
       if (listSchematics) {
         const listing = await listSchematics(repository, ref);
         if (!Array.isArray(listing)) throw new Error("Provider returned an incomplete schematic repository listing.");
+        for (const path of listing.slice(0, 2000)) {
+          if (validPath(path) && schematicPattern.test(path)) knownSchematics.add(path);
+        }
         if (listing.length > PARENT_MAX_CANDIDATES) throw new Error("More than 128 parent-sheet candidates; open the project root directly.");
         for (const path of listing) {
-          if (!validPath(path) || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path)) throw new Error("Provider returned an unsafe schematic repository listing.");
+          if (!validPath(path) || !schematicPattern.test(path)) throw new Error("Provider returned an unsafe schematic repository listing.");
           candidates.add(path);
           if (candidates.size > PARENT_MAX_CANDIDATES) throw new Error("More than 128 parent-sheet candidates; open the project root directly.");
         }
@@ -234,10 +379,11 @@
           throw new Error("GitHub returned an incomplete schematic directory listing.");
         }
         for (const path of listing) {
-          if (!validPath(path) || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path) ||
+          if (!validPath(path) || !schematicPattern.test(path) ||
               path.split("/").slice(0, -1).join("/") !== directory) {
             throw new Error("GitHub returned an unsafe schematic directory listing.");
           }
+          knownSchematics.add(path);
           candidates.add(path);
           if (candidates.size > PARENT_MAX_CANDIDATES) throw new Error("More than 128 parent-sheet candidates; open the project root directly.");
         }
@@ -248,7 +394,7 @@
       const edges = new Map();
       for (const path of candidates) {
         const content = cache.get(path);
-        edges.set(path, descendants(path, content));
+        edges.set(path, descendants(path, content, candidates));
       }
       const reachesLeaf = (path) => {
         const pending=[path],visited=new Set();
@@ -278,23 +424,40 @@
         discoveryWarning = `Parent-sheet discovery was incomplete (${error.message || "directory unavailable"}). Open the project root for its full hierarchy.`;
       }
     }
-    const queue = [...roots], seen = new Set(), files = [];
+    const queue = roots.map(path => ({ path, parent: null, rawName: null })), seen = new Set(), files = [];
     while (queue.length) {
       const batch = [];
-      for (const path of queue.splice(0)) {
-        if (seen.has(path)) continue;
+      for (const item of queue.splice(0)) {
+        let path = item.path;
+        if (!path && item.parent && item.rawName) {
+          path = await resolveMissingChild(item.parent, item.rawName, null);
+        }
+        if (!path || seen.has(path)) continue;
         if (seen.size >= PROJECT_MAX_FILES) throw new Error(`Schematic hierarchy exceeds ${PROJECT_MAX_FILES} files; open a smaller subproject.`);
-        seen.add(path); batch.push(path);
+        seen.add(path); batch.push({ ...item, path });
       }
-      await readBatch(batch);
-      for (const path of batch) {
-        const content = cache.get(path);
+      await readBatch(batch.map(item => item.path));
+      for (const item of batch) {
+        let path = item.path;
+        let content = cache.get(path);
+        if (content === null && item.parent && item.rawName) {
+          const recovered = await resolveMissingChild(item.parent, item.rawName, path);
+          if (recovered && !seen.has(recovered)) {
+            if (seen.size >= PROJECT_MAX_FILES) throw new Error(`Schematic hierarchy exceeds ${PROJECT_MAX_FILES} files; open a smaller subproject.`);
+            seen.add(recovered);
+            content = await read(recovered);
+            if (content !== null) path = recovered;
+          }
+        }
         if (content === null) {
           discoveryWarning=[discoveryWarning,'Referenced sheet unavailable at this revision: '+path+'.'].filter(Boolean).join(' ');
           continue;
         }
         files.push({ path, content });
-        for (const child of descendants(path, content)) if (!seen.has(child)) queue.push(child);
+        for (const child of rawDescendants(path, content)) {
+          const resolved = resolveSheetPath(path, child.rawName, knownSchematics) || child.expected;
+          if (resolved ? !seen.has(resolved) : true) queue.push({ path: resolved, parent: path, rawName: child.rawName });
+        }
       }
     }
     if (/\.sch$/i.test(file)) {
@@ -388,6 +551,6 @@
     badge.tabIndex=0;
   }
 
-  root.KiCadBrowserData = { postViewerMessage, projectFormat, projectLoadingTitle, updateAltiumBadge, PREVIEW_BYTE_LIMIT, ANALYSIS_INVENTORY_LIMIT, analysisPath, analysisDirectory, sortAnalysisFiles, validRepository, validRef, validPath, validKiCadProjectPath, matchingDrawingPath, validSimulationProbePath, simulationProbeOptions, simulationProbeRequest, simulationBinaryPath, savedAnalysisPayload, childPath, sheetFiles, rootSheetPath, loadProject, createModelAssetCache, fileByteLimit, PROJECT_MAX_BYTES, PROJECT_MAX_FILES, READ_CONCURRENCY };
+  root.KiCadBrowserData = { postViewerMessage, projectFormat, projectLoadingTitle, updateAltiumBadge, PREVIEW_BYTE_LIMIT, ANALYSIS_INVENTORY_LIMIT, analysisPath, analysisDirectory, sortAnalysisFiles, validRepository, validRef, validPath, validKiCadProjectPath, matchingDrawingPath, validSimulationProbePath, simulationProbeOptions, simulationProbeRequest, simulationBinaryPath, savedAnalysisPayload, childPath, resolveSheetPath, sheetFiles, rootSheetPath, loadProject, createModelAssetCache, fileByteLimit, PROJECT_MAX_BYTES, PROJECT_MAX_FILES, READ_CONCURRENCY };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadBrowserData;
 })(typeof globalThis === "object" ? globalThis : this);

@@ -83,14 +83,14 @@
      // Prefer an existing issue tab so the send can leave its URL alone.
      const candidates=bound.map(candidate=>({candidate,atDestination:matching(candidate,message.repository,message.number,newIssue,kind,message.category)}))
        .sort((a,b)=>Number(b.atDestination)-Number(a.atDestination));
-     for(const {candidate} of candidates){
-      if(leased.has(candidate.id)||quarantined.has(candidate.id))continue;
+     for(const {candidate,atDestination} of candidates){
+      if(leased.has(candidate.id)||(quarantined.has(candidate.id)&&!atDestination))continue;
       leased.add(candidate.id);
       try{
        await install(candidate.id);
        const inspected=await send(candidate.id,{repository:message.repository,action:'lease-inspect'});
        const current=await api.tabs.get(candidate.id);
-       if(inspected?.ok&&inspected.result?.safeToNavigate===true&&current.url===candidate.url){tab=current;break;}
+       if(inspected?.ok&&inspected.result?.safeToNavigate===true&&current.url===candidate.url){quarantined.delete(candidate.id);tab=current;break;}
       }catch{}
       leased.delete(candidate.id);
      }

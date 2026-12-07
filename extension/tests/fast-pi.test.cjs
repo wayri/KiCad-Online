@@ -136,3 +136,15 @@ test('constant power handles negligible resistance and large finite voltages wit
  const large=solveAdaptive(ast,{...o,sourceVoltageV:1e155,loadPowerW:1e308});near(large.voltageV*large.currentA,1e308);assert.ok(Number.isFinite(large.lossW));assert.ok(large.voltageV>5e154);
  assert.throws(()=>solveAdaptive(ast,{...o,sourceVoltageV:1e308,loadPowerW:Number.MIN_VALUE}),/outside numerical range/);
 });
+test('SMD pads with zero or offset-only drill metadata do not fail contact validation or DC solve',()=>{
+ const {createContactValidator}=require('../fast-pi.js');
+ const ast=board(copper('F.Cu')+
+  ' (footprint "smd-meta" (at 2 .5) (pad "1" smd roundrect (at 0 0) (size 1 1) (roundrect_rratio 0.25) (drill (offset 0 0)) (layers "F.Cu") (net 1)))'+
+  ' (footprint "other-zero" (at 8 5) (pad "1" smd rect (at 0 0) (size 1 1) (drill 0) (layers "F.Cu") (net 2)))');
+ const accepts=createContactValidator(ast,1,options().layers);
+ assert.equal(accepts({x:2,y:.5,layer:'F.Cu'}),true);
+ const r=solveBoard(ast,options());
+ near(r.resistanceOhm,.009/(58000000*.001*.000035));
+ const badPth=board(copper('F.Cu')+' (footprint "bad" (at 5 5) (pad "1" thru_hole circle (at 0 0) (size 2 2) (drill -0.5) (layers "*.Cu") (net 2)))');
+ assert.throws(()=>createContactValidator(badPth,1,options().layers),/pad drill/);
+});

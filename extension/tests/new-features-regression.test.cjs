@@ -1,0 +1,140 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ws = require('../review-workspace.js');
+const ghSession = require('../github-session-review.js');
+const paired = require('../paired-review.js');
+const fastPi = require('../fast-pi.js');
+const diff = require('../design-diff.js');
+const traceImp = require('../trace-impedance.js');
+
+test('license files are switched to Mozilla Public License 2.0', () => {
+  const rootLicense = fs.readFileSync(path.resolve(__dirname, '../../LICENSE'), 'utf8');
+  const extLicense = fs.readFileSync(path.resolve(__dirname, '../LICENSE.txt'), 'utf8');
+  assert.match(rootLicense, /Mozilla Public License Version 2\.0/);
+  assert.equal(extLicense, rootLicense);
+});
+
+test('GitHub leaseSafe ignores pre-filled search/filter inputs while still protecting real drafts', () => {
+  const filterInput = {
+    tagName: 'INPUT', type: 'text', name: 'q', value: 'is:issue state:open ',
+    defaultValue: 'is:issue state:open ', getClientRects: () => [{}],
+    getAttribute: k => (k === 'name' ? 'q' : k === 'role' ? 'combobox' : null),
+    hasAttribute: () => false, closest: () => null
+  };
+  const cloneInput = {
+    tagName: 'INPUT', type: 'text', value: 'https://github.com/owner/repo.git',
+    defaultValue: 'https://github.com/owner/repo.git', getClientRects: () => [{}],
+    getAttribute: k => (k === 'aria-label' ? 'Clone URL' : null),
+    hasAttribute: k => k === 'data-autoselect', closest: () => null
+  };
+  const realDraft = {
+    tagName: 'TEXTAREA', value: 'real unsent reply', getClientRects: () => [{}],
+    getAttribute: () => null, hasAttribute: () => false, closest: () => null
+  };
+  const loc = { href: 'https://github.com/owner/repo/issues/1' };
+  assert.equal(ghSession.leaseSafe({ querySelectorAll: () => [filterInput, cloneInput] }, loc), true);
+  assert.equal(ghSession.leaseSafe({ querySelectorAll: () => [filterInput, realDraft] }, loc), false);
+});
+
+test('parseBusLabel resolves KiCad bus aliases like HP_BANK_64{HP_B} and serializeSexpr round-trips trees', () => {
+  const aliases = { HP_B: ['IO_L1P', 'IO_L1N', 'IO_L2[0..1]'] };
+  const parsed = ws.parseBusLabel('HP_BANK_64{HP_B}', aliases);
+  assert.ok(parsed);
+  assert.equal(parsed.busName, 'HP_BANK_64{HP_B}');
+  assert.deepEqual(parsed.members, ['HP_BANK_64.IO_L1P', 'HP_BANK_64.IO_L1N', 'HP_BANK_64.IO_L20', 'HP_BANK_64.IO_L21']);
+  const unresolved = ws.parseBusLabel('HP_BANK_64{HP_B}', null);
+  assert.ok(unresolved);
+  assert.equal(unresolved.alias, 'HP_B');
+  const sexpr = ws.serializeSexpr(['symbol', ['lib_id', { quoted: 'Device:R' }], ['at', 10, 20, 0]]);
+  assert.equal(sexpr, '(symbol (lib_id "Device:R") (at 10 20 0))');
+});
+
+test('detectProtocolGroups fuzzy-detects non-diff-pair and mixed protocol net sets', () => {
+  const mk = (name, i) => ({ id: 'net:' + i, path: 'board.kicad_pcb', kind: 'pcb', name });
+  const nets = [
+    'UART1_TX', 'UART1_RX', 'UART1_RTS', 'UART1_CTS',
+    'RS485_A', 'RS485_B', 'RS485_DE',
+    'RS422_TXP', 'RS422_TXN', 'RS422_RXP', 'RS422_RXN',
+    'RS232_TXD', 'RS232_RXD',
+    'SPI1_MOSI', 'SPI1_MISO', 'SPI1_SCK', 'SPI1_CS0',
+    'I2C0_SDA', 'I2C0_SCL',
+    'RGMII_TXD0', 'RGMII_TXD1', 'RGMII_TXC', 'RGMII_RXD0', 'RGMII_RXC',
+    'SGMII_TX_P', 'SGMII_TX_N', 'SGMII_RX_P', 'SGMII_RX_N',
+    'MII_TXD0', 'MII_RXD0', 'MII_TX_CLK',
+    'LVDS_CLK_P', 'LVDS_CLK_N', 'LVDS_D0_P', 'LVDS_D0_N',
+    'SERDES_TX0_P', 'SERDES_TX0_N', 'SERDES_RX0_P', 'SERDES_RX0_N',
+    'PCIE0_TX_P', 'PCIE0_TX_N', 'PCIE0_RX_P', 'PCIE0_RX_N', 'PCIE0_REFCLK_P',
+    'PCI_AD0', 'PCI_AD1', 'PCI_FRAME', 'PCI_CLK',
+    'PXI_TRIG0', 'PXI_CLK', 'PXI_STAR',
+    'SATA0_TX_P', 'SATA0_TX_N', 'SATA0_RX_P', 'SATA0_RX_N',
+    'M2_PERST', 'M2_CLKREQ', 'M2_SUSCLK', 'M2_PEDET'
+  ].map(mk);
+  const { groups } = ws.detectProtocolGroups(nets, 'board.kicad_pcb');
+  const ids = new Set(groups.map(g => g.protocol));
+  for (const expected of ['uart', 'rs485', 'rs422', 'rs232', 'spi', 'i2c', 'rgmii', 'sgmii', 'mii', 'lvds', 'serdes', 'pcie', 'pci', 'pxi', 'sata', 'm2']) {
+    assert.ok(ids.has(expected), `Expected protocol ${expected} to be detected`);
+  }
+});
+
+test('Fast PI solves dense poured zones with >1000 vertices and skips keepout zones', () => {
+  const pts = [];
+  for (let i = 0; i <= 500; i++) pts.push(`(xy ${(i * 10 / 500).toFixed(4)} 0)`);
+  for (let i = 500; i >= 0; i--) pts.push(`(xy ${(i * 10 / 500).toFixed(4)} 2)`);
+  const ast = diff.parse(`(kicad_pcb
+    (zone (net 1) (net_name "VCC") (layer "F.Cu") (keepout (tracks not_allowed)))
+    (zone (net 1) (net_name "VCC") (layer "F.Cu") (filled_polygon (layer "F.Cu") (pts ${pts.join(' ')})))
+  )`);
+  const res = fastPi.solveAdaptive(ast, {
+    net: 1,
+    layers: [{ name: 'F.Cu', zMm: 0, thicknessMm: 0.035 }],
+    conductivitySm: 58000000,
+    currentA: 1,
+    sourceVoltageV: 3.3,
+    source: { x: 0.5, y: 1, layer: 'F.Cu' },
+    sink: { x: 9.5, y: 1, layer: 'F.Cu' }
+  });
+  assert.ok(res.dropV > 0 && res.resistanceOhm > 0);
+});
+
+test('Trace impedance computes Zdiff for a single selected trace of a differential pair', () => {
+  const ast = diff.parse(`(kicad_pcb
+    (general (thickness 1.6))
+    (layers (0 "F.Cu" signal) (1 "In1.Cu" power) (2 "B.Cu" signal))
+    (setup (stackup
+      (layer "F.Cu" (type "copper") (thickness 0.035))
+      (layer "dielectric 1" (type "prepreg") (thickness 0.2) (epsilon_r 4.2))
+      (layer "In1.Cu" (type "copper") (thickness 0.035))
+      (layer "dielectric 2" (type "core") (thickness 1.1) (epsilon_r 4.2))
+      (layer "B.Cu" (type "copper") (thickness 0.035))
+    ))
+    (net 1 "USB_DP") (net 2 "USB_DM")
+    (segment (start 0 0) (end 10 0) (width 0.2) (layer "F.Cu") (net 1) (uuid "seg-p1"))
+    (segment (start 0 0.35) (end 10 0.35) (width 0.2) (layer "F.Cu") (net 2) (uuid "seg-n1"))
+    (segment (start 10 0.35) (end 15 0.35) (width 0.2) (layer "F.Cu") (net 2) (uuid "seg-n2"))
+  )`);
+  const report = traceImp.analyze(ast, {
+    net: 1,
+    pairNet: 2,
+    trackIds: ['seg-p1'],
+    referenceLayers: { 'F.Cu': ['In1.Cu'] }
+  });
+  assert.ok(report.pair && Number.isFinite(report.pair.differentialOhm), 'Zdiff should be computed when only one diff-pair trace is selected');
+});
+
+test('Schematic-to-layout cross-select resolves root-slash PCB nets and subsheet paths without rootUuid', () => {
+  const objects = [
+    { kind: 'footprint', path: 'board.kicad_pcb', uuid: 'fp-1', reference: 'R19', association: { path: '/sheetA/sym-19', complete: true } }
+  ];
+  const partMatch = paired.relatedPart(objects, {
+    kind: 'part', path: 'sub.kicad_sch', reference: 'R19', uuid: 'sym-19', tstampPath: '/root0/sheetA/sym-19'
+  });
+  assert.equal(partMatch.object?.uuid, 'fp-1');
+  const nets = [
+    { id: 'pcb:1', kind: 'pcb', path: 'board.kicad_pcb', name: '/CLK', members: [] }
+  ];
+  const netMatch = paired.relatedNet(nets, objects, { kind: 'net', path: 'sub.kicad_sch', netName: 'CLK' }, 'board.kicad_pcb');
+  assert.equal(netMatch.net?.id, 'pcb:1');
+});

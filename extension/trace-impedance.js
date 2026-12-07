@@ -604,7 +604,7 @@
   function resistanceProfile(edges,traces,sections,steps,platingMm,lengthMm){
     const copperCount=traces.size;
     if(!copperCount||copperCount>=maxProfileSteps)return {};
-    const stepMm=Math.max(.05,lengthMm/(maxProfileSteps-copperCount));
+    const stepMm=Math.max(.02,lengthMm/(maxProfileSteps-copperCount));
     const samples=[];let cumulative=0;
     for(const edge of edges){
       if(edge.via){cumulative+=viaSections({edges:[edge]},steps,platingMm)[0].resistanceOhm;continue;}
@@ -834,7 +834,7 @@
 
   function pairSections(first,second,pairGapMm,selected) {
     const a=first.result,b=second.result,sections=[];
-    if(!a.simpleRoute||!b.simpleRoute)return sections;
+    if(!selected&&(!a.simpleRoute||!b.simpleRoute))return sections;
     const corresponding=new Map(b.sections.map(row=>[JSON.stringify([row.layer,row.widthMm]),row]));
     for(const row of a.sections){
       const peer=corresponding.get(JSON.stringify([row.layer,row.widthMm]));
@@ -843,7 +843,7 @@
       const local=route=>route.straightSegments.filter(item=>item.layer===row.layer&&item.widthMm===row.widthMm);
       const left=local(first),right=local(second);
       const exact=left.length===1&&right.length===1?parallelGap(left[0],right[0]):null;
-      const sample=exact===null&&(a.routeSelection||b.routeSelection)?routedGap(left,right,row.widthMm,geometry.heightMm):null;
+      const sample=exact===null&&left.length&&right.length?routedGap(left,right,row.widthMm,geometry.heightMm):null;
       const gapMm=pairGapMm??exact??sample;
       if(gapMm===null)continue;
       const microstrip=geometry.topology==="microstrip";
@@ -900,7 +900,7 @@
       const simple = primary.simpleRoute && secondary.simpleRoute;
       const fullLengths=simple&&[primary,secondary].every(path=>!path.viaCount||path.viaLengthMm!==null);
       const skewPs = primary.delayPs === null || secondary.delayPs === null ? null : primary.delayPs - secondary.delayPs;
-      const sections=pairSections(firstRoute,secondRoute,pairGapMm,Boolean(firstIds&&secondIds));
+      const sections=pairSections(firstRoute,secondRoute,pairGapMm,Boolean(firstIds||secondIds));
       const uniform=sections.length===1&&primary.sections.length===1&&secondary.sections.length===1?sections[0]:null;
       const originalEnds=refs(firstPath), otherEnds=refs(secondPath);
       const endpointMatch=originalEnds?.every(Boolean)&&otherEnds?.every(Boolean)?
@@ -932,24 +932,29 @@
   function resistanceSurfaces(route){
     const steps=route?.resistanceProfile;
     if(!Array.isArray(steps)||steps.length>maxProfileSteps||!positive(route.resistanceOhm))return [];
-    const layers=new Map(),range=[0,route.resistanceOhm];
+    const dropCurrentA=positive(route.dropCurrentA)?route.dropCurrentA:null;
+    const scaleValue=dropCurrentA?dropCurrentA*1000:1;
+    const maxVal=route.resistanceOhm*scaleValue;
+    const layers=new Map(),range=[0,maxVal];
+    const palette=[[196,36,38],[232,88,36],[247,148,38],[254,204,76],[255,242,190]];
     const color=f=>{
-      const low=[210,52,54],high=[255,238,214];
-      const t=Math.round(Math.max(0,Math.min(1,f))*31)/31;
-      return low.map((value,i)=>Math.round(value+t*(high[i]-value)));
+      const clamped=Math.max(0,Math.min(1,f));
+      const pos=clamped*(palette.length-1),idx=Math.min(palette.length-2,Math.floor(pos)),frac=pos-idx;
+      return palette[idx].map((v,i)=>Math.round(v+frac*(palette[idx+1][i]-v)));
     };
     for(const step of steps){
       const [x,y]=step.start,[X,Y]=step.end,dx=X-x,dy=Y-y,length=Math.hypot(dx,dy);
       if(!positive(length))continue;
       if(!layers.has(step.layer))layers.set(step.layer,{
-        layer:step.layer,range,points:[],triangles:[],values:[],colors:[],nodal:false,unit:'Ω'
+        layer:step.layer,range,points:[],triangles:[],values:[],colors:[],nodal:false,unit:dropCurrentA?'mV':'Ω'
       });
       const surface=layers.get(step.layer),index=surface.points.length;
       const scale=step.widthMm/2/length,nx=-dy*scale,ny=dx*scale;
       surface.points.push([x+nx,y+ny,0],[x-nx,y-ny,0],[X-nx,Y-ny,0],[X+nx,Y+ny,0]);
       surface.triangles.push([index,index+1,index+2],[index,index+2,index+3]);
-      const value=step.cumulativeOhm-step.stepResistanceOhm/2;
-      const rgb=color(value/route.resistanceOhm);
+      const rawValue=step.cumulativeOhm-step.stepResistanceOhm/2;
+      const value=rawValue*scaleValue;
+      const rgb=color(rawValue/route.resistanceOhm);
       surface.values.push(value,value);surface.colors.push(rgb,rgb);
     }
     return [...layers.values()];

@@ -306,3 +306,34 @@ test('simulation probe handoff is scoped to a safe saved waveform and the displa
  assert.equal(simulationProbeRequest({...request,focusNet:'bad\nnet'},sha),null);
  assert.deepEqual(simulationProbeRequest({...request,probe:{probePlot:'-3',probeX:'Infinity',probeSweep:100}},sha).probe,{});
 });
+
+test('resolves case-mismatched and backslash subsheets in messy repos via directory entries and inventory', async () => {
+  const files = new Map([
+    ['TSMC.kicad_sch', '(kicad_sch (sheet (property "Sheetfile" "subsheets/HDRM.kicad_sch")) (sheet (property "Sheetfile" "subsheets\\\\BPCR.kicad_sch")))'],
+    ['Subsheets/HDRM.kicad_sch', '(kicad_sch)'],
+    ['Subsheets/BPCR.kicad_sch', '(kicad_sch)']
+  ]);
+  const entries = {
+    '': [{ path: 'TSMC.kicad_sch', type: 'file' }, { path: 'Subsheets', type: 'directory' }],
+    'Subsheets': [{ path: 'Subsheets/HDRM.kicad_sch', type: 'file' }, { path: 'Subsheets/BPCR.kicad_sch', type: 'file' }]
+  };
+  const read = async (_repo, _ref, path) => files.get(path) ?? null;
+  const listDir = async (_repo, _ref, dir) => (entries[dir] || []).filter(e => e.type === 'file').map(e => e.path);
+  const listEntries = async (_repo, _ref, dir) => entries[dir] || [];
+  // Session-mode style (listEntries only, no full tree listSchematics):
+  const loadedSession = await data.loadProject('owner/TSMC', 'main', 'TSMC.kicad_sch', read, listDir, 'github', null, listEntries);
+  assert.deepEqual(loadedSession.map(f => f.path), ['TSMC.kicad_sch', 'Subsheets/HDRM.kicad_sch', 'Subsheets/BPCR.kicad_sch']);
+  assert.equal(loadedSession[0].discoveryWarning, undefined);
+  // Full inventory style (listSchematics):
+  const loadedInventory = await data.loadProject('owner/TSMC', 'main', 'TSMC.kicad_sch', read, null, 'github', async () => [...files.keys()]);
+  assert.deepEqual(loadedInventory.map(f => f.path), ['TSMC.kicad_sch', 'Subsheets/HDRM.kicad_sch', 'Subsheets/BPCR.kicad_sch']);
+  assert.equal(data.rootSheetPath(loadedInventory, 'Subsheets/HDRM.kicad_sch'), 'TSMC.kicad_sch');
+});
+
+test('resolveSheetPath handles moved subsheets by suffix or unique closest basename and refuses ambiguous twins', () => {
+  assert.equal(data.childPath('TSMC.kicad_sch', 'subsheets\\HDRM.kicad_sch'), 'subsheets/HDRM.kicad_sch');
+  assert.equal(data.childPath('TSMC.kicad_sch', '\\\\server\\share\\HDRM.kicad_sch'), null);
+  assert.equal(data.resolveSheetPath('TSMC.kicad_sch', 'subsheets/HDRM.kicad_sch', ['TSMC.kicad_sch', 'Subsheets/HDRM.kicad_sch']), 'Subsheets/HDRM.kicad_sch');
+  assert.equal(data.resolveSheetPath('hw/root.kicad_sch', 'power.kicad_sch', ['hw/root.kicad_sch', 'hw/modules/power.kicad_sch', 'archive/old/deep/power.kicad_sch']), 'hw/modules/power.kicad_sch');
+  assert.equal(data.resolveSheetPath('root.kicad_sch', 'power.kicad_sch', ['root.kicad_sch', 'a/power.kicad_sch', 'b/power.kicad_sch']), null);
+});

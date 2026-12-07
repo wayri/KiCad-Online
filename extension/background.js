@@ -91,7 +91,7 @@ async function dashboardDispatch(message,sender){
   let context;try{context=KiCadProjectLaunch.context(message.url,{preferDefault:true});}catch{context=null;}
   if(!context){const api=globalThis.KiCadProjectRecents||(typeof require==='function'?require('./project-recents.js'):null),entry=api.parseURL(message.url);context={kind:'repository',provider:entry.provider,host:entry.host,repository:entry.repository,source:entry.url,ref:'HEAD'};}
   await recentHostAllowed(context);
-  await bindOpenRepositoryTab(context.provider||'github',context.host||'https://github.com',context.repository,message.ensureSession===true);
+  await bindOpenRepositoryTab(context.provider||'github',context.host||'https://github.com',context.repository,false);
   const url=KiCadProjectLaunch.firstOpenURL(context,p=>chrome.runtime.getURL(p));
   await chrome.tabs.create({url});return{opened:true,workspace:true};
  }
@@ -99,7 +99,7 @@ async function dashboardDispatch(message,sender){
   const entry=(await recents().list()).find(item=>item.id===message.id);if(!entry)throw Error('This recent project is no longer in local history.');
   if(entry.kind==='remote'){
    await globalThis.KiCadManagedPolicy?.assertNetwork();await recentHostAllowed(entry);
-   await bindOpenRepositoryTab(entry.provider||'github',entry.host||'https://github.com',entry.repository,message.ensureSession===true);
+   await bindOpenRepositoryTab(entry.provider||'github',entry.host||'https://github.com',entry.repository,false);
   }
   const getURL=name=>chrome.runtime.getURL(name);
   const url=entry.kind==='local'?getURL('local-viewer.html'):KiCadProjectLaunch.firstOpenURL(entry,getURL);
@@ -195,7 +195,86 @@ async function githubSessionRead(repository,ref,action,path='',limit=8*1024*1024
     } else if(!SHA.test(result?.sha||'')||SHA.test(ref)&&result.sha.toLowerCase()!==ref.toLowerCase()||!Array.isArray(result.items)||result.items.length>1000)throw Error('Invalid GitHub session revision response.');
     return result;
   }
-  if(accessError)throw accessError;return null;
+  if(accessError)throw accessError;
+  if(await chrome.permissions?.contains?.({origins:['https://github.com/*']}).catch(()=>false)){
+    return await directGitHubExtensionRead(repository,ref,action,path,limit,signal);
+  }
+  return null;
+}
+async function directGitHubExtensionRead(repository,ref,action,path='',limit=8*1024*1024,signal){
+  await globalThis.KiCadManagedPolicy?.assertNetwork();
+  checkLoad(signal);
+  const encodePath=p=>String(p||'').split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  const authHeaders=await globalThis.KiCadGitHubReviewApi?.authorizationHeaders?.().catch(()=>({}))||{};
+  if(action==='file'||action==='asset'){
+    const rawUrl=`https://github.com/${repository}/raw/${encodeURIComponent(ref)}/${encodePath(path)}`;
+    let res=await fetch(rawUrl,{credentials:'include',redirect:'follow',cache:'no-store',signal});
+    if(!res.ok&&/^[0-9a-f]{40}$/i.test(ref)){
+      res=await fetch(`https://raw.githubusercontent.com/${repository}/${ref}/${encodePath(path)}`,{credentials:'omit',redirect:'follow',cache:'no-store',signal});
+    }
+    if(res.status===404)return null;
+    if(!res.ok)return null;
+    const buf=new Uint8Array(await res.arrayBuffer());
+    if(buf.byteLength>limit)throw Object.assign(Error('GitHub file exceeds its byte limit.'),{code:'GITHUB_SOURCE_TOO_LARGE'});
+    if(action==='asset'){
+      const pieces=[];for(let i=0;i<buf.length;i+=8192)pieces.push(String.fromCharCode(...buf.subarray(i,i+8192)));
+      return {base64:btoa(pieces.join('')),sha:ref.toLowerCase()};
+    }
+    const text=new TextDecoder().decode(buf);
+    return {content:KiCadGitHubSessionReader.rawText(text,path),sha:ref.toLowerCase()};
+  }
+  if(action==='resolve'||action==='directory'){
+    const dir=action==='resolve'?'':path;
+    const treeUrl=ref==='HEAD'&&!dir?`https://github.com/${repository}`:`https://github.com/${repository}/tree/${encodeURIComponent(ref)}${dir?'/'+encodePath(dir):''}`;
+    try{
+      const res=await fetch(treeUrl,{credentials:'include',headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest'},redirect:'follow',cache:'no-store',signal});
+      if(res.ok&&/json/i.test(res.headers.get('content-type')||'')){
+        const data=await res.json(),payload=data?.payload||data;
+        const sha=payload?.refInfo?.currentOid||payload?.codeViewRepoRoute?.refInfo?.currentOid||(SHA.test(ref)?ref.toLowerCase():'');
+        const rawItems=payload?.tree?.items||payload?.codeViewTreeRoute?.tree?.items||[];
+        if(SHA.test(sha)&&Array.isArray(rawItems)){
+          const items=rawItems.slice(0,1000).map(item=>({path:String(item.path||''),type:item.contentType==='directory'?'directory':'file'})).filter(item=>item.path);
+          return {sha:sha.toLowerCase(),items};
+        }
+      }
+    }catch{}
+    const apiHeaders={Accept:'application/vnd.github+json',...authHeaders};
+    let sha=SHA.test(ref)?ref.toLowerCase():'';
+    if(!sha){
+      const cRes=await fetch(`https://api.github.com/repos/${repository}/commits/${encodeURIComponent(ref)}`,{headers:apiHeaders,cache:'no-store',signal});
+      if(!cRes.ok)return null;
+      const cData=await cRes.json();
+      if(!SHA.test(cData?.sha||''))return null;
+      sha=cData.sha.toLowerCase();
+    }
+    const dirUrl=`https://api.github.com/repos/${repository}/contents/${encodePath(dir)}?ref=${encodeURIComponent(sha)}`;
+    const dRes=await fetch(dirUrl,{headers:apiHeaders,cache:'no-store',signal});
+    if(!dRes.ok)return action==='resolve'?{sha,items:[]}:null;
+    const list=await dRes.json();
+    const items=Array.isArray(list)?list.slice(0,1000).map(item=>({path:String(item.path||''),type:item.type==='dir'?'directory':'file'})).filter(item=>item.path):[];
+    return {sha,items};
+  }
+  if(action==='commit'){
+    const res=await fetch(`https://api.github.com/repos/${repository}/commits/${encodeURIComponent(ref)}`,{headers:{Accept:'application/vnd.github+json',...authHeaders},cache:'no-store',signal});
+    if(!res.ok)return null;
+    const data=await res.json();
+    if(!SHA.test(data?.sha||''))return null;
+    return KiCadGitHubWebsiteHistory.validateCommit({repository,sha:data.sha.toLowerCase(),parents:(data.parents||[]).map(p=>p.sha).filter(s=>SHA.test(s||'')),parentsKnown:true},repository,ref);
+  }
+  if(action==='branches'){
+    const res=await fetch(`https://api.github.com/repos/${repository}/branches?per_page=100`,{headers:{Accept:'application/vnd.github+json',...authHeaders},cache:'no-store',signal});
+    if(!res.ok)return null;
+    const list=await res.json();
+    if(!Array.isArray(list))return null;
+    return KiCadGitHubWebsiteHistory.validateBranches({branches:list.map(b=>({name:String(b.name||''),sha:String(b.commit?.sha||'').toLowerCase()})).filter(b=>b.name&&SHA.test(b.sha))},repository);
+  }
+  if(action==='history'){
+    const res=await fetch(`https://github.com/${repository}/commits/${encodeURIComponent(ref)}.atom`,{credentials:'include',cache:'no-store',signal});
+    if(!res.ok)return null;
+    const content=await res.text();
+    return {ref,content};
+  }
+  return null;
 }
 async function githubSessionProject(repository,ref,file,originalError,signal) {
   const snapshot=await githubSessionRead(repository,ref,'resolve','',8*1024*1024,signal);
@@ -206,14 +285,30 @@ async function githubSessionProject(repository,ref,file,originalError,signal) {
   },async(repo,sha,directory)=>{
     const result=await githubSessionRead(repo,sha,'directory',directory,8*1024*1024,signal);
     if(!result)throw Error('GitHub session directory unavailable. Keep the repository tab open.');
-    return result.items.filter(item=>item.type==='file'&&/\.kicad_sch$/i.test(item.path)).map(item=>item.path);
+    return result.items.filter(item=>item.type==='file'&&/\.(?:kicad_sch|sch|schdoc)$/i.test(item.path)).map(item=>item.path);
+  },'github',null,async(repo,sha,directory)=>{
+    const result=await githubSessionRead(repo,sha,'directory',directory,8*1024*1024,signal);
+    if(!result)return null;
+    return result.items.filter(item=>item&&(item.type==='file'||item.type==='directory')&&typeof item.path==='string').map(item=>({path:item.path,type:item.type}));
   }),snapshot.sha);
+}
+function sessionDirectoryPriority(path) {
+  const leaf = String(path || '').split('/').at(-1).toLowerCase();
+  if (/^(?:manufacturing|design[-_ ]?outputs?|outputs?|gerbers?|fab|production|releases?|sim(?:ulation)?s?|assets?|docs?|3d[-_ ]?models?|models?|step|bom|pdfs?|plots?|archives?|backups?|old|tmp|temp|tests?|firmware|software|fw|sw|mech(?:anical)?|cad|images?|img|media|screenshots?)/i.test(leaf)) return 2;
+  if (/(?:sub)?sheets?|schematics?|^sch$|^hw$|hardware|^pcb$|kicad|boards?|electronics?|^rev\d|^design$/i.test(leaf)) return 0;
+  return 1;
 }
 async function githubSessionInventory(repository,ref,originalError,acceptPath=KiCadGitHub.filePath,signal) {
   const snapshot=await githubSessionRead(repository,ref,'resolve','',8*1024*1024,signal);if(!snapshot)throw originalError;
   const pending=[''],files=[],warnings=[];let directories=0;
   while(pending.length&&directories<64&&files.length<1000) {
-    const directory=pending.shift(),result=await githubSessionRead(repository,snapshot.sha,'directory',directory,8*1024*1024,signal);directories++;
+    let bestIndex=0;
+    for(let i=1;i<pending.length;i++){
+      const a=pending[bestIndex],b=pending[i];
+      const pa=sessionDirectoryPriority(a),pb=sessionDirectoryPriority(b);
+      if(pb<pa||(pb===pa&&b.split('/').length<a.split('/').length))bestIndex=i;
+    }
+    const directory=pending.splice(bestIndex,1)[0],result=await githubSessionRead(repository,snapshot.sha,'directory',directory,8*1024*1024,signal);directories++;
     if(!result)throw Error('GitHub session tree unavailable. Keep the repository tab open or connect GitHub.');
     for(const item of result.items) {
       if(typeof item.path!=='string'||item.path.length>500||item.path.split('/').slice(0,-1).join('/')!==directory||item.path.split('/').some(p=>!p||p==='.'||p==='..'||/[\\:\x00-\x1f\x7f]/.test(p)))throw Error('Unsafe GitHub session tree.');
@@ -382,7 +477,7 @@ async function githubFile(repository, ref, path, signal, previewOnly=false, anal
   } finally { clearTimeout(timeout); dispose(); }
 }
 
-async function githubDirectory(repository, ref, directory, includeBoards = false, signal) {
+async function githubDirectoryEntries(repository, ref, directory, signal) {
   if (!KiCadBrowserData.validRepository(repository) || !KiCadBrowserData.validRef(ref) ||
       typeof directory !== "string" || (directory && (directory.startsWith("/") ||
       directory.split("/").some((part) => !part || part === "." || part === ".." || /[\\\x00-\x1f\x7f]/.test(part))))) {
@@ -401,8 +496,13 @@ async function githubDirectory(repository, ref, directory, includeBoards = false
   if (!Array.isArray(listing) || listing.length >= 1000) {
     throw new Error("GitHub returned an incomplete schematic directory listing.");
   }
-  return listing.filter((item) => item?.type === "file" && typeof item.path === "string" &&
-    (includeBoards ? /\.(?:kicad_(?:sch|pcb)|schdoc|pcbdoc)$/i : /\.(?:kicad_sch|schdoc)$/i).test(item.path))
+  return listing.filter((item) => item && typeof item.path === "string" && (item.type === "file" || item.type === "dir" || item.type === "directory"))
+    .map((item) => ({ path: item.path, type: item.type === "dir" ? "directory" : item.type }));
+}
+async function githubDirectory(repository, ref, directory, includeBoards = false, signal) {
+  const entries = await githubDirectoryEntries(repository, ref, directory, signal);
+  return entries.filter((item) => item.type === "file" &&
+    (includeBoards ? /\.(?:kicad_(?:sch|pcb)|schdoc|pcbdoc)$/i : /\.(?:kicad_sch|sch|schdoc)$/i).test(item.path))
     .map((item) => item.path);
 }
 
@@ -446,9 +546,8 @@ async function githubSchematicInventory(repository, ref, treeSha,signal) {
     throw new Error('GitHub returned an incomplete schematic repository tree.');
   }
   const files = listing.tree.filter(item => item?.type === 'blob' && item.mode !== '120000' &&
-    typeof item.path === 'string' && /\.kicad_sch$/i.test(item.path)).map(item => item.path);
+    typeof item.path === 'string' && /\.(?:kicad_sch|sch|schdoc)$/i.test(item.path)).map(item => item.path);
   if (files.some(path => !KiCadBrowserData.validPath(path))) throw new Error('GitHub returned an unsafe schematic repository listing.');
-  if (files.length > KiCadBrowserData.PROJECT_MAX_FILES) throw new Error('More than 128 parent-sheet candidates; open the project root directly.');
   return files.sort();
 }
 
@@ -1374,7 +1473,21 @@ async function gitlabSessionResponse(host,contextRepository,url,limit,signal) {
     const binary=atob(result.base64);if(binary.length>limit)throw Object.assign(Error('GitLab session response exceeds its size limit.'),{definitive:true});
     return {bytes:Uint8Array.from(binary,c=>c.charCodeAt(0)),next:result.next,link:result.link};
   }
-  if(sessionError)throw sessionError;return null;
+  if(sessionError)throw sessionError;
+  if(await chrome.permissions?.contains?.({origins:[host+'/*']}).catch(()=>false)){
+    await globalThis.KiCadManagedPolicy?.assertNetwork();
+    checkLoad(signal);
+    const authHeaders=await globalThis.KiCadGitLabReviewApi?.authorizationHeaders?.(host).catch(()=>({}))||{};
+    const res=await fetch(url,{credentials:'include',headers:{...authHeaders},redirect:'follow',cache:'no-store',signal});
+    if(res.status===404)return null;
+    if(!res.ok)return null;
+    const bytes=new Uint8Array(await res.arrayBuffer());
+    if(bytes.byteLength>limit)throw Object.assign(Error('GitLab response exceeds its size limit.'),{definitive:true});
+    const next=String(res.headers.get('x-next-page')||'').trim();
+    const linkHeader=String(res.headers.get('link')||'');
+    return {bytes,next:/^[1-9][0-9]{0,3}$/.test(next)?next:'',link:/rel="next"/i.test(linkHeader)?'<next>; rel="next"':''};
+  }
+  return null;
 }
 
 let gitlabWebsiteReviewTransport=null,gitlabWebsiteReviewsInstance=null;
@@ -2079,9 +2192,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           revisionScope(repository,ref,file);
           const snapshot=await githubSchematicSnapshot(repository,ref);
           return recentSnapshot(await KiCadBrowserData.loadProject(repository,snapshot.sha,file,githubFile,githubDirectory,'github',
-            () => githubSchematicInventory(repository,snapshot.sha,snapshot.treeSha)),snapshot.sha);
+            () => githubSchematicInventory(repository,snapshot.sha,snapshot.treeSha),githubDirectoryEntries),snapshot.sha);
         }
-        return await KiCadBrowserData.loadProject(repository, ref, file, githubFile, githubDirectory);
+        return await KiCadBrowserData.loadProject(repository, ref, file, githubFile, githubDirectory, 'github', null, githubDirectoryEntries);
         } catch(error) {
           if(!/HTTP (401|403|404)|rate limit/i.test(error.message))throw error;
           return githubSessionProject(repository,ref,file,error);

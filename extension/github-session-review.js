@@ -81,8 +81,26 @@
  function leaseSafe(doc,location){
   const path=new URL(location.href).pathname;if(/\/(?:edit|new|upload|settings)(?:\/|$)/.test(path))return false;
   const visible=n=>n.isConnected!==false&&!n.hidden&&!n.closest('[hidden],[aria-hidden="true"]')&&n.getClientRects().length>0;
+  const nonDraftInput=n=>{
+   if(n.isContentEditable||String(n.tagName||'').toUpperCase()==='TEXTAREA')return false;
+   const type=String(n.type||'').toLowerCase();
+   if(['hidden','search','checkbox','radio','submit','button','file','url','range','color'].includes(type))return true;
+   if(n.getAttribute?.('aria-readonly')==='true'||n.hasAttribute?.('data-autoselect'))return true;
+   const role=String(n.getAttribute?.('role')||'').toLowerCase();
+   if(['searchbox','combobox'].includes(role))return true;
+   const name=String(n.getAttribute?.('name')||n.name||'').toLowerCase();
+   if(['q','query','filter','search','utf8'].includes(name))return true;
+   const hint=String(n.getAttribute?.('aria-label')||n.getAttribute?.('placeholder')||'').trim();
+   if(/^(?:search|filter|find|go to file|clone|copy)\b/i.test(hint))return true;
+   if(n.closest?.('[role="search"],.subnav-search,.file-navigation,[data-kicad-vizdiff]'))return true;
+   const form=n.form||n.closest?.('form');
+   if(form&&String(form.getAttribute?.('method')||form.method||'get').toLowerCase()==='get')return true;
+   if(typeof n.defaultValue==='string'&&n.defaultValue.trim().length>0&&n.value===n.defaultValue)return true;
+   return false;
+  };
   return ![...doc.querySelectorAll('main textarea,main input,main [contenteditable="true"]')].some(n=>{
-   if(!visible(n)||n.disabled||n.readOnly||['hidden','search','checkbox','radio','submit','button','file'].includes(String(n.type||'').toLowerCase()))return false;
+   if(!visible(n)||n.disabled||n.readOnly||nonDraftInput(n))return false;
+   if(n.closest?.('[data-kicad-vizdiff]'))return false;
    return String(n.isContentEditable?n.textContent:n.value||'').trim().length>0;
   });
  }

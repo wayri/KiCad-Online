@@ -636,7 +636,7 @@
     }
     for (const net of nets) {net.objectIds=[...new Set(net.objectIds)];net.uuids=[...new Set(net.uuids)];net.primitives=[...new Set(net.primitives)];}
     nets.sort((a,b)=>a.path.localeCompare(b.path)||a.name.localeCompare(b.name)||a.code.localeCompare(b.code));
-    return {nets,warnings,...(busNets.length ? {busNets} : {}),...(objectClasses.size ? {objectClasses} : {})};
+    return {nets,warnings,...(busNets.length ? {busNets} : {}),...(aliases.size ? {busAliases:Object.fromEntries(aliases)} : {}),...(objectClasses.size ? {objectClasses} : {})};
   }
   // Only loaded files from one schematic project should be supplied. Local
   // names are never cross-sheet evidence, even when a global name matches them.
@@ -645,14 +645,17 @@
       "Only unambiguous resolved sheet links are searched; cyclic hierarchy, repeated sheet instances, implicit hidden power pins and buses are not resolved; this is not a KiCad netlist."];
     const selected=nets.find((net)=>net.id===selectedId && net.kind==="schematic");
     if (!selected) return {matches:[],paths:[],limits};
-    if(!hierarchy.length && !selected.globalNames?.length)return {matches:[selected],paths:[selected.path],limits};
-    const byName=new Map(), parentPins=new Map(), childNames=new Map();
+    const hasBusLanes=nets.some(net=>net.busLane);
+    if(!hierarchy.length && !selected.globalNames?.length && !hasBusLanes)return {matches:[selected],paths:[selected.path],limits};
+    const byName=new Map(), parentPins=new Map(), childNames=new Map(), byId=new Map(), localBus=new Map();
     const append=(map,key,item)=>{if(!map.has(key))map.set(key,[]);map.get(key).push(item);};
     const key=(...parts)=>JSON.stringify(parts);
     for (const net of nets) if(net.kind==="schematic") {
+      byId.set(net.id,net);
       for(const name of net.globalNames || [])append(byName,name,net);
       for(const pin of hierarchy.length ? net.sheetPins || [] : [])append(parentPins,key(net.path,pin.sheetId),{net,name:pin.name});
       for(const name of hierarchy.length ? net.hierarchicalNames || [] : [])append(childNames,key(net.path,name),net);
+      for(const name of net.localBusNames || [])append(localBus,key(net.path,name),net);
     }
     const links=[...new Map(hierarchy.map((link)=>[key(link.path,link.target,link.sheetId),link])).values()];
     const targetCounts=new Map(), outgoing=new Map();
@@ -681,6 +684,12 @@
     for(const link of links) if(targetCounts.get(link.target)===1 && !ambiguous.has(link.path) && !reachable(link.target).has(link.path)) {
       for(const parent of parentPins.get(key(link.path,link.sheetId)) || [])
         for(const childNet of childNames.get(key(link.target,parent.name)) || [])connect(parent.net,childNet);
+    }
+    for (const net of nets) if(net.kind==="schematic" && Array.isArray(net.localNetIds)) {
+      for (const lid of net.localNetIds) { const target=byId.get(lid); if (target) connect(net,target); }
+    }
+    for (const group of localBus.values()) {
+      for (let i=1;i<group.length;i++) connect(group[0],group[i]);
     }
     const found=new Map([[selected.id,selected]]),queue=[selected],expandedNames=new Set();
     for(let i=0;i<queue.length;i++) {
@@ -755,7 +764,7 @@
         for(const warning of snapshot.warnings)if(warnings.length<1000&&!seenWarnings.has(warning)){seenWarnings.add(warning);warnings.push(warning);}
       }
       nets.sort((a,b)=>a.path.localeCompare(b.path)||a.name.localeCompare(b.name)||a.code.localeCompare(b.code));
-      return {nets,warnings,...(busNets.length ? {busNets} : {}),...(objectClasses.size ? {objectClasses} : {})};
+      return {nets,warnings,...(busNets.length ? {busNets} : {}),...(aliases.size ? {busAliases:Object.fromEntries(aliases)} : {}),...(objectClasses.size ? {objectClasses} : {})};
     }
     function clear(){cache.clear();primitiveIds=new WeakMap();nextPrimitiveId=0;}
     return {build:cachedBuild,clear};
