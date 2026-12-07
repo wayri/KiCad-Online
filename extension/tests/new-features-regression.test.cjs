@@ -200,3 +200,24 @@ test('extractPartSymbol and extractPartFootprint extract standalone KiCad librar
   assert.match(fp.filename, /\.kicad_mod$/);
   assert.match(fp.text, /^\(footprint "Resistor_SMD:R_0603_1608Metric"/);
 });
+
+test('extractBoardPartSides maps F.Cu footprints to T and B.Cu footprints to B', () => {
+  const pcb = `(kicad_pcb (version 20240108)
+    (footprint "Resistor_SMD:R_0603" (layer "F.Cu") (path "/root/sym-r1")
+      (property "Reference" "R1")
+    )
+    (footprint "Capacitor_SMD:C_0402" (layer "B.Cu") (path "/root/sym-c2")
+      (property "Reference" "C2")
+    )
+    (module "LED_SMD:LED_0603" (layer "B.Cu") (tstamp "legacy-d3")
+      (fp_text reference "D3" (at 0 0))
+    )
+  )`;
+  const sides = ws.extractBoardPartSides(pcb);
+  assert.equal(sides.byRef.get('R1'), 'T');
+  assert.equal(sides.byRef.get('C2'), 'B');
+  assert.equal(sides.byRef.get('D3'), 'B');
+  assert.equal(sides.byUuid.get('sym-r1'), 'T');
+  assert.equal(sides.byUuid.get('sym-c2'), 'B');
+  assert.equal(sides.byUuid.get('legacy-d3'), 'B');
+});

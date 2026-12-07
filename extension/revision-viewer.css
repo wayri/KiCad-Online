@@ -788,3 +788,9 @@ body[data-drawing-theme=light] .schematic-exclusion-outline{stroke:#7f718b}
 #filesPane .project-file-tree-row[data-kind=schematic]::before{background:#66c294;opacity:1}
 #filesPane .project-file-tree-row[data-kind=board]::before{background:#6aa9d4;opacity:1}
 #filesPane .project-file-tree-row[data-kind=report]::before{background:#e0b56e;opacity:1}
+
+#boardSideToggle[aria-pressed="true"] {
+  border-color: #d92626;
+  background: linear-gradient(135deg, rgba(217, 38, 38, 0.16) 50%, rgba(25, 113, 194, 0.16) 50%);
+  font-weight: 700;
+}

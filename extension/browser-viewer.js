@@ -203,7 +203,15 @@
   function selectBomPart(part){
     const selection=bomPartSelection(part);if(!selection)return;
     bomSelection=selection;
-    for(const [side,frame]of frames)if(side!=='base')postToFrame(frame,{type:'kicad-review:command',command:'highlight-related',selection});
+    workspaceSelection={frame:null,selection};
+    for(const [side,frame]of frames){
+      if(side==='base')continue;
+      if(side==='bom'||views.has(side)){
+        if(!postToFrame(frame,{type:'kicad-review:command',command:'highlight-related',selection}))pendingSelections.set(side,selection);
+      }else{
+        pendingSelections.set(side,selection);
+      }
+    }
   }
   function hoverBomPart(part){
     if(activeWorkspace!=='bom')return;
@@ -849,7 +857,7 @@
     if(event.data.phase==='ready'&&!workspaceTheme&&side==='head'&&['light','dark'].includes(event.data.uiTheme)&&['light','dark'].includes(event.data.drawingTheme))applyWorkspaceTheme({uiTheme:event.data.uiTheme,drawingTheme:event.data.drawingTheme,uiScale:workspaceScale!=='1'?workspaceScale:event.data.uiScale},false);
     if(event.data.phase==='ready'&&workspaceTheme)postToWindow(event.source,{type:'kicad-review:command',command:'set-theme',theme:workspaceTheme.drawingTheme,...workspaceTheme});
     else if(event.data.phase==='ready'&&workspaceScale!=='1')postToWindow(event.source,{type:'kicad-review:command',command:'set-theme',theme:event.data.drawingTheme||'dark',uiTheme:event.data.uiTheme||'dark',drawingTheme:event.data.drawingTheme||'dark',uiScale:workspaceScale});
-    if(event.data.phase==='ready'){syncDrawingReviewPanes();dispatchWorkspaceView();dispatchSearchResult();dispatchCommentLocation();dispatchSimulationProbe();if(side!=='base'&&bomAssembly)postToWindow(event.source,{type:'kicad-review:command',command:'assembly-variant',repository:request.headRepository,ref:request.head,file:new URL(frames.get(side).src).searchParams.get('file'),...bomAssembly});if(side==='bom'){if(bomMode==='3d')postToWindow(event.source,{type:'kicad-review:command',command:'workspace-view',mode:'3d'});if(bomSelection)postToWindow(event.source,{type:'kicad-review:command',command:'highlight-related',selection:bomSelection});}}
+    if(event.data.phase==='ready'){syncDrawingReviewPanes();dispatchWorkspaceView();dispatchSearchResult();dispatchCommentLocation();dispatchSimulationProbe();if(side!=='base'&&bomAssembly)postToWindow(event.source,{type:'kicad-review:command',command:'assembly-variant',repository:request.headRepository,ref:request.head,file:new URL(frames.get(side).src).searchParams.get('file'),...bomAssembly});if(side==='bom'){if(bomMode==='3d')postToWindow(event.source,{type:'kicad-review:command',command:'workspace-view',mode:'3d',...(bomSelection?{selection:bomSelection}:{})});else if(bomSelection)postToWindow(event.source,{type:'kicad-review:command',command:'highlight-related',selection:bomSelection});}}
     if(event.data.phase==='ready'&&pendingSelections.has(side)){
       const selection=pendingSelections.get(side);
       if(!pairedFile||!crossLinked||postToFrame(frames.get(side),{type:'kicad-review:command',command:'highlight-related',selection}))pendingSelections.delete(side);

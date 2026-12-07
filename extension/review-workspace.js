@@ -434,6 +434,35 @@
     }
     return null;
   }
+  function extractBoardPartSides(pcbContent){
+    const byRef=new Map(),byUuid=new Map();
+    if(typeof pcbContent!=='string'||!pcbContent)return {byRef,byUuid};
+    const diff=root.KiCadDesignDiff||(typeof require==='function'?require('./design-diff.js'):null);
+    const atom=v=>v&&typeof v==='object'&&!Array.isArray(v)?v.quoted:v;
+    if(diff?.parse){
+      try{
+        const ast=diff.parse(pcbContent);
+        for(const node of ast){
+          if(!Array.isArray(node)||(node[0]!=='footprint'&&node[0]!=='module'))continue;
+          const layerNode=node.find(c=>Array.isArray(c)&&c[0]==='layer');
+          const layer=String(atom(layerNode?.[1])||'');
+          const side=/^B\./i.test(layer)?'B':/^F\./i.test(layer)?'T':null;
+          if(!side)continue;
+          const refProp=node.find(c=>Array.isArray(c)&&((c[0]==='property'&&atom(c[1])==='Reference')||(c[0]==='fp_text'&&atom(c[1])==='reference')));
+          const ref=String(atom(refProp?.[2])||'').trim();
+          if(ref&&!ref.startsWith('#'))byRef.set(ref,side);
+          const pathNode=node.find(c=>Array.isArray(c)&&c[0]==='path');
+          const rawPath=String(atom(pathNode?.[1])||'');
+          const leaf=rawPath.split('/').filter(Boolean).at(-1);
+          if(leaf)byUuid.set(leaf,side);
+          const tedit=node.find(c=>Array.isArray(c)&&c[0]==='tstamp');
+          const ts=String(atom(tedit?.[1])||'');
+          if(ts)byUuid.set(ts,side);
+        }
+      }catch{}
+    }
+    return {byRef,byUuid};
+  }
 
   function touchNetIndex(nets, path) {
     const index=new Map();
@@ -3636,7 +3665,7 @@
           else {const match=item.kind==='part'?root.KiCadPairedReview.relatedPart(objects,item):root.KiCadPairedReview.relatedNet(netModel.nets,objects,item,currentFile());if(match.object)parts.push(match.object);else if(match.net)nets.push(match.net);else errors.push(match.error);}
         }
         const path=[...parts,...nets].find(x=>x.path===currentFile())?.path||parts[0]?.path||nets[0]?.path;if(path&&path!==currentFile())openSheet(path);
-        pinnedClasses.clear();pinnedNets.clear();selectedNet=null;highlightObjects=[...new Set(parts)];for(const n of nets)pinnedNets.set(n.id,n);selected=highlightObjects.find(o=>o.path===currentFile())||null;activeConnection=null;connectionCursor=-1;updateHighlights();renderObjects();renderNets();properties();navigation?.renderSearch();notice(errors.length?errors.filter(Boolean).join(' '):'');draw();return Boolean(parts.length||nets.length);
+        pinnedClasses.clear();pinnedNets.clear();selectedNet=null;highlightObjects=[...new Set(parts)];for(const n of nets)pinnedNets.set(n.id,n);selected=highlightObjects.find(o=>o.path===currentFile())||null;activeConnection=null;connectionCursor=-1;updateHighlights();renderObjects();renderNets();properties();navigation?.renderSearch();if(selected){if(scene){const geometry=selected.uuid?primitivesForUuids(getCanvas()?.primitives||getCanvas()?.design?.primitives||[],[selected.uuid]):[];focusSceneGeometry(geometry,selected.position,selected.reference,partBoardSide(selected));}else if(selected.position){const geometry=selected.uuid?primitivesForUuids(getCanvas()?.primitives||getCanvas()?.design?.primitives||[],[selected.uuid]):[];focusDrawingGeometry(geometry,selected.position,partBoardSide(selected),false);}}notice(errors.length?errors.filter(Boolean).join(' '):'');draw();return Boolean(parts.length||nets.length);
       }
       if(!same(selection))return highlightRelated(selection);
       const path=selection.path;if(path!==currentFile()&&model.sheets.some(s=>s.path===path))openSheet(path);refreshNets();
@@ -3669,7 +3698,12 @@
         if(path&&path!==currentFile())openSheet(path);
         pinnedClasses.clear();pinnedNets.clear();selectedNet=null;highlightObjects=result.objects.slice(0,200);for(const net of result.nets)pinnedNets.set(net.id,net);
         selected=highlightObjects.find(o=>o.path===currentFile())||null;activeConnection=null;connectionCursor=-1;
-        updateHighlights();renderObjects();renderNets();properties();navigation?.renderSearch();draw();
+        updateHighlights();renderObjects();renderNets();properties();navigation?.renderSearch();
+        if(selected){
+          if(scene){const geometry=selected.uuid?primitivesForUuids(getCanvas()?.primitives||getCanvas()?.design?.primitives||[],[selected.uuid]):[];focusSceneGeometry(geometry,selected.position,selected.reference,partBoardSide(selected));}
+          else if(selected.position){const geometry=selected.uuid?primitivesForUuids(getCanvas()?.primitives||getCanvas()?.design?.primitives||[],[selected.uuid]):[];focusDrawingGeometry(geometry,selected.position,partBoardSide(selected),false);}
+        }
+        draw();
         notice(result.errors.length?`${matched.length} related objects/networks highlighted; ${result.errors.length} mapping warnings (missing or ambiguous selections).`:'');return true;
       }
       if (selection?.kind === "net") {
@@ -3684,7 +3718,11 @@
       // to map to the opposite schematic/PCB representation.
       const sameSurface=root.KiCadPairedReview?.validSelection(selection)&&selection.kind==='part'&&selection.uuid&&(pcb?/\.(?:kicad_pcb|brd|pcbdoc)$/i.test(selection.path):/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path))
         ?objects.filter(object=>object.path===selection.path&&object.uuid===selection.uuid&&object.reference===selection.reference&&object.kind===(pcb?'footprint':'symbol')):[];
-      const result = sameSurface.length===1?{object:sameSurface[0]}:root.KiCadPairedReview?.relatedPart?.(objects,selection) || relatedFallback(objects,selection);
+      let result = sameSurface.length===1?{object:sameSurface[0]}:root.KiCadPairedReview?.relatedPart?.(objects,selection) || relatedFallback(objects,selection);
+      if(!result?.object&&selection?.kind==='part'&&selection.reference){
+        const refMatches=objects.filter(object=>object.kind===(pcb?'footprint':'symbol')&&object.reference===selection.reference);
+        if(refMatches.length===1)result={object:refMatches[0]};
+      }
       if (!result?.object) { notice(result?.error || "The related part could not be found unambiguously."); return false; }
       if(result.object.path&&result.object.path!==currentFile()&&model.sheets.some(s=>s.path===result.object.path))openSheet(result.object.path);
       notice("");pinnedNets.clear();pinnedClasses.clear();highlightObjects=[result.object];selectObject(result.object,true,true,false,true);return true;
@@ -5146,6 +5184,7 @@
       if(activeConnection?.position){const p=screen(activeConnection.position);if(p)overlay.append(svg('circle',{cx:p.x,cy:p.y,r:12,fill:'none',stroke:'#39bce5','stroke-width':3}),svg('path',{d:`M ${p.x-18} ${p.y} h 36 M ${p.x} ${p.y-18} v 36`,stroke:'#39bce5','stroke-width':1}));}
       if(commentDelta?.isActive?.())commentDelta.renderOverlay(screen);
       if(!pcb)drawSchematicNetBadges(overlay,active,canvas);
+      if(!pcb&&showBoardSides)drawSchematicBoardSideBadges(overlay,active,canvas);
       navigation?.draw(overlay,pins,screen,svg);
       drawCommentPins(note=>{const position=root.KiCadCommentFocus.anchorPosition(note.anchor);return position?screen(position):null;},activeDrawingNotes);
     }
@@ -5204,6 +5243,80 @@
       close.focus();
     }
     let boxSelectMode=false,boxSelectStart=null,boxSelectEnd=null,selectAreaButton=null;
+    let showBoardSides=false,boardPartSides=null,boardSidesPromise=null,boardSideToggle=null;
+    async function ensureBoardPartSides(){
+      if(boardPartSides)return boardPartSides;
+      if(boardSidesPromise)return boardSidesPromise;
+      boardSidesPromise=(async()=>{
+        const allFiles=[...files];
+        try{
+          const cached=await options.sharedExportCache?.(rootFile)?.files;
+          if(Array.isArray(cached))for(const f of cached)if(f&&!allFiles.some(x=>x.path===f.path))allFiles.push(f);
+        }catch{}
+        let pcbFile=allFiles.find(f=>typeof f?.content==='string'&&/\.kicad_pcb$/i.test(f.path||''));
+        if(!pcbFile&&remoteAvailable){
+          const candidates=[];
+          if(typeof options.pairedFile==='string'&&/\.kicad_pcb$/i.test(options.pairedFile))candidates.push(options.pairedFile);
+          if(/\.kicad_sch$/i.test(rootFile))candidates.push(rootFile.replace(/\.kicad_sch$/i,'.kicad_pcb'));
+          try{
+            const listing=await request(root.KiCadVSCodeContext?'project-inventory':'drawing-files',{repository,ref,file:rootFile});
+            const listed=(listing?.files||[]).map(f=>typeof f==='string'?f:f?.path).filter(p=>typeof p==='string'&&/\.kicad_pcb$/i.test(p));
+            const matched=KiCadBrowserData?.matchingDrawingPath?.(listed,rootFile);
+            if(matched&&!candidates.includes(matched))candidates.unshift(matched);
+            for(const p of listed)if(!candidates.includes(p))candidates.push(p);
+          }catch{}
+          for(const path of candidates){
+            try{
+              const res=await request('project-file',{repository,ref,file:path});
+              const content=typeof res==='string'?res:res?.content;
+              if(typeof content==='string'&&content.includes('kicad_pcb')){pcbFile={path,content};break;}
+            }catch{}
+          }
+        }
+        boardPartSides=pcbFile?extractBoardPartSides(pcbFile.content):{byRef:new Map(),byUuid:new Map()};
+        return boardPartSides;
+      })().finally(()=>{boardSidesPromise=null;});
+      return boardSidesPromise;
+    }
+    function drawSchematicBoardSideBadges(overlay,path,canvas){
+      if(!boardPartSides||(boardPartSides.byRef.size===0&&boardPartSides.byUuid.size===0))return;
+      const host=$('drawingHost'),width=host?.clientWidth||0,height=host?.clientHeight||0;
+      if(!width||!height||!canvas?.viewport?.camera)return;
+      const dark=Boolean(canvas.dark),size=15,half=size/2;
+      const layer=svg('g',{class:'schematic-board-side-badges','pointer-events':'none'});
+      const sheetParts=objects.filter(o=>o.path===path&&o.kind==='symbol'&&o.reference&&!o.reference.startsWith('#'));
+      const prims=canvas.design?.primitives||canvas.primitives||[];
+      const boxByUuid=new Map();
+      for(const p of prims){
+        const uid=p.ownerUuid||p.uuid;if(!uid||p.frame||p.hidden)continue;
+        const b=p.bbox||p.bounds;
+        if(!b||!Number.isFinite(b.x)||!Number.isFinite(b.y))continue;
+        const cur=boxByUuid.get(uid);
+        const x1=b.x,y1=b.y,x2=b.x+(b.w||0),y2=b.y+(b.h||0);
+        if(!cur)boxByUuid.set(uid,{x1,y1,x2,y2});
+        else{cur.x1=Math.min(cur.x1,x1);cur.y1=Math.min(cur.y1,y1);cur.x2=Math.max(cur.x2,x2);cur.y2=Math.max(cur.y2,y2);}
+      }
+      let count=0;
+      for(const part of sheetParts){
+        const side=(part.uuid&&boardPartSides.byUuid.get(part.uuid))||boardPartSides.byRef.get(part.reference);
+        if(!side)continue;
+        const box=part.uuid?boxByUuid.get(part.uuid):null;
+        const anchorPt=box?screen({x:box.x2,y:box.y1}):part.position?screen(part.position):null;
+        if(!anchorPt||anchorPt.x<-30||anchorPt.y<-30||anchorPt.x>width+30||anchorPt.y>height+30)continue;
+        const cx=anchorPt.x+4,cy=anchorPt.y-4;
+        const isTop=side==='T';
+        const stroke=isTop?(dark?'#ff6b6b':'#d92626'):(dark?'#4dabf7':'#1971c2');
+        const fill=isTop?(dark?'rgba(255,107,107,0.18)':'rgba(217,38,38,0.12)'):(dark?'rgba(77,171,247,0.18)':'rgba(25,113,194,0.12)');
+        const g=svg('g',{class:'board-side-badge','data-board-side':side,'data-ref':part.reference});
+        g.append(
+          svg('rect',{x:cx-half,y:cy-half,width:size,height:size,rx:2,fill,stroke,'stroke-width':1.4}),
+          Object.assign(svg('text',{x:cx,y:cy+3.5,'text-anchor':'middle',fill:stroke,'font-size':10,'font-weight':700,'font-family':'system-ui, sans-serif'}),{textContent:side})
+        );
+        layer.append(g);
+        if(++count>=1000)break;
+      }
+      if(count)overlay.append(layer);
+    }
     function setBoxSelectMode(on){
       boxSelectMode=Boolean(on)&&!pcb&&!scene;
       boxSelectStart=boxSelectEnd=null;
@@ -6390,7 +6503,20 @@
       selectAreaButton.id='selectAreaButton';selectAreaButton.title='Box-select schematic parts and wires to highlight or copy';selectAreaButton.setAttribute('aria-pressed','false');
       const copySchematicButton=button('Copy schematic',()=>copyCurrentSchematicOrSelection());
       copySchematicButton.id='copySchematicButton';copySchematicButton.title='Copy selected schematic circuit or entire sheet as KiCad S-expression';
-      $('drawingTools').append(selectAreaButton,copySchematicButton);
+      boardSideToggle=button('T/B',async()=>{
+        showBoardSides=!showBoardSides;
+        boardSideToggle.setAttribute('aria-pressed',String(showBoardSides));
+        if(showBoardSides){
+          const map=await ensureBoardPartSides();
+          if(!map.byRef.size&&!map.byUuid.size)notice('No paired PCB footprints found for Top/Bottom indicators.');
+          else notice(`Showing board side indicators (${map.byRef.size} parts: Top red T, Bottom blue B).`);
+        }
+        draw();
+      });
+      boardSideToggle.id='boardSideToggle';
+      boardSideToggle.title='Toggle Top (red T) / Bottom (blue B) board side badges on schematic parts';
+      boardSideToggle.setAttribute('aria-pressed','false');
+      $('drawingTools').append(selectAreaButton,copySchematicButton,boardSideToggle);
     }
     const bomManagerButton=button('Assembly',openBomManager);bomManagerButton.id='openBomManager';bomManagerButton.title='BoM and assembly: quantities, variants and unfinished parts';bomManagerButton.setAttribute('aria-label','Open BoM and assembly');bomManagerButton.setAttribute('data-icon','assembly');bomManagerButton.className='icon-only';bomManagerButton.disabled=!root.KiCadBomManager;
     // Core bench actions stay one click away. Camera inspection is secondary.
@@ -6834,6 +6960,6 @@
     const nearby=!constrain&&canvas.candidates?canvas.candidates({x:at.x-radius,y:at.y-radius,w:2*radius,h:2*radius}):all;
     return nearby.filter(p=>p.type!=='text'&&!p.frame&&canvas.geometryVisible?.(p)!==false&&(!p.layer||p.hole||canvas.visibleLayers.has(p.layer))&&(!canvas.focusedLayer||canvas.layerFocusMode!=='isolate'||p.hole||p.layer===canvas.focusedLayer||p.layer==='Edge.Cuts'));
   }
-  root.KiCadReviewWorkspace={mountNavigationHelp,measurementCandidates,mount,objectNetLookup,populationOverlayCache,resolveObject,savedNetFor3D,touchNetIndex,touchNetCandidates,selectionCandidates,measurement,matchesSearch,sheetTarget,sheetEntries,sheetOverviewEntries,sheetHistory,rootSheetPath,sheetPageHighlights,overviewNetLinks,composeSheetOverview,refreshSheetOverview,differentialPartner,detectProtocolGroups,classifyProtocolNet,schematicNetBadges,copperHoverMetrics,parseBusLabel,serializeSexpr,buildStoreZip,extractPartSymbol,extractPartFootprint};
+  root.KiCadReviewWorkspace={mountNavigationHelp,measurementCandidates,mount,objectNetLookup,populationOverlayCache,resolveObject,savedNetFor3D,touchNetIndex,touchNetCandidates,selectionCandidates,measurement,matchesSearch,sheetTarget,sheetEntries,sheetOverviewEntries,sheetHistory,rootSheetPath,sheetPageHighlights,overviewNetLinks,composeSheetOverview,refreshSheetOverview,differentialPartner,detectProtocolGroups,classifyProtocolNet,schematicNetBadges,copperHoverMetrics,parseBusLabel,serializeSexpr,buildStoreZip,extractPartSymbol,extractPartFootprint,extractBoardPartSides};
   if(typeof module==="object"&&module.exports)module.exports=root.KiCadReviewWorkspace;
 })(globalThis);

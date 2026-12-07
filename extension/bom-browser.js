@@ -254,8 +254,15 @@
      for(const part of group){
       const pick=refIndex>=0?make('button',part.reference||'Unnamed part'):null,entry={row,pick,cells,part};partRows.set(partKey(part),entry);
       if(!pick)continue;
-      pick.type='button';pick.addEventListener('click',()=>{selectedReferences=[];selected=entry.part;markSelected();onSelect?.(entry.part);});cells[refIndex].append(pick);
+      pick.type='button';pick.addEventListener('click',event=>{event?.stopPropagation?.();selectedReferences=[];selected=entry.part;markSelected();onSelect?.(entry.part);});cells[refIndex].append(pick);
      }
+     if(row.style)row.style.cursor='pointer';
+     row.addEventListener('click',event=>{
+      if(event.target?.closest?.('button,.bom-field-pick,a,input,select'))return;
+      const current=group.map(item=>partRows.get(partKey(item))?.part||item);
+      selected=current[0];selectedReferences=current.length>1?current:[];markSelected();
+      onSelect?.(current.length>1?{kind:'group',items:current}:current[0]);
+     });
      row.addEventListener('pointerover',event=>{
       if(event.pointerType==='touch')return;
       const entries=group.map(part=>partRows.get(partKey(part))),target=event.target.closest?.('button'),clicked=target&&entries.find(entry=>entry.pick===target);
