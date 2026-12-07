@@ -138,3 +138,65 @@ test('Schematic-to-layout cross-select resolves root-slash PCB nets and subsheet
   const netMatch = paired.relatedNet(nets, objects, { kind: 'net', path: 'sub.kicad_sch', netName: 'CLK' }, 'board.kicad_pcb');
   assert.equal(netMatch.net?.id, 'pcb:1');
 });
+
+test('buildStoreZip packages symbol, footprint, 3D model, and README into a valid ZIP archive', () => {
+  const zip = ws.buildStoreZip([
+    { name: 'R1.kicad_sym', data: '(kicad_symbol_lib (version 20231120) (symbol "Device:R"))' },
+    { name: 'R_0603.kicad_mod', data: '(footprint "Resistor_SMD:R_0603_1608Metric")' },
+    { name: 'R_0603.step', data: new Uint8Array([0x49, 0x53, 0x4f, 0x2d, 0x31, 0x30, 0x33, 0x30, 0x33]) },
+    { name: 'README.txt', data: 'Part library package for R1\n' }
+  ]);
+  assert.ok(zip instanceof Uint8Array);
+  assert.equal(zip[0], 0x50); // P
+  assert.equal(zip[1], 0x4b); // K
+  assert.equal(zip[2], 0x03);
+  assert.equal(zip[3], 0x04);
+  const text = new TextDecoder().decode(zip);
+  assert.ok(text.includes('R1.kicad_sym'));
+  assert.ok(text.includes('R_0603.kicad_mod'));
+  assert.ok(text.includes('R_0603.step'));
+  assert.ok(text.includes('README.txt'));
+  // End of central directory signature PK\x05\x06 near the end
+  let foundEocd = false;
+  for (let i = zip.length - 22; i >= Math.max(0, zip.length - 64); i--) {
+    if (zip[i] === 0x50 && zip[i + 1] === 0x4b && zip[i + 2] === 0x05 && zip[i + 3] === 0x06) {
+      foundEocd = true;
+      break;
+    }
+  }
+  assert.ok(foundEocd, 'ZIP archive must end with a valid EOCD record');
+});
+
+test('extractPartSymbol and extractPartFootprint extract standalone KiCad library files', () => {
+  const schContent = `(kicad_sch (version 20231120)
+    (lib_symbols
+      (symbol "Device:R" (property "Reference" "R") (property "Value" "R"))
+    )
+    (symbol (lib_id "Device:R") (at 50 50 0) (uuid "sym-r1")
+      (property "Reference" "R1" (at 50 48 0))
+      (property "Value" "10k" (at 50 52 0))
+      (property "Footprint" "Resistor_SMD:R_0603_1608Metric" (at 50 54 0))
+    )
+  )`;
+  const pcbContent = `(kicad_pcb (version 20240108)
+    (footprint "Resistor_SMD:R_0603_1608Metric" (layer "F.Cu") (at 10 20) (uuid "fp-r1")
+      (property "Reference" "R1")
+      (property "Value" "10k")
+      (pad "1" smd roundrect (at -0.8 0) (size 0.9 0.95) (layers "F.Cu"))
+    )
+  )`;
+  const files = [
+    { path: 'main.kicad_sch', content: schContent },
+    { path: 'board.kicad_pcb', content: pcbContent }
+  ];
+  const sym = ws.extractPartSymbol({ reference: 'R1', properties: { 'Library ID': 'Device:R' }, path: 'main.kicad_sch' }, files);
+  assert.ok(sym, 'Expected extracted symbol');
+  assert.match(sym.filename, /\.kicad_sym$/);
+  assert.match(sym.text, /^\(kicad_symbol_lib\s/);
+  assert.match(sym.text, /\(symbol "Device:R"/);
+
+  const fp = ws.extractPartFootprint({ reference: 'R1', properties: { Footprint: 'Resistor_SMD:R_0603_1608Metric' }, path: 'board.kicad_pcb' }, files);
+  assert.ok(fp, 'Expected extracted footprint');
+  assert.match(fp.filename, /\.kicad_mod$/);
+  assert.match(fp.text, /^\(footprint "Resistor_SMD:R_0603_1608Metric"/);
+});

@@ -327,6 +327,113 @@
     }
     return '('+parts.join(' ')+')';
   }
+  const CRC32_TABLE=(()=>{const t=new Uint32Array(256);for(let i=0;i<256;i++){let c=i;for(let j=0;j<8;j++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);t[i]=c>>>0;}return t;})();
+  function crc32(bytes){let c=0xffffffff;for(let i=0;i<bytes.length;i++)c=CRC32_TABLE[(c^bytes[i])&0xff]^(c>>>8);return (c^0xffffffff)>>>0;}
+  function buildStoreZip(entries){
+    const enc=new TextEncoder(),locals=[],centrals=[];
+    let offset=0;
+    for(const entry of entries){
+      const nameBytes=enc.encode(String(entry.name||'file.txt').replace(/^\/+/,''));
+      const data=entry.bytes instanceof Uint8Array?entry.bytes:enc.encode(String(entry.text??''));
+      const crc=crc32(data),size=data.byteLength;
+      const local=new Uint8Array(30+nameBytes.length);
+      const lv=new DataView(local.buffer);
+      lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x0800,true);
+      lv.setUint16(8,0,true);lv.setUint16(10,0,true);lv.setUint16(12,0,true);
+      lv.setUint32(14,crc,true);lv.setUint32(18,size,true);lv.setUint32(22,size,true);
+      lv.setUint16(26,nameBytes.length,true);lv.setUint16(28,0,true);
+      local.set(nameBytes,30);
+      locals.push(local,data);
+      const central=new Uint8Array(46+nameBytes.length);
+      const cv=new DataView(central.buffer);
+      cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);
+      cv.setUint16(8,0x0800,true);cv.setUint16(10,0,true);cv.setUint16(12,0,true);cv.setUint16(14,0,true);
+      cv.setUint32(16,crc,true);cv.setUint32(20,size,true);cv.setUint32(24,size,true);
+      cv.setUint16(28,nameBytes.length,true);cv.setUint16(30,0,true);cv.setUint16(32,0,true);
+      cv.setUint16(34,0,true);cv.setUint16(36,0,true);cv.setUint32(38,0,true);cv.setUint32(42,offset,true);
+      central.set(nameBytes,46);
+      centrals.push(central);
+      offset+=local.byteLength+size;
+    }
+    const cdSize=centrals.reduce((s,b)=>s+b.byteLength,0);
+    const eocd=new Uint8Array(22),ev=new DataView(eocd.buffer);
+    ev.setUint32(0,0x06054b50,true);ev.setUint16(4,0,true);ev.setUint16(6,0,true);
+    ev.setUint16(8,entries.length,true);ev.setUint16(10,entries.length,true);
+    ev.setUint32(12,cdSize,true);ev.setUint32(16,offset,true);ev.setUint16(20,0,true);
+    const out=new Uint8Array(offset+cdSize+22);
+    let pos=0;
+    for(const chunk of [...locals,...centrals,eocd]){out.set(chunk,pos);pos+=chunk.byteLength;}
+    return out;
+  }
+  function safeExportName(raw,fallback='part'){
+    const cleaned=String(raw||'').replace(/[^A-Za-z0-9._-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,80);
+    return cleaned||fallback;
+  }
+  function extractPartSymbol(part,allFiles){
+    const diff=root.KiCadDesignDiff||(typeof require==='function'?require('./design-diff.js'):null);
+    if(!part||!diff?.parse)return null;
+    const atom=v=>v&&typeof v==='object'&&!Array.isArray(v)?v.quoted:v;
+    const libId=part.saved?.library?.id||part.properties?.['Library ID']||part.properties?.lib_id||null;
+    const ref=part.reference||null;
+    const schFiles=(allFiles||[]).filter(f=>typeof f?.content==='string'&&/\.kicad_sch$/i.test(f.path||''));
+    let targetLibId=libId;
+    const parsedCache=[];
+    for(const f of schFiles){
+      try{
+        const ast=diff.parse(f.content);
+        parsedCache.push(ast);
+        if(!targetLibId&&ref){
+          for(const node of ast){
+            if(!Array.isArray(node)||node[0]!=='symbol')continue;
+            const refProp=node.find(c=>Array.isArray(c)&&c[0]==='property'&&atom(c[1])==='Reference');
+            if(atom(refProp?.[2])===ref){
+              const lid=node.find(c=>Array.isArray(c)&&c[0]==='lib_id');
+              if(lid?.[1]){targetLibId=String(atom(lid[1]));break;}
+            }
+          }
+        }
+      }catch{}
+    }
+    if(!targetLibId)return null;
+    const shortName=targetLibId.includes(':')?targetLibId.split(':').slice(1).join(':'):targetLibId;
+    for(const ast of parsedCache){
+      const libSyms=ast.find(n=>Array.isArray(n)&&n[0]==='lib_symbols');
+      if(!libSyms)continue;
+      const symDef=libSyms.find(n=>Array.isArray(n)&&n[0]==='symbol'&&(String(atom(n[1]))===targetLibId||String(atom(n[1]))===shortName));
+      if(symDef){
+        const text=`(kicad_symbol_lib\n  (version 20231120)\n  (generator "kicad-online")\n  ${serializeSexpr(symDef)}\n)\n`;
+        return {filename:safeExportName(shortName||part.reference||'symbol','symbol')+'.kicad_sym',libId:targetLibId,text};
+      }
+    }
+    return null;
+  }
+  function extractPartFootprint(part,allFiles){
+    const diff=root.KiCadDesignDiff||(typeof require==='function'?require('./design-diff.js'):null);
+    if(!part)return null;
+    const atom=v=>v&&typeof v==='object'&&!Array.isArray(v)?v.quoted:v;
+    const fpName=part.properties?.Footprint||part.properties?.['Footprint']||part.reference||'footprint';
+    if(part.kind==='footprint'&&Array.isArray(part.saved?.tree)){
+      return {filename:safeExportName(fpName.split(':').at(-1)||part.reference,'footprint')+'.kicad_mod',text:serializeSexpr(part.saved.tree)+'\n',tree:part.saved.tree};
+    }
+    if(!diff?.parse)return null;
+    const ref=part.reference||null;
+    const pcbFiles=(allFiles||[]).filter(f=>typeof f?.content==='string'&&/\.kicad_pcb$/i.test(f.path||''));
+    for(const f of pcbFiles){
+      try{
+        const ast=diff.parse(f.content);
+        for(const node of ast){
+          if(!Array.isArray(node)||node[0]!=='footprint')continue;
+          const refProp=node.find(c=>Array.isArray(c)&&((c[0]==='property'&&atom(c[1])==='Reference')||(c[0]==='fp_text'&&atom(c[1])==='reference')));
+          const nodeRef=atom(refProp?.[2]);
+          if((ref&&nodeRef===ref)||(part.uuid&&atom(node.find(c=>Array.isArray(c)&&c[0]==='uuid')?.[1])===part.uuid)){
+            const name=String(atom(node[1])||fpName).split(':').at(-1);
+            return {filename:safeExportName(name||ref,'footprint')+'.kicad_mod',text:serializeSexpr(node)+'\n',tree:node,pcbContent:f.content};
+          }
+        }
+      }catch{}
+    }
+    return null;
+  }
 
   function touchNetIndex(nets, path) {
     const index=new Map();
@@ -5034,6 +5141,7 @@
       if(commentMarkersVisible)for(const note of activeDrawingNotes)if(note.anchor.area)areaRect(note.anchor.area,severityColors[note.severity||'info'],note.id);
       if(editor?.anchor.area&&editor.anchor.file===active&&!$('commentEditor').hidden)areaRect(editor.anchor.area,'#218bd0');
       if(areaStart&&areaEnd){try{areaRect(KiCadReviewTools.area(areaStart,areaEnd),'#218bd0');}catch{}}
+      if(boxSelectStart&&boxSelectEnd){const a=screen(boxSelectStart),b=screen(boxSelectEnd);if(a&&b)overlay.append(svg('rect',{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y),fill:'rgba(121,215,192,0.14)',stroke:'#79d7c0','stroke-width':1.5,'stroke-dasharray':'5 3'}));}
 
       if(activeConnection?.position){const p=screen(activeConnection.position);if(p)overlay.append(svg('circle',{cx:p.x,cy:p.y,r:12,fill:'none',stroke:'#39bce5','stroke-width':3}),svg('path',{d:`M ${p.x-18} ${p.y} h 36 M ${p.x} ${p.y-18} v 36`,stroke:'#39bce5','stroke-width':1}));}
       if(commentDelta?.isActive?.())commentDelta.renderOverlay(screen);
@@ -5095,6 +5203,190 @@
       if(!pinFunctionsDialog.open)pinFunctionsDialog.showModal();
       close.focus();
     }
+    let boxSelectMode=false,boxSelectStart=null,boxSelectEnd=null,selectAreaButton=null;
+    function setBoxSelectMode(on){
+      boxSelectMode=Boolean(on)&&!pcb&&!scene;
+      boxSelectStart=boxSelectEnd=null;
+      if(boxSelectMode){if(commentMode)setCommentMode(null);if(measureMode)$('measureButton').click();}
+      selectAreaButton?.setAttribute('aria-pressed',String(boxSelectMode));
+      getCanvas()?.canvas.classList?.toggle('box-select-mode',boxSelectMode);
+      if(boxSelectMode)notice('Drag a box on the schematic to select parts and wires, then click Copy schematic or press Ctrl+C.');
+      draw();
+    }
+    function selectObjectsInBox(a,b){
+      if(!a||!b)return 0;
+      const minX=Math.min(a.x,b.x),maxX=Math.max(a.x,b.x),minY=Math.min(a.y,b.y),maxY=Math.max(a.y,b.y);
+      if(maxX-minX<0.1&&maxY-minY<0.1)return 0;
+      const path=currentFile(),matched=[];
+      const inside=pt=>pt&&Number.isFinite(pt.x)&&Number.isFinite(pt.y)&&pt.x>=minX&&pt.x<=maxX&&pt.y>=minY&&pt.y<=maxY;
+      for(const o of objects){
+        if(o.path!==path)continue;
+        if(inside(o.position)){matched.push(o);continue;}
+        const pList=o.uuid?primitivesForUuids(getCanvas()?.primitives||[],[o.uuid]):[];
+        if(pList.some(p=>inside(p.start)||inside(p.end)||inside(p.connectPoint)||(Array.isArray(p.points)&&p.points.some(inside))))matched.push(o);
+      }
+      if(!matched.length){notice('No schematic objects found inside the selected box.');return 0;}
+      pinnedNets.clear();pinnedClasses.clear();selectedNet=null;
+      highlightObjects=matched.slice(0,200);
+      selected=highlightObjects.find(o=>o.kind==='symbol')||highlightObjects[0]||null;
+      updateHighlights();renderObjects();properties();draw();
+      notice(`Selected ${highlightObjects.length} schematic object${highlightObjects.length===1?'':'s'} — click Copy schematic or press Ctrl+C to copy.`);
+      return highlightObjects.length;
+    }
+    function downloadBinaryFile(filename,bytes,mime='application/octet-stream'){
+      const blob=new Blob([bytes],{type:mime});
+      const a=make('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+    }
+    function allProjectFilesForExport(){
+      const map=new Map();
+      for(const f of files||[])if(f?.path&&typeof f.content==='string')map.set(f.path,f);
+      for(const f of companionSchematic?.files||[])if(f?.path&&typeof f.content==='string'&&!map.has(f.path))map.set(f.path,f);
+      return [...map.values()];
+    }
+    async function extractPart3DModelForPart(part){
+      const allFiles=allProjectFilesForExport();
+      const fp=extractPartFootprint(part,allFiles);
+      const atom=v=>v&&typeof v==='object'&&!Array.isArray(v)?v.quoted:v;
+      const modelNode=fp?.tree?.find?.(c=>Array.isArray(c)&&c[0]==='model');
+      const rawPath=modelNode?String(atom(modelNode[1])||''):'';
+      if(!rawPath)return null;
+      const cleanName=rawPath.replace(/\\/g,'/').split('/').at(-1)||'model.step';
+      const mime=/\.wrl$/i.test(cleanName)?'model/vrml':'model/step';
+      const pcbFile=allFiles.find(f=>/\.kicad_pcb$/i.test(f.path));
+      if(pcbFile?.content&&root.KiCadEmbeddedModels?.extract){
+        try{
+          const embedded=root.KiCadEmbeddedModels.extract(pcbFile.content)||[];
+          const match=embedded.find(e=>e.name===cleanName||rawPath.endsWith(e.name));
+          if(match){const bytes=await root.KiCadEmbeddedModels.decode(match);return {filename:safeExportName(cleanName,'model.step'),bytes,mime};}
+        }catch{}
+      }
+      const stripped=rawPath.replace(/^\$\{[^}]+\}\/?/,'').replace(/\\/g,'/');
+      const loaded=allFiles.find(f=>f.path===stripped||f.path.endsWith('/'+cleanName)||f.path===cleanName);
+      if(loaded&&typeof loaded.content==='string'){
+        return {filename:safeExportName(cleanName,'model.step'),bytes:new TextEncoder().encode(loaded.content),mime};
+      }
+      if(typeof options.loadModelAsset==='function'){
+        try{
+          const asset=await options.loadModelAsset(stripped)||await options.loadModelAsset(cleanName);
+          if(asset instanceof Uint8Array)return {filename:safeExportName(cleanName,'model.step'),bytes:asset,mime};
+          if(asset?.bytes instanceof Uint8Array)return {filename:safeExportName(cleanName,'model.step'),bytes:asset.bytes,mime};
+          if(typeof asset==='string')return {filename:safeExportName(cleanName,'model.step'),bytes:new TextEncoder().encode(asset),mime};
+        }catch{}
+      }
+      return null;
+    }
+    async function downloadPartAsset(part,kind){
+      const allFiles=allProjectFilesForExport();
+      const label=part?.reference||part?.label||'part';
+      if(kind==='symbol'){
+        const sym=extractPartSymbol(part,allFiles);
+        if(!sym){notice(`Symbol library definition for ${label} is not loaded in this view. Open the schematic to download its .kicad_sym.`);return false;}
+        downloadBinaryFile(sym.filename,new TextEncoder().encode(sym.text),'text/plain;charset=utf-8');
+        notice(`Downloaded symbol ${sym.filename}.`);return true;
+      }
+      if(kind==='footprint'){
+        const fp=extractPartFootprint(part,allFiles);
+        if(!fp){notice(`Footprint definition for ${label} is not loaded in this view. Open the PCB layout to download its .kicad_mod.`);return false;}
+        downloadBinaryFile(fp.filename,new TextEncoder().encode(fp.text),'text/plain;charset=utf-8');
+        notice(`Downloaded footprint ${fp.filename}.`);return true;
+      }
+      if(kind==='model3d'){
+        const model3d=await extractPart3DModelForPart(part);
+        if(!model3d){notice(`No embedded or repository 3D model file was found for ${label}.`);return false;}
+        downloadBinaryFile(model3d.filename,model3d.bytes,model3d.mime);
+        notice(`Downloaded 3D model ${model3d.filename}.`);return true;
+      }
+      if(kind==='library'){
+        const sym=extractPartSymbol(part,allFiles);
+        const fp=extractPartFootprint(part,allFiles);
+        const model3d=await extractPart3DModelForPart(part);
+        const entries=[],included=[],missing=[];
+        if(sym){entries.push({name:sym.filename,text:sym.text});included.push('Symbol: '+sym.filename);}else missing.push('Symbol (.kicad_sym not in loaded schematic)');
+        if(fp){entries.push({name:fp.filename,text:fp.text});included.push('Footprint: '+fp.filename);}else missing.push('Footprint (.kicad_mod not in loaded PCB)');
+        if(model3d){entries.push({name:model3d.filename,bytes:model3d.bytes});included.push('3D Model: '+model3d.filename);}else missing.push('3D Model (not embedded or present in repository)');
+        if(!entries.length){notice(`No symbol, footprint, or 3D model files are loaded for ${label}.`);return false;}
+        const readme=`KiCad Online Part Library Package\nPart: ${label}${part?.properties?.Value?' ('+part.properties.Value+')':''}\n\nIncluded:\n${included.map(s=>'- '+s).join('\n')}\n${missing.length?'\nNot available in current loaded view:\n'+missing.map(s=>'- '+s).join('\n')+'\n':''}`;
+        entries.push({name:'README.txt',text:readme});
+        const zipBytes=buildStoreZip(entries);
+        const zipName=safeExportName(`${label}${part?.properties?.Value?'_'+part.properties.Value:''}_library`,'part_library')+'.zip';
+        downloadBinaryFile(zipName,zipBytes,'application/zip');
+        notice(`Downloaded part library ${zipName} (${included.length}/3 assets included).`);return true;
+      }
+      return false;
+    }
+    function appendPartDownloadSubmenu(holder,part){
+      if(!part||!['symbol','footprint','pad','pin'].includes(part.kind))return;
+      const resolvedPart=part.kind==='pad'?objects.find(o=>o.path===part.path&&o.id===part.parentId)||part:part;
+      const sub=make('details');sub.className='viewer-context-submenu viewer-context-divider';
+      const sum=make('summary','Download part assets');
+      sub.append(sum);
+      const items=make('div');items.className='viewer-context-submenu-list';
+      items.append(
+        button('Download symbol (.kicad_sym)',()=>{holder.hidden=true;void downloadPartAsset(resolvedPart,'symbol');}),
+        button('Download footprint (.kicad_mod)',()=>{holder.hidden=true;void downloadPartAsset(resolvedPart,'footprint');}),
+        button('Download 3D model (.step / .wrl)',()=>{holder.hidden=true;void downloadPartAsset(resolvedPart,'model3d');}),
+        button('Download part library (All 3 · ZIP)',()=>{holder.hidden=true;void downloadPartAsset(resolvedPart,'library');})
+      );
+      sub.append(items);holder.append(sub);
+    }
+    function positionContextMenu(holder,clientX,clientY){
+      holder.hidden=false;
+      const menuBounds=holder.getBoundingClientRect();
+      holder.style.left=Math.max(8,Math.min(clientX,innerWidth-menuBounds.width-8))+"px";
+      holder.style.top=Math.max(8,Math.min(clientY,innerHeight-menuBounds.height-8))+"px";
+    }
+    function open3DContextMenu(record,event,helpers={}){
+      const holder=$('objectMenu');holder.replaceChildren();
+      const picked=record?resolveObject(objects,currentFile(),record):null;
+      const pickedPart=picked?.kind==='pad'?objects.find(o=>o.path===picked.path&&o.id===picked.parentId)||picked:picked;
+      const pickedNet=record?savedNetFor3D(netModel.nets,currentFile(),record):null;
+      const titleText=pickedPart?.reference||picked?.label||(pickedNet?'Net '+netDisplayName(pickedNet):record?.ref||record?.name||'3D Board');
+      const subParts=[pickedPart?.properties?.Value,pickedPart?.properties?.Footprint?.split(':').at(-1),pickedNet?netDisplayName(pickedNet):null,record?.layer].filter(Boolean);
+      const header=make('div');header.className='viewer-context-header';
+      header.append(Object.assign(make('strong',titleText),{className:'viewer-context-title'}));
+      if(subParts.length)header.append(Object.assign(make('small',subParts.join(' · ')),{className:'viewer-context-subtitle'}));
+      holder.append(header);
+      if(picked){
+        holder.append(
+          button('Inspect properties',()=>{selectObject(picked);inspector('properties',undefined,true);holder.hidden=true;}),
+          button('Focus in 3D',()=>{helpers.focus?.();holder.hidden=true;}),
+          button('Open Cross-Probe (P)',()=>{selectObject(picked);holder.hidden=true;openSelectedProbe();})
+        );
+      }else if(helpers.focus){
+        holder.append(button('Focus point in 3D',()=>{helpers.focus?.();holder.hidden=true;}));
+      }
+      if(pickedNet){
+        const netBtn=button('Highlight net '+netDisplayName(pickedNet),()=>{selectNet(pickedNet,false,true,undefined,false);holder.hidden=true;});
+        if(picked)netBtn.className='viewer-context-divider';
+        holder.append(netBtn,button('Inspect net properties',()=>{selectNet(pickedNet,false,false,false,false);inspector('properties',undefined,true);holder.hidden=true;}));
+        const dp=pairForNet(pickedNet);
+        if(dp)holder.append(button('Highlight differential pair',()=>{pinnedNets.set(pickedNet.id,pickedNet);pinnedNets.set(dp.id,dp);updateHighlights();renderNets();emitHighlightGroup();holder.hidden=true;}));
+        const proto=protocolForNet(pickedNet);
+        if(proto)holder.append(button(`Highlight ${proto.label} (${proto.nets.length} nets)`,()=>{for(const n of proto.nets)if(pinnedNets.size<200)pinnedNets.set(n.id,n);updateHighlights();renderNets();emitHighlightGroup();holder.hidden=true;}));
+      }
+      if(pickedPart){
+        const copyBtn=button('Copy reference',()=>{copySelectionText(pickedPart.reference||titleText,'reference');holder.hidden=true;});
+        copyBtn.className='viewer-context-divider';
+        holder.append(copyBtn,button('Copy part (KiCad S-expr)',()=>{copySelectedPart(pickedPart);holder.hidden=true;}));
+        appendPartDownloadSubmenu(holder,pickedPart);
+      }
+      if(commentingEnabled&&!options.bomCompanion&&record){
+        const comment=button('Comment on '+titleText,()=>{comment3D(record);holder.hidden=true;});
+        comment.className='viewer-context-divider';holder.append(comment);
+      }
+      const unselectAction=button('Unselect',()=>{clearSelection();holder.hidden=true;});
+      unselectAction.className='viewer-context-divider';
+      holder.append(unselectAction,button('Clear highlights',()=>{clearHighlights();holder.hidden=true;}));
+      positionContextMenu(holder,event?.clientX??120,event?.clientY??120);
+    }
+    function copyCurrentSchematicOrSelection(){
+      if(highlightObjects.length||highlightedNets().length){copySelectedCircuit();return;}
+      const fileEntry=files.find(f=>f.path===currentFile());
+      if(fileEntry?.content){copySelectionText(fileEntry.content,`schematic ${currentFile()}`);return;}
+      if(selected){copySelectedPart(selected);return;}
+      notice('No schematic content available to copy.');
+    }
     function menu(event) {
       event.preventDefault(); if (scene || rightDown?.moved) return;
       const at = point(event), canvas = getCanvas(); if (!at) return;
@@ -5107,8 +5399,13 @@
       const targetAnchor=terminal?anchor(at,{...terminal.object,reference:terminal.object.reference+'.'+terminal.pinNumber,kind:nearest.kind==='pad'?'pad':'pin',uuid:nearest.uuid||terminal.object.uuid}):pickedNet&&!event.shiftKey?KiCadReviewComments.normalizeAnchor({...anchor(at,{kind:'drawing'}),kind:'net',netName:pickedNet.name,...(pickedNet.id?.length<=200?{objectId:pickedNet.id}:{})}):anchor(at,picked||{kind:nearest?.kind||'drawing',...(nearest?.uuid?{uuid:nearest.uuid}:{})});
       const targetName=terminal?terminal.object.reference+'.'+terminal.pinNumber:pickedNet&&!event.shiftKey?'net '+netDisplayName(pickedNet):picked?.reference||picked?.label||nearest?.kind||'this point';
       const holder = $("objectMenu"); holder.replaceChildren();
+      const targetPart=picked?.kind==='pad'?objects.find(o=>o.path===picked.path&&o.id===picked.parentId)||picked:picked;
+      const header=make('div');header.className='viewer-context-header';
       const contextTitle=make('strong',targetName==='this point'?'Drawing':targetName);
-      contextTitle.className='viewer-context-title';holder.append(contextTitle);
+      contextTitle.className='viewer-context-title';header.append(contextTitle);
+      const subBits=[targetPart?.properties?.Value,targetPart?.properties?.Footprint?.split(':').at(-1),pickedNet&&targetName!=='net '+netDisplayName(pickedNet)?netDisplayName(pickedNet):null].filter(Boolean);
+      if(subBits.length)header.append(Object.assign(make('small',subBits.join(' · ')),{className:'viewer-context-subtitle'}));
+      holder.append(header);
       for(const link of drawingLinks(event))holder.append(button(link.kind==='sheet'?'Go to page '+link.page:'Open '+link.target,()=>{holder.hidden=true;followTextLink(link);}));
       if (picked) {holder.append(button("Inspect properties",()=>{selectObject(picked);inspector("properties",undefined,true);holder.hidden=true;}),button("Focus object",()=>{focus(picked.position || at);holder.hidden=true;}));}
       if(pcb&&['track','arc','segment'].includes(nearest?.kind)){
@@ -5125,6 +5422,15 @@
         }
       }
       if(pickedNet)holder.append(button("Inspect net properties",()=>{selectNet(pickedNet,false,false,false,false);inspector('properties',undefined,true);holder.hidden=true;}),button("Highlight "+pickedNet.name,()=>{selectNet(pickedNet,false,true,undefined,false);holder.hidden=true;}));
+      if(!pcb){
+        const copySchBtn=button(highlightObjects.length||highlightedNets().length?'Copy selected circuit':'Copy schematic',()=>{holder.hidden=true;copyCurrentSchematicOrSelection();});
+        copySchBtn.className='viewer-context-divider';
+        holder.append(copySchBtn,button(boxSelectMode?'Exit box select':'Select area (box select)',()=>{holder.hidden=true;setBoxSelectMode(!boxSelectMode);}));
+      }else if(targetPart){
+        const copyBtn=button('Copy part (KiCad S-expr)',()=>{holder.hidden=true;copySelectedPart(targetPart);});
+        copyBtn.className='viewer-context-divider';holder.append(copyBtn);
+      }
+      if(targetPart)appendPartDownloadSubmenu(holder,targetPart);
       if(commentingEnabled&&!options.bomCompanion){
         const comment=button('Comment on '+targetName,()=>{editComment(null,targetAnchor);holder.hidden=true;});
         comment.className='viewer-context-divider';holder.append(comment);
@@ -5135,7 +5441,7 @@
       unselectAction.className='viewer-context-divider';
       holder.append(unselectAction,button('Clear highlights',()=>{clearHighlights();holder.hidden=true;}));
       if (picked?.kind === "sheet") holder.append(button("Open subsheet",()=>{openSubsheet(picked);holder.hidden=true;}));
-      holder.hidden=false;const menuBounds=holder.getBoundingClientRect();holder.style.left=Math.max(8,Math.min(event.clientX,innerWidth-menuBounds.width-8))+"px";holder.style.top=Math.max(8,Math.min(event.clientY,innerHeight-menuBounds.height-8))+"px";
+      positionContextMenu(holder,event.clientX,event.clientY);
     }
     function openSubsheet(item = selected) {
       if(pcb||item?.kind!=='sheet')return;
@@ -5340,9 +5646,9 @@
         if(measurePoints.length===required)rememberMeasurement(angleMode?'angle':'distance');
         $('measurementStatus').textContent=angleMode?(measurePoints.length===1?'Choose the angle vertex.':measurePoints.length===2?'Choose the second arm endpoint.':''):'Choose the second measurement point.';draw();
       };
-      const down=(event)=>{if(measureMode&&event.pointerType==='touch'){event.preventDefault();event.stopImmediatePropagation();measurementTouches.add(event.pointerId);if(measurementTouches.size>1||touchAborted){touchAborted=true;measureTouch=null;lens?.hide();return;}suppressTouchClickUntil=0;measureTouch=event.pointerId;canvas.canvas.setPointerCapture?.(event.pointerId);const at=rulerPoint(event);if(at&&magnifierToggle.checked)lens?.show(event,at,$('rulerSnapStatus').textContent);return;}if(event.button===0&&commentMode==='area'){event.preventDefault();event.stopImmediatePropagation();areaStart=point(event);areaEnd=areaStart;canvas.canvas.setPointerCapture?.(event.pointerId);draw();}else if(event.button===2)rightDown={x:event.clientX,y:event.clientY,moved:false};};
-      const move=(event)=>{if(measureTouch!==null&&event.pointerId!==measureTouch)return;pointerWorld=point(event);if(measureMode&&event.buttons!==2&&event.buttons!==4){const at=rulerPoint(event);if(at){measurePreview=measurePoints.length&&measurePoints.length<($('rulerKind').value==='angle'?3:2)?at:null;draw();if(measureTouch===event.pointerId){if(magnifierToggle.checked)lens?.show(event,at,$('rulerSnapStatus').textContent);else lens?.hide();}}}if(areaStart&&commentMode==='area'){areaEnd=point(event);draw();}if(rightDown&&event.buttons===2&&Math.hypot(event.clientX-rightDown.x,event.clientY-rightDown.y)>4)rightDown.moved=true;};
-      const up=(event)=>{if(measurementTouches.has(event.pointerId)){measurementTouches.delete(event.pointerId);if(touchAborted){event.preventDefault();event.stopImmediatePropagation();lens?.hide();if(!measurementTouches.size)touchAborted=false;return;}}if(measureTouch===event.pointerId){measureTouch=null;canvas.canvas.releasePointerCapture?.(event.pointerId);lens?.hide();if(measureMode){pick(event);suppressTouchClickUntil=Date.now()+400;}return;}if(!areaStart||commentMode!=='area')return;event.preventDefault();event.stopImmediatePropagation();const a=areaStart,b=point(event);canvas.canvas.releasePointerCapture?.(event.pointerId);ignoreClick=true;try{const area=KiCadReviewTools.area(a,b);setCommentMode(null);editComment(null,{...anchor({x:area.x+area.width/2,y:area.y+area.height/2},null),area});}catch(error){areaStart=areaEnd=null;commentStatus(error.message,true);draw();}};
+      const down=(event)=>{if(measureMode&&event.pointerType==='touch'){event.preventDefault();event.stopImmediatePropagation();measurementTouches.add(event.pointerId);if(measurementTouches.size>1||touchAborted){touchAborted=true;measureTouch=null;lens?.hide();return;}suppressTouchClickUntil=0;measureTouch=event.pointerId;canvas.canvas.setPointerCapture?.(event.pointerId);const at=rulerPoint(event);if(at&&magnifierToggle.checked)lens?.show(event,at,$('rulerSnapStatus').textContent);return;}if(event.button===0&&boxSelectMode&&!pcb&&!scene){event.preventDefault();event.stopImmediatePropagation();boxSelectStart=point(event);boxSelectEnd=boxSelectStart;canvas.canvas.setPointerCapture?.(event.pointerId);draw();return;}if(event.button===0&&commentMode==='area'){event.preventDefault();event.stopImmediatePropagation();areaStart=point(event);areaEnd=areaStart;canvas.canvas.setPointerCapture?.(event.pointerId);draw();}else if(event.button===2)rightDown={x:event.clientX,y:event.clientY,moved:false};};
+      const move=(event)=>{if(measureTouch!==null&&event.pointerId!==measureTouch)return;pointerWorld=point(event);if(measureMode&&event.buttons!==2&&event.buttons!==4){const at=rulerPoint(event);if(at){measurePreview=measurePoints.length&&measurePoints.length<($('rulerKind').value==='angle'?3:2)?at:null;draw();if(measureTouch===event.pointerId){if(magnifierToggle.checked)lens?.show(event,at,$('rulerSnapStatus').textContent);else lens?.hide();}}}if(boxSelectStart&&boxSelectMode){boxSelectEnd=point(event);draw();}if(areaStart&&commentMode==='area'){areaEnd=point(event);draw();}if(rightDown&&event.buttons===2&&Math.hypot(event.clientX-rightDown.x,event.clientY-rightDown.y)>4)rightDown.moved=true;};
+      const up=(event)=>{if(measurementTouches.has(event.pointerId)){measurementTouches.delete(event.pointerId);if(touchAborted){event.preventDefault();event.stopImmediatePropagation();lens?.hide();if(!measurementTouches.size)touchAborted=false;return;}}if(measureTouch===event.pointerId){measureTouch=null;canvas.canvas.releasePointerCapture?.(event.pointerId);lens?.hide();if(measureMode){pick(event);suppressTouchClickUntil=Date.now()+400;}return;}if(boxSelectStart&&boxSelectMode){event.preventDefault();event.stopImmediatePropagation();const a=boxSelectStart,b=point(event);boxSelectStart=boxSelectEnd=null;canvas.canvas.releasePointerCapture?.(event.pointerId);ignoreClick=true;selectObjectsInBox(a,b);setBoxSelectMode(false);return;}if(!areaStart||commentMode!=='area')return;event.preventDefault();event.stopImmediatePropagation();const a=areaStart,b=point(event);canvas.canvas.releasePointerCapture?.(event.pointerId);ignoreClick=true;try{const area=KiCadReviewTools.area(a,b);setCommentMode(null);editComment(null,{...anchor({x:area.x+area.width/2,y:area.y+area.height/2},null),area});}catch(error){areaStart=areaEnd=null;commentStatus(error.message,true);draw();}};
       const leave=()=>{if(measureTouch!==null)return;lens?.hide();pointerWorld=null;if(measureMode&&measurePoints.length<($('rulerKind').value==='angle'?3:2)){measurePreview=rulerSnap=null;$("rulerSnapStatus").textContent="Move over the drawing to preview";draw();}};
       const cancel=()=>{measurementTouches.clear();touchAborted=false;measureTouch=null;lens?.hide();measurePreview=null;rulerSnap=null;areaStart=areaEnd=null;ignoreClick=false;draw();};
       let hoverFrame=null,hoverEvent=null,hoverOwner=null;
@@ -6079,6 +6385,13 @@
     }
 
     const downloadDrawingButton=button('Download',openDrawingDownload);downloadDrawingButton.id='downloadDrawing';downloadDrawingButton.title='Download project, selected files, interactive PDF or PNG';downloadDrawingButton.setAttribute('aria-label','Download project or drawing');downloadDrawingButton.setAttribute('aria-haspopup','dialog');downloadDrawingButton.setAttribute('data-icon','download');downloadDrawingButton.className='icon-only';$('drawingTools').append(downloadDrawingButton);
+    if(!pcb){
+      selectAreaButton=button('Select',()=>setBoxSelectMode(!boxSelectMode));
+      selectAreaButton.id='selectAreaButton';selectAreaButton.title='Box-select schematic parts and wires to highlight or copy';selectAreaButton.setAttribute('aria-pressed','false');
+      const copySchematicButton=button('Copy schematic',()=>copyCurrentSchematicOrSelection());
+      copySchematicButton.id='copySchematicButton';copySchematicButton.title='Copy selected schematic circuit or entire sheet as KiCad S-expression';
+      $('drawingTools').append(selectAreaButton,copySchematicButton);
+    }
     const bomManagerButton=button('Assembly',openBomManager);bomManagerButton.id='openBomManager';bomManagerButton.title='BoM and assembly: quantities, variants and unfinished parts';bomManagerButton.setAttribute('aria-label','Open BoM and assembly');bomManagerButton.setAttribute('data-icon','assembly');bomManagerButton.className='icon-only';bomManagerButton.disabled=!root.KiCadBomManager;
     // Core bench actions stay one click away. Camera inspection is secondary.
     $('drawingTools').insertBefore(bomManagerButton,$('drawingTools').firstChild);$('drawingTools').insertBefore(testpointButton,bomManagerButton.nextSibling);$('drawingTools').insertBefore(highlightTestpoints,testpointButton.nextSibling);
@@ -6108,7 +6421,7 @@
     const reviewKeydown=event=>{
       if(event.key==='Escape'&&traceImpedanceView?.cancelPick()){event.preventDefault();return;}
       if(event.defaultPrevented||event.repeat||event.isComposing||event.composedPath().some(node=>node?.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(node?.tagName||'')))return;
-      if(event.key==='Escape'){if(!extraControls.hidden){event.preventDefault();dismissViewOptions(true);return;}if(navigationHelp?.isOpen()){event.preventDefault();navigationHelp.close();return;}if(scene?.measurementState?.().mode)scene.setMeasurementMode(false);$('objectMenu').hidden=true;extraControls.hidden=companionChooser.hidden=true;controlsButton.setAttribute('aria-expanded','false');document.body?.classList?.remove('drawing-focused');try{root.parent?.postMessage({type:'kicad-review:focus',focused:false},location.origin);}catch{}focusCaption('Focus view');if(commentMode)setCommentMode(null);if(selectedNet||pinnedNets.size||pinnedClasses.size||highlightObjects.length||testpointHighlight)clearHighlights();if(measureMode)$('measureButton').click();return;}
+      if(event.key==='Escape'){if(boxSelectMode){event.preventDefault();setBoxSelectMode(false);return;}if(!extraControls.hidden){event.preventDefault();dismissViewOptions(true);return;}if(navigationHelp?.isOpen()){event.preventDefault();navigationHelp.close();return;}if(scene?.measurementState?.().mode)scene.setMeasurementMode(false);$('objectMenu').hidden=true;extraControls.hidden=companionChooser.hidden=true;controlsButton.setAttribute('aria-expanded','false');document.body?.classList?.remove('drawing-focused');try{root.parent?.postMessage({type:'kicad-review:focus',focused:false},location.origin);}catch{}focusCaption('Focus view');if(commentMode)setCommentMode(null);if(selectedNet||pinnedNets.size||pinnedClasses.size||highlightObjects.length||testpointHighlight)clearHighlights();if(measureMode)$('measureButton').click();return;}
       if(event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='f'&&!event.altKey&&!event.metaKey){event.preventDefault();const focused=document.body?.classList?.toggle('drawing-focused');focusCaption(focused?'Restore controls':'Focus view');try{root.parent?.postMessage({type:'kicad-review:focus',focused:Boolean(focused)},location.origin);}catch{}if(!rightDockApi){showNavigator(false);hideInspector();}return;}
       if(event.altKey&&!event.ctrlKey&&!event.metaKey&&!pcb&&!scene&&['ArrowLeft','ArrowRight','Home'].includes(event.key)){event.preventDefault();if(event.key==='Home')homeSheet();else historySheet(event.key==='ArrowLeft'?-1:1);return;}
       if(event.altKey&&event.key==='ArrowUp'&&!event.ctrlKey&&!event.metaKey&&!pcb&&!scene){event.preventDefault();parentSheet();return;}
@@ -6472,7 +6785,7 @@
       if(messageUrl)chatPanel?.focusMessage?.(messageUrl);
       return true;
     }
-    return {commentingEnabled,revealProjectComment,setMountingFilter,getMountingFilter:()=>objectVisibility.mounting,openRightTab(tab,sub){if(tab!=='comments'||commentingEnabled)rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,highlightComparison(path,uuids,focusUuid,comparisonColor=false,variantLabels=[],changeKind='removed'){const ids=new Set(uuids);if(comparisonColor){comparisonChangeKind=changeKind;comparisonObjects=objects.filter(object=>object.path===path&&ids.has(object.uuid));comparisonVariantLabels=new Map(variantLabels.filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&['added','removed'].includes(entry[1])));variants();updateHighlights();draw();return;}pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focus=highlightObjects.find(o=>o.uuid===focusUuid);if(focus)selectObject(focus,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,refreshVariantInstance(){if(!pcb&&KiCadDesignModel.isNativeVariantId(variant)){updateVariantObjects(variant);variants();}},enableSimulationProbes,attachCanvas,clearDrawingHover:()=>attach?.clearHover(),draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,
+    return {commentingEnabled,revealProjectComment,setMountingFilter,getMountingFilter:()=>objectVisibility.mounting,openRightTab(tab,sub){if(tab!=='comments'||commentingEnabled)rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,open3DContextMenu,downloadPartAsset,highlightComparison(path,uuids,focusUuid,comparisonColor=false,variantLabels=[],changeKind='removed'){const ids=new Set(uuids);if(comparisonColor){comparisonChangeKind=changeKind;comparisonObjects=objects.filter(object=>object.path===path&&ids.has(object.uuid));comparisonVariantLabels=new Map(variantLabels.filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&['added','removed'].includes(entry[1])));variants();updateHighlights();draw();return;}pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focus=highlightObjects.find(o=>o.uuid===focusUuid);if(focus)selectObject(focus,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,refreshVariantInstance(){if(!pcb&&KiCadDesignModel.isNativeVariantId(variant)){updateVariantObjects(variant);variants();}},enableSimulationProbes,attachCanvas,clearDrawingHover:()=>attach?.clearHover(),draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,
       overviewNetworks(){refreshNets(true);return netModel.busNets?netModel.nets.concat(netModel.busNets):netModel.nets;},overviewSheets(){const hier=effectiveSheetHierarchy();return sheetOverviewEntries(hier.sheets,hier.links);},
       overviewSelection(path,instanceId){if(pcb){const matches=pcbHighlightedSheetMatches();const hit=matches.has(path);const inv=hit?getBlockInventory(path,null):null;const hiPartIds=new Set(highlightObjects.map(o=>o.id));if(selected?.kind==='footprint')hiPartIds.add(selected.id);const partUuids=inv?inv.parts.filter(p=>hiPartIds.has(p.id)).map(p=>p.uuid).filter(Boolean):[];const netIds=hit?(matches.get(path)||[]).map(n=>n.id):(partUuids.length?['__parts__']:[]);return {netIds:netIds.length?netIds:(hit?['__parts__']:[]),instanceIds:[],limits:[],uuids:partUuids,mode:highlightedNets().length?highlightMode:'bright',netActive:highlightedNets().length>0};}const graph=overviewConnectivity();return {netIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path&&(!instanceId||m.instanceId===instanceId)).map(m=>m.net.id))]:(netSheetMatches().get(path)||[]).map(n=>n.id),instanceIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path).map(m=>m.instanceId))]:[],limits:graph?.limits||[],uuids:highlightObjects.filter(o=>o.path===path).map(o=>o.uuid).filter(Boolean),mode:highlightMode,netActive:graph?graph.active:netSheetMatches().size>0};},
       selectOverviewNet(path,uuid,instanceId,multi=$('multiHighlight').checked,origin=null){const matches=netModel.nets.filter(n=>n.path===path&&n.uuids.includes(uuid));if(matches.length===1){selectNet(matches[0],false,multi,multi,false,instanceId,origin);return true;}return false;},
@@ -6521,6 +6834,6 @@
     const nearby=!constrain&&canvas.candidates?canvas.candidates({x:at.x-radius,y:at.y-radius,w:2*radius,h:2*radius}):all;
     return nearby.filter(p=>p.type!=='text'&&!p.frame&&canvas.geometryVisible?.(p)!==false&&(!p.layer||p.hole||canvas.visibleLayers.has(p.layer))&&(!canvas.focusedLayer||canvas.layerFocusMode!=='isolate'||p.hole||p.layer===canvas.focusedLayer||p.layer==='Edge.Cuts'));
   }
-  root.KiCadReviewWorkspace={mountNavigationHelp,measurementCandidates,mount,objectNetLookup,populationOverlayCache,resolveObject,savedNetFor3D,touchNetIndex,touchNetCandidates,selectionCandidates,measurement,matchesSearch,sheetTarget,sheetEntries,sheetOverviewEntries,sheetHistory,rootSheetPath,sheetPageHighlights,overviewNetLinks,composeSheetOverview,refreshSheetOverview,differentialPartner,detectProtocolGroups,classifyProtocolNet,schematicNetBadges,copperHoverMetrics,parseBusLabel,serializeSexpr};
+  root.KiCadReviewWorkspace={mountNavigationHelp,measurementCandidates,mount,objectNetLookup,populationOverlayCache,resolveObject,savedNetFor3D,touchNetIndex,touchNetCandidates,selectionCandidates,measurement,matchesSearch,sheetTarget,sheetEntries,sheetOverviewEntries,sheetHistory,rootSheetPath,sheetPageHighlights,overviewNetLinks,composeSheetOverview,refreshSheetOverview,differentialPartner,detectProtocolGroups,classifyProtocolNet,schematicNetBadges,copperHoverMetrics,parseBusLabel,serializeSexpr,buildStoreZip,extractPartSymbol,extractPartFootprint};
   if(typeof module==="object"&&module.exports)module.exports=root.KiCadReviewWorkspace;
 })(globalThis);

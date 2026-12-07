@@ -1370,11 +1370,33 @@ export function mountBoard3D(container, source, options = {}) {
   });
   function contextMenu(event) {
     if(dcProbeMode){event.preventDefault?.();return;}
-    event.preventDefault?.();if(measuring)return;pick(event,false); if (!selected) return;
+    event.preventDefault?.();if(measuring)return;pick(event,false);
+    if (typeof options.onContextMenu === "function") {
+      menu.hidden = true;
+      options.onContextMenu(selected?.record || null, event, {
+        focus: selected ? () => { controls.target.copy(selected.point); controls.update(); } : null,
+        point: selected?.point || null
+      });
+      return;
+    }
+    if (!selected) return;
     menu.replaceChildren();
-    const actions = [["Focus object", () => { controls.target.copy(selected.point); controls.update(); }],
+    const header = document.createElement("div");
+    header.style.cssText = "padding:6px 10px;border-bottom:1px solid var(--border);margin-bottom:4px";
+    const title = document.createElement("strong");
+    title.style.cssText = "display:block;font-size:12px;color:var(--ink)";
+    title.textContent = selected.record.ref || selected.record.name || "Object";
+    header.append(title);
+    if (selected.record.value || selected.record.net || selected.record.layer) {
+      const sub = document.createElement("small");
+      sub.style.cssText = "display:block;font-size:10px;color:var(--muted)";
+      sub.textContent = [selected.record.value, selected.record.net, selected.record.layer].filter(Boolean).join(" · ");
+      header.append(sub);
+    }
+    menu.append(header);
+    const actions = [["Focus in 3D", () => { controls.target.copy(selected.point); controls.update(); }],
       ["Copy reference", () => navigator.clipboard.writeText(selected.record.ref || selected.record.name || "")]];
-    if (typeof options.onInspect === "function") actions.unshift(["Properties", () => options.onInspect(selected.record)]);
+    if (typeof options.onInspect === "function") actions.unshift(["Inspect properties", () => options.onInspect(selected.record)]);
     if (typeof options.onComment === "function") actions.push(["Comment on object", () => options.onComment(selected.record)]);
     for (const [label, handler] of actions) {
       const button = document.createElement("button"); button.textContent = label; button.type = "button";
