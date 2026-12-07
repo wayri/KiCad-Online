@@ -720,14 +720,19 @@
     if(pairedFile){pairView(mode==='base'?'companion':mode==='head'?'main':'both');return;}
     comparisonMode=mode;
     comparison.dataset.mode=mode;
-    const slider=mode==='slider';
-    syncDrawingReviewPanes(slider);
+    const slider=mode==='slider',diffMode=mode==='diff';
+    syncDrawingReviewPanes(slider||diffMode);
     comparison.classList.toggle("single", mode !== "compare");
     $('comparisonDivider').hidden=$('comparisonWipe').hidden=!slider;
-    if(slider){linked=true;relayView('head','base');}
+    if($('comparisonDiffBar'))$('comparisonDiffBar').hidden=!diffMode;
+    if(slider||diffMode){linked=true;relayView('head','base');}
+    if(diffMode){
+      if(!changes)loadChanges();
+      sendComparisonHighlights('base');sendComparisonHighlights('head');
+    }
     const link=$('linkComparisonViews');
     if(link){
-      link.hidden=mode!=="compare";
+      link.hidden=!["compare","diff"].includes(mode);
       link.setAttribute('aria-pressed',String(linked));
       link.classList.toggle('active',linked);
     }
@@ -909,22 +914,32 @@
       pendingSelections.set(target,event.data.selection);
     }
   });
+  function updateDiffLegend(){
+    if(!$('diffAddedCount')||!changes)return;
+    let added=0,removed=0,modified=0;
+    for(const c of changes.changes){if(c.status==='added')added++;else if(c.status==='removed')removed++;else if(c.status==='modified')modified++;}
+    $('diffAddedCount').textContent=`+${added} Added`;
+    $('diffRemovedCount').textContent=`−${removed} Removed`;
+    $('diffModifiedCount').textContent=`~${modified} Modified`;
+  }
   function sendComparisonHighlights(side){
-    if(!changes||!['slider','compare','base','head'].includes(comparisonMode))return;
+    if(!changes||!['slider','compare','diff','base','head'].includes(comparisonMode))return;
+    updateDiffLegend();
     const frame=frames.get(side),view=views.get(side);
     if(!frame||!view)return;
     const file=normalizedFile(side,view.file),key=side==='base'?'before':'after';
     const changeKind=side==='base'?'removed':'added';
-    const ids=new Set();
+    const ids=new Set(),modIds=new Set();
     for(const change of changes.changes){
-      if(change.status!==changeKind||change.path!==file||!change[key]?.uuid||change[key].uuid.length>128)continue;
-      ids.add(change[key].uuid);
-      if(ids.size===200)break;
+      if(change.path!==file||!change[key]?.uuid||change[key].uuid.length>128)continue;
+      if(change.status===changeKind&&ids.size<200)ids.add(change[key].uuid);
+      else if(change.status==='modified'&&modIds.size<200)modIds.add(change[key].uuid);
     }
     const variantLabels=variantChanges.filter(change=>change[key]).map(change=>[change.label,change.status]);
-    const signature=JSON.stringify([view.file,changeKind,[...ids],variantLabels]);
+    const colorDiffMode=comparisonMode==='diff';
+    const signature=JSON.stringify([view.file,changeKind,[...ids],[...modIds],variantLabels,colorDiffMode]);
     if(frame.dataset.comparisonHighlights===signature)return;
-    if(postToFrame(frame,{type:'kicad-review:command',command:'comparison-highlight',file:view.file,uuids:[...ids],comparisonColor:true,changeKind,variantLabels}))frame.dataset.comparisonHighlights=signature;
+    if(postToFrame(frame,{type:'kicad-review:command',command:'comparison-highlight',file:view.file,uuids:[...ids],modifiedUuids:[...modIds],comparisonColor:true,colorDiffMode,changeKind,variantLabels}))frame.dataset.comparisonHighlights=signature;
   }
   function focusChange(change) {
     if (comparisonMode!=='slider'&&change.before && !change.after) setMode("base");
@@ -1112,7 +1127,7 @@
         ["Old","revision-datum","base"],
         ["New","revision-review","head"]
       ];
-      if(!["added","removed"].includes(request.status))modes.splice(1,0,["Slider","compare","slider"]);
+      if(!["added","removed"].includes(request.status))modes.splice(1,0,["Slider","compare","slider"],["Color diff","design-delta","diff"]);
       for (const [label, icon, mode] of modes) {
         control(label, icon, () => setMode(mode), mode);
       }
@@ -1136,7 +1151,23 @@
       });
       button.id='toggleComparisonChanges';
       button.setAttribute("aria-expanded", "false"); button.setAttribute("aria-controls", "changesPanel");
-      setMode(request.status==='removed'?'base':request.status==='added'?'head':initialComparison==='slider'?'slider':'compare');
+      setMode(request.status==='removed'?'base':request.status==='added'?'head':initialComparison==='slider'?'slider':initialComparison==='diff'?'diff':'compare');
+      const diffOpacity=$('diffOpacity');
+      if(diffOpacity){
+        const setDiffLayer=layer=>{
+          comparison.dataset.diffLayer=layer;
+          for(const [id,val]of [['diffShowBoth','both'],['diffShowBase','base'],['diffShowHead','head']]){
+            const b=$(id);if(b){b.classList.toggle('active',layer===val);b.setAttribute('aria-pressed',String(layer===val));}
+          }
+        };
+        diffOpacity.addEventListener('input',()=>{
+          comparison.style.setProperty('--diff-head-opacity',String(Number(diffOpacity.value)/100));
+          setDiffLayer('both');
+        });
+        $('diffShowBoth')?.addEventListener('click',()=>setDiffLayer('both'));
+        $('diffShowBase')?.addEventListener('click',()=>setDiffLayer('base'));
+        $('diffShowHead')?.addEventListener('click',()=>setDiffLayer('head'));
+      }
       const position=$('comparisonPosition'),grip=$('comparisonGrip');
       const setPosition=percent=>{
         position.value=String(percent);

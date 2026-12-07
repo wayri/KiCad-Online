@@ -1736,7 +1736,7 @@
       if(msg.command==='refresh-comments'){workspace.refreshComments?.();return;}
       if(msg.command==='hover-bom-part'&&bomCompanion){workspace.hoverBomPart?.(msg.selection);return;}
       if(msg.command==='highlight-related'){related(msg.selection);return;}
-      if(msg.command==='comparison-highlight'){if(msg.file===currentFile()&&Array.isArray(msg.uuids)&&msg.uuids.length<=200&&msg.uuids.every(v=>typeof v==='string'&&v.length<=128)&&(!msg.focusUuid||typeof msg.focusUuid==='string'&&msg.focusUuid.length<=128))workspace.highlightComparison?.(msg.file,msg.uuids,msg.focusUuid,msg.comparisonColor===true,Array.isArray(msg.variantLabels)?msg.variantLabels.slice(0,200):[],msg.changeKind==='added'?'added':'removed');return;}
+      if(msg.command==='comparison-highlight'){if(msg.file===currentFile()&&Array.isArray(msg.uuids)&&msg.uuids.length<=200&&msg.uuids.every(v=>typeof v==='string'&&v.length<=128)&&(!msg.focusUuid||typeof msg.focusUuid==='string'&&msg.focusUuid.length<=128)){const modUuids=Array.isArray(msg.modifiedUuids)&&msg.modifiedUuids.length<=200&&msg.modifiedUuids.every(v=>typeof v==='string'&&v.length<=128)?msg.modifiedUuids:[];workspace.highlightComparison?.(msg.file,msg.uuids,msg.focusUuid,msg.comparisonColor===true,Array.isArray(msg.variantLabels)?msg.variantLabels.slice(0,200):[],msg.changeKind==='added'?'added':'removed',modUuids,msg.colorDiffMode===true);}return;}
       if(msg.command==='fit-drawing'&&scene){scene.fit?.();return;}
       if(scene)return;
 

@@ -1034,7 +1034,7 @@
       return testpointPaths.get(path)||[];
     }
     let programmaticPick=false;
-    let comparisonObjects=[],comparisonChangeKind='removed';
+    let comparisonObjects=[],comparisonModifiedObjects=[],comparisonChangeKind='removed',comparisonDiffOverlay=false;
     let comparisonVariantLabels=new Map();
     let navigation=null,highlightObjects=[],pinnedNets=new Map(),pinnedClasses=new Map(),connectionCursor=-1,activeConnection=null,classConfig=null;
     let sheetMatchCache=null,hierarchySignature='',netModel={nets:[],warnings:[]}, selectedNet=null, netFilterObject=null, navigatorTab="parts", netSource=null,followedNet=null,overviewCache=null,localNetCache=null;
@@ -5201,6 +5201,7 @@
       if(commentDelta?.isActive?.())commentDelta.renderOverlay(screen);
       if(!pcb)drawSchematicNetBadges(overlay,active,canvas);
       if(!pcb&&showBoardSides)drawSchematicBoardSideBadges(overlay,active,canvas);
+      if(comparisonObjects.length||comparisonModifiedObjects.length)drawComparisonDiffOverlay(overlay,active,canvas);
       navigation?.draw(overlay,pins,screen,svg);
       drawCommentPins(note=>{const position=root.KiCadCommentFocus.anchorPosition(note.anchor);return position?screen(position):null;},activeDrawingNotes);
     }
@@ -5332,6 +5333,53 @@
         if(++count>=1000)break;
       }
       if(count)overlay.append(layer);
+    }
+    function drawComparisonDiffOverlay(overlay,path,canvas){
+      const host=$('drawingHost'),width=host?.clientWidth||0,height=host?.clientHeight||0;
+      if(!width||!height||!canvas?.viewport?.camera)return;
+      const prims=canvas.design?.primitives||canvas.primitives||[];
+      const boxByUuid=new Map();
+      for(const p of prims){
+        const uid=p.ownerUuid||p.uuid;if(!uid||p.frame||p.hidden)continue;
+        const b=p.bbox||p.bounds;
+        if(!b||!Number.isFinite(b.x)||!Number.isFinite(b.y))continue;
+        const cur=boxByUuid.get(uid);
+        const x1=b.x,y1=b.y,x2=b.x+(b.w||0),y2=b.y+(b.h||0);
+        if(!cur)boxByUuid.set(uid,{x1,y1,x2,y2});
+        else{cur.x1=Math.min(cur.x1,x1);cur.y1=Math.min(cur.y1,y1);cur.x2=Math.max(cur.x2,x2);cur.y2=Math.max(cur.y2,y2);}
+      }
+      const layer=svg('g',{class:'comparison-diff-overlay','pointer-events':'none'});
+      const drawItem=(obj,kind)=>{
+        if(obj.path!==path)return;
+        const isAdd=kind==='added',isMod=kind==='modified';
+        const stroke=isAdd?'#22c55e':isMod?'#f59e0b':'#ef4444';
+        const fillAlpha=comparisonDiffOverlay?0.22:0.11;
+        const fill=isAdd?`rgba(34,197,94,${fillAlpha})`:isMod?`rgba(245,158,11,${fillAlpha})`:`rgba(239,68,68,${fillAlpha})`;
+        const box=obj.uuid?boxByUuid.get(obj.uuid):null;
+        if(box){
+          const a=screen({x:box.x1,y:box.y1}),b=screen({x:box.x2,y:box.y2});
+          if(!a||!b)return;
+          const x=Math.min(a.x,b.x)-4,y=Math.min(a.y,b.y)-4,w=Math.max(12,Math.abs(b.x-a.x)+8),h=Math.max(12,Math.abs(b.y-a.y)+8);
+          if(x+w<-20||y+h<-20||x>width+20||y>height+20)return;
+          const g=svg('g',{'data-diff-kind':kind});
+          g.append(svg('rect',{x,y,width:w,height:h,rx:3,fill,stroke,'stroke-width':comparisonDiffOverlay?2:1.4,'stroke-dasharray':isMod?'4 2':'none'}));
+          if(comparisonDiffOverlay){
+            const tag=isAdd?'+':isMod?'~':'−';
+            g.append(
+              svg('rect',{x:x-1,y:y-13,width:14,height:13,rx:2,fill:stroke}),
+              Object.assign(svg('text',{x:x+6,y:y-3.5,'text-anchor':'middle',fill:'#ffffff','font-size':10,'font-weight':700,'font-family':'system-ui, sans-serif'}),{textContent:tag})
+            );
+          }
+          layer.append(g);
+        }else if(obj.position){
+          const p=screen(obj.position);
+          if(!p||p.x<-20||p.y<-20||p.x>width+20||p.y>height+20)return;
+          layer.append(svg('circle',{cx:p.x,cy:p.y,r:comparisonDiffOverlay?10:7,fill,stroke,'stroke-width':comparisonDiffOverlay?2:1.4,'data-diff-kind':kind}));
+        }
+      };
+      for(const obj of comparisonObjects.slice(0,200))drawItem(obj,comparisonChangeKind);
+      for(const obj of comparisonModifiedObjects.slice(0,200))drawItem(obj,'modified');
+      if(layer.childNodes.length)overlay.append(layer);
     }
     function setBoxSelectMode(on){
       boxSelectMode=Boolean(on)&&!pcb&&!scene;
@@ -6927,7 +6975,7 @@
       if(messageUrl)chatPanel?.focusMessage?.(messageUrl);
       return true;
     }
-    return {commentingEnabled,revealProjectComment,setMountingFilter,getMountingFilter:()=>objectVisibility.mounting,openRightTab(tab,sub){if(tab!=='comments'||commentingEnabled)rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,open3DContextMenu,downloadPartAsset,highlightComparison(path,uuids,focusUuid,comparisonColor=false,variantLabels=[],changeKind='removed'){const ids=new Set(uuids);if(comparisonColor){comparisonChangeKind=changeKind;comparisonObjects=objects.filter(object=>object.path===path&&ids.has(object.uuid));comparisonVariantLabels=new Map(variantLabels.filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&['added','removed'].includes(entry[1])));variants();updateHighlights();draw();return;}pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focus=highlightObjects.find(o=>o.uuid===focusUuid);if(focus)selectObject(focus,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,refreshVariantInstance(){if(!pcb&&KiCadDesignModel.isNativeVariantId(variant)){updateVariantObjects(variant);variants();}},enableSimulationProbes,attachCanvas,clearDrawingHover:()=>attach?.clearHover(),draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,
+    return {commentingEnabled,revealProjectComment,setMountingFilter,getMountingFilter:()=>objectVisibility.mounting,openRightTab(tab,sub){if(tab!=='comments'||commentingEnabled)rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,open3DContextMenu,downloadPartAsset,highlightComparison(path,uuids,focusUuid,comparisonColor=false,variantLabels=[],changeKind='removed',modifiedUuids=[],colorDiffMode=false){const ids=new Set(uuids),modIds=new Set(modifiedUuids||[]);if(comparisonColor){comparisonChangeKind=changeKind;comparisonDiffOverlay=Boolean(colorDiffMode);comparisonObjects=objects.filter(object=>object.path===path&&ids.has(object.uuid));comparisonModifiedObjects=objects.filter(object=>object.path===path&&modIds.has(object.uuid));comparisonVariantLabels=new Map(variantLabels.filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&['added','removed'].includes(entry[1])));variants();updateHighlights();draw();return;}comparisonModifiedObjects=[];comparisonDiffOverlay=false;pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focus=highlightObjects.find(o=>o.uuid===focusUuid);if(focus)selectObject(focus,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,refreshVariantInstance(){if(!pcb&&KiCadDesignModel.isNativeVariantId(variant)){updateVariantObjects(variant);variants();}},enableSimulationProbes,attachCanvas,clearDrawingHover:()=>attach?.clearHover(),draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,
       overviewNetworks(){refreshNets(true);return netModel.busNets?netModel.nets.concat(netModel.busNets):netModel.nets;},overviewSheets(){const hier=effectiveSheetHierarchy();return sheetOverviewEntries(hier.sheets,hier.links);},
       overviewSelection(path,instanceId){if(pcb){const matches=pcbHighlightedSheetMatches();const hit=matches.has(path);const inv=hit?getBlockInventory(path,null):null;const hiPartIds=new Set(highlightObjects.map(o=>o.id));if(selected?.kind==='footprint')hiPartIds.add(selected.id);const partUuids=inv?inv.parts.filter(p=>hiPartIds.has(p.id)).map(p=>p.uuid).filter(Boolean):[];const netIds=hit?(matches.get(path)||[]).map(n=>n.id):(partUuids.length?['__parts__']:[]);return {netIds:netIds.length?netIds:(hit?['__parts__']:[]),instanceIds:[],limits:[],uuids:partUuids,mode:highlightedNets().length?highlightMode:'bright',netActive:highlightedNets().length>0};}const graph=overviewConnectivity();return {netIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path&&(!instanceId||m.instanceId===instanceId)).map(m=>m.net.id))]:(netSheetMatches().get(path)||[]).map(n=>n.id),instanceIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path).map(m=>m.instanceId))]:[],limits:graph?.limits||[],uuids:highlightObjects.filter(o=>o.path===path).map(o=>o.uuid).filter(Boolean),mode:highlightMode,netActive:graph?graph.active:netSheetMatches().size>0};},
       selectOverviewNet(path,uuid,instanceId,multi=$('multiHighlight').checked,origin=null){const matches=netModel.nets.filter(n=>n.path===path&&n.uuids.includes(uuid));if(matches.length===1){selectNet(matches[0],false,multi,multi,false,instanceId,origin);return true;}return false;},
