@@ -221,3 +221,46 @@ test('extractBoardPartSides maps F.Cu footprints to T and B.Cu footprints to B',
   assert.equal(sides.byUuid.get('sym-c2'), 'B');
   assert.equal(sides.byUuid.get('legacy-d3'), 'B');
 });
+
+test('bom-analytics extracts Top/Bottom assembly split, drill table, via specs, trace width buckets, and density', () => {
+  const analytics = require('../bom-analytics.js');
+  const pcb = `(kicad_pcb (version 20240108)
+    (general (thickness 1.6))
+    (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+    (net 1 "VCC") (net 2 "GND")
+    (gr_rect (start 0 0) (end 50 40) (layer "Edge.Cuts"))
+    (footprint "R_0603" (layer "F.Cu") (at 10 10)
+      (property "Reference" "R1")
+      (pad "1" smd roundrect (at -0.8 0) (size 0.9 0.9) (layers "F.Cu"))
+      (pad "2" smd roundrect (at 0.8 0) (size 0.9 0.9) (layers "F.Cu"))
+    )
+    (footprint "C_0603" (layer "B.Cu") (at 20 20)
+      (property "Reference" "C1")
+      (pad "1" smd roundrect (at -0.8 0) (size 0.9 0.9) (layers "B.Cu"))
+    )
+    (footprint "Conn_PinHeader" (layer "F.Cu") (at 30 15)
+      (property "Reference" "J1")
+      (pad "1" thru_hole circle (at 0 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu"))
+    )
+    (via (at 15 15) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))
+    (via micro (at 16 16) (size 0.3) (drill 0.15) (layers "F.Cu" "B.Cu") (net 1))
+    (segment (start 0 0) (end 10 0) (width 0.15) (layer "F.Cu") (net 1))
+    (segment (start 0 5) (end 10 5) (width 0.8) (layer "F.Cu") (net 2))
+  )`;
+  const res = analytics.board(pcb);
+  assert.equal(res.sideCounts.frontFootprints, 2);
+  assert.equal(res.sideCounts.backFootprints, 1);
+  assert.equal(res.sideCounts.frontSmd, 1);
+  assert.equal(res.sideCounts.backSmd, 1);
+  assert.equal(res.sideCounts.frontThru, 1);
+  assert.equal(res.viaKinds.through, 1);
+  assert.equal(res.viaKinds.micro, 1);
+  assert.equal(res.minDrillMm, 0.15);
+  assert.ok(Math.abs(res.minAnnularRingMm - 0.075) < 1e-6);
+  assert.equal(res.drillTable.length, 3);
+  assert.equal(res.viaSpecs.length, 2);
+  assert.equal(res.widestTracks[0].widthMm, 0.8);
+  assert.equal(res.traceWidthBuckets.length, 2);
+  assert.equal(res.envelopeAreaMm2, 2000);
+  assert.ok(res.density && Math.abs(res.density.footprintsPerCm2 - 3 / 20) < 1e-6);
+});

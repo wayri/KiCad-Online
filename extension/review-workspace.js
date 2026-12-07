@@ -3895,10 +3895,26 @@
         try{
           const kind=pcb?'footprint':'symbol';
           const bom=api.bom(sourceObjects.filter(object=>object.kind===kind));
-          const tally=new Map();
-          for(const part of bom.parts){const name=part.properties?.Footprint||part.properties?.['Library ID']||'Unspecified';tally.set(name,(tally.get(name)||0)+1);}
+          const tally=new Map(),prefixMap=new Map();
+          const prefixCategory={R:'Resistors',C:'Capacitors',L:'Inductors',U:'ICs / Modules',IC:'ICs',D:'Diodes / LEDs',LED:'LEDs',Q:'Transistors',J:'Connectors',P:'Connectors / Headers',CN:'Connectors',CON:'Connectors',TP:'Testpoints',FB:'Ferrite beads',F:'Fuses',Y:'Crystals / Oscillators',X:'Crystals / Oscillators',SW:'Switches',S:'Switches',T:'Transformers',K:'Relays',H:'Mounting holes',MH:'Mounting holes',FID:'Fiducials',BT:'Batteries',RV:'Varistors',TVS:'TVS diodes'};
+          for(const part of bom.parts){
+            const name=part.properties?.Footprint||part.properties?.['Library ID']||'Unspecified';
+            tally.set(name,(tally.get(name)||0)+1);
+            const rawRef=String(part.reference||'').trim();
+            if(rawRef&&!rawRef.startsWith('#')){
+              const pref=(rawRef.match(/^[A-Za-z]+/)?.[0]||'Other').toUpperCase();
+              const row=prefixMap.get(pref)||{prefix:pref,category:prefixCategory[pref]||'Other components',total:0,fitted:0,dnp:0};
+              row.total++;if(part.populated===false)row.dnp++;else row.fitted++;
+              prefixMap.set(pref,row);
+            }
+          }
+          refreshNets();
+          const detectedProtocols=detectProtocolGroups(netModel.nets,activePath);
+          const protocolSummary=(detectedProtocols?.groups||[]).slice(0,30).map(g=>({label:g.label,protocol:g.protocol,instance:g.instance||'',nets:g.nets.length}));
           report.bom={kind,total:bom.total,fitted:bom.fitted,dnp:bom.dnp,excluded:bom.excluded,
             groupCount:bom.groups.length,fittedGroups:bom.groups.filter(group=>group.populated).length,footprints:[...tally].sort((a,b)=>b[1]-a[1]).slice(0,12),
+            refPrefixes:[...prefixMap.values()].sort((a,b)=>b.total-a.total||a.prefix.localeCompare(b.prefix)).slice(0,25),
+            protocols:protocolSummary,
             groups:[...bom.groups].sort((a,b)=>b.parts.length-a.parts.length).slice(0,200).map(({value,footprint,populated,parts})=>({value,footprint,populated,count:parts.length})),
             csv:bom.eligible?api.csv(bom):''};
         }catch(error){report.bomError=error.message;}

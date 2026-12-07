@@ -7,7 +7,7 @@
   const number=value=>Number.isFinite(value)?numberFormat.format(value):'—';
   const fine=value=>Number.isFinite(value)?fineFormat.format(value):'—';
   const unit=(value,suffix)=>Number.isFinite(value)?number(value)+' '+suffix:'—';
-  let renderer=null,downloadURL=null;
+  let renderer=null,downloadURL=null,jsonDownloadURL=null;
   const status=message=>{$('status').hidden=!message;$('status').textContent=message||'';};
   function section(id,title){
     const panel=make('section',undefined,'report-section'),heading=make('div',undefined,'section-heading');
@@ -222,11 +222,52 @@
     if(board?.unfilledZoneCount)checks.push(number(board.unfilledZoneCount)+' copper zones without saved fill');
     if(board?.placementCount)checks.push(number(board.placementCount)+' footprint origins to verify');
     if(board&&!stackup?.layers.length)checks.push('no saved physical stackup');
+    if(Number.isFinite(board?.minDrillMm)&&board.minDrillMm<0.2)checks.push('minimum drill '+fine(board.minDrillMm)+' mm (< 0.2 mm standard fab)');
+    if(Number.isFinite(board?.minAnnularRingMm)&&board.minAnnularRingMm<0.1)checks.push('minimum via annular ring '+fine(board.minAnnularRingMm)+' mm (< 0.1 mm)');
+    if(board?.sideCounts?.backSmd>0&&board?.sideCounts?.frontSmd>0)checks.push('double-sided SMT ('+number(board.sideCounts.frontSmd)+' Top / '+number(board.sideCounts.backSmd)+' Bottom)');
     card('Design review',checks.length?'Review '+checks.join(', ')+'.':
       board?'Review the saved geometry alongside the project’s KiCad DRC report.':'Open the associated PCB to check saved fill, placement, and stackup.',
-      board?.unfilledZoneCount?'#unfilled-zones':board?.placementCount?'#placement-candidates':stackup?.layers.length?'#stackup':'#overview',
-      board?.unfilledZoneCount?'Inspect unfilled zones':board?.placementCount?'Inspect footprint origins':stackup?.layers.length?'Inspect stackup':'Open board overview');
+      board?.unfilledZoneCount?'#unfilled-zones':board?.placementCount?'#placement-candidates':(Number.isFinite(board?.minDrillMm)&&board.minDrillMm<0.2)?'#fabrication':stackup?.layers.length?'#stackup':'#overview',
+      board?.unfilledZoneCount?'Inspect unfilled zones':board?.placementCount?'Inspect footprint origins':(Number.isFinite(board?.minDrillMm)&&board.minDrillMm<0.2)?'Inspect drills & vias':stackup?.layers.length?'Inspect stackup':'Open board overview');
     panel.append(grid);
+  }
+  function fabricationView(data){
+    const reportSection=section('fabrication','Drills, vias & assembly'),{panel}=reportSection;
+    const board=data.board;
+    if(!board){panel.append(make('p',data.boardError||'Open Analytics from the associated PCB to view drill, via, and assembly breakdowns.','muted'));return;}
+    const sc=board.sideCounts||{};
+    const vk=board.viaKinds||{};
+    const drillHits=(board.drillTable||[]).reduce((sum,d)=>sum+d.count,0);
+    metrics(panel,[
+      ['Top footprints (F.Cu)',number(sc.frontFootprints)],
+      ['Bottom footprints (B.Cu)',number(sc.backFootprints)],
+      ['Top / Bottom SMT',number(sc.frontSmd)+' / '+number(sc.backSmd)],
+      ['Top / Bottom THT',number(sc.frontThru)+' / '+number(sc.backThru)],
+      ['Total drill hits',number(drillHits)],
+      ['Unique drill sizes',number((board.drillTable||[]).length)],
+      ['Min drill diameter',Number.isFinite(board.minDrillMm)?fine(board.minDrillMm)+' mm':'—'],
+      ['Min via annular ring',Number.isFinite(board.minAnnularRingMm)?fine(board.minAnnularRingMm)+' mm':'—'],
+      ['Through / Blind / Micro vias',`${number(vk.through||0)} / ${number(vk.blind||0)} / ${number(vk.micro||0)}`]
+    ]);
+    const layout=make('div',undefined,'report-columns'),drillsCol=make('div'),viasCol=make('div');
+    layout.append(drillsCol,viasCol);panel.append(layout);
+    drillsCol.append(make('h3','Drill table'));
+    if((board.drillTable||[]).length){
+      table(drillsCol,['Diameter (mm)','Plating','Source','Hits'],
+        board.drillTable.slice(0,40).map(d=>[fine(d.diameterMm),d.plated?'PTH':'NPTH',d.source,number(d.count)]),[0,3]);
+    }else drillsCol.append(make('p','No drilled pads or vias found.','muted'));
+    viasCol.append(make('h3','Via specifications'));
+    if((board.viaSpecs||[]).length){
+      table(viasCol,['Pad (mm)','Drill (mm)','Annular ring (mm)','Type','Count'],
+        board.viaSpecs.slice(0,30).map(v=>[fine(v.sizeMm),fine(v.drillMm),fine(v.annularRingMm),v.kind,number(v.count)]),[0,1,2,4]);
+    }else viasCol.append(make('p','No vias found in saved PCB.','muted'));
+    if((board.traceWidthBuckets||[]).length){
+      panel.append(make('h3','Trace width distribution'));
+      const totalLen=board.traceWidthBuckets.reduce((s,b)=>s+b.lengthMm,0)||1;
+      table(panel,['Width band','Segments / arcs','Length (mm)','Share'],
+        board.traceWidthBuckets.map(b=>[b.label,number(b.count),number(b.lengthMm),coverageBar((b.lengthMm/totalLen)*100)]),[1,2,3]);
+    }
+    addInfo(reportSection,['Drill hits and via annular rings are extracted directly from saved pad drill and via size/drill declarations. Compare minimum drill and annular ring against your fabricator’s capabilities.']);
   }
   function copperView(board,error,copper){
     const reportSection=section('copper','Copper & routing'),{panel}=reportSection;
@@ -252,16 +293,19 @@
     const routedArea=new Map(board.trackArea.map(({layer,areaMm2})=>[layer,areaMm2]));
     const coverage=new Map(measured.map(item=>[item.layer,item]));
     const widths=new Map((board.narrowestTracks||[]).map(item=>[item.layer,item]));
+    const widest=new Map((board.widestTracks||[]).map(item=>[item.layer,item]));
     const layers=[...new Set([...board.copperLayers,...coverage.keys(),...fill.keys(),...tracks.keys()])].filter(layer=>layer.endsWith('.Cu'));
-    table(panel,['Layer','Total copper (mm²)','Board covered','Saved zone fill (mm²)','Routed area (mm²)','Track length (mm)','Narrowest trace (mm)'],
+    table(panel,['Layer','Total copper (mm²)','Board covered','Saved zone fill (mm²)','Routed area (mm²)','Track length (mm)','Narrowest (mm)','Widest (mm)'],
       layers.map(layer=>{
-        const put=coverage.get(layer), narrow=widths.get(layer);
+        const put=coverage.get(layer), narrow=widths.get(layer), wide=widest.get(layer);
         const percent=Number.isFinite(put?.percent)?coverageBar(put.percent):'—';
         const trace=narrow?make('span',fine(narrow.widthMm)):null;
         if(trace)trace.title=narrow.net;
+        const maxTrace=wide?make('span',fine(wide.widthMm)):null;
+        if(maxTrace)maxTrace.title=wide.net;
         return [layer,number(put?.areaMm2),percent,board.copperLayers.length?number(fill.get(layer)||0):'—',
-          board.copperLayers.length?number(routedArea.get(layer)||0):'—',board.copperLayers.length?number(tracks.get(layer)||0):'—',trace||'—'];
-      }),[1,2,3,4,5,6]);
+          board.copperLayers.length?number(routedArea.get(layer)||0):'—',board.copperLayers.length?number(tracks.get(layer)||0):'—',trace||'—',maxTrace||'—'];
+      }),[1,2,3,4,5,6,7]);
     if(board.copperLayers.length)notes.push('Routed area uses saved width × centreline length. The zone and routed columns are reported separately and can overlap.');
     if(board.unfilledZoneCount){
       const zones=make('details');
@@ -291,19 +335,54 @@
     footprints.append(make('h3','Most used footprints'));groups.append(make('h3','Part groups'));
     table(footprints,['Footprint','Parts'],bom.footprints.map(([name,count])=>[name,number(count)]),[1]);
     table(groups,['Value','Footprint','Population','Qty'],bom.groups.map(group=>[group.value||'—',group.footprint||'—',group.populated?'Fitted':'DNP',number(group.count)]),[3]);
+    if((bom.refPrefixes||[]).length||(bom.protocols||[]).length){
+      const extra=make('div',undefined,'report-columns');
+      if((bom.refPrefixes||[]).length){
+        const col=make('div');col.append(make('h3','Component classes by designator'));
+        table(col,['Prefix','Category','Total','Fitted','DNP'],
+          bom.refPrefixes.map(p=>[p.prefix,p.category,number(p.total),number(p.fitted),number(p.dnp)]),[2,3,4]);
+        extra.append(col);
+      }
+      if((bom.protocols||[]).length){
+        const col=make('div');col.append(make('h3','Detected protocol net sets'));
+        table(col,['Protocol','Group','Nets'],
+          bom.protocols.map(p=>[p.label,p.instance||'—',number(p.nets)]),[2]);
+        extra.append(col);
+      }
+      panel.append(extra);
+    }
     const notes=[];
     if(bom.groupCount>bom.groups.length)notes.push('Showing the '+number(bom.groups.length)+' largest groups. The CSV includes all groups.');
     if(bom.kind==='symbol')notes.push('Schematic totals count saved sheet-file and reference pairs. Repeated instances are not expanded.');
     addInfo(reportSection,notes);
   }
   function overview(data){
-    const {panel}=section('overview','Board overview'),board=data.board;
+    const {panel,heading}=section('overview','Board overview'),board=data.board;
+    try{
+      const payload=JSON.stringify({...data,bom:data.bom?{...data.bom,csv:undefined}:undefined},null,2);
+      jsonDownloadURL=URL.createObjectURL(new Blob([payload],{type:'application/json;charset=utf-8'}));
+      const exportJson=make('a','Download JSON','report-action');exportJson.href=jsonDownloadURL;exportJson.download='kicad-analytics.json';heading.append(exportJson);
+    }catch{}
     if(!board){panel.append(make('p',data.boardError||'Open Analytics from the associated PCB to see board metrics.','muted'));return;}
     const bounds=board.edgeBounds;
-    metrics(panel,[['Board envelope',bounds?number(bounds.maxX-bounds.minX)+' × '+unit(bounds.maxY-bounds.minY,'mm'):'—'],['Board thickness',unit(board.boardThicknessMm,'mm')],
-      ['Copper layers',number(board.copperLayers.length)],['Routed length',unit(board.totalTrackLengthMm,'mm')],['Footprints',number(board.footprints)],['Pads',number(board.pads)],
-      ['SMD pads',number(board.smdPads)],['Through-hole pads',number(board.throughHolePads)],['Drilled pads',number(board.drilledPads)],
-      ['Track segments',number(board.segments)],['Track arcs',number(board.arcs)],['Vias',number(board.vias)],['Zones',number(board.zoneCount)],['Routed nets',number(board.netCount)]]);
+    const areaCm2=Number.isFinite(board.envelopeAreaMm2)?board.envelopeAreaMm2/100:null;
+    metrics(panel,[
+      ['Board envelope',bounds?number(bounds.maxX-bounds.minX)+' × '+unit(bounds.maxY-bounds.minY,'mm'):'—'],
+      ['Envelope area',areaCm2?unit(areaCm2,'cm²'):'—'],
+      ['Board thickness',unit(board.boardThicknessMm,'mm')],
+      ['Copper layers',number(board.copperLayers.length)],
+      ['Routed length',unit(board.totalTrackLengthMm,'mm')],
+      ['Footprints (Top / Bot)',board.sideCounts?`${number(board.footprints)} (${number(board.sideCounts.frontFootprints)} / ${number(board.sideCounts.backFootprints)})`:number(board.footprints)],
+      ['Component density',board.density?number(board.density.footprintsPerCm2)+' /cm²':'—'],
+      ['Pad density',board.density?number(board.density.padsPerCm2)+' /cm²':'—'],
+      ['Pads (SMD / THT)',`${number(board.pads)} (${number(board.smdPads)} / ${number(board.throughHolePads)})`],
+      ['Drilled pads',number(board.drilledPads)],
+      ['Track segments / arcs',`${number(board.segments)} / ${number(board.arcs)}`],
+      ['Vias',number(board.vias)],
+      ['Min drill / annular ring',`${Number.isFinite(board.minDrillMm)?fine(board.minDrillMm)+' mm':'—'} / ${Number.isFinite(board.minAnnularRingMm)?fine(board.minAnnularRingMm)+' mm':'—'}`],
+      ['Zones',number(board.zoneCount)],
+      ['Routed nets',number(board.netCount)]
+    ]);
     if(board.placementCount){
       const candidates=make('details');candidates.id='placement-candidates';candidates.append(make('summary',number(board.placementCount)+' footprint origins to review'));
       table(candidates,['Reference','Reason'],board.placementCandidates.map(item=>[item.reference||item.uuid||'—',item.reasons.join(', ')]));panel.append(candidates);
@@ -383,7 +462,7 @@
     document.title=design+' analytics · KiCad Online';
     $('source').textContent=[data.activePath,data.boardPath&&data.boardPath!==data.activePath?data.boardPath:null,data.ref?.slice(0,12),data.variantName].filter(Boolean).join(' · ');
     $('sections').hidden=false;status('');
-    overview(data);insightsView(data);stackupView(data);copperView(data.board,data.boardError,data.copper);bomView(data.bom,data.bomError);
+    overview(data);insightsView(data);stackupView(data);fabricationView(data);copperView(data.board,data.boardError,data.copper);bomView(data.bom,data.bomError);
     updateSearchIndex();
     $('reportSearch').hidden=false;findInReport();updateOffset();
   }
@@ -399,5 +478,5 @@
   }
   $('sections').addEventListener('click',followSection);
   $('report').addEventListener('click',followSection);
-  addEventListener('pagehide',()=>{close();renderer?.dispose();headerResize?.disconnect();if(downloadURL)URL.revokeObjectURL(downloadURL);},{once:true});
+  addEventListener('pagehide',()=>{close();renderer?.dispose();headerResize?.disconnect();if(downloadURL)URL.revokeObjectURL(downloadURL);if(jsonDownloadURL)URL.revokeObjectURL(jsonDownloadURL);},{once:true});
 })();
