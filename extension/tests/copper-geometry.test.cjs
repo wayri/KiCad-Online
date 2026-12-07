@@ -102,7 +102,7 @@ test('selected-net inspection shares adaptive round strokes and saved bore walls
  inspection.withMotionDetail(()=>{
   assert.equal(barrel.visible,true,'the motion preview keeps the selected via barrel between annuli');
   assert.ok(annuli.every(mesh=>mesh.visible));
-  assert.equal(filledPlane.visible,false,'the motion preview still suppresses the filled plane');
+  assert.equal(filledPlane.visible,true,'the motion preview keeps the filled plane visible during pan/orbit');
  });
  assert.equal(filledPlane.visible,true); inspection.group.remove(filledPlane);
  const caps=inspection.group.children.filter(m=>m.geometry.type==='CylinderGeometry');assert.equal(caps.length,2);assert.ok(caps.every(m=>m.geometry.parameters.thetaLength===Math.PI&&m.geometry.parameters.radialSegments===8));

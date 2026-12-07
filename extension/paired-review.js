@@ -277,7 +277,7 @@
     const candidates=new Set([...linked,...byRef]);
     for(const uid of unitIds)for(const o of idx.bySymbolUuid.get(uid)||[])candidates.add(o);
     if(!candidates.size)for(const o of parts)if(matchesBoardPath(tstampPath(o),selection,unitPaths))candidates.add(o);
-    linked=[...candidates].filter(o=>matchesBoardPath(tstampPath(o),selection,unitPaths));if(!linked.length){const exactLeaf=sourceId?(idx.bySymbolUuid.get(sourceId)||[]).filter(o=>o.kind==='footprint'&&o.reference===selection.reference):[];const unitLeaf=!exactLeaf.length&&unitIds.size?[...unitIds].flatMap(uid=>(idx.bySymbolUuid.get(uid)||[]).filter(o=>o.kind==='footprint'&&o.reference===selection.reference)):[];if(exactLeaf.length===1)linked=exactLeaf;else if(unitLeaf.length===1)linked=unitLeaf;else if(byRef.length===1&&!tstampPath(byRef[0])&&!symbolUuid(byRef[0]))linked=byRef;}
+    linked=[...candidates].filter(o=>matchesBoardPath(tstampPath(o),selection,unitPaths));if(!linked.length){const exactLeaf=sourceId?(idx.bySymbolUuid.get(sourceId)||[]).filter(o=>o.kind==='footprint'&&o.reference===selection.reference&&(!tstampPath(o)||tstampPath(o).split('/').filter(Boolean).length>=2)):[];const unitLeaf=!exactLeaf.length&&unitIds.size?[...unitIds].flatMap(uid=>(idx.bySymbolUuid.get(uid)||[]).filter(o=>o.kind==='footprint'&&o.reference===selection.reference&&(!tstampPath(o)||tstampPath(o).split('/').filter(Boolean).length>=2))):[];if(exactLeaf.length===1)linked=exactLeaf;else if(unitLeaf.length===1)linked=unitLeaf;else if(byRef.length===1&&!tstampPath(byRef[0])&&!symbolUuid(byRef[0]))linked=byRef;}
    }else{
     const leafUuid=selection.tstampPath.split('/').at(-1);
     const candidates=(idx.byUuid.get(leafUuid)||[]).filter(o=>o.kind==='symbol');

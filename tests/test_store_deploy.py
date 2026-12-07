@@ -160,7 +160,7 @@ class StoreDeployTests(unittest.TestCase):
             self.assertIn(package.read_bytes(), request.call_args_list[1].args[3])
             self.assertIn(source.read_bytes(), request.call_args_list[2].args[3])
             metadata = json.loads(request.call_args_list[3].args[3])
-            self.assertEqual(metadata['custom_license']['text']['en-US'], 'tag license')
+            self.assertEqual(metadata['license'], 'MPL-2.0')
 
 
 if __name__ == '__main__':

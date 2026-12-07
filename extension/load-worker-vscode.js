@@ -424,13 +424,13 @@
     if (!record) return null;
     const { form, kind, metadata } = record;
     const entries = [];
-    if (kind === "symbol" || kind === "footprint") {
-      const flagNames=[["dnp","DNP"],["in_bom","In BoM"],["on_board","On board"],["exclude_from_bom","Exclude from BoM"]];
+    if (kind === "symbol" || kind === "footprint" || kind === "sheet") {
+      const flagNames=[["dnp","DNP"],["in_bom","In BoM"],["on_board","On board"],["exclude_from_bom","Exclude from BoM"],["exclude_from_board","Exclude from board"],["exclude_from_sim","Exclude from simulation"],["in_pos_files","In position files"]];
       for(const [key,label] of flagNames){
         const flag=child(form,key);
         if(flag)entries.push([label,String(value(flag[1]??"yes"))]);
       }
-      for(const [key,label] of [["dnp","DNP"],["exclude_from_bom","Exclude from BoM"],["exclude_from_pos_files","Exclude from position files"]]){
+      for(const [key,label] of [["dnp","DNP"],["exclude_from_bom","Exclude from BoM"],["exclude_from_board","Exclude from board"],["exclude_from_sim","Exclude from simulation"],["exclude_from_pos_files","Exclude from position files"]]){
         if(child(form,"attr")?.slice(1).some(item=>value(item)===key))entries.push([label,"yes"]);
       }
       const locations=[form,...children(child(form,"instances")||[],"project").flatMap(project=>children(project,"path"))];
@@ -687,14 +687,16 @@
     const marked = names => children(form,"property").some(p => names.includes(String(textValue(p[1])).trim().toLowerCase()) && affirmative(textValue(p[2])));
     const dni = marked(["dni", "do not install"]), dnp = nativeDnp || marked(["dnp", "do not populate"]) || dni;
     const populationReason = nativeDnp ? "DNP" : dni ? "DNI" : dnp ? "DNP" : null;
-    const excludeFromBom = nativeFlag(form, "in_bom") === false || attributes.includes("exclude_from_bom");
-    const excludeFromBoard = nativeFlag(form, "on_board") === false || attributes.includes("exclude_from_board");
-    return { populated: !dnp, populationReason, excludeFromBom, excludeFromBoard };
+    const excludeFromBom = nativeFlag(form, "in_bom") === false || nativeFlag(form, "exclude_from_bom") === true || attributes.includes("exclude_from_bom");
+    const excludeFromBoard = nativeFlag(form, "on_board") === false || nativeFlag(form, "exclude_from_board") === true || attributes.includes("exclude_from_board");
+    const excludeFromSim = nativeFlag(form, "exclude_from_sim") === true || attributes.includes("exclude_from_sim");
+    const excludeFromPos = nativeFlag(form, "in_pos_files") === false || nativeFlag(form, "exclude_from_pos_files") === true || attributes.includes("exclude_from_pos_files");
+    return { populated: !dnp, populationReason, excludeFromBom, excludeFromBoard, excludeFromSim, excludeFromPos };
   }
   function childPath(parent, name) {
-    if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) || name.startsWith("/") || name.includes("\\")) return null;
+    if (typeof name !== "string" || !/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(name) || /[\x00-\x1f\x7f:]/.test(name) || name.startsWith("/") || name.startsWith("\\")) return null;
     const parts = parent.split("/").slice(0, -1);
-    for (const part of name.split("/")) {
+    for (const part of name.replace(/\\/g, "/").split("/")) {
       if (part === "..") { if (!parts.length) return null; parts.pop(); }
       else if (part && part !== ".") parts.push(part);
     }
@@ -722,7 +724,7 @@
     } catch { return []; }
   }
   function addNativePartRules(model, item, record) {
-    const placements = item.kind === 'symbol'
+    const placements = (item.kind === 'symbol' || item.kind === 'sheet')
       ? children(child(item.form, 'instances'), 'project').flatMap(project => children(project, 'path'))
       : [];
     const rootPrefix = record.association?.rootUuid ? '/' + record.association.rootUuid : null;
@@ -751,7 +753,7 @@
           excludeFromSimulation:nativeFlag(variant,'exclude_from_sim'), excludeFromPosition:inPosFiles===null?null:!inPosFiles });
       }
     };
-    if(item.kind==='footprint')add(item.form,null,false);
+    if(item.kind==='footprint'||item.kind==='sheet')add(item.form,null,false);
     for(const placement of scoped){
       const instance=textValue(placement[1]);
       if(safeText(instance,1800))add(placement,instance,scoped.length===1);
@@ -1060,7 +1062,14 @@
     },snapshot,{forConnectivity});
     const parentPaths = new Map();
     for (const item of raw) if (item.kind === "sheet") {
-      const target = childPath(item.path, item.metadata.properties.Sheetfile ?? item.metadata.properties['Sheet file']);
+      const rawTarget = item.metadata.properties.Sheetfile ?? item.metadata.properties['Sheet file'];
+      let target = childPath(item.path, rawTarget);
+      if (target && !rootUuids.has(target)) {
+        const lower = target.toLowerCase();
+        const ci = [...rootUuids.keys()].filter(k => k.toLowerCase() === lower);
+        if (ci.length === 1) target = ci[0];
+        else if (root.KiCadBrowserData?.resolveSheetPath) target = root.KiCadBrowserData.resolveSheetPath(item.path, rawTarget, rootUuids) || target;
+      }
       if (target && paths.has(target)) {
         labels.set(target, item.metadata.properties.Sheetname || item.metadata.properties['Sheet name'] || target.split("/").at(-1));
         if (!parentPaths.has(target)) parentPaths.set(target, []);
@@ -1097,39 +1106,49 @@
       if (number > 1) warnings.push(`${item.path}: duplicate saved identity ${item.key}; object IDs were disambiguated.`);
       const props = ownProps(item.metadata.properties);
       const part = PARTS.has(item.kind);
-      const flags = part ? partFlags(item.form) : null;
+      const isSheet = item.kind === "sheet";
+      const flags = (part || isSheet) ? partFlags(item.form) : null;
       const parentKey = item.kind === "pad" ? item.key.slice(0, item.key.lastIndexOf("/pad:")) : null;
       const parent = parentKey ? byRawKey.get(parentKey) : null;
-      if (part) {
+      const sheetTarget = isSheet ? childPath(item.path, props.Sheetfile ?? props['Sheet file']) : null;
+      if (part || isSheet) {
         props.DNP = yesNo(!flags.populated);
         props["Exclude from BOM"] = yesNo(flags.excludeFromBom);
         props["Exclude from board"] = yesNo(flags.excludeFromBoard);
-        const unit = field(item.form, "unit");
-        if (unit !== undefined) props.Unit = String(unit);
-        const library = item.kind === "symbol" ? field(item.form, "lib_id") : textValue(item.form[1]);
-        if (library !== undefined) props["Library ID"] = String(library);
+        if (flags.excludeFromSim) props["Exclude from simulation"] = "Yes";
+        if (flags.excludeFromPos) props["Exclude from position files"] = "Yes";
+        if (part) {
+          const unit = field(item.form, "unit");
+          if (unit !== undefined) props.Unit = String(unit);
+          const library = item.kind === "symbol" ? field(item.form, "lib_id") : textValue(item.form[1]);
+          if (library !== undefined) props["Library ID"] = String(library);
+        }
       }
       const record = { id, path: item.path, kind: item.kind, label: item.label,
         uuid: item.metadata.uuid, position: item.metadata.position, properties: props,
         saved: savedSettings(item, definitionsByPath.get(item.path), savedBudget, libraryCache),
         reference: part ? props.Reference || null : parent?.reference || null,
         parentId: parent?.id || null,
-        populated: part ? flags.populated : parent ? parent.populated : null,
-        populationReason: part ? flags.populationReason : parent?.populationReason || null,
-        excludeFromBom: part ? flags.excludeFromBom : parent ? parent.excludeFromBom : null };
-      if (part) {
-        const attributes=child(item.form,"attr")||[];
-        const simulation=nativeFlag(item.form,"exclude_from_sim")===true||attributes.includes("exclude_from_sim");
-        const position=nativeFlag(item.form,"in_pos_files")===false||attributes.includes("exclude_from_pos_files");
-        if(simulation||position)record.bomExclusions={simulation,position};
-        record.association = sourceAssociation(item.form, projectRootUuid(item.path));
+        ...(sheetTarget ? { sheetTarget } : {}),
+        populated: (part || isSheet) ? flags.populated : parent ? parent.populated : null,
+        populationReason: (part || isSheet) ? flags.populationReason : parent?.populationReason || null,
+        excludeFromBom: (part || isSheet) ? flags.excludeFromBom : parent ? parent.excludeFromBom : null,
+        excludeFromBoard: (part || isSheet) ? flags.excludeFromBoard : parent ? parent.excludeFromBoard : null };
+      if (part || isSheet) {
+        const simulation = flags.excludeFromSim;
+        const position = flags.excludeFromPos;
+        if (simulation || position) record.bomExclusions = { simulation, position };
+        if (part) {
+          record.association = sourceAssociation(item.form, projectRootUuid(item.path));
+          const names = componentClasses(item.form, item.kind);
+          if (names.length) record.savedComponentClasses = Object.freeze(names);
+        }
         addNativePartRules(model, item, record);
-        const names = componentClasses(item.form, item.kind);
-        if (names.length) record.savedComponentClasses = Object.freeze(names);
       }
       objects.push(record);
       if (!byRawKey.has(item.key)) byRawKey.set(item.key, record);
     }
+    propagateSheetFlags(objects);
     for (const variant of config.variants) {
       const selected = [];
       for (const rule of variant.parts) {
@@ -1174,6 +1193,7 @@
         record.properties["Exclude from BOM"] = yesNo(overlay.excludeFromBom);
       }
       if (typeof overlay.excludeFromBoard === 'boolean') {
+        record.excludeFromBoard = overlay.excludeFromBoard;
         record.properties["Exclude from board"] = yesNo(overlay.excludeFromBoard);
       }
       const {excludeFromSimulation,excludeFromPosition}=overlay;
@@ -1182,6 +1202,8 @@
           simulation:excludeFromSimulation??Boolean(record.bomExclusions?.simulation),
           position:excludeFromPosition??Boolean(record.bomExclusions?.position)
         };
+        if(record.bomExclusions.simulation)record.properties["Exclude from simulation"]="Yes";
+        if(record.bomExclusions.position)record.properties["Exclude from position files"]="Yes";
       }
       if (overlay.populated !== undefined) {
         record.populationReason = overlay.populated ? null : record.populationReason || "DNP";
@@ -1193,7 +1215,81 @@
       const parent = byId.get(record.parentId);
       if (parent) { record.populated = parent.populated; record.populationReason = parent.populationReason; record.excludeFromBom = parent.excludeFromBom; }
     }
+    propagateSheetFlags(records);
     return records;
+  }
+  function propagateSheetFlags(records) {
+    const recordPaths = [...new Set(records.map((r) => r.path).filter(Boolean))];
+    const pathSet = new Set(recordPaths);
+    const byLower = new Map();
+    for (const p of recordPaths) {
+      const key = p.toLowerCase();
+      if (!byLower.has(key)) byLower.set(key, []);
+      byLower.get(key).push(p);
+    }
+    const sheetsByTarget = new Map();
+    for (const r of records) {
+      if (r.kind !== "sheet" || !r.sheetTarget) continue;
+      let target = r.sheetTarget;
+      if (!pathSet.has(target)) {
+        const ci = byLower.get(target.toLowerCase());
+        if (ci?.length === 1) target = ci[0];
+        else if (root.KiCadBrowserData?.resolveSheetPath) {
+          const rawName = r.properties?.Sheetfile ?? r.properties?.["Sheet file"] ?? target;
+          target = root.KiCadBrowserData.resolveSheetPath(r.path, rawName, recordPaths) || target;
+        }
+      }
+      if (!sheetsByTarget.has(target)) sheetsByTarget.set(target, []);
+      sheetsByTarget.get(target).push(r);
+    }
+    if (!sheetsByTarget.size) return;
+    // Propagate sheet-level DNP and exclusions down the hierarchy when all parent instances agree.
+    for (let pass = 0; pass < 8; pass++) {
+      let changed = false;
+      for (const [targetPath, parents] of sheetsByTarget) {
+        const allDnp = parents.every((p) => p.populated === false);
+        const allNoBom = parents.every((p) => p.excludeFromBom === true);
+        const allNoBoard = parents.every((p) => p.excludeFromBoard === true || p.properties?.["Exclude from board"] === "Yes");
+        const allNoSim = parents.every((p) => Boolean(p.bomExclusions?.simulation));
+        const allNoPos = parents.every((p) => Boolean(p.bomExclusions?.position));
+        if (!allDnp && !allNoBom && !allNoBoard && !allNoSim && !allNoPos) continue;
+        for (const r of records) {
+          if (r.path !== targetPath || (r.kind !== "symbol" && r.kind !== "sheet")) continue;
+          if (allDnp && r.populated !== false) {
+            r.populated = false;
+            r.populationReason = r.populationReason || "Sheet DNP";
+            r.properties.DNP = "Yes";
+            r.inheritedFromSheet = true;
+            changed = true;
+          }
+          if (allNoBom && !r.excludeFromBom) {
+            r.excludeFromBom = true;
+            r.properties["Exclude from BOM"] = "Yes";
+            r.inheritedFromSheet = true;
+            changed = true;
+          }
+          if (allNoBoard && !r.excludeFromBoard) {
+            r.excludeFromBoard = true;
+            r.properties["Exclude from board"] = "Yes";
+            r.inheritedFromSheet = true;
+            changed = true;
+          }
+          if (allNoSim && !r.bomExclusions?.simulation) {
+            r.bomExclusions = { simulation: true, position: Boolean(r.bomExclusions?.position) };
+            r.properties["Exclude from simulation"] = "Yes";
+            r.inheritedFromSheet = true;
+            changed = true;
+          }
+          if (allNoPos && !r.bomExclusions?.position) {
+            r.bomExclusions = { simulation: Boolean(r.bomExclusions?.simulation), position: true };
+            r.properties["Exclude from position files"] = "Yes";
+            r.inheritedFromSheet = true;
+            changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+    }
   }
   root.KiCadDesignModel = { buildProject, validateProjectPaths, applyVariant, parseVariantConfig, declareNativeVariants, projectVariantNames, isNativeVariantId };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadDesignModel;
@@ -3367,7 +3463,7 @@
     }
     for (const net of nets) {net.objectIds=[...new Set(net.objectIds)];net.uuids=[...new Set(net.uuids)];net.primitives=[...new Set(net.primitives)];}
     nets.sort((a,b)=>a.path.localeCompare(b.path)||a.name.localeCompare(b.name)||a.code.localeCompare(b.code));
-    return {nets,warnings,...(busNets.length ? {busNets} : {}),...(objectClasses.size ? {objectClasses} : {})};
+    return {nets,warnings,...(busNets.length ? {busNets} : {}),...(aliases.size ? {busAliases:Object.fromEntries(aliases)} : {}),...(objectClasses.size ? {objectClasses} : {})};
   }
   // Only loaded files from one schematic project should be supplied. Local
   // names are never cross-sheet evidence, even when a global name matches them.
@@ -3376,14 +3472,17 @@
       "Only unambiguous resolved sheet links are searched; cyclic hierarchy, repeated sheet instances, implicit hidden power pins and buses are not resolved; this is not a KiCad netlist."];
     const selected=nets.find((net)=>net.id===selectedId && net.kind==="schematic");
     if (!selected) return {matches:[],paths:[],limits};
-    if(!hierarchy.length && !selected.globalNames?.length)return {matches:[selected],paths:[selected.path],limits};
-    const byName=new Map(), parentPins=new Map(), childNames=new Map();
+    const hasBusLanes=nets.some(net=>net.busLane);
+    if(!hierarchy.length && !selected.globalNames?.length && !hasBusLanes)return {matches:[selected],paths:[selected.path],limits};
+    const byName=new Map(), parentPins=new Map(), childNames=new Map(), byId=new Map(), localBus=new Map();
     const append=(map,key,item)=>{if(!map.has(key))map.set(key,[]);map.get(key).push(item);};
     const key=(...parts)=>JSON.stringify(parts);
     for (const net of nets) if(net.kind==="schematic") {
+      byId.set(net.id,net);
       for(const name of net.globalNames || [])append(byName,name,net);
       for(const pin of hierarchy.length ? net.sheetPins || [] : [])append(parentPins,key(net.path,pin.sheetId),{net,name:pin.name});
       for(const name of hierarchy.length ? net.hierarchicalNames || [] : [])append(childNames,key(net.path,name),net);
+      for(const name of net.localBusNames || [])append(localBus,key(net.path,name),net);
     }
     const links=[...new Map(hierarchy.map((link)=>[key(link.path,link.target,link.sheetId),link])).values()];
     const targetCounts=new Map(), outgoing=new Map();
@@ -3412,6 +3511,12 @@
     for(const link of links) if(targetCounts.get(link.target)===1 && !ambiguous.has(link.path) && !reachable(link.target).has(link.path)) {
       for(const parent of parentPins.get(key(link.path,link.sheetId)) || [])
         for(const childNet of childNames.get(key(link.target,parent.name)) || [])connect(parent.net,childNet);
+    }
+    for (const net of nets) if(net.kind==="schematic" && Array.isArray(net.localNetIds)) {
+      for (const lid of net.localNetIds) { const target=byId.get(lid); if (target) connect(net,target); }
+    }
+    for (const group of localBus.values()) {
+      for (let i=1;i<group.length;i++) connect(group[0],group[i]);
     }
     const found=new Map([[selected.id,selected]]),queue=[selected],expandedNames=new Set();
     for(let i=0;i<queue.length;i++) {
@@ -3486,7 +3591,7 @@
         for(const warning of snapshot.warnings)if(warnings.length<1000&&!seenWarnings.has(warning)){seenWarnings.add(warning);warnings.push(warning);}
       }
       nets.sort((a,b)=>a.path.localeCompare(b.path)||a.name.localeCompare(b.name)||a.code.localeCompare(b.code));
-      return {nets,warnings,...(busNets.length ? {busNets} : {}),...(objectClasses.size ? {objectClasses} : {})};
+      return {nets,warnings,...(busNets.length ? {busNets} : {}),...(aliases.size ? {busAliases:Object.fromEntries(aliases)} : {}),...(objectClasses.size ? {objectClasses} : {})};
     }
     function clear(){cache.clear();primitiveIds=new WeakMap();nextPrimitiveId=0;}
     return {build:cachedBuild,clear};

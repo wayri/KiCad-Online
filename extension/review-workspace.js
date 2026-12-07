@@ -304,7 +304,7 @@
         if(sub&&sub.members.length)for(const m of sub.members)members.push(prefix?`${prefix}${m}`:m);
         else if(!isSingleGroupAlias||resolvedAlias)members.push(prefix?`${prefix}${tok}`:tok);
       }
-      return {busName:s,prefix:rawPrefix,alias:isSingleGroupAlias?rawTokens[0]:null,members:members.slice(0,256)};
+      return {busName:s,prefix:rawPrefix,...(isSingleGroupAlias?{alias:rawTokens[0]}:{}),members:members.slice(0,256)};
     }
     return null;
   }

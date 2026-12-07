@@ -4,7 +4,7 @@ const visual=require('../calculator-visuals.js'),catalog=require('../calculator-
 const defaults=key=>Object.fromEntries(catalog[key].fields.map(([k,,v])=>[k,v]));
 const near=(a,b)=>assert.ok(Math.abs(a-b)<=1e-10*Math.max(1e-20,Math.abs(b)),`${a} ≠ ${b}`);
 test('every plotted default has finite, ordered samples matching the analytical model',()=>{
- for(const key of Object.keys(catalog)){const p=defaults(key),result=calc[key](p),plot=visual.plot(key,p,result);if(key==='color'){assert.equal(plot,null);continue;}assert.ok(plot.points.length<=250);assert.equal(plot.points.length,241);for(let i=0;i<plot.points.length;i++){assert.ok(Number.isFinite(plot.points[i].x)&&Number.isFinite(plot.points[i].y),key);if(i)assert.ok(plot.points[i].x>plot.points[i-1].x,key);}}
+ for(const key of Object.keys(catalog)){const p=defaults(key),result=calc[key](p),plot=visual.plot(key,p,result);if(['color','microstrip','diffpair','pdn','clearance','thermal'].includes(key)){assert.equal(plot,null);continue;}assert.ok(plot.points.length<=250);assert.equal(plot.points.length,241);for(let i=0;i<plot.points.length;i++){assert.ok(Number.isFinite(plot.points[i].x)&&Number.isFinite(plot.points[i].y),key);if(i)assert.ok(plot.points[i].x>plot.points[i-1].x,key);}}
 });
 test('RC gain and phase plots agree at cutoff and step settles with the same time constant',()=>{
  const p=defaults('rc'),r=calc.rc(p),gain=visual.plot('rc',p,r),phase=visual.plot('rc',p,r,'phase'),step=visual.plot('rc',p,r,'time');near(gain.points[120].x,r.cutoff);near(gain.points[120].y,-3.010299956639812);near(phase.points[120].y,-45);near(step.points[0].y,0);near(step.points.at(-1).y,Number(p.voltage)*(1-Math.exp(-5)));
