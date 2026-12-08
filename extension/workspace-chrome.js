@@ -84,7 +84,7 @@
   let view=highlightBars.get(holder);
   if(!view){
    const make=(tag,text)=>{const node=doc.createElement(tag);if(text)node.textContent=text;return node;};
-   const bar=make('section'),label=make('strong'),chips=make('div'),dp=make('button','Highlight DP'),commentBtn=make('button','+ Comment'),fit=make('button','Fit highlights'),clear=make('button','Clear highlights');
+   const bar=make('section'),label=make('strong'),chips=make('div'),dp=make('button','Highlight DP'),proto=make('button','Highlight protocol'),commentBtn=make('button','+ Comment'),fit=make('button','Fit highlights'),clear=make('button','Clear highlights');
    const multiControl=doc.getElementById('multiHighlight');
    const multi=make('button','Multi-highlight');
    const syncMulti=()=>{
@@ -96,6 +96,7 @@
    multi.onclick=()=>{multiControl?.click();syncMulti();};
    multiControl?.addEventListener('change',syncMulti);
    dp.className='workspace-highlight-dp';dp.hidden=true;
+   proto.className='workspace-highlight-dp workspace-highlight-protocol';proto.hidden=true;
    commentBtn.className='workspace-highlight-comment';
    bar.className='workspace-highlight-bar';bar.setAttribute('aria-label','Current highlights');chips.className='workspace-highlight-chips';
    for(const [node,icon,caption]of [[multi,'multi-highlight','Multi-highlight'],[commentBtn,'comment-add','Add comment'],[fit,'fit','Fit highlights'],[clear,'close','Clear highlights']]){
@@ -103,7 +104,7 @@
     node.setAttribute('data-icon',icon);
     node.setAttribute('aria-label',caption);
    }
-   for(const node of [dp,multi,commentBtn,fit,clear])node.type='button';
+   for(const node of [dp,proto,multi,commentBtn,fit,clear])node.type='button';
    syncMulti();
    commentBtn.title='Add review comment on highlighted selection';fit.title='Fit highlighted geometry';clear.title='Clear all highlights';
    commentBtn.onclick=()=>{
@@ -111,12 +112,12 @@
     trigger?.click();
    };
    const actions=make('div');actions.className='workspace-highlight-actions';
-   actions.append(dp,multi,commentBtn,fit,clear);
+   actions.append(dp,proto,multi,commentBtn,fit,clear);
    bar.append(label,chips,actions);
    const slot=doc.getElementById('highlightBarSlot')||doc.getElementById('frameControls')||holder;
    slot.append(bar);
    root.KiCadUIIcons?.decorate?.(bar);
-   view={bar,label,chips,dp,multi,fit,clear,syncMulti,dispose:()=>multiControl?.removeEventListener('change',syncMulti),signature:null};
+   view={bar,label,chips,dp,proto,multi,fit,clear,syncMulti,dispose:()=>multiControl?.removeEventListener('change',syncMulti),signature:null};
    highlightBars.set(holder,view);
   }else{
    const slot=doc.getElementById('highlightBarSlot');
@@ -136,6 +137,11 @@
    view.dp.hidden=false;view.dp.textContent=state.dpOffer.label||'Highlight DP';view.dp.title=state.dpOffer.title||'Highlight differential pair';view.dp.onclick=state.dpOffer.action;
   }else{
    view.dp.hidden=true;view.dp.onclick=null;
+  }
+  if(state.protocolOffer){
+   view.proto.hidden=false;view.proto.textContent=state.protocolOffer.label||'Highlight protocol';view.proto.title=state.protocolOffer.title||'Highlight all nets of this protocol';view.proto.onclick=state.protocolOffer.action;
+  }else{
+   view.proto.hidden=true;view.proto.onclick=null;
   }
   view.fit.disabled=!state.canFit;view.fit.onclick=state.fit;view.clear.onclick=state.clear;
   view.onUpdate?.();
@@ -839,9 +845,11 @@
       move(markerToggle,commentGroup);
      }
 
-     // The viewport bar presents the differential-pair action in the unified workspace.
+     // The viewport bar presents the differential-pair and protocol actions in the unified workspace.
      const dpBtn=doc.getElementById('highlightDifferentialPair');
      if(dpBtn&&dpBtn.parentNode!==rail)move(dpBtn,rail);
+     const protoBtn=doc.getElementById('highlightProtocolGroup');
+     if(protoBtn&&protoBtn.parentNode!==rail)move(protoBtn,rail);
 
      // Sheet overview and variables follow the inspection tools.
      if(contextGroup){

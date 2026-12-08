@@ -264,3 +264,41 @@ test('bom-analytics extracts Top/Bottom assembly split, drill table, via specs, 
   assert.equal(res.envelopeAreaMm2, 2000);
   assert.ok(res.density && Math.abs(res.density.footprintsPerCm2 - 3 / 20) < 1e-6);
 });
+
+test('workspace-chrome highlight popup exposes protocol highlight button when protocolOffer is provided', () => {
+  const chrome = require('../workspace-chrome.js');
+  const mkNode = tag => {
+    const attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(), children: [], className: '', textContent: '', hidden: false, title: '', disabled: false,
+      classList: { add() {}, toggle() {} },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      append(...items) { for (const i of items) { i.parentNode = node; node.children.push(i); } },
+      replaceChildren(...items) { node.children = []; node.append(...items); },
+      addEventListener() {}, removeEventListener() {}
+    };
+    return node;
+  };
+  const holder = mkNode('div'), slot = mkNode('div');
+  const doc = {
+    createElement: mkNode,
+    getElementById: id => id === 'reviewWorkspace' ? holder : id === 'highlightBarSlot' ? slot : null
+  };
+  let clicked = false;
+  const view = chrome.updateHighlights(doc, {
+    nets: [{ id: 'n1', name: 'SPI1_MOSI', badges: [{ kind: 'protocol', label: 'SPI', title: 'SPI (4 nets)' }] }],
+    objectCount: 0,
+    canFit: true,
+    fit() {},
+    clear() {},
+    dpOffer: null,
+    protocolOffer: { label: 'Highlight SPI (4)', title: 'Highlight all 4 nets of SPI', action: () => { clicked = true; } }
+  });
+  assert.equal(view.proto.hidden, false);
+  assert.equal(view.proto.textContent, 'Highlight SPI (4)');
+  view.proto.onclick();
+  assert.equal(clicked, true);
+  chrome.updateHighlights(doc, { nets: [], objectCount: 0, canFit: false, fit() {}, clear() {}, dpOffer: null, protocolOffer: null });
+  assert.equal(view.proto.hidden, true);
+});

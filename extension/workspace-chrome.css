@@ -238,6 +238,12 @@ body[data-workspace-chrome] #frameControls .quick-variant #variantSelect{width:a
 .workspace-highlight-actions .workspace-highlight-dp{
   background:var(--selected);color:var(--accent);border-color:var(--accent);
 }
+.workspace-highlight-actions .workspace-highlight-protocol{
+  background:color-mix(in srgb,#38bdf8 16%,var(--selected));color:#67e8f9;border-color:#38bdf8;
+}
+body[data-ui-theme=light] .workspace-highlight-actions .workspace-highlight-protocol{
+  background:color-mix(in srgb,#0284c7 12%,var(--selected));color:#0369a1;border-color:#0284c7;
+}
 @media(max-width:720px),(pointer:coarse){
   .viewport-highlight-slot .workspace-highlight-actions button{min-width:44px;min-height:44px}
 }
@@ -661,7 +667,8 @@ body[data-workspace-chrome][data-unified-dock=true] #frameControls #focusView,
 body[data-workspace-chrome][data-unified-dock=true] #frameControls #reviewToolsButton,
 body[data-workspace-chrome][data-unified-dock=true] #frameControls #mode3d,
 body[data-workspace-chrome][data-unified-dock=true] #frameControls #viewOppositeDrawing,
-body[data-workspace-chrome][data-unified-dock=true] #frameControls #highlightDifferentialPair{
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #highlightDifferentialPair,
+body[data-workspace-chrome][data-unified-dock=true] #frameControls #highlightProtocolGroup{
   display:none!important;
 }
 body[data-workspace-chrome][data-unified-dock=true] #frameControls .frame-actions{
@@ -780,7 +787,8 @@ body[data-workspace-chrome][data-unified-dock=true] #frameControls .workspace-pr
   right:0!important;
   left:auto!important;
 }
-body[data-workspace-chrome] #highlightDifferentialPair{
+body[data-workspace-chrome] #highlightDifferentialPair,
+body[data-workspace-chrome] #highlightProtocolGroup{
   width:auto!important;
   min-width:0!important;
   height:calc(26px * var(--ui-scale,1));
@@ -794,8 +802,10 @@ body[data-workspace-chrome] #highlightDifferentialPair{
   font-weight:650;
   white-space:nowrap;
 }
-body[data-workspace-chrome] #highlightDifferentialPair[hidden]{display:none!important}
-body[data-workspace-chrome] #highlightDifferentialPair:hover:not(:disabled){
+body[data-workspace-chrome] #highlightDifferentialPair[hidden],
+body[data-workspace-chrome] #highlightProtocolGroup[hidden]{display:none!important}
+body[data-workspace-chrome] #highlightDifferentialPair:hover:not(:disabled),
+body[data-workspace-chrome] #highlightProtocolGroup:hover:not(:disabled){
   background:color-mix(in srgb,var(--accent) 22%,var(--selected))!important;
   color:var(--text)!important;
 }
@@ -1009,8 +1019,10 @@ body[data-ui-theme=light] .net-hover-bubble,[data-theme=light] .net-hover-bubble
   border-radius:4px;font:650 10px/1.25 system-ui;white-space:nowrap;
 }
 .net-popup-badge-pair{color:#f2c683;background:color-mix(in srgb,currentColor 12%,var(--control,var(--surface)))}
+.net-popup-badge-protocol{color:#67e8f9;background:color-mix(in srgb,currentColor 12%,var(--control,var(--surface)))}
 .net-popup-badge-impedance{color:#ceb8ff;background:color-mix(in srgb,currentColor 12%,var(--control,var(--surface)))}
 body[data-ui-theme=light] .net-popup-badge-pair{color:#895011}
+body[data-ui-theme=light] .net-popup-badge-protocol{color:#0e7490}
 body[data-ui-theme=light] .net-popup-badge-impedance{color:#5c368f}
 .workspace-highlight-chip .net-popup-badge{margin-inline-start:5px}
 

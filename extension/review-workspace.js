@@ -3253,12 +3253,15 @@
     }
     function offeredProtocolGroup(nets){
       if(!nets.length||nets.length>=200)return null;
-      const first=nets.includes(selectedNet)?selectedNet:nets[0];
-      if(first?.path!==currentFile())return null;
-      const group=protocolForNet(first);
-      if(!group)return null;
-      const missing=group.nets.some(n=>!nets.some(item=>item.id===n.id));
-      return missing?group:null;
+      const ordered=nets.includes(selectedNet)?[selectedNet,...nets.filter(n=>n!==selectedNet)]:nets;
+      const activePath=currentFile();
+      for(const candidate of ordered){
+        if(candidate?.path!==activePath)continue;
+        const group=protocolForNet(candidate);
+        if(!group)continue;
+        if(group.nets.some(n=>!nets.some(item=>item.id===n.id)))return group;
+      }
+      return null;
     }
     function highlightProtocolGroup(){
       const group=offeredProtocolGroup(highlightedNets());
@@ -3346,7 +3349,7 @@
       localHighlightFit=Boolean(groups.length);syncHighlightFitAvailability(root.KiCadSheetOverview?.isOpen?.()?Boolean(highlightObjects.length||pinnedNets.size||selectedNet):undefined);
       if(nets.length)loadSavedTuningProfiles();
       if(traceImpedanceVisible())syncTraceImpedanceSelection();
-      root.KiCadWorkspaceChrome?.updateHighlights?.(document,{nets:(pcb?[...new Map([...pinnedNets.values(),...nets].map(net=>[net.id,net])).values()]:nets.length?nets:netHighlightSources()).map(net=>({id:net.id,name:netDisplayName(net),badges:netBadges(net)})),objectCount:parts.length+highlightObjects.filter(object=>object.path!==path).length+(terminals.length?1:0)+(selectedBus?.path===path&&!nets.length?1:0),canFit:!$('fitHighlights').disabled,fit:()=>$('fitHighlights').click(),clear:clearHighlights,dpOffer:differentialPair?{label:'Highlight DP',title:'Highlight '+differentialPair.map(netDisplayName).join(' and '),action:highlightDifferentialPair}:null});
+      root.KiCadWorkspaceChrome?.updateHighlights?.(document,{nets:(pcb?[...new Map([...pinnedNets.values(),...nets].map(net=>[net.id,net])).values()]:nets.length?nets:netHighlightSources()).map(net=>({id:net.id,name:netDisplayName(net),badges:netBadges(net)})),objectCount:parts.length+highlightObjects.filter(object=>object.path!==path).length+(terminals.length?1:0)+(selectedBus?.path===path&&!nets.length?1:0),canFit:!$('fitHighlights').disabled,fit:()=>$('fitHighlights').click(),clear:clearHighlights,dpOffer:differentialPair?{label:'Highlight DP',title:'Highlight '+differentialPair.map(netDisplayName).join(' and '),action:highlightDifferentialPair}:null,protocolOffer:protocolGroup?{label:`Highlight ${protocolGroup.label} (${protocolGroup.nets.length})`,title:`Highlight all ${protocolGroup.nets.length} nets of ${protocolGroup.name}: `+protocolGroup.nets.map(netDisplayName).slice(0,12).join(', ')+(protocolGroup.nets.length>12?'…':''),action:highlightProtocolGroup}:null});
       const matching=pcb?pcbHighlightedSheetMatches():netSheetMatches();
       const signature=JSON.stringify([...matching].map(([file,nets])=>[file,nets.map(net=>[net.id,netDisplayName(net)])]));
       if(signature!==sheetHighlightSignature){

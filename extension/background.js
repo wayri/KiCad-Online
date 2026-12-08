@@ -91,7 +91,7 @@ async function dashboardDispatch(message,sender){
   let context;try{context=KiCadProjectLaunch.context(message.url,{preferDefault:true});}catch{context=null;}
   if(!context){const api=globalThis.KiCadProjectRecents||(typeof require==='function'?require('./project-recents.js'):null),entry=api.parseURL(message.url);context={kind:'repository',provider:entry.provider,host:entry.host,repository:entry.repository,source:entry.url,ref:'HEAD'};}
   await recentHostAllowed(context);
-  await bindOpenRepositoryTab(context.provider||'github',context.host||'https://github.com',context.repository,false);
+  await bindOpenRepositoryTab(context.provider||'github',context.host||'https://github.com',context.repository,message.ensureSession===true);
   const url=KiCadProjectLaunch.firstOpenURL(context,p=>chrome.runtime.getURL(p));
   await chrome.tabs.create({url});return{opened:true,workspace:true};
  }
@@ -99,7 +99,7 @@ async function dashboardDispatch(message,sender){
   const entry=(await recents().list()).find(item=>item.id===message.id);if(!entry)throw Error('This recent project is no longer in local history.');
   if(entry.kind==='remote'){
    await globalThis.KiCadManagedPolicy?.assertNetwork();await recentHostAllowed(entry);
-   await bindOpenRepositoryTab(entry.provider||'github',entry.host||'https://github.com',entry.repository,false);
+   await bindOpenRepositoryTab(entry.provider||'github',entry.host||'https://github.com',entry.repository,message.ensureSession===true);
   }
   const getURL=name=>chrome.runtime.getURL(name);
   const url=entry.kind==='local'?getURL('local-viewer.html'):KiCadProjectLaunch.firstOpenURL(entry,getURL);
@@ -195,86 +195,7 @@ async function githubSessionRead(repository,ref,action,path='',limit=8*1024*1024
     } else if(!SHA.test(result?.sha||'')||SHA.test(ref)&&result.sha.toLowerCase()!==ref.toLowerCase()||!Array.isArray(result.items)||result.items.length>1000)throw Error('Invalid GitHub session revision response.');
     return result;
   }
-  if(accessError)throw accessError;
-  if(await chrome.permissions?.contains?.({origins:['https://github.com/*']}).catch(()=>false)){
-    return await directGitHubExtensionRead(repository,ref,action,path,limit,signal);
-  }
-  return null;
-}
-async function directGitHubExtensionRead(repository,ref,action,path='',limit=8*1024*1024,signal){
-  await globalThis.KiCadManagedPolicy?.assertNetwork();
-  checkLoad(signal);
-  const encodePath=p=>String(p||'').split('/').filter(Boolean).map(encodeURIComponent).join('/');
-  const authHeaders=await globalThis.KiCadGitHubReviewApi?.authorizationHeaders?.().catch(()=>({}))||{};
-  if(action==='file'||action==='asset'){
-    const rawUrl=`https://github.com/${repository}/raw/${encodeURIComponent(ref)}/${encodePath(path)}`;
-    let res=await fetch(rawUrl,{credentials:'include',redirect:'follow',cache:'no-store',signal});
-    if(!res.ok&&/^[0-9a-f]{40}$/i.test(ref)){
-      res=await fetch(`https://raw.githubusercontent.com/${repository}/${ref}/${encodePath(path)}`,{credentials:'omit',redirect:'follow',cache:'no-store',signal});
-    }
-    if(res.status===404)return null;
-    if(!res.ok)return null;
-    const buf=new Uint8Array(await res.arrayBuffer());
-    if(buf.byteLength>limit)throw Object.assign(Error('GitHub file exceeds its byte limit.'),{code:'GITHUB_SOURCE_TOO_LARGE'});
-    if(action==='asset'){
-      const pieces=[];for(let i=0;i<buf.length;i+=8192)pieces.push(String.fromCharCode(...buf.subarray(i,i+8192)));
-      return {base64:btoa(pieces.join('')),sha:ref.toLowerCase()};
-    }
-    const text=new TextDecoder().decode(buf);
-    return {content:KiCadGitHubSessionReader.rawText(text,path),sha:ref.toLowerCase()};
-  }
-  if(action==='resolve'||action==='directory'){
-    const dir=action==='resolve'?'':path;
-    const treeUrl=ref==='HEAD'&&!dir?`https://github.com/${repository}`:`https://github.com/${repository}/tree/${encodeURIComponent(ref)}${dir?'/'+encodePath(dir):''}`;
-    try{
-      const res=await fetch(treeUrl,{credentials:'include',headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest'},redirect:'follow',cache:'no-store',signal});
-      if(res.ok&&/json/i.test(res.headers.get('content-type')||'')){
-        const data=await res.json(),payload=data?.payload||data;
-        const sha=payload?.refInfo?.currentOid||payload?.codeViewRepoRoute?.refInfo?.currentOid||(SHA.test(ref)?ref.toLowerCase():'');
-        const rawItems=payload?.tree?.items||payload?.codeViewTreeRoute?.tree?.items||[];
-        if(SHA.test(sha)&&Array.isArray(rawItems)){
-          const items=rawItems.slice(0,1000).map(item=>({path:String(item.path||''),type:item.contentType==='directory'?'directory':'file'})).filter(item=>item.path);
-          return {sha:sha.toLowerCase(),items};
-        }
-      }
-    }catch{}
-    const apiHeaders={Accept:'application/vnd.github+json',...authHeaders};
-    let sha=SHA.test(ref)?ref.toLowerCase():'';
-    if(!sha){
-      const cRes=await fetch(`https://api.github.com/repos/${repository}/commits/${encodeURIComponent(ref)}`,{headers:apiHeaders,cache:'no-store',signal});
-      if(!cRes.ok)return null;
-      const cData=await cRes.json();
-      if(!SHA.test(cData?.sha||''))return null;
-      sha=cData.sha.toLowerCase();
-    }
-    const dirUrl=`https://api.github.com/repos/${repository}/contents/${encodePath(dir)}?ref=${encodeURIComponent(sha)}`;
-    const dRes=await fetch(dirUrl,{headers:apiHeaders,cache:'no-store',signal});
-    if(!dRes.ok)return action==='resolve'?{sha,items:[]}:null;
-    const list=await dRes.json();
-    const items=Array.isArray(list)?list.slice(0,1000).map(item=>({path:String(item.path||''),type:item.type==='dir'?'directory':'file'})).filter(item=>item.path):[];
-    return {sha,items};
-  }
-  if(action==='commit'){
-    const res=await fetch(`https://api.github.com/repos/${repository}/commits/${encodeURIComponent(ref)}`,{headers:{Accept:'application/vnd.github+json',...authHeaders},cache:'no-store',signal});
-    if(!res.ok)return null;
-    const data=await res.json();
-    if(!SHA.test(data?.sha||''))return null;
-    return KiCadGitHubWebsiteHistory.validateCommit({repository,sha:data.sha.toLowerCase(),parents:(data.parents||[]).map(p=>p.sha).filter(s=>SHA.test(s||'')),parentsKnown:true},repository,ref);
-  }
-  if(action==='branches'){
-    const res=await fetch(`https://api.github.com/repos/${repository}/branches?per_page=100`,{headers:{Accept:'application/vnd.github+json',...authHeaders},cache:'no-store',signal});
-    if(!res.ok)return null;
-    const list=await res.json();
-    if(!Array.isArray(list))return null;
-    return KiCadGitHubWebsiteHistory.validateBranches({branches:list.map(b=>({name:String(b.name||''),sha:String(b.commit?.sha||'').toLowerCase()})).filter(b=>b.name&&SHA.test(b.sha))},repository);
-  }
-  if(action==='history'){
-    const res=await fetch(`https://github.com/${repository}/commits/${encodeURIComponent(ref)}.atom`,{credentials:'include',cache:'no-store',signal});
-    if(!res.ok)return null;
-    const content=await res.text();
-    return {ref,content};
-  }
-  return null;
+  if(accessError)throw accessError;return null;
 }
 async function githubSessionProject(repository,ref,file,originalError,signal) {
   const snapshot=await githubSessionRead(repository,ref,'resolve','',8*1024*1024,signal);
@@ -1473,21 +1394,7 @@ async function gitlabSessionResponse(host,contextRepository,url,limit,signal) {
     const binary=atob(result.base64);if(binary.length>limit)throw Object.assign(Error('GitLab session response exceeds its size limit.'),{definitive:true});
     return {bytes:Uint8Array.from(binary,c=>c.charCodeAt(0)),next:result.next,link:result.link};
   }
-  if(sessionError)throw sessionError;
-  if(await chrome.permissions?.contains?.({origins:[host+'/*']}).catch(()=>false)){
-    await globalThis.KiCadManagedPolicy?.assertNetwork();
-    checkLoad(signal);
-    const authHeaders=await globalThis.KiCadGitLabReviewApi?.authorizationHeaders?.(host).catch(()=>({}))||{};
-    const res=await fetch(url,{credentials:'include',headers:{...authHeaders},redirect:'follow',cache:'no-store',signal});
-    if(res.status===404)return null;
-    if(!res.ok)return null;
-    const bytes=new Uint8Array(await res.arrayBuffer());
-    if(bytes.byteLength>limit)throw Object.assign(Error('GitLab response exceeds its size limit.'),{definitive:true});
-    const next=String(res.headers.get('x-next-page')||'').trim();
-    const linkHeader=String(res.headers.get('link')||'');
-    return {bytes,next:/^[1-9][0-9]{0,3}$/.test(next)?next:'',link:/rel="next"/i.test(linkHeader)?'<next>; rel="next"':''};
-  }
-  return null;
+  if(sessionError)throw sessionError;return null;
 }
 
 let gitlabWebsiteReviewTransport=null,gitlabWebsiteReviewsInstance=null;
