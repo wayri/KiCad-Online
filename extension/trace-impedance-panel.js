@@ -75,9 +75,10 @@
     const tuning = make("details");
     const refs = make("details");
     refs.className = "trace-impedance-references";
-    refs.open = true;
-    refs.append(make("summary", "Controlled impedance reference layers"),
-      make("small", "Confirm the copper reference for each routed layer. Inner traces need symmetric references. Intervening copper must not act as a reference plane."));
+    refs.open = false;
+    const refsSummary = make("summary", "Reference layers (auto)");
+    refs.append(refsSummary,
+      make("small", "Auto-selected from stackup. Override if a different copper plane acts as reference."));
     const refInputs = new Map();
     function availableReferences(side) {
       const plane = side.findIndex(layer => layer.type === "power");
@@ -123,8 +124,15 @@
         return input;
       });
     }
-    form.append(field("Trace net", primary), field("Differential partner", secondary), field("Route scope", scope),
+    const primaryRow = make("div");
+    primaryRow.className = "trace-impedance-primary-row";
+    primaryRow.append(field("Trace net", primary));
+    const optionsGroup = make("details");
+    optionsGroup.className = "trace-impedance-options";
+    optionsGroup.append(make("summary", "Options & endpoints"),
+      field("Differential partner", secondary), field("Route scope", scope),
       protocolField, protocolBounds, manualBounds);
+    form.append(primaryRow, optionsGroup);
     copperThickness.value = "35";
     er.value = "4.2";er.min = "1";
     const copperThicknessField = field("Assumed copper thickness for missing layers (µm)", copperThickness);
@@ -168,7 +176,8 @@
     infoIcon.setAttribute("aria-label", "Trace impedance assumptions and warnings");infoIcon.title = "Assumptions and warnings";
     infoPanel.className = "analysis-info-content";
     disclosure.append(infoIcon, infoPanel);statusRow.append(status, disclosure);
-    surface.append(pickBar, form, endpoints, tuning, profileSummary, refs, statusRow, output, footer);
+    optionsGroup.append(endpoints, tuning);
+    surface.append(pickBar, form, profileSummary, statusRow, output, footer);
     const overrides = new Map(), resolvedPads = new Map(), recommendedOptions = new Map();
     let pickTarget = null;
     const touchedRefs = new Set();
@@ -184,9 +193,11 @@
         const references = matchingProfiles ? selections.map(({names}) => names.find(name => saved.includes(name))) : [];
         const useSaved = references.length > 0 && references.every(Boolean);
         for (const [index, {select, names}] of selections.entries()) {
-          select.value = useSaved ? references[index] : names[0];
+          const powerRef = names.find(name => layers.find(row => row.name === name)?.type === "power");
+          select.value = useSaved ? references[index] : (powerRef || names[0]);
         }
-        check.checked = useSaved || selections.every(({select}) => layers.find(row => row.name === select.value)?.type === "power");
+        // Auto-confirm nearest/power stackup reference so Z0, Zdiff, and delay compute automatically on click.
+        check.checked = selections.length > 0;
       }
     }
     const protocolOverrides = new Map(), manualValues = new Map();
@@ -418,7 +429,7 @@
       const bar = make("div");
       bar.className = "trace-resistance-heatmap-bar";
       bar.style.cssText = "display:flex;width:100%;height:12px;border-radius:3px;overflow:hidden;border:1px solid var(--border,#444)";
-      const palette = [[34,94,168],[29,145,192],[65,182,196],[161,218,180],[254,217,118],[253,141,60],[227,26,28]];
+      const palette = [[30,74,196],[25,190,198],[142,216,112],[250,196,58],[227,42,46]];
       const colorAt = f => {
         const clamped = Math.max(0, Math.min(1, f));
         const pos = clamped * (palette.length - 1), idx = Math.min(palette.length - 2, Math.floor(pos)), frac = pos - idx;
@@ -449,8 +460,8 @@
       if (!onResistanceProfile || !path.resistanceProfile?.length || !Number.isFinite(path.resistanceOhm)) return label;
       const group = make("div");
       group.className = "trace-impedance-resistance";
-      const legend = make("small", "Cumulative resistance · red 0 → light " + label +
-        (path.viaCount ? ". Via barrels add steps." : ""));
+      const legend = make("small", "Cumulative resistance · blue 0 → red " + label +
+        (path.viaCount ? " (all layers & vias)" : " (all layers)"));
       const heatmap = buildHeatmapStrip(path);
       if (heatmap) heatmap.hidden = true;
       const setPressed = pressed => {
@@ -558,15 +569,44 @@
       const dropAnalysisBox = make("div");
       dropAnalysisBox.className = "trace-drop-auto-analysis";
       dropAnalysisBox.hidden = true;
+      let dropOverlayActive = false;
       function renderDropAutoAnalysis(amps) {
         dropAnalysisBox.replaceChildren();
-        if (!(amps > 0)) { dropAnalysisBox.hidden = true; return; }
+        if (!(amps > 0)) { dropAnalysisBox.hidden = true; dropOverlayActive = false; return; }
         dropAnalysisBox.hidden = false;
+        dropOverlayActive = true;
         const totalDropMv = amps * resistance * 1000;
         const totalLossMw = amps * amps * resistance * 1000;
-        const header = make("strong", `Drop-only auto analysis @ ${format(amps, "A")}`);
+        const header = make("strong", `Drop analysis @ ${format(amps, "A")}`);
         const summary = make("small", `Total drop: ${format(totalDropMv, "mV")} · Copper loss: ${format(totalLossMw, "mW")} · ${path.startPad?.label || "Source"} → ${path.endPad?.label || "Sink"}`);
-        dropAnalysisBox.append(header, summary);
+        const inlineCurrentInput = make("input");
+        inlineCurrentInput.type = "number";
+        inlineCurrentInput.min = "0.001";
+        inlineCurrentInput.step = "any";
+        inlineCurrentInput.value = String(Number(amps.toPrecision(4)));
+        inlineCurrentInput.setAttribute("aria-label", "Analysis current (A)");
+        inlineCurrentInput.style && (inlineCurrentInput.style.width = "84px");
+        inlineCurrentInput.onchange = () => {
+          const nextA = Number(inlineCurrentInput.value);
+          if (!(nextA > 0) || !Number.isFinite(nextA)) return;
+          if (nextA > state.maxA) {
+            state.maxA = nextA;
+            maxInput.value = String(state.maxA);
+            voltageMax.textContent = voltage(state.maxA);
+            currentMax.textContent = format(state.maxA, "A");
+          }
+          state.tick = Math.max(1, Math.min(100, Math.round((nextA / state.maxA) * 100)));
+          update(state.tick);
+          renderDropAutoAnalysis(nextA);
+        };
+        const inlineRow = make("div");
+        inlineRow.className = "trace-drop-inline-current";
+        inlineRow.style && (inlineRow.style.display = "flex", inlineRow.style.alignItems = "center", inlineRow.style.gap = "8px", inlineRow.style.margin = "4px 0");
+        inlineRow.append(field("Current (A)", inlineCurrentInput));
+        dropAnalysisBox.append(header, summary, inlineRow);
+        if (onResistanceProfile && path.resistanceProfile?.length) {
+          onResistanceProfile({...path, dropCurrentA: amps});
+        }
         const steps = path.resistanceProfile || [];
         if (steps.length) {
           const w = 240, h = 76, padL = 28, padB = 16, padT = 8, padR = 8;
@@ -608,17 +648,25 @@
           if (strip) dropAnalysisBox.append(strip);
         }
       }
+      const origSliderOnInput = slider.oninput;
+      slider.oninput = () => {
+        origSliderOnInput?.();
+        if (dropOverlayActive && currentA() > 0) renderDropAutoAnalysis(currentA());
+      };
       async function launchFastPI(dropOnly = false) {
         if (!result || (fastPIButton && fastPIButton.disabled)) return;
         const amps = currentA();
         if (!(amps > 0)) return;
-        if (dropOnly) renderDropAutoAnalysis(amps);
+        if (dropOnly) {
+          renderDropAutoAnalysis(amps);
+          return;
+        }
         if (!onFastPI) return;
         launchStatus.hidden = true;
         launching = true;
         updateLaunchState();
         try {
-          await onFastPI({route: path, currentA: amps, assumptions, ...(dropOnly ? {mode: "drop-only"} : {})});
+          await onFastPI({route: path, currentA: amps, assumptions});
         } catch (error) {
           launchStatus.textContent = error?.message || "Fast PI could not be opened.";
           launchStatus.hidden = false;
@@ -651,7 +699,12 @@
       const scopeLabel = path.routeSelection === "recommended" ? "Recommended pad-to-pad route"
         : path.routeSelection === "picked" ? "Selected pad-to-pad route"
         : path.scope === "selected tracks" ? "Picked traces" : "Entire net";
-      const scopeNote = make("small", scopeLabel + " · " + path.tracks + (path.tracks === 1 ? " trace" : " traces"));
+      const scopeNote = make("small", [
+        scopeLabel,
+        path.tracks ? path.tracks + (path.tracks === 1 ? " trace" : " traces") : null,
+        path.viaCount ? path.viaCount + (path.viaCount === 1 ? " via" : " vias") : null,
+        path.analytics?.zoneCount ? path.analytics.zoneCount + (path.analytics.zoneCount === 1 ? " zone" : " zones") + " (" + format(path.analytics.zoneAreaMm2, "mm²") + ")" : null
+      ].filter(Boolean).join(" · "));
       card.append(make("h3", path.net), scopeNote);
       card.append(metrics([
         [path.simpleRoute ? "Route length" : "Total trace length", format(path.lengthMm, "mm")], ["Delay", format(path.delayPs, "ps")],
@@ -669,6 +722,23 @@
           ["Trace resistance", resistanceToggle(path, path.traceResistanceOhm)], ["Via resistance", formatResistance(path.viaResistanceOhm)],
           ["Vias", String(path.viaCount ?? 0)], ["Via length", format(path.viaLengthMm, "mm")]
         ]));
+      }
+      if (path.analytics) {
+        const a = path.analytics;
+        const analyticsItems = [
+          ...(a.layers?.length ? [["Layers", a.layers.join(", ")]] : []),
+          ...(a.minWidthMm != null ? [["Trace width", a.minWidthMm === a.maxWidthMm ? format(a.minWidthMm, "mm") : `${format(a.minWidthMm, "mm")} – ${format(a.maxWidthMm, "mm")}`]] : []),
+          ...(a.avgOhmPerMm != null ? [["Avg R / mm", formatResistance(a.avgOhmPerMm) + "/mm"]] : []),
+          ...(a.zoneCount ? [["Zone area", format(a.zoneAreaMm2, "mm²")]] : []),
+          ...(a.zoneResistanceOhm != null ? [["Zone resistance", formatResistance(a.zoneResistanceOhm)]] : [])
+        ];
+        if (analyticsItems.length) {
+          const analyticsBox = make("details");
+          analyticsBox.className = "trace-impedance-analytics";
+          analyticsBox.open = true;
+          analyticsBox.append(make("summary", "Net analytics"), metrics(analyticsItems));
+          card.append(analyticsBox);
+        }
       }
       const plot = showDrop ? renderDropPlot(path, assumptions) : null;
       if (plot) card.append(plot);
@@ -862,8 +932,20 @@
         updateRecommendedOptions();
         const sections = routes.flatMap(route => route.sections);
         const routedLayers = new Set(sections.map(section => section.layer));
-        for (const [layer, {row}] of refInputs) row.hidden = !routedLayers.has(layer);
+        const activeRefSummary = [];
+        for (const [layer, {row, check, selections}] of refInputs) {
+          const used = routedLayers.has(layer);
+          row.hidden = !used;
+          if (used && check.checked) {
+            activeRefSummary.push(layer + " → " + selections.map(({select}) => select.value).join("/"));
+          }
+        }
+        refsSummary.textContent = activeRefSummary.length
+          ? "Reference layers · " + activeRefSummary.join(" · ")
+          : "Reference layers (auto)";
         refs.hidden = ![...refInputs.keys()].some(layer => routedLayers.has(layer));
+        const firstCard = output.children.find(child => child.className === "trace-impedance-result");
+        if (!refs.hidden && firstCard) firstCard.append(refs);
         const missingReference = sections.some(section => !section.geometry);
         const estimated = sections.some(section => section.geometry?.dielectricSource === "estimated two-layer stackup");
         const missingCopper = routes.some(route => route.sections.some(section => section.copperThicknessSource !== "saved stackup"));

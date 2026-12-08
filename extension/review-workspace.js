@@ -4703,7 +4703,7 @@
       resistanceView=null;
       if(route&&path===currentFile()){
         const surfaces=root.KiCadTraceImpedance.resistanceSurfaces(route);
-        if(surfaces.length)resistanceView={path,surfaces,groups:null};
+        if(surfaces.length||route.zonePolygons?.length)resistanceView={path,route,surfaces,groups:null};
       }
       draw();
     }
@@ -4722,22 +4722,69 @@
       }
       if(resistanceScene){resistanceScene.setTraceResistanceOverlay?.([]);resistanceScene=null;}
       if(!resistanceView.groups){
-        resistanceView.groups=resistanceView.surfaces.map(surface=>{
-          const group=svg('g',{'data-resistance-layer':surface.layer,opacity:.94}),paths=new Map();
-          for(const [index,triangle]of surface.triangles.entries()){
-            const color='rgb('+surface.colors[index].join(',')+')';
-            if(!paths.has(color))paths.set(color,[]);
-            paths.get(color).push('M'+triangle.map(i=>surface.points[i].slice(0,2).join(' ')).join('L')+'Z');
+        const route=resistanceView.route;
+        const totalR=route?.resistanceOhm||1;
+        const palette=[[30,74,196],[25,190,198],[142,216,112],[250,196,58],[227,42,46]];
+        const colorAt=f=>{
+          const c=Math.max(0,Math.min(1,f)),pos=c*(palette.length-1),idx=Math.min(palette.length-2,Math.floor(pos)),t=pos-idx;
+          return 'rgb('+palette[idx].map((v,i)=>Math.round(v+t*(palette[idx+1][i]-v))).join(',')+')';
+        };
+        const layerGroups=new Map();
+        const getGroup=layer=>{
+          if(!layerGroups.has(layer))layerGroups.set(layer,svg('g',{'data-resistance-layer':layer,opacity:.94}));
+          return layerGroups.get(layer);
+        };
+        // Smooth vector-exact zone gradients clipped to saved zone polygons.
+        let gradIdx=0;
+        for(const zp of route?.zonePolygons||[]){
+          if(!zp.points?.length)continue;
+          const group=getGroup(zp.layer);
+          const gid='res-zone-grad-'+(++gradIdx);
+          const defs=svg('defs',{});
+          const lg=svg('linearGradient',{id:gid,gradientUnits:'userSpaceOnUse',x1:zp.start[0],y1:zp.start[1],x2:zp.end[0],y2:zp.end[1]});
+          const f0=zp.cumulativeStartOhm/totalR,f1=zp.cumulativeEndOhm/totalR;
+          for(let s=0;s<=4;s++){
+            const frac=s/4;
+            lg.append(svg('stop',{offset:(frac*100)+'%', 'stop-color':colorAt(f0+(f1-f0)*frac)}));
           }
-          for(const [fill,triangles]of paths)group.append(svg('path',{fill,d:triangles.join('')}));
-          return [surface.layer,group];
-        });
+          defs.append(lg);group.append(defs);
+          const d='M'+zp.points.map(p=>p[0]+' '+p[1]).join('L')+'Z';
+          group.append(svg('path',{d,fill:`url(#${gid})`,'fill-opacity':'.58'}));
+        }
+        // Smooth round-capped trace segments across all layers (zero clipped corners).
+        for(const step of route?.resistanceProfile||[]){
+          if(step.isZone)continue;
+          const [x,y]=step.start,[X,Y]=step.end;
+          if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(X)||!Number.isFinite(Y))continue;
+          const startOhm=Number.isFinite(step.cumulativeStartOhm)?step.cumulativeStartOhm:Math.max(0,step.cumulativeOhm-step.stepResistanceOhm);
+          const midOhm=(startOhm+step.cumulativeOhm)*0.5;
+          getGroup(step.layer).append(svg('line',{
+            x1:x,y1:y,x2:X,y2:Y,stroke:colorAt(midOhm/totalR),'stroke-width':step.widthMm||0.25,
+            'stroke-linecap':'round','stroke-linejoin':'round'
+          }));
+        }
+        // Colored via pads bridging every traversed layer.
+        for(const via of route?.resistanceVias||[]){
+          const [vx,vy]=via.at||[];
+          if(!Number.isFinite(vx)||!Number.isFinite(vy))continue;
+          const r=(via.sizeMm||via.drillMm*2||0.6)/2,drillR=(via.drillMm||0.3)/2;
+          for(const [layer,ohm] of [[via.fromLayer,via.cumulativeStartOhm],[via.toLayer,via.cumulativeEndOhm]]){
+            if(!layer)continue;
+            const g=getGroup(layer);
+            g.append(svg('circle',{cx:vx,cy:vy,r,fill:colorAt(ohm/totalR)}));
+            if(drillR>0&&drillR<r)g.append(svg('circle',{cx:vx,cy:vy,r:drillR,fill:'#141820'}));
+          }
+        }
+        resistanceView.groups=[...layerGroups.entries()];
       }
       const origin=screen({x:0,y:0}),x=screen({x:1,y:0}),y=screen({x:0,y:1});
       if(!origin||!x||!y)return;
       const transform='matrix('+[x.x-origin.x,x.y-origin.y,y.x-origin.x,y.y-origin.y,origin.x,origin.y].join(' ')+')';
       for(const [layer,group]of resistanceView.groups){
-        if(!canvas?.visibleLayers?.has(layer)||canvas.focusedLayer&&canvas.focusedLayer!==layer)continue;
+        // Show all layers & vias of the active resistance/drop route continuously;
+        // subtly soften non-focused layers rather than hiding them.
+        const focused=!canvas?.focusedLayer||canvas.focusedLayer===layer;
+        group.setAttribute('opacity',focused?'0.94':'0.55');
         group.setAttribute('transform',transform);overlay.append(group);
       }
     }
@@ -5871,6 +5918,19 @@
               else clearPartHover();
             }
           }
+          const activeAnalysisRoute=pcb&&resistanceView&&resistanceView.path===currentFile()?resistanceView.route:null;
+          const activeAnalysisNetName=activeAnalysisRoute?.net||null;
+          const analysisSample=activeAnalysisRoute&&at?root.KiCadTraceImpedance?.sampleResistanceAt?.(activeAnalysisRoute,at):null;
+          if(activeAnalysisRoute){
+            if(analysisSample){
+              bubbleNet=netModel.nets.find(n=>n.path===currentFile()&&n.kind==='pcb'&&n.name===activeAnalysisNetName)||{name:activeAnalysisNetName,kind:'pcb'};
+              const onAnalyzedNet=p=>p.netName===activeAnalysisNetName||touchIndex.get(p)?.some(n=>n.name===activeAnalysisNetName);
+              hoverCopper=at?canvas.query?.(at,4,p=>onAnalyzedNet(p)&&p.kind!=='zone'&&p.kind!=='zone-outline',{ignoreSelectionMode:true})?.[0]
+                ||canvas.query?.(at,2,p=>onAnalyzedNet(p)&&p.kind==='zone',{ignoreSelectionMode:true})?.[0]||null:null;
+            }else{
+              bubbleNet=null;hoverCopper=null;net=null;
+            }
+          }else{
           if(!hoverOwner&&!links.length&&['all','net'].includes(selectionMode.value)){
             updateTouchIndex(currentFile());
             if(at&&touchIndex.size){
@@ -5893,16 +5953,29 @@
               }
             }
           }
+          }
           canvas.setHoverNet?.(net);
           const simulationHovered=at&&!links.length&&previewSimulationAt(canvas,at,latest,onLayer);
           if(!simulationHovered&&(!at||links.length))simulationHoverView?.hide();
           if(pcb&&bubbleNet&&!links.length&&!simulationHovered){
             const padRef=hoverCopper?.kind==='pad'&&hoverCopper.reference?`${hoverCopper.reference}.${hoverCopper.pinNumber??hoverCopper.name??''}`:'';
-            const layerTag=hoverCopper?.layer&&!hoverCopper.layer.includes('*')?hoverCopper.layer:'';
-            const meta=[padRef,layerTag].filter(Boolean).join(' · ');
+            const layerTag=analysisSample?.layer||(hoverCopper?.layer&&!hoverCopper.layer.includes('*')?hoverCopper.layer:'');
+            const meta=[padRef,analysisSample?.via?'Via':analysisSample?.zone?'Zone':'',layerTag].filter(Boolean).join(' · ');
             const singleTrace=!selectedNet&&highlightObjects.length<=1&&hoverCopper?.uuid&&
               selected?.uuid===hoverCopper.uuid&&selected.path===currentFile()&&['segment','arc'].includes(selected.kind);
             const metrics=copperHoverMetrics(hoverCopper,bubbleNet,focusedLayer,singleTrace);
+            if(analysisSample){
+              const fmtOhm=v=>v<1?(v*1000).toPrecision(4)+' mΩ':v.toPrecision(4)+' Ω';
+              if(Number.isFinite(analysisSample.dropMv)){
+                metrics.unshift('Drop '+analysisSample.dropMv.toPrecision(4)+' mV'+(Number.isFinite(analysisSample.dropMvPerMm)?' ('+analysisSample.dropMvPerMm.toPrecision(3)+' mV/mm)':''));
+              }
+              if(Number.isFinite(analysisSample.cumulativeOhm)){
+                metrics.unshift('R '+fmtOhm(analysisSample.cumulativeOhm)+(Number.isFinite(analysisSample.ohmPerMm)?' ('+fmtOhm(analysisSample.ohmPerMm)+'/mm)':''));
+              }
+              if(Number.isFinite(analysisSample.viaResistanceOhm)){
+                metrics.push('Via R '+fmtOhm(analysisSample.viaResistanceOhm));
+              }
+            }
             activeHoverNet=[bubbleNet,meta,layerTag,latest.clientX,latest.clientY,metrics];
             renderNetHover(...activeHoverNet);
             if(bubbleNet.id||hoverCopper?.netName)loadSavedTuningProfiles();

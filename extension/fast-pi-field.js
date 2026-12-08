@@ -1,6 +1,6 @@
 /* Bounded display interpolation of accepted DC samples. No solving or blur. */
 ((root)=>{'use strict';
- const MAX_PIXELS=768*768,MAX_MASK_POINTS=200000,MAX_MASK_SHAPES=4000,MAX_SUPPORT_RUNS=4000;
+ const MAX_PIXELS=1024*1024,MAX_MASK_POINTS=200000,MAX_MASK_SHAPES=4000,MAX_SUPPORT_RUNS=4000;
  const clamp=x=>Math.max(0,Math.min(1,x));
  // Four-stop display palettes. They alter colour only, never solved values.
  const paletteStops={wayricad:[[30,74,196],[25,190,198],[250,216,74],[218,54,58]],viridis:[[68,1,84],[49,104,142],[53,183,121],[253,231,37]],inferno:[[0,0,4],[120,28,109],[237,105,37],[252,255,164]],grayscale:[[24,24,24],[99,99,99],[173,173,173],[245,245,245]]};
@@ -35,7 +35,7 @@
    for(const [ox,oy,fraction]of [[Math.sign(dx),0,Math.abs(dx)],[0,Math.sign(dy),Math.abs(dy)]]){if(!fraction)continue;const other=grid.get(key(n.gx+ox,n.gy+oy));if(values.has(other)&&links.has(pair(nearest,other))){weighted+=fraction*(values.get(other)-values.get(nearest));weight=1;}}
    return weighted/weight;
   }
-  const wantedX=4*(maxX-minX)/step,wantedY=4*(maxY-minY)/step,scale=Math.min(1,768/Math.max(wantedX,wantedY)),width=Math.max(8,Math.min(768,Math.ceil(wantedX*scale))),height=Math.max(8,Math.min(768,Math.ceil(wantedY*scale)));if(width*height>MAX_PIXELS)throw Error('Field texture pixel budget exceeded.');
+  const wantedX=4*(maxX-minX)/step,wantedY=4*(maxY-minY)/step,scale=Math.min(1,1024/Math.max(wantedX,wantedY)),width=Math.max(8,Math.min(1024,Math.ceil(wantedX*scale))),height=Math.max(8,Math.min(1024,Math.ceil(wantedY*scale)));if(width*height>MAX_PIXELS)throw Error('Field texture pixel budget exceeded.');
   const rgba=new Uint8ClampedArray(width*height*4);for(let py=0;py<height;py++)for(let px=0;px<width;px++){const v=sample(minX+(px+.5)/width*(maxX-minX),minY+(py+.5)/height*(maxY-minY));if(v===null)continue;const at=(py*width+px)*4,rgb=palette[Math.round(clamp(maximum?v/maximum:0)*255)];rgba[at]=rgb[0];rgba[at+1]=rgb[1];rgba[at+2]=rgb[2];rgba[at+3]=225;}
   return{bounds:{minX,minY,maxX,maxY},support,edgeSupport,unsolved,step,originX,originY,width,height,rgba,maximum,sample,description:metric==='voltage'?'Interpolated solved voltage drop':'Interpolated mean incident |edge| '+({current:'current',density:'current density',loss:'loss'}[metric]||'value')};
  }

@@ -28,7 +28,7 @@
       if (kind === "net" && Number.isInteger(value(node[1])) && typeof value(node[2]) === "string") {
         names.set(value(node[1]), value(node[2]));
       }
-      if (kind === "segment" || kind === "arc") {
+      if (kind === "segment" || kind === "arc" || (kind === "zone" && !child(node, "keepout") && node.some(item => tag(item) === "filled_polygon"))) {
         const id = field(node, "net");
         if ((Number.isInteger(id) && id > 0) || (typeof id === "string" && id !== "")) routed.add(id);
       }
@@ -392,6 +392,58 @@
           connect(at(layer,start),at(layer,end),edge,{...edge,forward:false});
         }
       }
+      function zoneFillPolygons(zoneNode) {
+        if (child(zoneNode, "keepout")) return [];
+        const fills = zoneNode.filter(item => tag(item) === "filled_polygon");
+        if (!fills.length) return [];
+        const fallbackLayer = field(zoneNode, "layer") || (child(zoneNode, "layers") || []).slice(1).map(value).find(copper) || "";
+        const out = [];
+        for (const fill of fills) {
+          const layer = field(fill, "layer") || fallbackLayer;
+          if (!copper(layer)) continue;
+          const ptsNode = child(fill, "pts");
+          if (!Array.isArray(ptsNode)) continue;
+          const pts = [];
+          if (ptsNode[1] instanceof Float64Array) {
+            const arr = ptsNode[1];
+            for (let k = 0; k + 1 < arr.length; k += 2) pts.push([arr[k], arr[k + 1]]);
+          } else {
+            for (let k = 1; k < ptsNode.length; k++) {
+              const item = ptsNode[k];
+              if (tag(item) === "xy") pts.push([Number(value(item[1])), Number(value(item[2]))]);
+            }
+          }
+          if (pts.length < 3) continue;
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, area2 = 0;
+          for (let k = 0, j = pts.length - 1; k < pts.length; j = k++) {
+            const [x, y] = pts[k], [px, py] = pts[j];
+            if (x < minX) minX = x; if (y < minY) minY = y;
+            if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+            area2 += px * y - x * py;
+          }
+          const areaMm2 = Math.abs(area2) * 0.5;
+          if (areaMm2 > 1e-6) out.push({ layer, points: pts, box: [minX, minY, maxX, maxY], areaMm2 });
+        }
+        return out;
+      }
+      function pointInZonePoly(pt, poly) {
+        const [x, y] = pt, [minX, minY, maxX, maxY] = poly.box;
+        if (x < minX - 1e-4 || x > maxX + 1e-4 || y < minY - 1e-4 || y > maxY + 1e-4) return false;
+        const pts = poly.points;
+        let inside = false;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const [ax, ay] = pts[i], [bx, by] = pts[j];
+          if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+        }
+        return inside;
+      }
+      const zonePolys = [];
+      for (const node of objects) if (tag(node) === "zone") {
+        for (const poly of zoneFillPolygons(node)) {
+          zonePolys.push(poly);
+          trackLayers.add(poly.layer);
+        }
+      }
       const viaContacts=new Map(), vias=[];
       const exactViaContacts=new Set(), nearbyViaContacts=new Map();
       let remainingViaChecks=2_000_000;
@@ -403,7 +455,8 @@
         for(const layer of declared)if(copperOrder.includes(layer))viaContacts.get(positionKey).add(layer);
         const [from,to]=declared.map(layer=>copperOrder.indexOf(layer)).sort((a,b)=>a-b);
         if(declared.length!==2||from<0||from===to)continue;
-        vias.push({position,positionKey,from,to,drillMm:Number(field(node,"drill")),viaId:savedId(node)||"via-"+i});
+        const sizeMm=Number(field(node,"size"));
+        vias.push({position,positionKey,from,to,drillMm:Number(field(node,"drill")),sizeMm:positive(sizeMm)?sizeMm:null,viaId:savedId(node)||"via-"+i});
         const radius=Math.min(7,Number(field(node,"size"))/2), [x,y]=position;
         const firstCol=Math.floor(x-radius), firstRow=Math.floor(y-radius);
         const columns=Math.floor(x+radius)-firstCol+1, rows=Math.floor(y+radius)-firstRow+1;
@@ -437,15 +490,16 @@
       // Vias connect only the layers used at this coordinate or their saved
       // ends, including stacked microvias. No charge is made for a dangling stub.
       const viaTrust=new Map();
-      for(const {position,positionKey,from,to,drillMm,viaId} of vias){
+      for(const {position,positionKey,from,to,drillMm,sizeMm,viaId} of vias){
         const contacts=[];
         for(let n=from;n<=to;n++){
           const layer=copperOrder[n], key=vertex(layer,position);
-          if(viaContacts.get(positionKey).has(layer)||trackLocations.has(key)||attachedViaContacts.has(key))contacts.push(n);
+          const inZone=zonePolys.some(poly=>poly.layer===layer&&pointInZonePoly(position,poly));
+          if(viaContacts.get(positionKey).has(layer)||trackLocations.has(key)||attachedViaContacts.has(key)||inZone)contacts.push(n);
         }
         for(let j=1;j<contacts.length;j++){
           const a=contacts[j-1],b=contacts[j],fromLayer=copperOrder[a],toLayer=copperOrder[b];
-          const via={id:viaId,start:a,end:b,fromLayer,toLayer,drillMm};
+          const via={id:viaId,start:a,end:b,fromLayer,toLayer,drillMm,sizeMm,at:position};
           const edge={via,cost:0.001};
           const x=vertex(fromLayer,position),y=vertex(toLayer,position);
           const key=JSON.stringify([x,y]);
@@ -453,6 +507,61 @@
           if(overlapping)throw new Error("Overlapping saved via barrels make the routed path ambiguous.");
           viaTrust.set(key,viaId);
           connect(x,y,edge,{...edge,via:{...via,fromLayer:toLayer,toLayer:fromLayer}});
+        }
+      }
+      // Connect filled zones to pads, vias, and track endpoints lying inside them
+      // so zone-only and mixed trace+via+zone nets route and compute resistance seamlessly.
+      const padZoneNodes = new Map();
+      if (zonePolys.length) {
+        const zoneContacts = zonePolys.map(() => []);
+        for (const [key, info] of trackLocations) {
+          for (let zi = 0; zi < zonePolys.length; zi++) {
+            if (zonePolys[zi].layer === info.layer && pointInZonePoly(info.point, zonePolys[zi])) {
+              zoneContacts[zi].push({ key, at: info.point, widthMm: 0.35 });
+            }
+          }
+        }
+        for (const { position, from, to, sizeMm } of vias) {
+          for (let n = from; n <= to; n++) {
+            const layer = copperOrder[n], vKey = vertex(layer, position);
+            for (let zi = 0; zi < zonePolys.length; zi++) {
+              if (zonePolys[zi].layer === layer && pointInZonePoly(position, zonePolys[zi])) {
+                zoneContacts[zi].push({ key: vKey, at: position, widthMm: sizeMm || 0.6 });
+              }
+            }
+          }
+        }
+        for (const p of padShapes.get(id) || []) {
+          const { x, y } = p.padCenter;
+          if (![x, y].every(Number.isFinite)) continue;
+          const pt = [x, y];
+          for (let zi = 0; zi < zonePolys.length; zi++) {
+            if (zonePolys[zi].layer === p.layer && pointInZonePoly(pt, zonePolys[zi])) {
+              const pVert = vertex(p.layer, pt);
+              zoneContacts[zi].push({ key: pVert, at: pt, widthMm: Math.max(p.padWidth || 0.5, p.padHeight || 0.5) });
+              if (!padZoneNodes.has(p)) padZoneNodes.set(p, []);
+              padZoneNodes.get(p).push(pVert);
+            }
+          }
+        }
+        for (let zi = 0; zi < zonePolys.length; zi++) {
+          const poly = zonePolys[zi], contacts = zoneContacts[zi];
+          if (contacts.length < 2) continue;
+          const unique = [];
+          const seenKeys = new Set();
+          for (const c of contacts) { if (!seenKeys.has(c.key)) { seenKeys.add(c.key); unique.push(c); } }
+          if (unique.length < 2) continue;
+          const limit = Math.min(unique.length, 48);
+          for (let a = 0; a < limit; a++) {
+            for (let b = a + 1; b < limit; b++) {
+              const ca = unique[a], cb = unique[b];
+              const dist = Math.hypot(cb.at[0] - ca.at[0], cb.at[1] - ca.at[1]);
+              if (!(dist > 1e-4)) continue;
+              const effWidth = Math.max(Math.min(ca.widthMm, cb.widthMm), Math.min(Math.sqrt(poly.areaMm2), poly.areaMm2 / Math.max(dist, 0.25)));
+              const zoneEdge = { zone: { index: zi, layer: poly.layer, start: ca.at, end: cb.at, lengthMm: dist, widthMm: effWidth, areaMm2: poly.areaMm2, points: poly.points }, cost: dist * 0.5 };
+              connect(ca.key, cb.key, zoneEdge, { ...zoneEdge, zone: { ...zoneEdge.zone, start: cb.at, end: ca.at } });
+            }
+          }
         }
       }
       const hit=root.KiCadOwnedCanvas?.hitPrimitive || (typeof require==="function"?require("./owned-canvas.js").hitPrimitive:null);
@@ -465,6 +574,7 @@
         const attached=new Set();
         const center=vertex(p.layer,[x,y]);
         if(graph.has(center))attached.add(center);
+        for(const zk of padZoneNodes.get(p)||[])attached.add(zk);
         if(hit&&radius>0){
           const shape={...p,width:Number.MIN_VALUE};
           for(let col=Math.floor(x-radius);col<=Math.floor(x+radius);col++)for(let row=Math.floor(y-radius);row<=Math.floor(y+radius);row++){
@@ -528,7 +638,7 @@
               const step=parents.get(cursor);
               edges.push(step.edge);cursor=step.from;
             }
-            if(!edges.some(edge=>edge.track))continue;
+            if(!edges.some(edge=>edge.track||edge.zone))continue;
             edges.reverse();
             best={startPad:{...a,layer:edges[0]?.contactLayer},endPad:{...b,layer:edges.at(-1)?.contactLayer},
               edges,distance,routeSelection:start&&end?"picked":"recommended"};
@@ -601,13 +711,45 @@
     return output;
   }
 
-  function resistanceProfile(edges,traces,sections,steps,platingMm,lengthMm){
-    const copperCount=traces.size;
+  function resistanceProfile(edges,traces,sections,steps,platingMm,lengthMm,copperByLayer,assumedCopperMm){
+    const copperCount=traces.size+(edges||[]).filter(e=>e.zone).length;
     if(!copperCount||copperCount>=maxProfileSteps)return {};
     const stepMm=Math.max(.02,lengthMm/(maxProfileSteps-copperCount));
-    const samples=[];let cumulative=0;
+    const samples=[],resistanceVias=[],zonePolygons=[];let cumulative=0;
     for(const edge of edges){
-      if(edge.via){cumulative+=viaSections({edges:[edge]},steps,platingMm)[0].resistanceOhm;continue;}
+      if(edge.via){
+        const viaR=viaSections({edges:[edge]},steps,platingMm)[0]?.resistanceOhm||0;
+        const startOhm=cumulative;
+        cumulative+=viaR;
+        if(Array.isArray(edge.via.at)&&edge.via.at.every(Number.isFinite)){
+          resistanceVias.push({
+            at:edge.via.at,drillMm:edge.via.drillMm||0.3,sizeMm:edge.via.sizeMm||(edge.via.drillMm?edge.via.drillMm*2:0.6),
+            fromLayer:edge.via.fromLayer,toLayer:edge.via.toLayer,
+            cumulativeStartOhm:startOhm,cumulativeEndOhm:cumulative,resistanceOhm:viaR
+          });
+        }
+        continue;
+      }
+      if(edge.zone){
+        const z=edge.zone;
+        const savedT=copperByLayer?.get(z.layer);
+        const thicknessMm=positive(savedT)?savedT:assumedCopperMm;
+        if(!positive(thicknessMm)||!positive(z.lengthMm)||!positive(z.widthMm))continue;
+        const count=Math.max(1,Math.min(64,Math.ceil(z.lengthMm/Math.max(stepMm,0.15))));
+        const stepResistanceOhm=copperResistivityOhmMm*z.lengthMm/(count*z.widthMm*thicknessMm);
+        const startOhm=cumulative;
+        let from=z.start;
+        for(let step=1;step<=count;step++){
+          const f=step/count;
+          const to=[z.start[0]+(z.end[0]-z.start[0])*f,z.start[1]+(z.end[1]-z.start[1])*f];
+          const cStart=cumulative;
+          cumulative+=stepResistanceOhm;
+          samples.push({start:from,end:to,layer:z.layer,widthMm:z.widthMm,stepResistanceOhm,cumulativeStartOhm:cStart,cumulativeOhm:cumulative,isZone:true});
+          from=to;
+        }
+        zonePolygons.push({layer:z.layer,points:z.points,start:z.start,end:z.end,areaMm2:z.areaMm2,cumulativeStartOhm:startOhm,cumulativeEndOhm:cumulative});
+        continue;
+      }
       if(!edge.track)continue;
       const {start,end,length,widthMm,layer,sectionKey}=traces.get(edge.track);
       const section=sections.get(sectionKey);
@@ -625,12 +767,14 @@
       let from=interpolate(0);
       for(let step=1;step<=count;step++){
         const to=interpolate(step/count);
+        const cStart=cumulative;
         cumulative+=stepResistanceOhm;
-        samples.push({start:from,end:to,layer,widthMm,stepResistanceOhm,cumulativeOhm:cumulative});
+        samples.push({start:from,end:to,layer,widthMm,stepResistanceOhm,cumulativeStartOhm:cStart,cumulativeOhm:cumulative});
         from=to;
       }
     }
-    return samples.length&&samples.length<=maxProfileSteps?{resistanceProfile:samples,resistanceProfileStepMm:stepMm}:{};
+    return samples.length&&samples.length<=maxProfileSteps
+      ?{resistanceProfile:samples,resistanceProfileStepMm:stepMm,resistanceVias,zonePolygons}:{};
   }
 
   function measure(objects, net, geometryByLayer, copperByLayer, assumedCopperMm, frequencyHz, ids, routedPath, steps, platingMm) {
@@ -759,29 +903,79 @@
     }
     if (routedPath) simpleRoute=true;
     if (routedPath) routedZone=objects.some(node=>tag(node)==="zone");
+    const routeZoneEdges=(routedPath?.edges||[]).filter(edge=>edge.zone).map(edge=>edge.zone);
+    let zoneResistanceOhm=0, zoneLengthMm=0, zoneAreaMm2=0, zoneCount=0;
+    const zoneLayers=new Set();
+    for(const node of objects){
+      if(tag(node)!=="zone"||child(node,"keepout"))continue;
+      const fills=node.filter(item=>tag(item)==="filled_polygon");
+      if(!fills.length)continue;
+      zoneCount++;
+      const fallbackLayer=field(node,"layer")||(child(node,"layers")||[]).slice(1).map(value).find(copper)||"";
+      for(const fill of fills){
+        const layer=field(fill,"layer")||fallbackLayer;
+        if(copper(layer))zoneLayers.add(layer);
+        const ptsNode=child(fill,"pts");
+        if(!Array.isArray(ptsNode))continue;
+        let area2=0;
+        if(ptsNode[1] instanceof Float64Array){
+          const arr=ptsNode[1], n=arr.length>>>1;
+          for(let k=0,j=n-1;k<n;j=k++)area2+=arr[j*2]*arr[k*2+1]-arr[k*2]*arr[j*2+1];
+        }else{
+          const pts=[];
+          for(let k=1;k<ptsNode.length;k++)if(tag(ptsNode[k])==="xy")pts.push([Number(value(ptsNode[k][1])),Number(value(ptsNode[k][2]))]);
+          for(let k=0,j=pts.length-1;k<pts.length;j=k++)area2+=pts[j][0]*pts[k][1]-pts[k][0]*pts[j][1];
+        }
+        zoneAreaMm2+=Math.abs(area2)*0.5;
+      }
+    }
+    for(const z of routeZoneEdges){
+      const savedT=copperByLayer.get(z.layer);
+      const thicknessMm=positive(savedT)?savedT:assumedCopperMm;
+      if(positive(thicknessMm)&&positive(z.widthMm)&&positive(z.lengthMm)){
+        zoneResistanceOhm+=copperResistivityOhmMm*z.lengthMm/(z.widthMm*thicknessMm);
+        zoneLengthMm+=z.lengthMm;
+      }
+    }
     const vias=viaSections(routedPath,steps,platingMm);
     const viaLengthMm=routedPath?sumKnown(vias,"lengthMm"):null;
     const viaDelayPs=sumKnown(vias,"delayPs");
     const viaResistanceOhm=routedPath?sumKnown(vias,"resistanceOhm"):null;
     const trackDelayPs=simpleRoute?sumKnown(rows,"delayPs"):null;
-    const traceResistanceOhm=simpleRoute?sumKnown(rows,"resistanceOhm"):null;
+    const traceResistanceOhm=simpleRoute?(rows.length?sumKnown(rows,"resistanceOhm"):0):null;
     const delayPs=trackDelayPs===null||viaDelayPs===null?null:trackDelayPs+viaDelayPs;
-    const seriesResistance=traceResistanceOhm===null||routedPath&&viaResistanceOhm===null?null:traceResistanceOhm+(viaResistanceOhm??0);
+    const seriesResistance=traceResistanceOhm===null||routedPath&&viaResistanceOhm===null?null:traceResistanceOhm+(viaResistanceOhm??0)+zoneResistanceOhm;
+    const totalPathLengthMm=lengthMm+zoneLengthMm;
     const profile=positive(seriesResistance)&&!invalidTracks
       ?resistanceProfile(routedPath?.edges||orderedTraceEdges(traceGeometry,endpoints[0]?.[0]),
-        traceGeometry,sections,steps,platingMm,lengthMm):{};
+        traceGeometry,sections,steps,platingMm,totalPathLengthMm,copperByLayer,assumedCopperMm):{};
     const totalInductanceNh = simpleRoute ? sumKnown(rows, "inductanceNh") : null;
     const totalCapacitancePf = simpleRoute ? sumKnown(rows, "capacitancePf") : null;
     const totalLossDb = simpleRoute ? sumKnown(rows, "totalLossDb") : null;
     const ampacities10 = rows.map(r => r.maxCurrentA10C).filter(positive);
     const bottleneckCurrentA10C = ampacities10.length ? Math.min(...ampacities10) : null;
+    const widths = rows.map(r => r.widthMm).filter(positive);
+    const allLayers = [...new Set([...rows.map(r => r.layer), ...vias.flatMap(v => [v.fromLayer, v.toLayer]), ...zoneLayers])].filter(Boolean);
+    const analytics = {
+      layers: allLayers,
+      minWidthMm: widths.length ? Math.min(...widths) : null,
+      maxWidthMm: widths.length ? Math.max(...widths) : null,
+      avgOhmPerMm: positive(seriesResistance) && positive(totalPathLengthMm + (viaLengthMm ?? 0))
+        ? seriesResistance / (totalPathLengthMm + (viaLengthMm ?? 0)) : null,
+      traceCount: tracks,
+      viaCount: routedPath ? vias.length : viaCount,
+      zoneCount,
+      zoneAreaMm2: zoneAreaMm2 > 0 ? zoneAreaMm2 : 0,
+      zoneResistanceOhm: zoneResistanceOhm > 0 ? zoneResistanceOhm : null,
+      hasMixedCopper: [tracks > 0, (routedPath ? vias.length : viaCount) > 0, zoneCount > 0].filter(Boolean).length > 1
+    };
     const result = {
       ...profile,
       resistanceOhm: positive(seriesResistance) ? seriesResistance : null,
-      traceResistanceOhm,viaResistanceOhm,viaLengthMm,vias,
-      totalInductanceNh, totalCapacitancePf, totalLossDb, bottleneckCurrentA10C,
+      traceResistanceOhm,viaResistanceOhm,zoneResistanceOhm:zoneResistanceOhm>0?zoneResistanceOhm:null,viaLengthMm,vias,
+      totalInductanceNh, totalCapacitancePf, totalLossDb, bottleneckCurrentA10C, analytics,
       startPad:routedPath?.startPad??null,endPad:routedPath?.endPad??null,routeSelection:routedPath?.routeSelection??null,
-      net: net.name, id: net.id, lengthMm: invalidTracks ? null : lengthMm+(viaLengthMm??0),
+      net: net.name, id: net.id, lengthMm: invalidTracks ? null : totalPathLengthMm+(viaLengthMm??0),
       traceLengthMm:invalidTracks?null:lengthMm,
       delayPs, phaseDeg: phase(delayPs, frequencyHz), tracks, invalidTracks,
       viaCount: routedPath?vias.length:viaCount, routedZone, simpleRoute, sections: rows,
@@ -936,31 +1130,129 @@
     const scaleValue=dropCurrentA?dropCurrentA*1000:1;
     const maxVal=route.resistanceOhm*scaleValue;
     const layers=new Map(),range=[0,maxVal];
-    const palette=[[196,36,38],[232,88,36],[247,148,38],[254,204,76],[255,242,190]];
+    // Smooth perceptual WayriCAD blue -> cyan -> green-yellow -> orange -> red ramp.
+    const palette=[[30,74,196],[25,190,198],[142,216,112],[250,196,58],[227,42,46]];
     const color=f=>{
       const clamped=Math.max(0,Math.min(1,f));
       const pos=clamped*(palette.length-1),idx=Math.min(palette.length-2,Math.floor(pos)),frac=pos-idx;
       return palette[idx].map((v,i)=>Math.round(v+frac*(palette[idx+1][i]-v)));
     };
+    const ensureLayer=layer=>{
+      if(!layers.has(layer))layers.set(layer,{
+        layer,range,points:[],triangles:[],values:[],colors:[],nodal:true,unit:dropCurrentA?'mV':'Ω'
+      });
+      return layers.get(layer);
+    };
+    const addDisk=(surface,cx,cy,radius,val,rgb,segs=10)=>{
+      if(!positive(radius))return;
+      const center=surface.points.length;
+      surface.points.push([cx,cy,0]);surface.values.push(val);surface.colors.push(rgb);
+      for(let s=0;s<segs;s++){
+        const ang=2*Math.PI*s/segs;
+        surface.points.push([cx+Math.cos(ang)*radius,cy+Math.sin(ang)*radius,0]);
+        surface.values.push(val);surface.colors.push(rgb);
+      }
+      for(let s=0;s<segs;s++){
+        surface.triangles.push([center,center+1+s,center+1+((s+1)%segs)]);
+      }
+    };
+    const joined=new Set();
     for(const step of steps){
+      if(step.isZone)continue;
       const [x,y]=step.start,[X,Y]=step.end,dx=X-x,dy=Y-y,length=Math.hypot(dx,dy);
       if(!positive(length))continue;
-      if(!layers.has(step.layer))layers.set(step.layer,{
-        layer:step.layer,range,points:[],triangles:[],values:[],colors:[],nodal:false,unit:dropCurrentA?'mV':'Ω'
-      });
-      const surface=layers.get(step.layer),index=surface.points.length;
-      const scale=step.widthMm/2/length,nx=-dy*scale,ny=dx*scale;
+      const surface=ensureLayer(step.layer),index=surface.points.length;
+      const halfW=step.widthMm/2,scale=halfW/length,nx=-dy*scale,ny=dx*scale;
+      const startOhm=Number.isFinite(step.cumulativeStartOhm)?step.cumulativeStartOhm:Math.max(0,step.cumulativeOhm-step.stepResistanceOhm);
+      const endOhm=step.cumulativeOhm;
+      const v0=startOhm*scaleValue,v1=endOhm*scaleValue;
+      const c0=color(startOhm/route.resistanceOhm),c1=color(endOhm/route.resistanceOhm);
       surface.points.push([x+nx,y+ny,0],[x-nx,y-ny,0],[X-nx,Y-ny,0],[X+nx,Y+ny,0]);
+      surface.values.push(v0,v0,v1,v1);
+      surface.colors.push(c0,c0,c1,c1);
       surface.triangles.push([index,index+1,index+2],[index,index+2,index+3]);
-      const rawValue=step.cumulativeOhm-step.stepResistanceOhm/2;
-      const value=rawValue*scaleValue;
-      const rgb=color(rawValue/route.resistanceOhm);
-      surface.values.push(value,value);surface.colors.push(rgb,rgb);
+      // Round corner/endpoint joins eliminate V-notches on diagonal bends.
+      const k0=`${step.layer}:${Math.round(x*1e3)}:${Math.round(y*1e3)}`;
+      if(!joined.has(k0)){joined.add(k0);addDisk(surface,x,y,halfW,v0,c0,10);}
+      const k1=`${step.layer}:${Math.round(X*1e3)}:${Math.round(Y*1e3)}`;
+      if(!joined.has(k1)){joined.add(k1);addDisk(surface,X,Y,halfW,v1,c1,10);}
+    }
+    for(const via of route.resistanceVias||[]){
+      const [vx,vy]=via.at||[];
+      if(!Number.isFinite(vx)||!Number.isFinite(vy))continue;
+      const radius=(via.sizeMm||via.drillMm*2||0.6)/2;
+      for(const [layer,ohm] of [[via.fromLayer,via.cumulativeStartOhm],[via.toLayer,via.cumulativeEndOhm]]){
+        if(!layer)continue;
+        addDisk(ensureLayer(layer),vx,vy,radius,ohm*scaleValue,color(ohm/route.resistanceOhm),14);
+      }
     }
     return [...layers.values()];
   }
 
-  const api = { analyze, listNets, readStackup, createRouteIndex, resistanceSurfaces, differentialPair, skinDepthMm, ipc2221Ampacity };
+  function sampleResistanceAt(route, pt, currentA = null) {
+    if (!route || !pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y) || !positive(route.resistanceOhm)) return null;
+    const amps = positive(currentA) ? currentA : positive(route.dropCurrentA) ? route.dropCurrentA : null;
+    let best = null;
+    for (const via of route.resistanceVias || []) {
+      const [vx, vy] = via.at || [];
+      if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
+      const d = Math.hypot(pt.x - vx, pt.y - vy);
+      const tol = Math.max((via.sizeMm || 0.6) * 0.75, 0.35);
+      if (d <= tol && (!best || d < best.distanceMm)) {
+        const cum = (via.cumulativeStartOhm + via.cumulativeEndOhm) * 0.5;
+        best = {
+          layer: `${via.fromLayer} → ${via.toLayer}`, cumulativeOhm: cum, ohmPerMm: null,
+          viaResistanceOhm: via.resistanceOhm,
+          dropMv: amps ? cum * amps * 1000 : null, dropMvPerMm: null,
+          via: true, zone: false, distanceMm: d
+        };
+      }
+    }
+    for (const step of route.resistanceProfile || []) {
+      const [ax, ay] = step.start, [bx, by] = step.end;
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      if (!(len2 > 1e-12)) continue;
+      const t = Math.max(0, Math.min(1, ((pt.x - ax) * dx + (pt.y - ay) * dy) / len2));
+      const d = Math.hypot(pt.x - (ax + t * dx), pt.y - (ay + t * dy));
+      const tol = Math.max((step.widthMm || 0.25) * 0.75, 0.35);
+      if (d <= tol && (!best || d < best.distanceMm)) {
+        const len = Math.sqrt(len2);
+        const startOhm = Number.isFinite(step.cumulativeStartOhm) ? step.cumulativeStartOhm : Math.max(0, step.cumulativeOhm - step.stepResistanceOhm);
+        const cum = startOhm + t * (step.cumulativeOhm - startOhm);
+        const ohmPerMm = step.stepResistanceOhm / len;
+        best = {
+          layer: step.layer, cumulativeOhm: cum, ohmPerMm,
+          dropMv: amps ? cum * amps * 1000 : null,
+          dropMvPerMm: amps ? ohmPerMm * amps * 1000 : null,
+          via: false, zone: Boolean(step.isZone), distanceMm: d
+        };
+      }
+    }
+    if (!best && Array.isArray(route.zonePolygons)) {
+      for (const zp of route.zonePolygons) {
+        const pts = zp.points || [];
+        let inside = false;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const [ax, ay] = pts[i], [bx, by] = pts[j];
+          if ((ay > pt.y) !== (by > pt.y) && pt.x < (bx - ax) * (pt.y - ay) / (by - ay) + ax) inside = !inside;
+        }
+        if (!inside) continue;
+        const dx = zp.end[0] - zp.start[0], dy = zp.end[1] - zp.start[1], len2 = dx * dx + dy * dy;
+        const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((pt.x - zp.start[0]) * dx + (pt.y - zp.start[1]) * dy) / len2)) : 0.5;
+        const cum = zp.cumulativeStartOhm + t * (zp.cumulativeEndOhm - zp.cumulativeStartOhm);
+        const ohmPerMm = len2 > 1e-12 ? (zp.cumulativeEndOhm - zp.cumulativeStartOhm) / Math.sqrt(len2) : null;
+        return {
+          layer: zp.layer, cumulativeOhm: cum, ohmPerMm,
+          dropMv: amps ? cum * amps * 1000 : null,
+          dropMvPerMm: amps && ohmPerMm ? ohmPerMm * amps * 1000 : null,
+          via: false, zone: true, distanceMm: 0
+        };
+      }
+    }
+    return best;
+  }
+
+  const api = { analyze, listNets, readStackup, createRouteIndex, resistanceSurfaces, sampleResistanceAt, differentialPair, skinDepthMm, ipc2221Ampacity };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.KiCadTraceImpedance = api;
 })(globalThis);

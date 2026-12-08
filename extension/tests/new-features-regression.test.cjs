@@ -311,3 +311,37 @@ test('3D board and probe viewports never hide board context during scroll-zoom',
   assert.match(board3d, /motionPreview=moving&&!wheelPreview&&selectionDim&&netInspection\.group\.visible&&denseContext\(\)/);
   assert.match(probe, /motionPreview=moving&&!wheelZooming&&selectionDim&&previewOutline&&netActive&&denseContext\?\.\(\)/);
 });
+
+test('trace-impedance handles mixed zone+via+trace nets, nodal surfaces, analytics, and cursor sampling', () => {
+  const { parse } = require('../design-diff.js');
+  const ti = require('../trace-impedance.js');
+  const pcb = parse(`(kicad_pcb (general (thickness 1.6))
+    (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+    (net 1 "PWR")
+    (footprint "Test:P" (layer "F.Cu") (at 2 2) (uuid "fp1")
+      (property "Reference" "U1" (at 0 0) (layer "F.Cu"))
+      (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1) (uuid "p1")))
+    (footprint "Test:P" (layer "B.Cu") (at 18 2) (uuid "fp2")
+      (property "Reference" "U2" (at 0 0) (layer "B.Cu"))
+      (pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net 1) (uuid "p2")))
+    (zone (net 1) (net_name "PWR") (layer "F.Cu")
+      (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 10 0) (xy 10 4) (xy 0 4))))
+    (via (at 9 2) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "v1"))
+    (segment (start 9 2) (end 18 2) (width 0.5) (layer "B.Cu") (net 1) (uuid "s1"))
+  )`);
+  const nets = ti.listNets(pcb);
+  assert.equal(nets.some(n => n.name === 'PWR'), true);
+  const res = ti.analyze(pcb, { net: 'PWR', assumedCopperMm: 0.035 });
+  const r = res.primary;
+  assert.ok(r.resistanceOhm > 0);
+  assert.ok(r.viaCount === 1);
+  assert.ok(r.analytics.zoneCount === 1 && r.analytics.zoneAreaMm2 > 39);
+  assert.equal(r.analytics.hasMixedCopper, true);
+  const surfaces = ti.resistanceSurfaces({ ...r, dropCurrentA: 2 });
+  assert.ok(surfaces.length >= 2, 'surfaces cover both F.Cu (via) and B.Cu (trace + via)');
+  assert.ok(surfaces.every(s => s.nodal === true));
+  const traceSample = ti.sampleResistanceAt({ ...r, dropCurrentA: 2 }, { x: 13.5, y: 2 });
+  assert.ok(traceSample && traceSample.layer === 'B.Cu' && traceSample.dropMv > 0 && traceSample.dropMvPerMm > 0);
+  const viaSample = ti.sampleResistanceAt({ ...r, dropCurrentA: 2 }, { x: 9, y: 2 });
+  assert.ok(viaSample && viaSample.via === true && viaSample.viaResistanceOhm > 0);
+});
