@@ -2013,6 +2013,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "github-publish-comment":
         if (!viewerSender(sender)) throw new Error("Only extension viewers can publish review comments.");
         return KiCadGitHubReviewApi.publish(message);
+      case "github-comment-delete":
+        if (!viewerSender(sender)) throw new Error("Only extension viewers can delete GitHub comments.");
+        return KiCadGitHubReviewApi.deleteComment(message);
       case "comment-mention-users":
         if (!viewerSender(sender)) throw new Error("Only extension viewers can search mention accounts.");
         return mentionUsers(message);

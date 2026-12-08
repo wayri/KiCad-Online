@@ -345,3 +345,18 @@ test('trace-impedance handles mixed zone+via+trace nets, nodal surfaces, analyti
   const viaSample = ti.sampleResistanceAt({ ...r, dropCurrentA: 2 }, { x: 9, y: 2 });
   assert.ok(viaSample && viaSample.via === true && viaSample.viaResistanceOhm > 0);
 });
+
+test('comment areas and markers support deletion for local notes and authored GitHub comments', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  globalThis.KiCadReviewComments = require('../review-comments.js');
+  const api = require('../github-review-api.js');
+  assert.equal(typeof api.deleteComment, 'function');
+  await assert.rejects(() => api.deleteComment({ repository: 'wayri/KiCad-Online', ref: 'main', file: 'board.kicad_pcb', kind: 'issue', number: 1, url: 'https://github.com/wayri/KiCad-Online/issues/1' }), /Only individual comments/);
+  const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+  assert.match(bg, /case "github-comment-delete":/);
+  const rw = fs.readFileSync(path.join(__dirname, '../review-workspace.js'), 'utf8');
+  assert.match(rw, /function isOwnRemoteComment\(note\)/);
+  assert.match(rw, /Delete area & comment/);
+  assert.match(rw, /Delete marker & comment/);
+});

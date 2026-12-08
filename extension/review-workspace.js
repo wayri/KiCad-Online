@@ -890,7 +890,7 @@
     const directTransportTypes=new Set(['github-auth-status','gitlab-auth-status','connect-repository-session','open-options','work-board-list','work-board-read','work-board-move','work-board-add']);
     const request = async (type, extra = {}, {quiet=false}={}) => { const transportExtra=activeReviewTransport&&!directTransportTypes.has(type)&&extra.reviewTransport===undefined?{reviewTransport:activeReviewTransport,...(activeReviewTransport==='website-session'&&!transportManuallySet?{autoApiFallback:true}:{})}:{}; const reply = await runtimeSend({type,...transportExtra, ...extra,...providerContext}); if(!quiet&&reply?.accessIssue)root.KiCadStartupHealth?.showAccessIssue(reply.accessIssue); if (!reply?.ok) throw new Error(reply?.error || (quiet && reply?.accessIssue?.message) || "The extension could not complete this request."); return reply.result; };
     const sessionCommentReads=new Set(['github-thread-read','chat-thread-list','github-annotations','github-discussion-categories','comment-policy-status']);
-    const commentMutations=new Set(['github-publish-comment','comment-publish','chat-message-write','github-recover-publication']);
+    const commentMutations=new Set(['github-publish-comment','comment-publish','chat-message-write','github-comment-delete','github-recover-publication']);
     const commentTransports=new Map();
     const restrictedCommentAccess=message=>/SAML|SSO|OAuth App|HTTP 401|HTTP 403|Sign in to this GitLab/i.test(message);
     const requestComment=async(type,extra)=>{
@@ -4097,6 +4097,54 @@
       return KiCadReviewComments.normalizeAnchor(value);
     }
     function anchorLabel(value) { return `${value.reviewTarget?.references?.length>1?value.reviewTarget.references.join(", "):value.reference || value.netName || value.kind || "Drawing"}${value.reviewTarget?` · ${value.reviewTarget.surface==='bom'?'BoM':'Property'}: ${value.reviewTarget.field} = ${value.reviewTarget.value}`:""} · ${value.file}${value.position ? ` · ${value.position.x.toFixed(2)}, ${value.position.y.toFixed(2)} mm` : ""}${value.variant && value.variant !== "default" ? ` · ${value.variant}` : ""}`; }
+    function isOwnRemoteComment(note){
+      if(!note?.github||provider!=='github')return false;
+      const url=String(note.github.url||'');
+      if(!/#(?:issuecomment|discussioncomment)-\d+$/.test(url))return false;
+      const author=String(note.github.author||'').trim().toLowerCase();
+      const me=String(receiptUser||policyStatus?.login||'').trim().toLowerCase();
+      return Boolean(author&&me&&author===me);
+    }
+    function canDeleteCommentNote(note){
+      if(!note)return false;
+      if(!note.github&&!note.remoteRefs?.length)return true;
+      return isOwnRemoteComment(note);
+    }
+    async function deleteCommentNote(note){
+      if(!note)return false;
+      if(!note.github&&!note.remoteRefs?.length){
+        const shared=sharedNotes.find(item=>item.id===note.id);
+        if(shared)await fileStore.remove(shared.anchor,shared.id,shared.updatedAt);
+        else await request("comment-delete",{...scope(note.anchor.file),id:note.id});
+        if(selectedCommentId===note.id)selectedCommentId=null;
+        if(locatedComment?.noteId===note.id||commentMarkerFilter?.anchorNoteId===note.id)closeLocatedComment();
+        await refreshComments();options.onCommentsChanged?.();
+        commentStatus(shared?"Shared comment deleted.":"Local comment deleted.");
+        return true;
+      }
+      if(!isOwnRemoteComment(note)){
+        commentStatus("Only the comment author can delete this published comment.",true);
+        return false;
+      }
+      if(typeof root.confirm==='function'&&!root.confirm("Delete this comment and its drawing marker/area from GitHub?"))return false;
+      const kind=note.github.source?.startsWith('discussion')?'discussion':'issue';
+      const targetScope=scope(note.anchor?.file||currentFile());
+      await requestComment("github-comment-delete",{
+        ...targetScope,repository:options.pullRepository||repository,kind,
+        number:note.github.number,url:note.github.url
+      });
+      remoteNotes=remoteNotes.filter(item=>item.id!==note.id&&item.github?.url!==note.github.url);
+      if(selectedCommentId===note.id)selectedCommentId=null;
+      if(locatedComment?.noteId===note.id||commentMarkerFilter?.anchorNoteId===note.id)closeLocatedComment();
+      if(loadedThread&&loadedThread.kind===kind&&loadedThread.number===note.github.number){
+        const cid=/#(?:issuecomment|discussioncomment)-(\d+)$/.exec(note.github.url||'')?.[1];
+        if(cid)loadedThread={...loadedThread,comments:loadedThread.comments.filter(c=>String(c.id)!==cid)};
+        renderThread();
+      }
+      renderComments();draw();options.onCommentsChanged?.();
+      commentStatus("Comment and marker deleted from GitHub.");
+      return true;
+    }
     function editComment(note = null, at = null) {
       if(!commentingEnabled||options.bomCompanion||reviewPanesHidden())return;
       const draftLocation=!note&&at&&editor&&!$('commentEditor').hidden;
@@ -4416,9 +4464,12 @@
             }
             const type=provider==='gitlab'||note.github.source.startsWith('discussion')?'discussion':'issue';editComment({id:crypto.randomUUID(),createdAt:new Date().toISOString(),text:'',severity:'info',state:'open',threadType:type,anchor:{...note.anchor}});$("editorDestination").value=provider==='gitlab'||type==='issue'?'existing-issue':'existing-discussion';$("editorThreadNumber").value=String(note.github.number);editorDestinationChanged();commentStatus(`Reply draft for ${providerName} ${type} #${note.github.number}. Enter your text, then Comment.`);
           }));
+          if(isOwnRemoteComment(note)){
+            actions.append(button("Delete",async()=>{try{await deleteCommentNote(note);}catch(error){commentStatus(error.message,true);}}));
+          }
         }
         else if(!note.remoteRefs?.length) {const draft=button(`Open ${providerName} composer`,async()=>{try{editComment(note);await prepareWebsiteHandoff();}catch(error){commentStatus(error.message,true);}});draft.className="github-draft-action";draft.hidden=!websiteHandoffAvailable;actions.append(button("Edit",()=>editComment(note)),draft,
-          button("Delete",async()=>{try{const shared=sharedNotes.find(item=>item.id===note.id);if(shared)await fileStore.remove(shared.anchor,shared.id,shared.updatedAt);else await request("comment-delete",{...scope(note.anchor.file),id:note.id});await refreshComments();options.onCommentsChanged?.();commentStatus(shared?"Shared comment deleted.":"Local comment deleted.");}catch(error){commentStatus(error.message,true);}}));
+          button("Delete",async()=>{try{await deleteCommentNote(note);}catch(error){commentStatus(error.message,true);}}));
         }
         if(!note.github&&!note.remoteRefs?.length){for(const [state,label] of [["open","Reopen review"],["closed","Mark closed"],["skipped","Skip"],["resolved","Resolve"]])if((note.state||"open")!==state)actions.append(button(label,()=>setNoteState(note,state)));}
         if(note.github||note.remoteRefs?.length)actions.append(button(commentState(note)==='skipped'?'Follow issue state':'Skip review',()=>setNoteState(note,commentState(note)==='skipped'?'open':'skipped')));
@@ -4947,17 +4998,32 @@
       commentFocus.show(location,label);
       const linked=linkedCommentThread(note);
       const matchesThread=loadedThread&&(!note||linked?.kind===loadedThread.kind&&linked.number===loadedThread.number);
+      const wrapFocusContent=(node)=>{
+        if(!note||!canDeleteCommentNote(note))return node;
+        const container=make('div');
+        container.className='comment-focus-wrapper';
+        const bar=make('div');
+        bar.className='comment-focus-toolbar';
+        bar.style && (bar.style.display='flex',bar.style.justifyContent='flex-end',bar.style.marginBottom='6px');
+        const del=button(note.anchor?.area?'Delete area & comment':'Delete marker & comment',async()=>{
+          try{await deleteCommentNote(note);}catch(error){commentStatus(error.message,true);}
+        });
+        del.className='note-action-destructive';
+        bar.append(del);
+        container.append(bar,node);
+        return container;
+      };
       if(matchesThread&&!((loadedThread.warnings||[]).some(warning=>/truncat|pagination|incomplete|omitted|missing|not included/i.test(warning))&&linked&&remoteAvailable)){
         renderThread();
-        commentFocus.setContent(threadMessages,true);
+        commentFocus.setContent(wrapFocusContent(threadMessages),true);
       }else if(linked&&remoteAvailable){
         const status=make('p','Loading conversation…');
         status.className='comment-focus-status';status.setAttribute('role','status');
-        commentFocus.setContent(status);
+        commentFocus.setContent(wrapFocusContent(status));
         void readThread(linked.kind,linked.number,{atMarker:true}).then(thread=>{
           if(locatedComment!==location)return;
           if(!thread){status.textContent=threadStatus.textContent||'Conversation unavailable.';return;}
-          commentFocus.setContent(threadMessages,true);
+          commentFocus.setContent(wrapFocusContent(threadMessages),true);
           if(linked.url)chatPanel?.focusMessage?.(linked.url);
         });
       }else if(note){
@@ -4966,7 +5032,17 @@
         for(const item of [note,...related.filter(item=>item.id!==note.id)]){
           const entry=make('section');
           entry.append(make('small',KiCadReviewComments.severityInfo(item.severity).label),make('p',item.text));
-          if(!item.github)entry.append(button('Edit comment',()=>editComment(item)));
+          const rowActions=make('div');
+          rowActions.style && (rowActions.style.display='flex',rowActions.style.gap='6px',rowActions.style.marginTop='4px');
+          if(!item.github)rowActions.append(button('Edit comment',()=>editComment(item)));
+          if(canDeleteCommentNote(item)){
+            const delBtn=button(item.anchor?.area?'Delete area':'Delete marker',async()=>{
+              try{await deleteCommentNote(item);}catch(error){commentStatus(error.message,true);}
+            });
+            delBtn.className='note-action-destructive';
+            rowActions.append(delBtn);
+          }
+          if(rowActions.children.length)entry.append(rowActions);
           card.append(entry);
         }
         commentFocus.setContent(card);

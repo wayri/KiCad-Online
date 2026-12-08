@@ -367,6 +367,7 @@ const KiCadGitHubReviewApi = (() => {
       if (response.status === 429) throw fail("GitHub rate limited this request; inspect the thread before retrying.");
       throw fail(`GitHub returned HTTP ${response.status}; inspect the thread before retrying.`);
     }
+    if (response.status === 204) return { status: 204 };
     try {
       let data;
       if(forkOptions){
@@ -1309,8 +1310,48 @@ const KiCadGitHubReviewApi = (() => {
       throw error;
     }
   }
+  async function deleteComment(message = {}) {
+    invalidateReadCapabilities();
+    await globalThis.KiCadManagedPolicy?.assertWrites();
+    if (message?.provider !== undefined && message.provider !== "github" || message?.host !== undefined && message.host !== "https://github.com") {
+      throw fail("Invalid GitHub comment delete provider.", true);
+    }
+    const { repository, ref, file } = KiCadReviewComments.normalizeScope(message || {});
+    const kind = message.kind === "discussion" ? "discussion" : "issue";
+    const number = Number(message.number);
+    if (!NUMBER(number)) throw fail("A valid Issue or Discussion number is required to delete a comment.", true);
+    let commentId = typeof message.commentId === "string" && /^\d+$/.test(message.commentId) ? message.commentId : null;
+    if (!commentId && typeof message.url === "string") {
+      const m = /#(?:issuecomment|discussioncomment)-(\d+)$/.exec(message.url);
+      if (m) commentId = m[1];
+    }
+    if (!commentId) throw fail("Only individual comments (not root threads) can be deleted here.", true);
+    const current = authEpoch;
+    const token = await getToken();
+    const policy = await commentPolicyStatus(repository);
+    if (!policy.allowed || !LOGIN.test(policy.login || "")) {
+      throw fail("Repository policy or account verification blocked deleting this comment.", true);
+    }
+    await assertCurrentToken(token, current);
+    const thread = await readThread({ repository, ref, file, kind, number, largeHistory: true });
+    const target = thread.comments.find(row => String(row.id) === String(commentId));
+    if (!target) throw fail("Comment was not found in this thread. Refresh before retrying.", true);
+    if (!target.author || target.author.toLowerCase() !== policy.login.toLowerCase()) {
+      throw fail("Only the comment author (@" + (target.author || "unknown") + ") can delete this comment.", true);
+    }
+    await assertCurrentToken(token, current);
+    if (kind === "issue") {
+      await request(`/repos/${repository}/issues/comments/${target.id}`, token, undefined, current, "DELETE");
+    } else {
+      if (!validId(target.nodeId)) throw fail("GitHub did not provide a verified Discussion comment identifier.", true);
+      await graphql(token, `mutation($input:DeleteDiscussionCommentInput!){deleteDiscussionComment(input:$input){comment{id}}}`, { input: { id: target.nodeId } }, current);
+    }
+    invalidateReadCapabilities();
+    return { deleted: true, provider: "github", kind, number, commentId: String(target.id), author: policy.login };
+  }
+
   return { boardList, boardRead, boardMove, boardAdd, forkRevision, tokenStatus, setToken, clearToken, resetAuth, authorizationHeaders, deviceStatus, startDevice, pollDevice, cancelDevice,
-    commentPolicyStatus, validatePolicy, websitePolicyDecision, categories, publish, recoverPublication, publishArgs, validRepository, createAnnotationReader, createPullReader, readDiscussionAnnotations, readThread, chatThreadState, chatMessageWrite, chatThreadList };
+    commentPolicyStatus, validatePolicy, websitePolicyDecision, categories, publish, recoverPublication, publishArgs, validRepository, createAnnotationReader, createPullReader, readDiscussionAnnotations, readThread, chatThreadState, chatMessageWrite, chatThreadList, deleteComment };
 })();
 
 if (typeof globalThis === "object") globalThis.KiCadGitHubReviewApi = KiCadGitHubReviewApi;
