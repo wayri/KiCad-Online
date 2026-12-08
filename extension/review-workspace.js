@@ -4659,7 +4659,6 @@
       const x=screen({x:center.x+cached.width/2,y:center.y}),y=screen({x:center.x,y:center.y+cached.height/2});
       if(!p||!x||!y)return null;
       const arm=.8*Math.min(Math.hypot(x.x-p.x,x.y-p.y),Math.hypot(y.x-p.x,y.y-p.y));
-      if(arm<1.25)return null;
       const halfWidth=Math.abs(x.x-p.x)+Math.abs(y.x-p.x);
       const halfHeight=Math.abs(x.y-p.y)+Math.abs(y.y-p.y);
       return {p,arm,halfWidth,halfHeight};
@@ -5256,7 +5255,7 @@
         if(singleReviewIssue)annotationSync?.visibilityChanged();
       }
       let marks = 0;
-      const canvas=getCanvas(),markerInk=canvas?.dark?'#ffa4af':'#b43655';
+      const canvas=getCanvas(),markerInk=canvas?.dark?'#ff3b5c':'#d1183b',markerHalo=canvas?.dark?'#0d131a':'#ffffff';
       const variantFields=syncVariantFields(canvas,active,records);
       drawVariantPreview(overlay,records,screen,variantFields,canvas);
       if(!pcb){drawExclusionOutlines(overlay,records,canvas);drawHoveredExclusion(overlay,records,canvas);}
@@ -5270,16 +5269,19 @@
           if(geometry||dnpHighlight){
             const mark=svg('g',{'data-population-id':item.id,'aria-label':`${item.reference||item.label}: ${item.populationReason||'DNP'}`});
             const {p:center,arm}=geometry||{p,arm:0};
-            if(geometry){
-              const {x,y}=center;
-              const rx=item.kind==='sheet'?Math.max(arm,geometry.halfWidth-2):arm;
-              const ry=item.kind==='sheet'?Math.max(arm,geometry.halfHeight-2):arm;
-              mark.append(svg('path',{class:'dnp-cross',d:`M ${x-rx} ${y-ry} L ${x+rx} ${y+ry} M ${x-rx} ${y+ry} L ${x+rx} ${y-ry}`,
-                fill:'none',stroke:markerInk,'stroke-width':Math.max(1,Math.min(3.5,Math.min(rx,ry)*.22)),'stroke-linecap':'round'}));
-            }
+            const minArm=dnpHighlight?8:5.5;
+            const rx=geometry?(item.kind==='sheet'?Math.max(minArm,arm,geometry.halfWidth-2):Math.max(minArm,arm)):minArm;
+            const ry=geometry?(item.kind==='sheet'?Math.max(minArm,arm,geometry.halfHeight-2):Math.max(minArm,arm)):minArm;
+            const {x,y}=center;
+            const strokeW=Math.max(dnpHighlight?3.2:2.6,Math.min(5,Math.min(rx,ry)*.28));
+            mark.append(svg('path',{class:'dnp-cross',d:`M ${x-rx} ${y-ry} L ${x+rx} ${y+ry} M ${x-rx} ${y+ry} L ${x+rx} ${y-ry}`,
+              fill:'none',stroke:markerInk,'stroke-width':strokeW,'stroke-linecap':'round',
+              style:`filter:drop-shadow(0 0 2px ${markerHalo}) drop-shadow(0 0 1px ${markerHalo})`}));
+            mark.append(svg('rect',{class:'dnp-frame',x:x-rx-2,y:y-ry-2,width:(rx+2)*2,height:(ry+2)*2,rx:3,
+              fill:markerInk,'fill-opacity':dnpHighlight?.22:.14,stroke:markerInk,'stroke-opacity':dnpHighlight?.9:.65,'stroke-width':dnpHighlight?1.8:1.3}));
             if(dnpHighlight){
-              const label=svg('text',{x:center.x+Math.max(8,arm)+5,y:center.y-Math.max(5,arm),fill:markerInk,'font-size':12,'font-weight':650,
-                'paint-order':'stroke',stroke:canvas?.dark?'#101923':'#fff','stroke-width':3});
+              const label=svg('text',{x:center.x+Math.max(10,rx)+6,y:center.y-Math.max(6,ry),fill:markerInk,'font-size':12,'font-weight':700,
+                'paint-order':'stroke',stroke:markerHalo,'stroke-width':3.5});
               label.textContent=`${item.reference||item.label} · ${item.populationReason||'DNP'}`;
               mark.append(label);
             }

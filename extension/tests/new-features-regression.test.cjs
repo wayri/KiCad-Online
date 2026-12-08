@@ -428,3 +428,12 @@ test('simulation Back button posts close-simulation and restores the prior view 
   assert.match(bv, /if\(target==='split'&&pairedFile\)\{markWorkspace\('split'\);pairView\(\);return;\}/);
   assert.match(lv, /if\(currentMode&&currentMode!=='simulation'\)simulationReturnMode=currentMode;/);
 });
+
+test('DNP markers remain prominent with minimum screen-space arm and frame at any zoom level', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rw = fs.readFileSync(path.join(__dirname, '../review-workspace.js'), 'utf8');
+  assert.doesNotMatch(rw, /if\(arm<1\.25\)return null;/);
+  assert.match(rw, /const minArm=dnpHighlight\?8:5\.5;/);
+  assert.match(rw, /class:'dnp-frame'/);
+});
