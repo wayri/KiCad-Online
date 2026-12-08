@@ -70,7 +70,8 @@
  const standalone=!context.repository&&!nativeEditor&&!rootAndroid();
  const libraryMode=query.get('library')==='1';
  const detached=query.get('detached')==='1';
- if(libraryMode&&!detached)$('back').hidden=true;
+ if(workspaceProbe&&!detached){$('back').hidden=false;$('back').title='Back to previous view';$('back').setAttribute('aria-label','Back to previous view');}
+ else if(libraryMode&&!detached)$('back').hidden=true;
  const header=$('analysisTitle').closest('header'),reportMain=document.querySelector('main'),libraryHost=make('section'),libraryBack=make('button','Results library');
  libraryHost.className='simulation-library-host';libraryHost.hidden=true;
  libraryBack.type='button';libraryBack.hidden=true;libraryBack.onclick=()=>showLibrary();
@@ -417,6 +418,7 @@
  $('file').onchange=()=>{browse.open=false;return load($('file').value);};$('plot').onchange=selectPlot;$('table').onchange=()=>{rowLimit=100;renderTable();};$('moreRows').onclick=()=>{rowLimit+=100;renderTable();};$('search').oninput=()=>{fieldLimit=200;renderFields();};$('xScale').onchange=$('yScale').onchange=draw;
  $('back').onclick=()=>{
   if(detached){window.close();return;}
+  if(workspaceProbe){parent.postMessage({type:'kicad-review:close-simulation'},location.origin);return;}
   if(nativeEditor)void request('close-analysis-viewer',{file:query.get('file')}).catch(error=>{$('status').textContent=error.message;});
   else if(rootAndroid())window.top.KiCadAndroid.openProject(query.get('file')||'');
   else if(history.length>1)history.back();

@@ -283,7 +283,8 @@
     status('Open a repository drawing to browse history.');return;
   }if(name==='simulation'){
     tabEpoch++;pairEpoch++;pendingViewAction=null;
-    if(activeWorkspace&&activeWorkspace!=='simulation')simulationReturnWorkspace=activeWorkspace;
+    if(!$('historyWorkspace').hidden)simulationReturnWorkspace='history';
+    else if(activeWorkspace&&activeWorkspace!=='simulation')simulationReturnWorkspace=activeWorkspace==='layout'&&drawingMode==='3d'?'3d':activeWorkspace;
     const drawingFile=activeWorkspaceFile();
     markWorkspace('simulation');
     $('changesPanel').hidden=true;
@@ -831,6 +832,8 @@
     }
     if(event.data?.type==='kicad-review:close-simulation'&&activeWorkspace==='simulation'){
       const target=simulationReturnWorkspace&&simulationReturnWorkspace!=='simulation'?simulationReturnWorkspace:(isBoard(request.file)?'layout':'schematic');
+      if(target==='split'&&pairedFile){markWorkspace('split');pairView();return;}
+      if(target==='history'){void openWorkspaceView(isBoard(request.file)?'layout':'schematic').then(()=>openWorkspaceView('history'));return;}
       void openWorkspaceView(target);
       return;
     }

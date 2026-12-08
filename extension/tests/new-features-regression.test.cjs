@@ -415,3 +415,16 @@ test('comments default to multi-issue mode, allow issue creation with title, and
   );
   assert.deepEqual(res.notes, []);
 });
+
+test('simulation Back button posts close-simulation and restores the prior view including 3D and split', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const av = fs.readFileSync(path.join(__dirname, '../analysis-viewer.js'), 'utf8');
+  const bv = fs.readFileSync(path.join(__dirname, '../browser-viewer.js'), 'utf8');
+  const lv = fs.readFileSync(path.join(__dirname, '../local-viewer.js'), 'utf8');
+  assert.match(av, /if\(workspaceProbe\)\{parent\.postMessage\(\{type:'kicad-review:close-simulation'\},location\.origin\);return;\}/);
+  assert.match(av, /if\(workspaceProbe&&!detached\)\{\$\('back'\)\.hidden=false;/);
+  assert.match(bv, /simulationReturnWorkspace=activeWorkspace==='layout'&&drawingMode==='3d'\?'3d':activeWorkspace;/);
+  assert.match(bv, /if\(target==='split'&&pairedFile\)\{markWorkspace\('split'\);pairView\(\);return;\}/);
+  assert.match(lv, /if\(currentMode&&currentMode!=='simulation'\)simulationReturnMode=currentMode;/);
+});
