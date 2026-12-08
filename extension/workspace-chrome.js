@@ -853,7 +853,7 @@
 
      // Sheet overview and variables follow the inspection tools.
      if(contextGroup){
-      for(const id of ['allSheetPagesButton','schematicVariablesButton','ratsnestToggle']){
+      for(const id of ['allSheetPagesButton','schematicVariablesButton','boardSideToggle','selectAreaButton','copySchematicButton','ratsnestToggle']){
        const ctrl=doc.getElementById(id);
        if(ctrl)move(ctrl,contextGroup);
       }

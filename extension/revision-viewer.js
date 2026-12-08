@@ -929,6 +929,30 @@
         const selection=workspace.overviewSelection?.(path);
         return Boolean(selection?.netIds?.length||selection?.uuids?.length);
       }
+      function miniHighlightColor(paths){
+        const palette=globalThis.KiCadSheetHierarchyLinks?.netColor;
+        if(!palette)return null;
+        const isDark=preferences.uiTheme!=='light';
+        for(const p of paths){
+          const sel=workspace.overviewSelection?.(p);
+          const name=sel?.netNames?.[0];
+          if(name)return palette(name,isDark);
+        }
+        return null;
+      }
+      function applyMiniNodeHighlight(node,paths,highlighted){
+        if(!node?.style?.setProperty)return;
+        const color=highlighted?miniHighlightColor(paths):null;
+        if(color){
+          node.style.setProperty('--mini-net-border',color);
+          node.style.setProperty('--mini-net-fill',`color-mix(in srgb, ${color} 22%, var(--panel, #202327))`);
+          node.style.setProperty('--mini-net-text','var(--text, #eaedf1)');
+        }else{
+          node.style.removeProperty?.('--mini-net-border');
+          node.style.removeProperty?.('--mini-net-fill');
+          node.style.removeProperty?.('--mini-net-text');
+        }
+      }
       const renderMiniature=(opts={})=>{
         const focusAfterFold=path=>miniView&&miniFitBox&&miniView.w<miniFitBox.w
           ?{focusPath:path}
@@ -988,12 +1012,17 @@
         if(miniSVG&&miniSourceKey===sourceKey&&!opts.force){
           if(opts.fit)miniFit.onclick();
           for(const [path,node]of miniNodes){
-            const isCur=path===selectedBlockPath;
-            node.classList.toggle('highlighted',miniPathHighlighted(path));
+            const isCur=path===selectedBlockPath,isHi=miniPathHighlighted(path);
+            node.classList.toggle('highlighted',isHi);
+            applyMiniNodeHighlight(node,[path],isHi);
             node.classList.toggle('current',isCur);
             node.setAttribute('aria-current',isCur?'page':'false');
           }
-          for(const [node,paths]of miniFoldedNodes)node.classList.toggle('highlighted',paths.some(miniPathHighlighted));
+          for(const [node,paths]of miniFoldedNodes){
+            const isHi=paths.some(miniPathHighlighted);
+            node.classList.toggle('highlighted',isHi);
+            applyMiniNodeHighlight(node,paths,isHi);
+          }
           for(const item of miniSVG.querySelectorAll?.('.sheet-tree-instance-item')||[]){
             const itemPath=item.getAttribute('data-sheet-path'),instId=item.getAttribute('data-instance-id');
             const isOccActive=itemPath===selectedBlockPath&&selectedBlockOccurrence?.id===instId;
@@ -1228,7 +1257,9 @@
             const preview=document.createElementNS('http://www.w3.org/2000/svg','text');
             const chev=document.createElementNS('http://www.w3.org/2000/svg','path');
             const titleEl=document.createElementNS('http://www.w3.org/2000/svg','title');
-            stub.setAttribute('class','sheet-tree-folded-level'+(entry.foldedMemberPaths.some(miniPathHighlighted)?' highlighted':''));
+            const stubHi=entry.foldedMemberPaths.some(miniPathHighlighted);
+            stub.setAttribute('class','sheet-tree-folded-level'+(stubHi?' highlighted':''));
+            applyMiniNodeHighlight(stub,entry.foldedMemberPaths,stubHi);
             miniFoldedNodes.set(stub,entry.foldedMemberPaths);
             stub.setAttribute('tabindex','0');
             stub.setAttribute('data-folded-level',String(entry.stubLevel));
@@ -1286,6 +1317,7 @@
           node.setAttribute('aria-description',page.path);
           node.setAttribute('aria-current',isCardCurrent?'page':'false');
           node.setAttribute('class','sheet-tree-miniature-node'+(isCardHighlighted?' highlighted':'')+(isCardCurrent?' current':'')+(isExp?' expanded':''));
+          applyMiniNodeHighlight(node,[page.path],isCardHighlighted);
           rect.setAttribute('x',page.x);rect.setAttribute('y',page.y);rect.setAttribute('width',page.w);rect.setAttribute('height',page.h);rect.setAttribute('rx','7');
           const headerH=64;
           const padRight=occurrences.length>1?44:24;
