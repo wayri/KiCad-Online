@@ -5289,6 +5289,67 @@
           }
         }
       }
+      if(pcb&&!scene&&root.KiCadTraceImpedance?.detectTerminations&&root.KiCadDesignDiff?.parse){
+        const activeNets=highlightedNets().filter(n=>n.path===currentFile());
+        if(activeNets.length){
+          const fileEntry=files.find(f=>f.path===currentFile());
+          if(fileEntry?.content){
+            let termAst=fileEntry._termAst;
+            if(!termAst){try{termAst=fileEntry._termAst=root.KiCadDesignDiff.parse(fileEntry.content);}catch{termAst=null;}}
+            if(termAst){
+              const guessProto=name=>{
+                const s=String(name||'').toUpperCase();
+                if(/(?:^|[^A-Z0-9])(?:USB[ _-]?3[0-9]*[_ -](?:SS)?(?:TX|RX)|SSUSB|SSTX|SSRX)/.test(s))return 'usb3';
+                if(/(?:^|[^A-Z0-9])PCIE[0-9]*[_ -](?:TX|RX|CLK|REFCLK)/.test(s))return 'pcie';
+                if(/(?:^|[^A-Z0-9])(?:HDMI[0-9]*[_ -](?:TMDS|D[0-2]|CLK)|TMDS)/.test(s))return 'hdmi';
+                if(/(?:^|[^A-Z0-9])(?:DP[0-9]*[_ -](?:LANE|TX|AUX|ML)|DISPLAYPORT)/.test(s))return 'dp';
+                if(/(?:^|[^A-Z0-9])SATA[0-9]*[_ -](?:TX|RX)/.test(s))return 'sata';
+                if(/(?:^|[^A-Z0-9])(?:MIPI[_ -])?(?:CSI|DSI)[0-9]*[_ -](?:DATA|CLK|D[0-9]|C[PN])/.test(s))return 'csi';
+                if(/(?:^|[^A-Z0-9])(?:SGMII|QSGMII|MDI[0-3]?|ETH[0-9]*[_ -](?:TX|RX|MDI|TD|RD))/.test(s))return 'eth';
+                if(/(?:^|[^A-Z0-9])(?:RGMII|RMII|GMII|MII)[0-9]*[_ -]/.test(s))return 'rgmii';
+                if(/(?:^|[^A-Z0-9])(?:LVDS|SERDES|CML)[0-9]*[_ -]?/.test(s))return 'lvds';
+                if(/(?:^|[^A-Z0-9])(?:LP)?DDR[0-9]*[_ -]/.test(s))return 'ddr';
+                if(/(?:^|[^A-Z0-9])CAN[0-9]*(?:FD)?[_ -]?(?:H|L|P|N)(?:$|[^A-Z0-9])/.test(s))return 'can';
+                if(/(?:^|[^A-Z0-9])RS[_-]?(?:485|422)[0-9]*[_ -]?/.test(s))return 'rs485';
+                if(/(?:^|[^A-Z0-9])(?:I2C|I3C|SMB|TWI)[0-9]*[_ -]?(?:SDA|SCL|DAT|CLK)|(?:^|[^A-Z0-9])(?:SDA|SCL)[0-9]*(?:$|[^A-Z0-9])/.test(s))return 'i2c';
+                if(/(?:^|[^A-Z0-9])(?:SDIO|SDMMC|EMMC)[0-9]*[_ -]?(?:CLK|CMD|D[0-7]|DAT[0-7])/.test(s))return 'sdio';
+                if(/(?:^|[^A-Z0-9])(?:RF[_ -]?|ANT(?:ENNA)?[_ -]?|LNA[_ -]?|PA[_ -]?OUT)/.test(s))return 'rf';
+                if(/(?:^|[^A-Z0-9])(?:SYS|REF|EXT|M|B|P)?CLK(?:OUT|IN|_?[PN])?(?:$|[^A-Z0-9])/.test(s))return 'clk';
+                return '';
+              };
+              const cache=fileEntry._termStatusCache||(fileEntry._termStatusCache=new Map());
+              let badges=0;
+              for(const net of activeNets){
+                if(badges>=12)break;
+                const proto=guessProto(net.name);
+                if(!proto)continue;
+                const partner=findDifferentialPartner?.(net)?.name||null;
+                const key=net.name+'|'+(partner||'')+'|'+proto;
+                let term=cache.get(key);
+                if(!term){term=root.KiCadTraceImpedance.detectTerminations(termAst,net.name,partner,proto);cache.set(key,term);}
+                if(term.status!=='unterminated'&&term.status!=='missing-pull-up')continue;
+                let bestSeg=null,bestLen=0;
+                for(const prim of net.primitives||[]){
+                  if(prim.type==='line'&&Number.isFinite(prim.x1)&&Number.isFinite(prim.x2)){
+                    const l=Math.hypot(prim.x2-prim.x1,prim.y2-prim.y1);
+                    if(l>bestLen){bestLen=l;bestSeg=prim;}
+                  }
+                }
+                if(!bestSeg)continue;
+                const mid=screen({x:(bestSeg.x1+bestSeg.x2)/2,y:(bestSeg.y1+bestSeg.y2)/2});
+                if(!mid)continue;
+                const shortText=term.status==='missing-pull-up'?'No PU':'Unterm';
+                const w=shortText.length*5.8+12,h=15;
+                const g=svg('g',{class:'unterminated-trace-badge','data-net':net.name,'aria-label':`${net.name}: ${term.label}`});
+                const tip=svg('title',{});tip.textContent=`${net.name}: ${term.label}`;g.append(tip);
+                g.append(svg('rect',{x:mid.x-w/2,y:mid.y-h/2,width:w,height:h,rx:7.5,fill:canvas?.dark?'rgba(28,22,8,0.88)':'rgba(255,251,235,0.94)',stroke:'#f59e0b','stroke-width':1}));
+                const txt=svg('text',{x:mid.x,y:mid.y+3.2,'text-anchor':'middle',fill:canvas?.dark?'#fbbf24':'#b45309','font-size':9,'font-weight':700,'font-family':'system-ui, sans-serif'});
+                txt.textContent=shortText;g.append(txt);overlay.append(g);badges++;
+              }
+            }
+          }
+        }
+      }
       const angleMode=$('rulerKind').value==='angle',required=angleMode?3:2;
       const rulerPoints=measurePreview&&measurePoints.length&&measurePoints.length<required?[...measurePoints,measurePreview]:measurePoints;
       const labelBoxes=[];

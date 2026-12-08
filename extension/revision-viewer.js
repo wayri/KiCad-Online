@@ -1811,13 +1811,14 @@
     addEventListener('kicad-review:search-result',event=>{if(globalThis.KiCadVSCodeContext&&event.detail)workspace.openWorkspaceSearchResult?.(event.detail).catch(error=>{label('reviewNotice',error.message);$('reviewNotice').hidden=false;});});
     globalThis.KiCadVSCodeBridge?.workspaceReady?.();
     report(false);
+    document.addEventListener?.('visibilitychange',()=>{if(!document.hidden&&!disposed&&canvas&&parent!==window)try{report(false);}catch{}});
     notifyParent({type:'kicad-review:comparison-ready',file:currentFile(),ref});
     if(params.has('focusX')&&params.has('focusY'))focus({x:Number(params.get('focusX')),y:Number(params.get('focusY')),w:Number(params.get('focusW')),h:Number(params.get('focusH'))});
     if(params.get('view')==='3d'&&pcb&&!$('mode3d').disabled)$('mode3d').click();
 
   }
 
-  addEventListener('pagehide',()=>{windowLink?.dispose();disposed=true;loadController?.abort();loading?.dispose();modelAssetCache?.clear();sheetOverview?.dispose();workspace?.dispose();probeMaster?.dispose();probeMasterHost?.remove();probeAssets?.clear();scene?.dispose();canvas?.dispose();});
+  addEventListener('pagehide',event=>{if(event?.persisted)return;windowLink?.dispose();disposed=true;loadController?.abort();loading?.dispose();modelAssetCache?.clear();sheetOverview?.dispose();workspace?.dispose();probeMaster?.dispose();probeMasterHost?.remove();probeAssets?.clear();scene?.dispose();canvas?.dispose();});
 
   const deadline=setTimeout(()=>stopLoading('Loading stopped after 5 minutes. Retry or open a smaller project.'),300000);
   start().catch(error=>{loading?.hide();if(disposed)return;workspace?.dispose();canvas?.dispose();$('frameControls').hidden=true;status.hidden=false;const errMsg=loadController?.signal.aborted?(loadController.signal.reason?.message||'Loading stopped.'):error.message;status.textContent=errMsg+' ';if(error.name!=='AbortError')status.classList.add('error');if(remoteLoad&&repository&&/signed-in|website session|HTTP 404|HTTP 401|HTTP 403/i.test(errMsg)&&typeof chrome?.runtime?.sendMessage==='function'){const connect=document.createElement('button');connect.type='button';connect.textContent='Open & connect repo tab';connect.onclick=async()=>{connect.disabled=true;try{const origin=provider==='gitlab'?(providerContext.host||'https://gitlab.com'):'https://github.com';if(typeof chrome?.permissions?.request==='function')await chrome.permissions.request({origins:[origin+'/*']}).catch(()=>{});const res=await runtimeSend({type:'connect-repository-session',provider,host:origin,repository,openTab:true});if(!res?.ok)throw Error(res?.error||'Could not connect repository session.');location.reload();}catch(e){status.firstChild.textContent=(e?.message||String(e))+' ';connect.disabled=false;}};status.append(connect,' ');}const retry=document.createElement('button');retry.type='button';retry.textContent='Retry loading';retry.onclick=()=>location.reload();status.append(retry);if(!status.isConnected)$('drawingHost').append(status);}).finally(()=>{loadFinished=true;clearTimeout(deadline);});

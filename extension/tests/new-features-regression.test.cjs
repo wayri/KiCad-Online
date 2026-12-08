@@ -463,3 +463,31 @@ test('coated microstrip accounts for F.Mask solder mask on PCIe pairs and panel 
   const zdiff = res.pair.sections[0].differentialOhm;
   assert.ok(zdiff >= 85 && zdiff <= 105, `Expected coated PCIe Zdiff in 85..105 Ohm, got ${zdiff}`);
 });
+
+test('detectTerminations identifies pull-ups, diff/series/shunt terminations, AC coupling, and unterminated protocol nets', () => {
+  const ti = require('../trace-impedance.js');
+  const { parse } = require('../design-diff.js');
+  const pcb = parse(`(kicad_pcb
+    (net 1 "I2C1_SDA") (net 2 "+3V3") (net 3 "CAN_H") (net 4 "CAN_L") (net 5 "I2C1_SCL") (net 6 "PCIE0_TX_P") (net 7 "PCIE0_TX_P_AC")
+    (footprint "R" (property "Reference" "R1") (property "Value" "4.7k")
+      (pad "1" smd rect (net 1 "I2C1_SDA")) (pad "2" smd rect (net 2 "+3V3")))
+    (footprint "R" (property "Reference" "R2") (property "Value" "120R")
+      (pad "1" smd rect (net 3 "CAN_H")) (pad "2" smd rect (net 4 "CAN_L")))
+    (footprint "C" (property "Reference" "C1") (property "Value" "100nF")
+      (pad "1" smd rect (net 6 "PCIE0_TX_P")) (pad "2" smd rect (net 7 "PCIE0_TX_P_AC")))
+  )`);
+  const sda = ti.detectTerminations(pcb, 'I2C1_SDA', null, 'i2c');
+  assert.equal(sda.hasPullUp, true);
+  assert.equal(sda.status, 'pull-up-present');
+  const scl = ti.detectTerminations(pcb, 'I2C1_SCL', null, 'i2c');
+  assert.equal(scl.hasPullUp, false);
+  assert.equal(scl.status, 'missing-pull-up');
+  const can = ti.detectTerminations(pcb, 'CAN_H', 'CAN_L', 'can');
+  assert.equal(can.hasDiff, true);
+  assert.equal(can.status, 'terminated');
+  const pcie = ti.detectTerminations(pcb, 'PCIE0_TX_P', null, 'pcie');
+  assert.equal(pcie.hasAcCoupling, true);
+  assert.equal(pcie.status, 'terminated');
+  const unterm = ti.detectTerminations(pcb, 'LVDS_CLK_P', null, 'lvds');
+  assert.equal(unterm.status, 'unterminated');
+});

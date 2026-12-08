@@ -8,17 +8,47 @@
     usb3: {label: "USB SuperSpeed", zdiff: [76.5, 103.5], source: "https://www.ti.com/lit/ug/sllu149e/sllu149e.pdf#page=19"},
     pcie: {label: "PCIe high-speed data", zdiff: [70, 100], source: "https://www.ti.com/lit/an/snla426/snla426.pdf#page=7"},
     hdmi: {label: "HDMI TMDS", zdiff: [90, 110], source: tiLayoutGuide},
+    dp: {label: "DisplayPort", zdiff: [85, 115], source: tiLayoutGuide},
     sata: {label: "SATA", zdiff: [85, 115], source: tiLayoutGuide},
-    csi: {label: "MIPI CSI", zdiff: [85, 115], source: "https://www.ti.com/lit/an/spraar7j/spraar7j.pdf#page=19"}
+    csi: {label: "MIPI CSI / DSI", z0: [45, 55], zdiff: [85, 115], source: "https://www.ti.com/lit/an/spraar7j/spraar7j.pdf#page=19"},
+    eth: {label: "Ethernet MDI / SGMII", zdiff: [90, 110], source: tiLayoutGuide},
+    rgmii: {label: "Ethernet RGMII / RMII / MII", z0: [45, 55], source: tiLayoutGuide},
+    lvds: {label: "LVDS / SerDes", zdiff: [90, 110], source: tiLayoutGuide},
+    ddr: {label: "DDR / LPDDR", z0: [36, 55], zdiff: [72, 110], source: tiLayoutGuide},
+    can: {label: "CAN / CAN-FD", zdiff: [108, 132], source: tiLayoutGuide},
+    rs485: {label: "RS-485 / RS-422", zdiff: [108, 132], source: tiLayoutGuide},
+    i2c: {label: "I2C / I3C / SMBus", z0: [40, 80], source: tiLayoutGuide},
+    spi: {label: "SPI / QSPI", z0: [45, 65], source: tiLayoutGuide},
+    sdio: {label: "SDIO / eMMC", z0: [45, 55], source: tiLayoutGuide},
+    i2s: {label: "I2S Audio", z0: [45, 65], source: tiLayoutGuide},
+    uart: {label: "UART / RS-232", z0: [45, 75], source: tiLayoutGuide},
+    jtag: {label: "JTAG / SWD", z0: [45, 65], source: tiLayoutGuide},
+    clk: {label: "Clock", z0: [45, 55], zdiff: [85, 115], source: tiLayoutGuide},
+    rf: {label: "RF 50 Ω", z0: [47.5, 52.5], source: tiLayoutGuide}
   };
   function guessProtocol(name) {
     const net = (name ?? "").toUpperCase();
     if (/(?:^|[^A-Z0-9])(?:USB[ _-]?3[0-9]*[_ -](?:SS)?(?:TX|RX)|SSUSB|USB[ _-]?SS|SSTX|SSRX)/.test(net)) return "usb3";
     if (/(?:^|[^A-Z0-9])USB(?:[ _-]?2[.]0|[0-9]*)[_ -]D(?:P|M|[+-])(?:$|[^A-Z0-9])/.test(net)) return "usb2";
-    if (/(?:^|[^A-Z0-9])PCIE[0-9]*[_ -](?:TX|RX)/.test(net)) return "pcie";
-    if (/(?:^|[^A-Z0-9])(?:HDMI[0-9]*[_ -]TMDS|TMDS)/.test(net)) return "hdmi";
+    if (/(?:^|[^A-Z0-9])PCIE[0-9]*[_ -](?:TX|RX|CLK|REFCLK)/.test(net)) return "pcie";
+    if (/(?:^|[^A-Z0-9])(?:HDMI[0-9]*[_ -](?:TMDS|D[0-2]|CLK)|TMDS)/.test(net)) return "hdmi";
+    if (/(?:^|[^A-Z0-9])(?:DP[0-9]*[_ -](?:LANE|TX|AUX|ML)|DISPLAYPORT)/.test(net)) return "dp";
     if (/(?:^|[^A-Z0-9])SATA[0-9]*[_ -](?:TX|RX)/.test(net)) return "sata";
-    if (/(?:^|[^A-Z0-9])(?:MIPI[_ -])?CSI[0-9]*[_ -](?:DATA|CLK|D[0-9])/.test(net)) return "csi";
+    if (/(?:^|[^A-Z0-9])(?:MIPI[_ -])?(?:CSI|DSI)[0-9]*[_ -](?:DATA|CLK|D[0-9]|C[PN])/.test(net)) return "csi";
+    if (/(?:^|[^A-Z0-9])(?:SGMII|QSGMII|MDI[0-3]?|ETH[0-9]*[_ -](?:TX|RX|MDI|TD|RD))/.test(net)) return "eth";
+    if (/(?:^|[^A-Z0-9])(?:RGMII|RMII|GMII|MII)[0-9]*[_ -]/.test(net)) return "rgmii";
+    if (/(?:^|[^A-Z0-9])(?:LVDS|SERDES|CML)[0-9]*[_ -]?/.test(net)) return "lvds";
+    if (/(?:^|[^A-Z0-9])(?:LP)?DDR[0-9]*[_ -]/.test(net)) return "ddr";
+    if (/(?:^|[^A-Z0-9])CAN[0-9]*(?:FD)?[_ -]?(?:H|L|P|N|TX|RX)(?:$|[^A-Z0-9])/.test(net)) return "can";
+    if (/(?:^|[^A-Z0-9])RS[_-]?(?:485|422)[0-9]*[_ -]?/.test(net)) return "rs485";
+    if (/(?:^|[^A-Z0-9])(?:I2C|I3C|SMB|TWI)[0-9]*[_ -]?(?:SDA|SCL|DAT|CLK)|(?:^|[^A-Z0-9])(?:SDA|SCL)[0-9]*(?:$|[^A-Z0-9])/.test(net)) return "i2c";
+    if (/(?:^|[^A-Z0-9])(?:Q?SPI|OSPI)[0-9]*[_ -]?(?:MOSI|MISO|SCK|SCLK|CLK|CS|SS|IO[0-7]|D[0-7])/.test(net)) return "spi";
+    if (/(?:^|[^A-Z0-9])(?:SDIO|SDMMC|EMMC|SD)[0-9]*[_ -]?(?:CLK|CMD|D[0-7]|DAT[0-7])/.test(net)) return "sdio";
+    if (/(?:^|[^A-Z0-9])I2S[0-9]*[_ -]?/.test(net)) return "i2s";
+    if (/(?:^|[^A-Z0-9])(?:UART|USART|RS[_-]?232)[0-9]*[_ -]?(?:TX|RX|RTS|CTS)/.test(net)) return "uart";
+    if (/(?:^|[^A-Z0-9])(?:JTAG|SWD)[0-9]*[_ -]?|(?:^|[^A-Z0-9])(?:SWDIO|SWCLK|TCK|TMS|TDI|TDO)(?:$|[^A-Z0-9])/.test(net)) return "jtag";
+    if (/(?:^|[^A-Z0-9])(?:RF[_ -]?|ANT(?:ENNA)?[_ -]?|LNA[_ -]?|PA[_ -]?OUT)/.test(net)) return "rf";
+    if (/(?:^|[^A-Z0-9])(?:SYS|REF|EXT|M|B|P)?CLK(?:OUT|IN|_?[PN])?(?:$|[^A-Z0-9])/.test(net)) return "clk";
     return "";
   }
 
@@ -945,6 +975,33 @@
           : "Reference layers (auto)";
         refs.hidden = ![...refInputs.keys()].some(layer => routedLayers.has(layer));
         const firstCard = [...output.children].find(child => child.className === "trace-impedance-result");
+        if (firstCard && typeof engine.detectTerminations === "function" && routes.length) {
+          const protoId = protocol.value === "auto" ? guessProtocol(routes[0].net) : (protocols[protocol.value] ? protocol.value : "");
+          const term = engine.detectTerminations(ast, routes[0].net, pairName || (routes[1]?.net || null), protoId);
+          if (term && (term.items.length || term.status === "unterminated" || term.status === "missing-pull-up")) {
+            const termBox = make("div");
+            termBox.className = "trace-impedance-termination";
+            termBox.style.cssText = "margin-top:8px;padding:7px 9px;border-radius:6px;border:1px solid var(--line,#334155);font-size:11px;display:flex;flex-direction:column;gap:4px";
+            const bad = term.status === "unterminated" || term.status === "missing-pull-up";
+            const head = make("strong", bad ? `⚠ ${term.label}` : `✓ ${term.label || "Termination / bias"}`);
+            head.style.color = bad ? "#f59e0b" : "#34d399";
+            termBox.append(head);
+            for (const item of term.items.slice(0, 6)) {
+              const kindLabel = {
+                "pull-up": "Pull-up", "pull-down": "Pull-down",
+                "diff-termination": "Diff term", "parallel-termination": "Shunt term",
+                "series-termination": "Series term", "ac-coupling": "AC coupling"
+              }[item.kind] || item.kind;
+              termBox.append(make("small", `${item.ref}${item.value ? " (" + item.value + ")" : ""} · ${kindLabel} → ${item.otherNet}`));
+            }
+            if (bad && !term.items.length) {
+              termBox.append(make("small", term.status === "missing-pull-up"
+                ? "No pull-up resistor to a power rail was detected on this net."
+                : "No series, shunt, differential, or AC-coupling termination was detected on this net."));
+            }
+            firstCard.append(termBox);
+          }
+        }
         if (!refs.hidden && firstCard) firstCard.append(refs);
         const missingReference = sections.some(section => !section.geometry);
         const estimated = sections.some(section => section.geometry?.dielectricSource === "estimated two-layer stackup");

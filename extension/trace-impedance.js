@@ -1277,7 +1277,166 @@
     return best;
   }
 
-  const api = { analyze, listNets, readStackup, createRouteIndex, resistanceSurfaces, sampleResistanceAt, differentialPair, skinDepthMm, ipc2221Ampacity };
+  function parseResistanceOhm(raw) {
+    const s = String(raw || "").trim().replace(/Ω|ohms?/gi, "").replace(/\s+/g, "");
+    if (!s || /^dnp|dni|nf|nc|nm$/i.test(s)) return null;
+    // Handle notation like 4k7, 4K7, 100R, 2R2, 1M5, 10k, 120, 49.9
+    let m = s.match(/^(\d+(?:\.\d+)?)([rRkKmM])(\d+)?$/);
+    if (m) {
+      const unit = m[2].toLowerCase();
+      const mult = unit === "r" ? 1 : unit === "k" ? 1e3 : 1e6;
+      const num = m[3] ? Number(m[1] + "." + m[3]) : Number(m[1]);
+      return Number.isFinite(num) && num > 0 ? num * mult : null;
+    }
+    m = s.match(/^(\d+(?:\.\d+)?)$/);
+    if (m) {
+      const num = Number(m[1]);
+      return Number.isFinite(num) && num > 0 ? num : null;
+    }
+    return null;
+  }
+
+  const componentIndexCache = new WeakMap();
+  function getComponentNetIndex(ast) {
+    if (!ast || typeof ast !== "object") return { byNet: new Map() };
+    let cached = componentIndexCache.get(ast);
+    if (cached) return cached;
+    const byNet = new Map();
+    const push = (netName, entry) => {
+      if (!netName) return;
+      let list = byNet.get(netName);
+      if (!list) { list = []; byNet.set(netName, list); }
+      list.push(entry);
+    };
+    const netNames = new Map();
+    for (const node of ast) {
+      if (tag(node) === "net") {
+        const id = Number(value(node[1])), name = value(node[2]);
+        if (Number.isFinite(id) && typeof name === "string") netNames.set(id, name);
+      }
+    }
+    for (const node of ast) {
+      if (tag(node) !== "footprint" && tag(node) !== "module") continue;
+      let ref = "", val = "";
+      const padNets = [];
+      for (const item of node) {
+        const t = tag(item);
+        if (t === "property") {
+          const k = value(item[1]), v = value(item[2]);
+          if (k === "Reference") ref = String(v || "");
+          else if (k === "Value") val = String(v || "");
+        } else if (t === "fp_text") {
+          const k = value(item[1]), v = value(item[2]);
+          if (k === "reference" && !ref) ref = String(v || "");
+          else if (k === "value" && !val) val = String(v || "");
+        } else if (t === "pad") {
+          const netNode = child(item, "net");
+          if (netNode) {
+            const nName = typeof value(netNode[2]) === "string" ? value(netNode[2]) : netNames.get(Number(value(netNode[1]))) || "";
+            if (nName && !padNets.includes(nName)) padNets.push(nName);
+          }
+        }
+      }
+      if (padNets.length < 2) continue;
+      const isResistor = /^R[N]?\d/i.test(ref) || (/^\d+(?:\.\d+)?\s*(?:[rRkKmM]\d*|Ω|ohm)/i.test(val) && !/^C\d/i.test(ref));
+      const isCapacitor = /^C\d/i.test(ref) || /\d\s*[pnuµμ]F\b/i.test(val);
+      if (!isResistor && !isCapacitor) continue;
+      const entry = {
+        ref: ref || (isResistor ? "R?" : "C?"),
+        value: val,
+        kind: isResistor ? "resistor" : "capacitor",
+        ohm: isResistor ? parseResistanceOhm(val) : null,
+        nets: padNets
+      };
+      for (const n of padNets) push(n, entry);
+    }
+    cached = { byNet };
+    componentIndexCache.set(ast, cached);
+    return cached;
+  }
+
+  const isGndNet = name => /(?:^|\/|_)(?:A|D|P|CHASSIS_)?GND(?:$|_|\d)|(?:^|\/)VSS(?:$|_|\d)|(?:^|\/)0V(?:$|_)/i.test(String(name || ""));
+  const isPwrNet = name => /(?:^|\/)(?:V(?:CC|DD|BUS|BAT|IN|OUT|TT|REF|IO|PWR|SYS)|[+-]?\d+(?:[._V]\d+)?V|\+?\dV\d)/i.test(String(name || ""));
+
+  const protocolTermRequirement = {
+    can: "termination", rs485: "termination", lvds: "termination",
+    eth: "termination", rgmii: "termination", ddr: "termination",
+    pcie: "termination", usb3: "termination", hdmi: "termination",
+    dp: "termination", sata: "termination", csi: "termination",
+    clk: "termination", rf: "termination",
+    i2c: "pullup", sdio: "pullup"
+  };
+
+  function detectTerminations(ast, netName, pairNetName = null, protocolId = "") {
+    const empty = {
+      items: [], hasPullUp: false, hasPullDown: false, hasTermination: false,
+      hasSeries: false, hasParallel: false, hasDiff: false, hasAcCoupling: false,
+      requirement: protocolTermRequirement[protocolId] || "none",
+      status: "not-required", label: ""
+    };
+    if (!ast || !netName) return empty;
+    const { byNet } = getComponentNetIndex(ast);
+    const seen = new Set();
+    const items = [];
+    const targetNets = [netName, ...(pairNetName && pairNetName !== netName ? [pairNetName] : [])];
+    for (const currentNet of targetNets) {
+      const comps = byNet.get(currentNet) || [];
+      for (const comp of comps) {
+        const key = comp.ref + "|" + comp.nets.join(",");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const others = comp.nets.filter(n => n !== currentNet);
+        if (!others.length) continue;
+        if (comp.kind === "resistor" && comp.nets.length === 2) {
+          const other = others[0];
+          const ohm = comp.ohm;
+          if (pairNetName && ((currentNet === netName && other === pairNetName) || (currentNet === pairNetName && other === netName))) {
+            if (ohm === null || (ohm >= 40 && ohm <= 220)) {
+              items.push({ kind: "diff-termination", ref: comp.ref, value: comp.value, ohm, net: netName, otherNet: pairNetName });
+              continue;
+            }
+          }
+          if (isPwrNet(other)) {
+            const kind = ohm !== null && ohm < 300 ? "parallel-termination" : "pull-up";
+            items.push({ kind, ref: comp.ref, value: comp.value, ohm, net: currentNet, otherNet: other });
+          } else if (isGndNet(other)) {
+            const kind = ohm !== null && ohm < 300 ? "parallel-termination" : "pull-down";
+            items.push({ kind, ref: comp.ref, value: comp.value, ohm, net: currentNet, otherNet: other });
+          } else if (ohm !== null && ohm >= 1 && ohm <= 220) {
+            items.push({ kind: "series-termination", ref: comp.ref, value: comp.value, ohm, net: currentNet, otherNet: other });
+          }
+        } else if (comp.kind === "capacitor" && comp.nets.length === 2) {
+          const other = others[0];
+          if (!isGndNet(other) && !isPwrNet(other)) {
+            items.push({ kind: "ac-coupling", ref: comp.ref, value: comp.value, ohm: null, net: currentNet, otherNet: other });
+          }
+        }
+      }
+    }
+    const hasPullUp = items.some(i => i.kind === "pull-up");
+    const hasPullDown = items.some(i => i.kind === "pull-down");
+    const hasSeries = items.some(i => i.kind === "series-termination");
+    const hasParallel = items.some(i => i.kind === "parallel-termination");
+    const hasDiff = items.some(i => i.kind === "diff-termination");
+    const hasAcCoupling = items.some(i => i.kind === "ac-coupling");
+    const hasTermination = hasSeries || hasParallel || hasDiff || hasAcCoupling;
+    const req = protocolTermRequirement[protocolId] || "none";
+    let status = "not-required", label = "";
+    if (req === "pullup") {
+      if (hasPullUp) { status = "pull-up-present"; label = "Pull-up detected"; }
+      else { status = "missing-pull-up"; label = "No pull-up detected"; }
+    } else if (req === "termination") {
+      if (hasTermination) { status = "terminated"; label = "Terminated"; }
+      else { status = "unterminated"; label = "Unterminated"; }
+    } else if (hasTermination) {
+      status = "terminated"; label = "Terminated";
+    } else if (hasPullUp || hasPullDown) {
+      status = "pull-up-present"; label = hasPullUp ? "Pull-up detected" : "Pull-down detected";
+    }
+    return { items, hasPullUp, hasPullDown, hasTermination, hasSeries, hasParallel, hasDiff, hasAcCoupling, requirement: req, status, label };
+  }
+
+  const api = { analyze, listNets, readStackup, createRouteIndex, resistanceSurfaces, sampleResistanceAt, differentialPair, skinDepthMm, ipc2221Ampacity, detectTerminations, parseResistanceOhm };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.KiCadTraceImpedance = api;
 })(globalThis);

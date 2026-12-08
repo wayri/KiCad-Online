@@ -479,13 +479,22 @@
     markWorkspace('project');$('changesPanel').hidden=true;
   }
   async function inventory(retry){cancelFormatProbe();if(!inventoryPromise)inventoryPromise=loadOperation('inventory','Finding project drawings',read=>read({type:'project-inventory',repository:request.headRepository,ref:request.head,file:entryFile}),retry).then(reply=>{if(!reply?.ok)throw Error(reply?.error||'Could not discover project drawings.');if(!Array.isArray(reply.result?.files)||reply.result.files.length>20000)throw Error('Invalid project inventory.');return rememberInventoryFormat(reply.result);}).catch(error=>{inventoryPromise=null;throw error;});return inventoryPromise;}
+  function flushCrossSelection(side){
+    if(!crossLinked||!['head','pair'].includes(side)||!views.has(side))return;
+    const frame=frames.get(side);if(!frame)return;
+    const hidden=side==='pair'?Boolean($('pairPanel')?.hidden):Boolean($('headPanel')?.hidden);
+    if(hidden)return;
+    const selection=pendingSelections.get(side)||(workspaceSelection&&workspaceSelection.frame!==frame?workspaceSelection.selection:null);
+    if(!selection)return;
+    if(postToFrame(frame,{type:'kicad-review:command',command:'highlight-related',selection}))pendingSelections.delete(side);
+  }
   function displayDrawing(path){
     if(isDrawing(request.file)&&path!==request.file&&isBoard(path)===isBoard(request.file)){
       location.assign(chrome.runtime.getURL('browser-viewer.html')+'?'+new URLSearchParams({repository:request.headRepository,head:request.head,file:path,viewSession,...providerContext}));return;
     }
     if(!isDrawing(request.file)){request.file=path;request.oldFile=path;showProject('head',request.headRepository,request.head,path);mountPicker();}
-    if(path===request.file){markWorkspace(isBoard(path)?'layout':'schematic');if(pairedFile)pairView('main');else setMode('head');}
-    else{if(path!==pairedFile)openPair(path);markWorkspace(isBoard(path)?'layout':'schematic');pairView('companion');}
+    if(path===request.file){markWorkspace(isBoard(path)?'layout':'schematic');if(pairedFile)pairView('main');else setMode('head');flushCrossSelection('head');}
+    else{if(path!==pairedFile)openPair(path);markWorkspace(isBoard(path)?'layout':'schematic');pairView('companion');flushCrossSelection('pair');}
     toolbar.hidden=true;status('');dispatchWorkspaceView();dispatchSimulationProbe();
   }
   async function chooseWorkspace(name){
@@ -590,6 +599,7 @@
     syncDrawingReviewPanes(activeWorkspace==='split');
     toolbar.hidden=Boolean(pairedFile);comparison.classList.toggle('single',!pairedFile);comparison.classList.toggle('paired',Boolean(pairedFile));comparison.classList.toggle('focus-pane',Boolean(pairedFile)&&mode!=='both');
     $('headKind').textContent=isBoard(request.file)?'PCB LAYOUT':'SCHEMATIC';$('basePanel').hidden=true;$('headPanel').hidden=mode==='companion';$('pairPanel').hidden=!pairedFile||mode==='main';$('changesPanel').hidden=true;
+    if(mode==='both'){flushCrossSelection('head');flushCrossSelection('pair');}
   }
   function openPair(path,includeInSearch=false){
     if(!companionValid(path)){status('Choose a schematic and a PCB from the same repository revision.',true);return;}
@@ -866,9 +876,11 @@
     if(event.data.phase==='ready'&&workspaceTheme)postToWindow(event.source,{type:'kicad-review:command',command:'set-theme',theme:workspaceTheme.drawingTheme,...workspaceTheme});
     else if(event.data.phase==='ready'&&workspaceScale!=='1')postToWindow(event.source,{type:'kicad-review:command',command:'set-theme',theme:event.data.drawingTheme||'dark',uiTheme:event.data.uiTheme||'dark',drawingTheme:event.data.drawingTheme||'dark',uiScale:workspaceScale});
     if(event.data.phase==='ready'){syncDrawingReviewPanes();dispatchWorkspaceView();dispatchSearchResult();dispatchCommentLocation();dispatchSimulationProbe();if(side!=='base'&&bomAssembly)postToWindow(event.source,{type:'kicad-review:command',command:'assembly-variant',repository:request.headRepository,ref:request.head,file:new URL(frames.get(side).src).searchParams.get('file'),...bomAssembly});if(side==='bom'){if(bomMode==='3d')postToWindow(event.source,{type:'kicad-review:command',command:'workspace-view',mode:'3d',...(bomSelection?{selection:bomSelection}:{})});else if(bomSelection)postToWindow(event.source,{type:'kicad-review:command',command:'highlight-related',selection:bomSelection});}}
-    if(event.data.phase==='ready'&&pendingSelections.has(side)){
-      const selection=pendingSelections.get(side);
-      if(!pairedFile||!crossLinked||postToFrame(frames.get(side),{type:'kicad-review:command',command:'highlight-related',selection}))pendingSelections.delete(side);
+    if(event.data.phase==='ready'){
+      const selection=pendingSelections.get(side)||(crossLinked&&['head','pair'].includes(side)&&workspaceSelection&&workspaceSelection.frame!==frames.get(side)?workspaceSelection.selection:null);
+      if(selection){
+        if(!pairedFile||!crossLinked||postToFrame(frames.get(side),{type:'kicad-review:command',command:'highlight-related',selection}))pendingSelections.delete(side);
+      }
     }
     const frame=frames.get(side);
     if(pendingCommentRefresh.has(frame)&&postToFrame(frame,refreshCommentsCommand))pendingCommentRefresh.delete(frame);
@@ -916,6 +928,10 @@
     if(targetHidden||!views.has(target)||!postToFrame(frames.get(target),{type:'kicad-review:command',command:'highlight-related',selection:event.data.selection})){
       pendingSelections.set(target,event.data.selection);
     }
+  });
+  document.addEventListener?.('visibilitychange',()=>{
+    if(document.hidden||!crossLinked)return;
+    flushCrossSelection('head');flushCrossSelection('pair');
   });
   function updateDiffLegend(){
     if(!$('diffAddedCount')||!changes)return;
