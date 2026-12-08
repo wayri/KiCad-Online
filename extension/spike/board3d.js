@@ -909,8 +909,10 @@ export function mountBoard3D(container, source, options = {}) {
     camera.near = range.near; camera.far = range.far; camera.updateProjectionMatrix();
   }
   controls.addEventListener("change", updateClipping);
+  let cachedCanvasRect=null;
   function sizeViewport() {
     const viewportWidth = Math.max(1, canvasHost.clientWidth), viewportHeight = Math.max(1, canvasHost.clientHeight);
+    cachedCanvasRect=null;
     const plan=qualityViewport(viewportWidth,viewportHeight,globalThis.devicePixelRatio,graphics.maxDimension,quality,graphics),ratio=plan.ratio;
     fullPixelRatio=ratio;
     if(renderer.domElement.width!==Math.floor(viewportWidth*ratio)||renderer.domElement.height!==Math.floor(viewportHeight*ratio))graphicsHealth.invalidate();
@@ -1477,29 +1479,35 @@ export function mountBoard3D(container, source, options = {}) {
     const step=wheelZoom.step(time);
     applyingWheelZoom=Boolean(step);
     try{
-      if(step)zoomCameraAt(THREE,camera,controls,step.factor,step.cursor,renderer.domElement.getBoundingClientRect());
+      if(step){
+        if(!cachedCanvasRect)cachedCanvasRect=renderer.domElement.getBoundingClientRect();
+        zoomCameraAt(THREE,camera,controls,step.factor,step.cursor,cachedCanvasRect);
+      }
       controls.update();
     }finally{applyingWheelZoom=false;}
     if(wheelZoom.pending)invalidate();
-    else if(cameraSettling&&motionSettleTimer===null&&!cameraMoving)settleCamera(90);
+    else if(cameraSettling&&motionSettleTimer===null&&!cameraMoving)settleCamera(220);
     renderViewport();
   }
   function renderViewport(capture){
     if(!active||contextLost){if(capture)throw Error('The active 3D graphics are unavailable.');return;}
     const moving=!capture&&(cameraMoving||cameraSettling||Boolean(explodeFrame));
-    const motionPreview=moving&&!wheelPreview&&selectionDim&&netInspection.group.visible&&denseContext();
-    const quickZoom=moving&&wheelPreview&&(graphics.constrained||denseContext()||netInspection.group.visible);
-    // The selected-net preview already removes most draw work. Keep the
-    // desktop drawing buffer allocated when its resolution is already modest.
-    const keepPreviewResolution=motionPreview&&!graphics.constrained&&fullPixelRatio<=1;
-    const renderRatio=quickZoom&&!keepPreviewResolution?Math.min(fullPixelRatio,.72):fullPixelRatio;
+    const xrayActive=layerInspection.inspecting()||explode.get()>0;
+    const xrayNetMoving=moving&&xrayActive&&netInspection.group.visible;
+    const motionPreview=moving&&!wheelPreview&&!xrayActive&&selectionDim&&netInspection.group.visible&&denseContext();
+    const quickZoom=moving&&wheelPreview&&graphics.constrained&&(denseContext()||netInspection.group.visible);
+    // Avoid dynamic setPixelRatio() swapchain reallocations on desktop GPUs during zoom;
+    // only downscale on constrained GPUs.
+    const renderRatio=quickZoom?Math.min(fullPixelRatio,.72):fullPixelRatio;
     if(renderer.getPixelRatio()!==renderRatio)renderer.setPixelRatio(renderRatio);
     if(measuring)updateMeasurementGraphics();
-    if(motionPreview)terminalLabels.visible=false;
-    else if(!quickZoom)terminalLabelController.update();
-    const silkMaps=motionPreview||quickZoom?[]:applySilkscreenDetail();
+    if(motionPreview||moving)terminalLabels.visible=false;
+    else terminalLabelController.update();
+    const silkMaps=motionPreview||moving?[]:applySilkscreenDetail();
     const deferShadow=moving&&renderer.shadowMap.needsUpdate;
     if(deferShadow)renderer.shadowMap.needsUpdate=false;
+    const prevPartsVisible=parts.visible;
+    if(xrayNetMoving&&prevPartsVisible)parts.visible=false;
     let rendered=false;shaderFailure=false;try{
       if(pipeline&&!moving){pipeline.composer.render();const graphicsError=(modelInventoryPending||pendingModelCounts.size||pendingZoneQueue.length)?gl.NO_ERROR:graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
       else {
@@ -1513,6 +1521,7 @@ export function mountBoard3D(container, source, options = {}) {
       if(pipeline){fallbackQuality('Enhanced rendering could not complete. Balanced rendering is active.');invalidate();}
       else graphicsNotice('The graphics device could not draw this view. Try Low quality or reopen 3D.');
     }finally{
+      if(xrayNetMoving)parts.visible=prevPartsVisible;
       if(deferShadow)renderer.shadowMap.needsUpdate=true;
       for(const [material,map] of silkMaps)material.map=map;
     }

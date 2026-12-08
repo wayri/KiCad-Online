@@ -944,7 +944,7 @@
           ? "Reference layers · " + activeRefSummary.join(" · ")
           : "Reference layers (auto)";
         refs.hidden = ![...refInputs.keys()].some(layer => routedLayers.has(layer));
-        const firstCard = output.children.find(child => child.className === "trace-impedance-result");
+        const firstCard = [...output.children].find(child => child.className === "trace-impedance-result");
         if (!refs.hidden && firstCard) firstCard.append(refs);
         const missingReference = sections.some(section => !section.geometry);
         const estimated = sections.some(section => section.geometry?.dielectricSource === "estimated two-layer stackup");

@@ -303,12 +303,13 @@ test('workspace-chrome highlight popup exposes protocol highlight button when pr
   assert.equal(view.proto.hidden, true);
 });
 
-test('3D board and probe viewports never hide board context during scroll-zoom', () => {
+test('3D board and probe viewports never hide board context during scroll-zoom and stay smooth in X-ray mode', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const board3d = fs.readFileSync(path.join(__dirname, '../spike/board3d.js'), 'utf8');
   const probe = fs.readFileSync(path.join(__dirname, '../spike/probeViewport.mjs'), 'utf8');
-  assert.match(board3d, /motionPreview=moving&&!wheelPreview&&selectionDim&&netInspection\.group\.visible&&denseContext\(\)/);
+  assert.match(board3d, /motionPreview=moving&&!wheelPreview&&!xrayActive&&selectionDim&&netInspection\.group\.visible&&denseContext\(\)/);
+  assert.match(board3d, /const xrayNetMoving=moving&&xrayActive&&netInspection\.group\.visible;/);
   assert.match(probe, /motionPreview=moving&&!wheelZooming&&selectionDim&&previewOutline&&netActive&&denseContext\?\.\(\)/);
 });
 
@@ -436,4 +437,29 @@ test('DNP markers remain prominent with minimum screen-space arm and frame at an
   assert.doesNotMatch(rw, /if\(arm<1\.25\)return null;/);
   assert.match(rw, /const minArm=dnpHighlight\?8:5\.5;/);
   assert.match(rw, /class:'dnp-frame'/);
+});
+
+test('coated microstrip accounts for F.Mask solder mask on PCIe pairs and panel avoids HTMLCollection.find', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const panel = fs.readFileSync(path.join(__dirname, '../trace-impedance-panel.js'), 'utf8');
+  assert.doesNotMatch(panel, /output\.children\.find\(/);
+  assert.match(panel, /\[\.\.\.output\.children\]\.find\(/);
+  const ti = require('../trace-impedance.js');
+  const { parse } = require('../design-diff.js');
+  const pcb = parse(`(kicad_pcb
+    (layers (0 "F.Cu" signal) (31 "B.Cu" power))
+    (setup (stackup
+      (layer "F.Mask" (type "Top Solder Mask") (thickness 0.02) (epsilon_r 3.8))
+      (layer "F.Cu" (type "copper") (thickness 0.035))
+      (layer "dielectric 1" (type "prepreg") (thickness 0.1) (epsilon_r 4.2))
+      (layer "B.Cu" (type "copper") (thickness 0.035))
+    ))
+    (net 1 "PCIE0_TX0_P") (net 2 "PCIE0_TX0_N")
+    (segment (start 0 0) (end 20 0) (width 0.1016) (layer "F.Cu") (net 1) (uuid "s1"))
+    (segment (start 0 0.2286) (end 20 0.2286) (width 0.1016) (layer "F.Cu") (net 2) (uuid "s2"))
+  )`);
+  const res = ti.analyze(pcb, { net: 'PCIE0_TX0_P', pairNet: 'PCIE0_TX0_N', referenceLayers: { 'F.Cu': ['B.Cu'] } });
+  const zdiff = res.pair.sections[0].differentialOhm;
+  assert.ok(zdiff >= 85 && zdiff <= 105, `Expected coated PCIe Zdiff in 85..105 Ohm, got ${zdiff}`);
 });

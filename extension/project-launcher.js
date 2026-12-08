@@ -54,7 +54,7 @@
  }
  function populate(info,files,standalone,directories,gerbers,partial){
   let page=0,folderLimit=pageSize,showDrawings=false;
-  filter.value='';drawings.hidden=!standalone.length;drawings.setAttribute('aria-pressed','false');
+  filter.value='';drawings.hidden=!standalone.length;drawings.textContent=standalone.length?`Standalone drawings (${standalone.length})`:'Standalone drawings';drawings.setAttribute('aria-pressed','false');
   folders.open=folderOnly;
   browse.hidden=files.length<=1&&!standalone.length&&!directories.length&&!folderOnly&&!partial&&!repositoryProjects;
   folderRoot.hidden=folderOnly||!directories.length;folderRoot.href=KiCadProjectLaunch.folderURL(info,info.directory||'',getURL);

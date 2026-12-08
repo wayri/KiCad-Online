@@ -1561,7 +1561,8 @@ root.KiCadWebGL2 = KiCadWebGL2;
 
       listen('wheel',event=>{
         if(!Number.isFinite(event.deltaY)||!event.deltaY)return;
-        const rect=this.canvas.getBoundingClientRect();
+        const rect=(this.wheelMotion&&this._canvasRect)||this.canvas.getBoundingClientRect();
+        this._canvasRect=rect;
         const cursor={x:event.clientX-rect.left,y:event.clientY-rect.top};
         this.wheelZoom.add(event,this.viewport.camera.height,cursor);
         event.preventDefault();
@@ -1577,7 +1578,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
 
     }
 
-    resize(){const r=this.host.getBoundingClientRect(),c=this.viewport.camera;const previousWidth=c.width,previousHeight=c.height;c.width=Math.max(1,r.width);c.height=Math.max(1,r.height);const dpr=globalThis.devicePixelRatio||1;const width=Math.max(1,Math.round(c.width*dpr)),height=Math.max(1,Math.round(c.height*dpr));const changed=c.width!==previousWidth||c.height!==previousHeight||this.canvas.width!==width||this.canvas.height!==height;if(this.canvas.width!==width)this.canvas.width=width;if(this.canvas.height!==height)this.canvas.height=height;const cssWidth=c.width+'px',cssHeight=c.height+'px';if(this.canvas.style.width!==cssWidth)this.canvas.style.width=cssWidth;if(this.canvas.style.height!==cssHeight)this.canvas.style.height=cssHeight;if(this.pendingFit&&r.width>1&&r.height>1){const pending=this.pendingFit;this.pendingFit=null;if(pending==='page')this.zoom_to_page();else if(pending==='board')this.zoom_to_board();else c.bbox=pending;return true;}return changed;}
+    resize(){const r=this.host.getBoundingClientRect(),c=this.viewport.camera;this._canvasRect=r;const previousWidth=c.width,previousHeight=c.height;c.width=Math.max(1,r.width);c.height=Math.max(1,r.height);const dpr=globalThis.devicePixelRatio||1;const width=Math.max(1,Math.round(c.width*dpr)),height=Math.max(1,Math.round(c.height*dpr));const changed=c.width!==previousWidth||c.height!==previousHeight||this.canvas.width!==width||this.canvas.height!==height;if(this.canvas.width!==width)this.canvas.width=width;if(this.canvas.height!==height)this.canvas.height=height;const cssWidth=c.width+'px',cssHeight=c.height+'px';if(this.canvas.style.width!==cssWidth)this.canvas.style.width=cssWidth;if(this.canvas.style.height!==cssHeight)this.canvas.style.height=cssHeight;if(this.pendingFit&&r.width>1&&r.height>1){const pending=this.pendingFit;this.pendingFit=null;if(pending==='page')this.zoom_to_page();else if(pending==='board')this.zoom_to_board();else c.bbox=pending;return true;}return changed;}
 
     fitBounds(box){
       if(!box||![box.x,box.y,box.w,box.h].every(Number.isFinite)||box.w<=0||box.h<=0)return false;

@@ -120,8 +120,11 @@
     const seen=new Set(),files=[],treeEntries=[],warnings=[];
     const started=now();
     let directories=0,entries=0,readableDirectories=0,firstDirectoryError=null;
-    const designDirectory=item=>item.type==='directory'&&/^(?:design|hardware|hw|kicad|pcb|boards?|schematics?)(?:$|[-_.])/i.test(item.path.split('/').pop());
-    while(pending.length&&directories<directoryLimit&&(analysisOnly||entries<entryLimit)){
+    const designDirectory=item=>item.type==='directory'&&/^(?:design|hardware|hw|kicad|pcb|boards?|schematics?|electronics?|ecad|projects?)(?:$|[-_.])/i.test(item.path.split('/').pop());
+    const lowPriorityDirectory=item=>item.type==='directory'&&/(?:\.pretty|\.3dshapes)$|^(?:3d[-_ ]?models?|footprints?|symbols?|node_modules|\.git|\.github|build|dist|datasheets?|docs?|images?|assets?|firmware|software|mech|mechanical|step|stl)$/i.test(item.path.split('/').pop());
+    const deferredPending=[];
+    while((pending.length||deferredPending.length)&&directories<directoryLimit&&(analysisOnly||entries<entryLimit)){
+     if(!pending.length&&deferredPending.length)pending.push(...deferredPending.splice(0,deferredPending.length));
      if(directories>1&&now()-started>15000){warnings.push('Repository website discovery reached its time budget; inventory is incomplete.');break;}
      const wave=await directoryWave(pending,seen,directoryLimit-directories,path=>path===''&&snapshot.items?snapshot:directory(repository,snapshot.sha,path,own));
      directories+=wave.length;
@@ -133,24 +136,26 @@
        continue;
       }
       readableDirectories++;
-      const items=path===''?[...result.items].sort((a,b)=>Number(designDirectory(b))-Number(designDirectory(a))):result.items;
+      const items=[...result.items].sort((a,b)=>(Number(designDirectory(b))-Number(designDirectory(a)))||(Number(lowPriorityDirectory(a))-Number(lowPriorityDirectory(b))));
       const priorityDirectories=[];
       for(const item of items){
-       if(!analysisOnly){
+       const skipLibFile=catalogue&&item.type==='file'&&/(?:\.pretty|\.3dshapes)\//i.test(item.path)&&!/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|brd|prjpcb|schdoc|pcbdoc)$/i.test(item.path);
+       if(!analysisOnly&&!skipLibFile){
         if(entries++>=entryLimit)break;
         treeEntries.push({...item});
        }
        if(item.type==='directory'){
         if(!catalogue&&item.path.split('/').length>9)warnings.push('Repository directory depth limit reached; inventory is incomplete.');
         else if(analysisOnly&&data.analysisDirectory(item.path))priorityDirectories.push(item.path);
+        else if(catalogue&&lowPriorityDirectory(item))deferredPending.push(item.path);
         else pending.push(item.path);
-       }else if(item.type==='file'&&(!analysisOnly||data.analysisPath(item.path)))files.push({path:item.path,size:0});
+       }else if(item.type==='file'&&!skipLibFile&&(!analysisOnly||data.analysisPath(item.path)))files.push({path:item.path,size:0});
       }
       pending.unshift(...priorityDirectories);
      }
     }
     if(!readableDirectories&&firstDirectoryError)throw firstDirectoryError;
-    if(pending.length||entries>entryLimit){
+    if(pending.length||deferredPending.length||entries>entryLimit){
      warnings.push(analysisOnly?'Saved analysis discovery reached its directory limit; inventory is incomplete.':
       'Repository discovery is limited to '+directoryLimit+' directories and '+entryLimit+' entries; inventory is incomplete.');
     }

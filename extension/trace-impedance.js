@@ -47,10 +47,18 @@
     const layers = [];
     const gaps = [];
     let sublayers = [];
+    let topMask = null, bottomMask = null;
     for (const node of child(child(ast, "setup"), "stackup") || []) {
       if (tag(node) !== "layer") continue;
       const name = value(node[1]);
-      if (copper(name)) {
+      const layerType = String(field(node, "type") || "");
+      if (name === "F.Mask" || /top\s+solder\s+mask/i.test(layerType)) {
+        const thicknessMm = Number(field(node, "thickness")), er = Number(field(node, "epsilon_r"));
+        if (positive(thicknessMm)) topMask = { thicknessMm, er: Number.isFinite(er) && er >= 1 ? er : 3.5 };
+      } else if (name === "B.Mask" || /bottom\s+solder\s+mask/i.test(layerType)) {
+        const thicknessMm = Number(field(node, "thickness")), er = Number(field(node, "epsilon_r"));
+        if (positive(thicknessMm)) bottomMask = { thicknessMm, er: Number.isFinite(er) && er >= 1 ? er : 3.5 };
+      } else if (copper(name)) {
         if (layers.length) gaps.push(sublayers);
         layers.push({ name, thicknessMm: Number(field(node, "thickness")) });
         sublayers = [];
@@ -74,7 +82,9 @@
     return {
       layers: names.map(name => ({ name, thicknessMm: savedRows.get(name)?.thicknessMm ?? null, type: types.get(name) })),
       gaps: ordered ? gaps : [],
-      boardThicknessMm
+      boardThicknessMm,
+      topMask,
+      bottomMask
     };
   }
 
@@ -154,6 +164,7 @@
     if (dielectric.some(gap => !gap)) return null;
     const [{ heightMm, er }, lower] = dielectric;
     if (lower && (Math.abs(lower.heightMm - heightMm) >= 0.01 * heightMm || lower.er !== er)) return null;
+    const mask = index === 0 ? stack.topMask || null : index === stack.layers.length - 1 ? stack.bottomMask || null : null;
     return {
       topology: outer ? "microstrip" : "symmetric-stripline",
       referenceLayers: names,
@@ -161,6 +172,7 @@
       er,
       heightMm: outer ? heightMm : heightMm + lower.heightMm + thickness,
       copperMm: thickness,
+      mask,
       dielectricSource,
       heightSource: dielectricSource === "saved stackup" || positive(parts?.[0]?.thicknessMm) ? "saved stackup" : "saved board thickness",
       erSource: dielectricSource === "saved stackup" || parts?.[0]?.er === er ? "saved stackup" : "assumed permittivity",
@@ -196,9 +208,15 @@
     const adjustedWidth = ratio + airWidth * (1 + 1 / Math.cosh(Math.sqrt(er - 1))) / 2;
     const airOhm = airImpedance(adjustedWidth);
     const narrowCorrection = 0.02 * Math.max(0, 1 - adjustedWidth) ** 2;
-    const effectivePermittivity = ((er + 1) / 2 + (er - 1) *
+    let effectivePermittivity = ((er + 1) / 2 + (er - 1) *
       (1 / (2 * Math.sqrt(1 + 12 / adjustedWidth)) + narrowCorrection)) *
       (airImpedance(ratio + airWidth) / airOhm) ** 2;
+    if (geometry.mask && positive(geometry.mask.thicknessMm) && geometry.mask.er > 1) {
+      // Coated microstrip (solder mask over outer copper increases effective permittivity).
+      const maskFill = 1 - Math.exp(-1.55 * (geometry.mask.thicknessMm + thickness) / height);
+      const airShare = er > 1 ? Math.max(0, (er - effectivePermittivity) / (er - 1)) : 0;
+      effectivePermittivity = Math.min(er, effectivePermittivity + (geometry.mask.er - 1) * maskFill * airShare);
+    }
     return effectivePermittivity >= 1 && effectivePermittivity <= er * (1 + 1e-12)
       ? { impedanceOhm: airOhm / Math.sqrt(effectivePermittivity), effectivePermittivity } : null;
   }
@@ -232,8 +250,12 @@
     if (topology === "microstrip") {
       const se = singleEnded(width, geometry);
       if (!se || !positive(se.impedanceOhm)) return null;
-      // IPC-2141 / Hammerstad-Jensen edge-coupled microstrip approximation.
-      const k = 0.48 * Math.exp(-0.96 * (gap / heightMm));
+      // IPC-2141 / Hammerstad-Jensen edge-coupled microstrip approximation,
+      // with solder-mask gap coupling when F.Mask / B.Mask is saved in stackup.
+      const maskGapFactor = geometry.mask && positive(geometry.mask.thicknessMm) && geometry.mask.er > 1
+        ? 1 + 0.25 * ((geometry.mask.er - 1) / Math.max(1, geometry.er)) * (1 - Math.exp(-1.55 * (geometry.mask.thicknessMm + geometry.copperMm) / Math.max(gap, heightMm * 0.25)))
+        : 1;
+      const k = Math.min(0.75, 0.48 * Math.exp(-0.96 * (gap / heightMm)) * maskGapFactor);
       const diff = 2 * se.impedanceOhm * (1 - k);
       if (!positive(diff)) return null;
       const oddModeOhm = diff / 2;
@@ -1013,7 +1035,7 @@
         const [[left,s1],[right,s2]]=[project(b.start),project(b.end)].sort((a,b)=>a[0]-b[0]);
         const length=Math.min(right,a.length)-Math.max(left,0);
         const gap=Math.abs((s1+s2)/2)-width;
-        if(length<Math.min(a.length,b.length)*0.4||Math.abs(s1-s2)>0.002||!positive(gap)||gap>Math.max(5*width,3*height))continue;
+        if(length<Math.min(a.length,b.length)*0.4||Math.abs(s1-s2)>0.01||!positive(gap)||gap>Math.max(5*width,3*height))continue;
         if(!best||length>best.length)best={gap,length};
       }
       if(best)candidates.push(best);
@@ -1041,9 +1063,12 @@
       const gapMm=pairGapMm??exact??sample;
       if(gapMm===null)continue;
       const microstrip=geometry.topology==="microstrip";
-      // TI LVDS Owner's Manual, SNLA187, edge-coupled microstrip.
+      // TI LVDS Owner's Manual, SNLA187, edge-coupled microstrip (with solder-mask gap coupling when saved).
+      const maskGapFactor=microstrip&&geometry.mask&&positive(geometry.mask.thicknessMm)&&geometry.mask.er>1
+        ? 1+0.25*((geometry.mask.er-1)/Math.max(1,geometry.er))*(1-Math.exp(-1.55*(geometry.mask.thicknessMm+geometry.copperMm)/Math.max(gapMm,geometry.heightMm*0.25)))
+        : 1;
       const differentialOhm=microstrip
-        ? 2*row.impedanceOhm*(1-0.48*Math.exp(-0.96*gapMm/geometry.heightMm))
+        ? 2*row.impedanceOhm*(1-Math.min(0.75,0.48*Math.exp(-0.96*gapMm/geometry.heightMm)*maskGapFactor))
         : idealPair(row.widthMm,gapMm,geometry);
       if(!positive(differentialOhm))continue;
       sections.push({layer:row.layer,widthMm:row.widthMm,gapMm,differentialOhm,

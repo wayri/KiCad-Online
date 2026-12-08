@@ -560,7 +560,7 @@ async function repositoryTree(repository,ref,{page=1,directory,catalogue=false}=
     const entries=new Map();
     function collect(items){
       for(const item of items){
-        if(item.type==='tree'&&!item.path.slice(prefix.length).includes('/')||item.type==='blob'&&item.mode!=='120000'&&(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|brd)$/i.test(item.path)||KiCadGerberRenderer.isFabricationPath(item.path))){
+        if(item.type==='tree'&&!item.path.slice(prefix.length).includes('/')||item.type==='blob'&&item.mode!=='120000'&&(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|brd|prjpcb|schdoc|pcbdoc)$/i.test(item.path)||KiCadGerberRenderer.isFabricationPath(item.path))){
           if(!entries.has(item.path)&&entries.size>=24000)return false;
           entries.set(item.path,item);
         }
@@ -570,12 +570,13 @@ async function repositoryTree(repository,ref,{page=1,directory,catalogue=false}=
     let complete=collect(clean)&&!listing.truncated&&clean.length===listing.tree.length;
     if(listing.truncated&&entries.size<24000){
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
-      const pending=[{sha:treeSha,prefix}],pathLimit=12;
+      const pending=[{sha:treeSha,prefix}],deferred=[],pathLimit=64;
+      const isHeavyAssetDir=p=>/(?:\.pretty|\.3dshapes)\/$|\/(?:3d[-_ ]?models?|footprints?|symbols?|node_modules|\.git|build|dist|docs?|firmware|software)\/$/i.test('/'+p);
       let read=0;
       complete=true;
       try{
-        while(pending.length&&read++<pathLimit){
-          const parent=pending.shift();
+        while((pending.length||deferred.length)&&read++<pathLimit){
+          const parent=pending.length?pending.shift():deferred.shift();
           const branch=await githubDiscoveryJson(`https://api.github.com/repos/${repository}/git/trees/${parent.sha}`,16*1024*1024,controller.signal);
           if(branch.sha?.toLowerCase()!==parent.sha.toLowerCase()||!Array.isArray(branch.tree)||branch.tree.length>100000||typeof branch.truncated!=='boolean')throw Error('Invalid GitHub catalogue subtree.');
           if(branch.truncated)complete=false;
@@ -584,11 +585,15 @@ async function repositoryTree(repository,ref,{page=1,directory,catalogue=false}=
             const item=repositoryEntry(row,parent.prefix,warnings);
             if(!item||!repositoryPath(item.path)){complete=false;continue;}
             if(!collect([item])){complete=false;break;}
-            if(item.type==='tree')pending.push({sha:item.sha,prefix:item.path+'/'});
+            if(item.type==='tree'){
+              const nextDir={sha:item.sha,prefix:item.path+'/'};
+              if(isHeavyAssetDir(nextDir.prefix))deferred.push(nextDir);
+              else pending.push(nextDir);
+            }
           }
           if(entries.size>=24000)break;
         }
-        if(pending.length)complete=false;
+        if(pending.length||deferred.length)complete=false;
       }catch{complete=false;}
       finally{clearTimeout(timer);}
     }
