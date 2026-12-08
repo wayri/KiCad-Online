@@ -1270,12 +1270,13 @@
     const commentMarkerButton=button('',()=>{
       commentMarkersVisible=!commentMarkersVisible;
       try{root.localStorage?.setItem(commentMarkerPreference,String(commentMarkersVisible));}catch{}
-      syncCommentMarkers();draw();
+      if(!commentMarkersVisible)closeLocatedComment();
+      syncCommentMarkers();renderComments();draw();
     });
     commentMarkerButton.id='toggleCommentMarkers';commentMarkerButton.className='icon-only';
     commentMarkerButton.setAttribute('aria-controls','commentPins reviewOverlay');
     function syncCommentMarkers(){
-      const label=(commentMarkersVisible?'Hide':'Show')+' comment markers';
+      const label=(commentMarkersVisible?'Hide':'Show')+' comment markers & areas';
       commentMarkerButton.setAttribute('aria-pressed',String(commentMarkersVisible));
       commentMarkerButton.setAttribute('aria-label',label);commentMarkerButton.title=label;
     }
@@ -5065,7 +5066,7 @@
       showLocatedComment({...anchor,position,noteId:note.id},note.text.split(/\r?\n/)[0],note);
     }
     function commentProject(position,side){if(!scene)return screen(position);const pixel=scene.projectAnchor?.({position,side,clip:false});return pixel?hostPoint(pixel):null;}
-    function drawCommentArea(area,color,project,noteId){const points=root.KiCadCommentFocus.projectArea(area,project);if(points)$('reviewOverlay').append(svg('polygon',{points:points.map(p=>`${p.x},${p.y}`).join(' '),fill:color+'18',stroke:color,'stroke-width':noteId===selectedCommentId?3:1.5,'stroke-dasharray':noteId===selectedCommentId?'':'6 3','pointer-events':'none',...(noteId?{'data-note-id':noteId,'class':'comment-area'+(noteId===selectedCommentId?' selected':'')}:{})}));}
+    function drawCommentArea(area,color,project,noteId,{force=false}={}){if(!commentMarkersVisible&&!force)return;const points=root.KiCadCommentFocus.projectArea(area,project);if(points)$('reviewOverlay').append(svg('polygon',{points:points.map(p=>`${p.x},${p.y}`).join(' '),fill:color+'18',stroke:color,'stroke-width':noteId===selectedCommentId?3:1.5,'stroke-dasharray':noteId===selectedCommentId?'':'6 3','pointer-events':'none',...(noteId?{'data-note-id':noteId,'class':'comment-area'+(noteId===selectedCommentId?' selected':'')}:{})}));}
     function selectCommentArea(event){
       if(tracePicking()||!commentMarkersVisible||!(event.ctrlKey||event.metaKey)||event.altKey||event.shiftKey||event.button>0||commentMode||measureMode)return;
       for(let node=event.target;node&&node!==$('drawingHost');node=node.parentElement)if(['BUTTON','INPUT','SELECT','TEXTAREA','A'].includes(node.tagName))return;
@@ -5318,10 +5319,10 @@
         $('measurementStatus').textContent=(boardMeasure?'Board extents - ':measurePoints.length===1?'Live - ':'Pinned - ')+result.text;
       }}
       if(measureMode&&rulerSnap&&measurePoints.length<required){const p=screen(rulerSnap.point);if(p){overlay.append(svg('circle',{cx:p.x,cy:p.y,r:6,fill:'none',stroke:rulerSnap.kind==='free'?'#28a3cf':'#d48100','stroke-width':2}));}}
-      function areaRect(value,color,noteId){drawCommentArea(value,color,screen,noteId);}
+      function areaRect(value,color,noteId,opts){drawCommentArea(value,color,screen,noteId,opts);}
       if(commentMarkersVisible)for(const note of activeDrawingNotes)if(note.anchor.area)areaRect(note.anchor.area,severityColors[note.severity||'info'],note.id);
-      if(editor?.anchor.area&&editor.anchor.file===active&&!$('commentEditor').hidden)areaRect(editor.anchor.area,'#218bd0');
-      if(areaStart&&areaEnd){try{areaRect(KiCadReviewTools.area(areaStart,areaEnd),'#218bd0');}catch{}}
+      if(commentMarkersVisible&&editor?.anchor.area&&editor.anchor.file===active&&!$('commentEditor').hidden)areaRect(editor.anchor.area,'#218bd0');
+      if(areaStart&&areaEnd){try{areaRect(KiCadReviewTools.area(areaStart,areaEnd),'#218bd0',undefined,{force:true});}catch{}}
       if(boxSelectStart&&boxSelectEnd){const a=screen(boxSelectStart),b=screen(boxSelectEnd);if(a&&b)overlay.append(svg('rect',{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y),fill:'rgba(121,215,192,0.14)',stroke:'#79d7c0','stroke-width':1.5,'stroke-dasharray':'5 3'}));}
 
       if(activeConnection?.position){const p=screen(activeConnection.position);if(p)overlay.append(svg('circle',{cx:p.x,cy:p.y,r:12,fill:'none',stroke:'#39bce5','stroke-width':3}),svg('path',{d:`M ${p.x-18} ${p.y} h 36 M ${p.x} ${p.y-18} v 36`,stroke:'#39bce5','stroke-width':1}));}

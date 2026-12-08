@@ -379,3 +379,11 @@ test('KiCadAnnotateOverlay simplifies pen strokes, constrains geometry, hit-test
   assert.equal(moved.end.y, -3);
   assert.equal(ann.sanitizeItem({ type: 'text', at: { x: 1, y: 2 }, text: '   ' }), null);
 });
+
+test('show/hide comment markers gates both comment areas and individual markers', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rw = fs.readFileSync(path.join(__dirname, '../review-workspace.js'), 'utf8');
+  assert.match(rw, /function drawCommentArea\(area,color,project,noteId,\{force=false\}=\{\}\)\{if\(!commentMarkersVisible&&!force\)return;/);
+  assert.match(rw, /commentMarkersVisible\?'Hide':'Show'\)\+' comment markers & areas'/);
+});
