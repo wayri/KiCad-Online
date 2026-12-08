@@ -843,6 +843,8 @@
       const markerToggle=doc.getElementById('toggleCommentMarkers');
       markerToggle?.classList.add('icon-only');
       move(markerToggle,commentGroup);
+      const annotateBtn=doc.getElementById('annotateButton');
+      if(annotateBtn)move(annotateBtn,commentGroup);
      }
 
      // The viewport bar presents the differential-pair and protocol actions in the unified workspace.

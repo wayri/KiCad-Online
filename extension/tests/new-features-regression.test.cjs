@@ -360,3 +360,22 @@ test('comment areas and markers support deletion for local notes and authored Gi
   assert.match(rw, /Delete area & comment/);
   assert.match(rw, /Delete marker & comment/);
 });
+
+test('KiCadAnnotateOverlay simplifies pen strokes, constrains geometry, hit-tests, and sanitizes items', () => {
+  const ann = require('../annotate-overlay.js');
+  const line = [{ x: 0, y: 0 }, { x: 1, y: 0.01 }, { x: 2, y: 0 }, { x: 5, y: 0 }];
+  const simplified = ann.simplifyPoints(line, 0.05);
+  assert.equal(simplified.length, 2);
+  const snapped = ann.constrainArrow({ x: 0, y: 0 }, { x: 10, y: 0.4 });
+  assert.ok(Math.abs(snapped.y) < 1e-6);
+  const sq = ann.constrainSquare({ x: 2, y: 2 }, { x: 8, y: 5 });
+  assert.equal(sq.x - 2, sq.y - 2);
+  const item = ann.sanitizeItem({ type: 'arrow', color: '#ef4444', size: 3.2, start: { x: 0, y: 0 }, end: { x: 10, y: 0 } });
+  assert.ok(item && item.type === 'arrow');
+  assert.equal(ann.hitTestItem(item, { x: 5, y: 2 }, p => p, 6), true);
+  assert.equal(ann.hitTestItem(item, { x: 5, y: 25 }, p => p, 6), false);
+  const moved = ann.translateItem(item, 4, -3);
+  assert.equal(moved.start.x, 4);
+  assert.equal(moved.end.y, -3);
+  assert.equal(ann.sanitizeItem({ type: 'text', at: { x: 1, y: 2 }, text: '   ' }), null);
+});

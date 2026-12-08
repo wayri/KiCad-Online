@@ -5235,6 +5235,7 @@
       const activeDrawingNotes=commentMarkersVisible?drawingNotes():[];
       const active = currentFile() || rootFile, records=populationOverlays(objects,model,variant,active);
       if(pcb)drawTraceResistance(overlay,getCanvas());
+      annotateOverlay?.render?.();
       if(scene){const rect=$('drawingHost').getBoundingClientRect?.();if(rect){const project=(position,side,clip=true)=>{const p=scene.projectAnchor?.({position,side,clip});return p?hostPoint(p):null;};if(commentMarkersVisible)for(const note of activeDrawingNotes)if(note.anchor.area)drawCommentArea(note.anchor.area,severityColors[note.severity||'info'],p=>project(p,note.anchor.side,false),note.id);if(commentDelta?.isActive?.())commentDelta.renderOverlay(at=>project(at,undefined,false));drawVariantPreview(overlay,records,(at,part)=>project(at,String(part.layer||part.properties.Layer||'').startsWith('B.')?'back':'front'));drawCommentPins(note=>{const anchor=note.anchor,position=root.KiCadCommentFocus.anchorPosition(anchor);if(position)return project(position,anchor.side);const p=scene.projectAnchor?.(anchor.uuid?{uuid:anchor.uuid}:anchor.reference?{reference:anchor.reference}:{});return p?hostPoint(p):null;},activeDrawingNotes);}return;}
       if(!pcb)sheetVisits.visit(active);refreshNets();applyNetColors();
       const variableContext=JSON.stringify([active,options.getSheetInstance?.(active)]);
@@ -6734,6 +6735,53 @@
       boardSideToggle.setAttribute('aria-pressed','false');
       $('drawingTools').append(selectAreaButton,copySchematicButton,boardSideToggle);
     }
+    let annotateOverlay=null,annotateButton=null;
+    if(root.KiCadAnnotateOverlay&&$('drawingHost')){
+      annotateButton=button('Annotate',()=>{
+        if(scene){notice('Switch to 2D Schematic or Layout to use Annotate.');return;}
+        if(commentMode)setCommentMode(null);
+        if(measureMode)$('measureButton').click();
+        if(boxSelectMode)setBoxSelectMode(false);
+        annotateOverlay?.toggle();
+      });
+      annotateButton.id='annotateButton';
+      annotateButton.title='Annotate drawing with arrows, boxes, circles, pen & text (A)';
+      annotateButton.setAttribute('aria-pressed','false');
+      annotateOverlay=root.KiCadAnnotateOverlay.mount({
+        document,
+        host:$('drawingHost'),
+        getFileKey:()=>`${repository}:${currentFile()||rootFile}`,
+        worldToScreen:p=>screen(p),
+        screenToWorld:p=>getCanvas()?.viewport?.camera?.screen_to_world?.(p),
+        is3D:()=>Boolean(scene),
+        onStatus:msg=>notice(msg),
+        onChange:({count,active})=>{
+          annotateButton.setAttribute('aria-pressed',String(active));
+          annotateButton.textContent=count>0?`Annotate (${count})`:'Annotate';
+        },
+        onCapture:async(svgLayer)=>{
+          const base=root.KiCadReviewTools?.currentViewportImage?.(getCanvas(),{host:$('drawingHost'),scene});
+          if(!base)return null;
+          const img=new Image();
+          await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=base;});
+          const out=document.createElement('canvas');
+          out.width=img.naturalWidth||img.width;out.height=img.naturalHeight||img.height;
+          const ctx=out.getContext('2d');
+          ctx.drawImage(img,0,0);
+          const svgStr=new XMLSerializer().serializeToString(svgLayer);
+          const svgBlob=new Blob([svgStr],{type:'image/svg+xml;charset=utf-8'});
+          const svgUrl=URL.createObjectURL(svgBlob);
+          try{
+            const ov=new Image();
+            await new Promise((resolve,reject)=>{ov.onload=resolve;ov.onerror=reject;ov.src=svgUrl;});
+            ctx.drawImage(ov,0,0,out.width,out.height);
+          }finally{URL.revokeObjectURL(svgUrl);}
+          return out.toDataURL('image/png');
+        }
+      });
+      $('drawingTools').append(annotateButton);
+      resizeCleanups.push(()=>{annotateOverlay?.dispose?.();annotateOverlay=null;});
+    }
     const bomManagerButton=button('Assembly',openBomManager);bomManagerButton.id='openBomManager';bomManagerButton.title='BoM and assembly: quantities, variants and unfinished parts';bomManagerButton.setAttribute('aria-label','Open BoM and assembly');bomManagerButton.setAttribute('data-icon','assembly');bomManagerButton.className='icon-only';bomManagerButton.disabled=!root.KiCadBomManager;
     // Core bench actions stay one click away. Camera inspection is secondary.
     $('drawingTools').insertBefore(bomManagerButton,$('drawingTools').firstChild);$('drawingTools').insertBefore(testpointButton,bomManagerButton.nextSibling);$('drawingTools').insertBefore(highlightTestpoints,testpointButton.nextSibling);
@@ -6763,7 +6811,7 @@
     const reviewKeydown=event=>{
       if(event.key==='Escape'&&traceImpedanceView?.cancelPick()){event.preventDefault();return;}
       if(event.defaultPrevented||event.repeat||event.isComposing||event.composedPath().some(node=>node?.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(node?.tagName||'')))return;
-      if(event.key==='Escape'){if(boxSelectMode){event.preventDefault();setBoxSelectMode(false);return;}if(!extraControls.hidden){event.preventDefault();dismissViewOptions(true);return;}if(navigationHelp?.isOpen()){event.preventDefault();navigationHelp.close();return;}if(scene?.measurementState?.().mode)scene.setMeasurementMode(false);$('objectMenu').hidden=true;extraControls.hidden=companionChooser.hidden=true;controlsButton.setAttribute('aria-expanded','false');document.body?.classList?.remove('drawing-focused');try{root.parent?.postMessage({type:'kicad-review:focus',focused:false},location.origin);}catch{}focusCaption('Focus view');if(commentMode)setCommentMode(null);if(selectedNet||pinnedNets.size||pinnedClasses.size||highlightObjects.length||testpointHighlight)clearHighlights();if(measureMode)$('measureButton').click();return;}
+      if(event.key==='Escape'){if(annotateOverlay?.isActive?.()){event.preventDefault();annotateOverlay.setActive(false);return;}if(boxSelectMode){event.preventDefault();setBoxSelectMode(false);return;}if(!extraControls.hidden){event.preventDefault();dismissViewOptions(true);return;}if(navigationHelp?.isOpen()){event.preventDefault();navigationHelp.close();return;}if(scene?.measurementState?.().mode)scene.setMeasurementMode(false);$('objectMenu').hidden=true;extraControls.hidden=companionChooser.hidden=true;controlsButton.setAttribute('aria-expanded','false');document.body?.classList?.remove('drawing-focused');try{root.parent?.postMessage({type:'kicad-review:focus',focused:false},location.origin);}catch{}focusCaption('Focus view');if(commentMode)setCommentMode(null);if(selectedNet||pinnedNets.size||pinnedClasses.size||highlightObjects.length||testpointHighlight)clearHighlights();if(measureMode)$('measureButton').click();return;}
       if(event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='f'&&!event.altKey&&!event.metaKey){event.preventDefault();const focused=document.body?.classList?.toggle('drawing-focused');focusCaption(focused?'Restore controls':'Focus view');try{root.parent?.postMessage({type:'kicad-review:focus',focused:Boolean(focused)},location.origin);}catch{}if(!rightDockApi){showNavigator(false);hideInspector();}return;}
       if(event.altKey&&!event.ctrlKey&&!event.metaKey&&!pcb&&!scene&&['ArrowLeft','ArrowRight','Home'].includes(event.key)){event.preventDefault();if(event.key==='Home')homeSheet();else historySheet(event.key==='ArrowLeft'?-1:1);return;}
       if(event.altKey&&event.key==='ArrowUp'&&!event.ctrlKey&&!event.metaKey&&!pcb&&!scene){event.preventDefault();parentSheet();return;}
@@ -6779,6 +6827,7 @@
       else if(key==='/'){event.preventDefault();searchInput.focus();}
       else if(!pcb&&!scene&&(key==='~'||event.shiftKey&&(key==='`'||event.code==='Backquote'))){event.preventDefault();if(!highlightedNets().length&&!pinnedNets.size)highlightPointerNet();root.KiCadSheetOverview?.openNetMap?.();}
       else if(key==='h'||key==='`'||key==='~'||event.code==='Backquote'){event.preventDefault();highlightPointerNet(key==='h'&&event.shiftKey||$('multiHighlight').checked);}
+      else if(key==='a'&&!event.shiftKey&&!scene&&annotateOverlay){event.preventDefault();annotateButton?.click();}
       else if(key==='c'&&commentingEnabled&&!reviewPanesHidden()){event.preventDefault();const item=selected||(!scene?objectAt(pointerWorld):null);editComment(null,item?anchor(item.position,item):!scene&&pointerWorld?anchor(pointerWorld,null):null);}
       else if(key==='m'&&(pcb||event.shiftKey||!root.KiCadSheetOverview)&&(!scene||scene.setMeasurementMode)){event.preventDefault();$('measureButton').click();}
       else if(event.key==='Enter'&&!measureMode&&!commentMode&&!scene&&event.target===getCanvas()?.canvas&&getCanvas()?.selected?.links?.length===1){event.preventDefault();followTextLink(getCanvas().selected.links[0]);}
@@ -7168,7 +7217,7 @@
       },
       hoverBomPart,
       comment3D(record){let object=resolveObject(objects,rootFile,record);const pinNumber=record?.pinNumber??(record?.type==='Pad'?record.name:null);if(object&&pinNumber!=null){const position=object.position;if(object.parentId)object=objects.find(o=>o.id===object.parentId&&o.path===rootFile);if(object)editComment(null,anchor(position,{...object,kind:'pad',reference:object.reference+'.'+pinNumber,uuid:record.uuid||object.uuid}));return;}if(object){editComment(null,anchor(object.position,object));return;}const net=savedNetFor3D(netModel.nets,rootFile,record);if(net){editComment(null,KiCadReviewComments.normalizeAnchor({...anchor(null,{path:rootFile,kind:'drawing'}),kind:'net',netName:net.name}));return;}notice("This 3D object has no unambiguous saved anchor; switch to 2D to place a comment.");},
-      setScene(next){traceImpedanceView?.cancelPick();attach?.hideMagnifier?.();scene=next;fastPISession?.viewportChanged?.();applyObjectVisibility();if(simulationNet)showSimulation(simulationNet);scene?.setSelectionMode?.($('selectionMode').value||'all');$("measureButton").setAttribute("aria-pressed","false");$("highlightControls").hidden=Boolean(scene&&!scene.setSelection);$("highlightDnp").disabled=Boolean(scene);$("measureButton").disabled=Boolean(scene&&!scene.setMeasurementMode);for(const id of ["navLayers","pointComment","areaComment","drawCommentArea"])$(id).disabled=Boolean(scene);$("navNets").disabled=Boolean(scene&&!scene.setSelection);if(scene&&!["parts","files","bom"].includes(navigatorTab))navigate("parts",!$("designNavigator").hidden);if(scene){setCommentMode(null);measureMode=false;measurePoints=[];getCanvas()?.canvas.classList?.toggle("ruler-mode",false);measurePreview=rulerSnap=boardMeasure=null;$("rulerControls").hidden=true;$("measureButton").setAttribute("aria-pressed","false");$("measurementStatus").textContent="";scene.setPopulation(objects.filter((item)=>item.kind==="footprint").map((item)=>({reference:item.reference,populated:item.populated})));}rightDockApi?.syncVisibility?.();updateHighlights();draw();},
+      setScene(next){if(next)annotateOverlay?.setActive?.(false);traceImpedanceView?.cancelPick();attach?.hideMagnifier?.();scene=next;fastPISession?.viewportChanged?.();applyObjectVisibility();if(simulationNet)showSimulation(simulationNet);scene?.setSelectionMode?.($('selectionMode').value||'all');$("measureButton").setAttribute("aria-pressed","false");$("highlightControls").hidden=Boolean(scene&&!scene.setSelection);$("highlightDnp").disabled=Boolean(scene);$("measureButton").disabled=Boolean(scene&&!scene.setMeasurementMode);for(const id of ["navLayers","pointComment","areaComment","drawCommentArea"])$(id).disabled=Boolean(scene);$("navNets").disabled=Boolean(scene&&!scene.setSelection);if(scene&&!["parts","files","bom"].includes(navigatorTab))navigate("parts",!$("designNavigator").hidden);if(scene){setCommentMode(null);measureMode=false;measurePoints=[];getCanvas()?.canvas.classList?.toggle("ruler-mode",false);measurePreview=rulerSnap=boardMeasure=null;$("rulerControls").hidden=true;$("measureButton").setAttribute("aria-pressed","false");$("measurementStatus").textContent="";scene.setPopulation(objects.filter((item)=>item.kind==="footprint").map((item)=>({reference:item.reference,populated:item.populated})));}rightDockApi?.syncVisibility?.();updateHighlights();draw();},
       dispose(){closeProjectAnalytics?.();closeProjectAnalytics=null;pinFunctionsDialog?.remove();variableDialog?.remove();variableButton?.remove();variableResolvers.clear();navigationHelp?.dispose();fastPISession?.dispose();traceImpedanceView?.dispose();resistanceScene?.setTraceResistanceOverlay?.([]);resistanceView=resistanceScene=null;draftsmanSession?.dispose();reviewStatesDisposed=true;reviewThreadStates.clear();commentFocus?.dispose();commentDelta?.dispose();deltaSourceCache.clear();projectFilesDisposed=true;objectVisibilityDisposed=true;root.removeEventListener?.('kicad-review:analysis-net-focus',analysisNetFocus);simulationTicket++;simulationView?.dispose();chatPanel?.dispose();conversationTicket++;if(root.KiCadChatDraft===chatDraftFacade){if(previousChatDraft)root.KiCadChatDraft=previousChatDraft;else delete root.KiCadChatDraft;}root.removeEventListener?.('pointerdown',outsideTouchPicker,true);dismissTouchPicker();netColorDisposed=true;netColorTicket++;threadTicket++;releasePastePreview();pasteGeneration++;mentionDisposed=true;mentionGeneration++;clearTimeout(mentionTimer);loadId++;remoteLoad++;netBuilder?.clear();reviewToolsObserver?.disconnect();sidebarObserver?.disconnect();root.removeEventListener?.('resize',layoutSidebars);root.removeEventListener?.('resize',ruleResize);ruleWindowObserver?.disconnect();for(const cleanup of resizeCleanups)cleanup();root.removeEventListener?.('keydown',reviewKeydown);narrowPanels.removeEventListener?.("change",keepDrawingVisible);navigation?.dispose();attach?.dispose();}}
   }
   function measurementCandidates(canvas,at,pixels=8,constrain=false){
