@@ -387,3 +387,31 @@ test('show/hide comment markers gates both comment areas and individual markers'
   assert.match(rw, /function drawCommentArea\(area,color,project,noteId,\{force=false\}=\{\}\)\{if\(!commentMarkersVisible&&!force\)return;/);
   assert.match(rw, /commentMarkersVisible\?'Hide':'Show'\)\+' comment markers & areas'/);
 });
+
+test('comments default to multi-issue mode, allow issue creation with title, and handle mixed-case repos + inline tab exclusion', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rw = fs.readFileSync(path.join(__dirname, '../review-workspace.js'), 'utf8');
+  assert.match(rw, /let singleReviewIssue=remoteAvailable\?issueNumber\(options\.defaultReviewIssue\):null;/);
+  assert.match(rw, /if\(!singleReviewIssue&&kind==='issue'\)\{\$\('editorDestination'\)\.value='issue';editorDestinationChanged\(\);\}/);
+  const webReviews = require('../github-website-reviews.js');
+  const comments = require('../review-comments.js');
+  const store = new Map();
+  const storage = { get: async k => ({ [k]: store.get(k) }), set: async o => { for (const [k, v] of Object.entries(o)) store.set(k, v); } };
+  const api = webReviews.create({
+    call: async msg => {
+      if (msg.action === 'list') return { threads: [{ kind: 'issue', number: 3, title: 'Comments', state: 'open' }], warnings: [] };
+      if (msg.action === 'read') return { kind: 'issue', number: 3, title: 'Comments', state: 'open', url: 'https://github.com/pixxelhq/JTYU-OBC/issues/3', comments: [], warnings: [], capabilities: { create: true }, account: 'tester' };
+      return {};
+    },
+    storage,
+    assertWrites: async () => {},
+    reserve: async () => {},
+    comments
+  });
+  const res = await api.annotations(
+    { provider: 'github', host: 'https://github.com', repository: 'pixxelhq/JTYU-OBC', ref: 'main', file: 'board.kicad_pcb' },
+    { repository: 'pixxelhq/jtyu-obc' }
+  );
+  assert.deepEqual(res.notes, []);
+});

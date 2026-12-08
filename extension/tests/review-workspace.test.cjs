@@ -92,7 +92,7 @@ function workspaceRuntime(respond=async()=>[], hooks={}){
   context.document.querySelector=selector=>body.querySelector(selector);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../project-download.js'),'utf8'),context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../review-workspace.js'),'utf8'),context);
-  const workspace=context.KiCadReviewWorkspace.mount({files:[file],repository:'wayri/fixture',ref:'main',rootFile:file.path,pcb:true,getCanvas:()=>canvas,currentFile:()=>file.path,focus(){},openSheet(){},getDesigns:()=>designs,...hooks});
+  const workspace=context.KiCadReviewWorkspace.mount({files:[file],repository:'wayri/fixture',ref:'main',rootFile:file.path,pcb:true,getCanvas:()=>canvas,currentFile:()=>file.path,focus(){},openSheet(){},getDesigns:()=>designs,...(hooks.useDefaultReviewIssue?{defaultReviewIssue:1}:{}),...hooks});
   canvas.layers={query_point:at=>hooks.query?.(at)||[]};
   workspace.attachCanvas(canvas);
   function load(){designs.set(file.path,design);canvas.design=design;canvas.primitives=design.primitives;workspace.draw();}

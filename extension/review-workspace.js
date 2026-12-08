@@ -879,7 +879,7 @@
     if(!commentingEnabled)document.body?.setAttribute('data-commenting-disabled','true');
     const singleIssueKey=JSON.stringify(['kivi-review-issue',provider,host,(collaboration?.repository||options.pullRepository||repository).toLowerCase()]);
     const issueNumber=value=>/^\d+$/.test(String(value??'').trim())&&Number.isSafeInteger(Number(value))&&Number(value)>0?Number(value):null;
-    let singleReviewIssue=remoteAvailable?1:null;
+    let singleReviewIssue=remoteAvailable?issueNumber(options.defaultReviewIssue):null;
     if(remoteAvailable)try{
       const savedIssue=root.localStorage?.getItem(singleIssueKey);
       if(savedIssue!=null)singleReviewIssue=issueNumber(savedIssue);
@@ -1487,7 +1487,7 @@
     let conversationItems=[],conversationHasMore=false,conversationTicket=0,conversationLoaded=false;
     const browseConversations=button('Refresh conversations',()=>{catalogMore.open=false;return loadConversations(false);}),moreConversations=button('Load more',()=>loadConversations(true));moreConversations.hidden=true;
     const catalogKind=make('select');catalogKind.id='commentConversationKind';catalogKind.setAttribute('aria-label','Conversation category');catalogKind.hidden=false;for(const [value,label]of (provider==='gitlab'?[['issue','Issues']]:[['all','All'],['issue','Issues'],['discussion','Discussions']])){const option=make('option',label);option.value=value;catalogKind.append(option);}catalogKind.value=provider==='gitlab'?'issue':'all';
-    const newConversation=button('+ New',()=>{catalogMore.open=false;commentNavigation.push({page:'compose',category:catalogKind.value});syncCommentNavigation();if(editor){inspector('comments','add');composeBox.focus();return;}editComment();const kind=catalogKind.value==='discussion'?'discussion':'issue';$('editorThreadType').value=kind;$('editorThreadType').onchange();editorDestinationChanged();});newConversation.className='chat-new-conversation';newConversation.id='newConversation';newConversation.title='New comment';newConversation.setAttribute('aria-label','New comment');
+    const newConversation=button('+ New',()=>{catalogMore.open=false;commentNavigation.push({page:'compose',category:catalogKind.value});syncCommentNavigation();if(editor){inspector('comments','add');composeBox.focus();return;}editComment();const kind=catalogKind.value==='discussion'?'discussion':'issue';$('editorThreadType').value=kind;$('editorThreadType').onchange();if(!singleReviewIssue&&kind==='issue'){$('editorDestination').value='issue';editorDestinationChanged();}});newConversation.className='chat-new-conversation';newConversation.id='newConversation';newConversation.title='New issue / comment';newConversation.setAttribute('aria-label','New issue');
     const catalogMore=make('details');catalogMore.className='chat-catalog-more';
     const catalogSummary=make('summary','⋯');catalogSummary.setAttribute('aria-label','Conversation list options');
     const catalogMenu=make('div');catalogMenu.className='chat-catalog-menu';

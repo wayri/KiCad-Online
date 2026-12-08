@@ -1890,7 +1890,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       if(message.type==='comment-policy-status'){const result=await websiteReviewCall({repository,action:'list'});return websiteCommentPolicyStatus(repository,result.account);}
       if(!ownedWebsiteReviewSender(sender,repository))throw Error('Website-session Send requires the matching standalone extension viewer.');
-      if(message.type==='chat-message-write')return websiteReviews().chat(message);
+      const inlineExclude=(sender.frameId??0)>0&&Number.isInteger(sender.tab?.id)?{excludeTabId:sender.tab.id}:{};
+      if(message.type==='chat-message-write')return websiteReviews().chat({...message,...inlineExclude});
       const args=KiCadGitHubReviewApi.publishArgs(message);
       if(!sameRepositoryName(args.repository,repository))throw Error('Review destination does not match this website session.');
       if(!['issue','new-issue','discussion','new-discussion'].includes(args.destination))throw Error('Choose an Issue or Discussion destination.');
@@ -1901,7 +1902,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
        }:null);
        return {remoteRef:{kind,repository,number:result.number,url:result.url,publishedAt:result.createdAt},recovered:true,...(result.attachments?{attachments:result.attachments}:{}),...(result.receiptWarning?{receiptWarning:result.receiptWarning}:{})};
       }
-      const {capture,...metadata}=args.note,body=KiCadReviewComments.toMarkdown(metadata),details={repository,body,clientMutationId:args.note.id,confirmedSend:message.confirmedSend,...(capture?{annotation:args.note}:{})};
+      const {capture,...metadata}=args.note,body=KiCadReviewComments.toMarkdown(metadata),details={repository,body,clientMutationId:args.note.id,confirmedSend:message.confirmedSend,...(capture?{annotation:args.note}:{}),...inlineExclude};
       const kind=args.destination.includes('discussion')?'discussion':'issue';
       const fallback=args.destination==='issue'&&!capture?async account=>{
        const published=await KiCadGitHubReviewApi.publish(message,account),ref=published.remoteRef;
