@@ -96,15 +96,23 @@ test('selected-net inspection shares adaptive round strokes and saved bore walls
  const barrel=inspection.group.children.find(mesh=>mesh.userData.explodeSpan);
  const annuli=inspection.group.children.filter(mesh=>mesh.material.userData.netRole==='via'&&mesh!==barrel);
  assert.ok(barrel&&annuli.length>0);
- const filledPlane=new THREE.Object3D();
+ const filledPlane=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({transparent:true,opacity:.28}));
  filledPlane.userData.record={filled:true};
  inspection.group.add(filledPlane);
  inspection.withMotionDetail(()=>{
   assert.equal(barrel.visible,true,'the motion preview keeps the selected via barrel between annuli');
   assert.ok(annuli.every(mesh=>mesh.visible));
   assert.equal(filledPlane.visible,true,'the motion preview keeps the filled plane visible during pan/orbit');
+  assert.ok(filledPlane.material.opacity>=.42,'the motion preview boosts filled plane opacity on dark backgrounds');
  });
- assert.equal(filledPlane.visible,true); inspection.group.remove(filledPlane);
+ assert.equal(filledPlane.visible,true); assert.equal(filledPlane.material.opacity,.28); filledPlane.geometry.dispose(); filledPlane.material.dispose(); inspection.group.remove(filledPlane);
+ const deferredZones=[];
+ const deferred=createNetInspection(THREE,{board:{tracks:[track],vias:[via]},plan,zones:deferredZones,pads:[],world:p=>p,colorForLayer:()=>0xcccccc});
+ assert.equal(deferred.update({netNames:['GND']}).fills,0);
+ const zGeo=new THREE.BufferGeometry();
+ deferredZones.push({record:{id:'z1',net:'GND',layer:'F.Cu',filled:true},geometry:zGeo,depth:.8});
+ assert.equal(deferred.update({netNames:['GND']}).fills,1,'deferred zones rebuild active net inspection');
+ deferred.dispose(); zGeo.dispose();
  const caps=inspection.group.children.filter(m=>m.geometry.type==='CylinderGeometry');assert.equal(caps.length,2);assert.ok(caps.every(m=>m.geometry.parameters.thetaLength===Math.PI&&m.geometry.parameters.radialSegments===8));
  assert.ok(inspection.group.children.some(m=>m.geometry.type==='BufferGeometry'&&m.geometry.index?.count>0));inspection.dispose();assert.equal(inspection.group.children.length,0);
 });

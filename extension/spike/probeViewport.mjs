@@ -67,7 +67,7 @@ export function createProbeNetInspection(THREE,source,{maxRecords=8192}={}){
  const state=()=>{const result=current?.state()||{active:false,nets:[],tracks:0,pads:0,vias:0,platedPads:0,fills:0,boundaries:0,omitted:0,sourceLimited:false,warnings:[],layers:source.plan.layers.map(({name,z})=>({name,z})),meshes:0};return {...result,omitted:result.omitted+omitted,sourceLimited:result.sourceLimited||omitted>0,warnings:[...result.warnings,...(omitted?[`${omitted} selected source records omitted by the probe copper budget (${maxRecords} records).`]:[])],maxRecords};};
  function clear(){current?.dispose();current=null;group.clear();signature='';omitted=0;}
  function update(selection={},enabled=true){
-  const nets=[...selectionNetNames(selection,source.board)].sort(),key=JSON.stringify(nets);if(!enabled||!nets.length){clear();return state();}if(key===signature)return state();clear();signature=key;
+  const nets=[...selectionNetNames(selection,source.board)].sort(),key=JSON.stringify([nets,source.zones?.length||0]);if(!enabled||!nets.length){clear();return state();}if(key===signature)return state();clear();signature=key;
   const wanted=new Set(nets);let used=0;const take=(records,key=record=>record.net)=>{const result=[];for(const record of records||[]){if(!wanted.has(key(record)))continue;if(used>=maxRecords){omitted++;continue;}used++;result.push(record);}return result;};
   const tracks=take(source.board.tracks),pads=take(source.pads),vias=take(source.board.vias),zones=take(source.zones,entry=>entry.record.net);
   current=createNetInspection(THREE,{...source,logarithmicDepth:false,board:{...source.board,tracks,pads,vias},pads,zones});current.setColorMode(colorMode);group.add(current.group);current.update(selection,true);return state();
@@ -109,19 +109,20 @@ export function createSharedProbeViewport({THREE,OrbitControls,host,source,sourc
  }
  function invalidate(){if(alive&&!contextLost&&!frame)frame=raf(paint);}
  function updateSceneBounds(){tree.root.updateWorldMatrix(true,true);const sphere=new THREE.Box3().setFromObject(tree.root).getBoundingSphere(new THREE.Sphere());if(Number.isFinite(sphere.radius)&&sphere.radius>0){clipRadius=sphere.radius;clipCenter.copy(sphere.center);}}
- let moving=false,settleTimer=null;
+ let moving=false,wheelZooming=false,settleTimer=null;
  function startMotion(){moving=true;clearTimeout(settleTimer);settleTimer=null;invalidate();}
  function endMotion(){
   clearTimeout(settleTimer);
-  settleTimer=setTimeout(()=>{moving=false;settleTimer=null;invalidate();},180);
+  settleTimer=setTimeout(()=>{moving=false;wheelZooming=false;settleTimer=null;invalidate();},180);
   invalidate();
  }
+ const onWheel=()=>{wheelZooming=true;};
  function paint(){
   frame=0;if(!alive||contextLost)return;
   controls.update();
   const clip=boardClipRange(camera.position.distanceTo(controls.target),clipRadius+clipCenter.distanceTo(controls.target));
   camera.near=clip.near;camera.far=clip.far;camera.updateProjectionMatrix();
-  const motionPreview=moving&&selectionDim&&previewOutline&&netActive&&denseContext?.();
+  const motionPreview=moving&&!wheelZooming&&selectionDim&&previewOutline&&netActive&&denseContext?.();
   if(motionPreview){if(terminalAnnotations)terminalAnnotations.group.visible=false;}
   else terminalAnnotations?.update();
   if(motionPreview)renderNetMotion(renderer,scene,camera,tree.root,previewOutline);
@@ -175,9 +176,9 @@ export function createSharedProbeViewport({THREE,OrbitControls,host,source,sourc
   const result=pickSavedGeometry(raycaster,tree.pickables.filter(visible),(netInspection?.group.children.flatMap(group=>group.children)||[]).filter(visible),pickMode),hit=result?.hit,record=result?.record||null;
   setSelection(!record?{}:!individual&&mode==='net'&&record.net?{netNames:[record.net]}:record.type==='Component'||typeof record.library==='string'?{references:[record.ref]}:{uuids:[record.uuid||record.id]});onSelect?.(record,{individual});selectionPoint=hit?.point?.clone()||null;invalidate();
  }
- const down=event=>gesture.down(event),move=event=>gesture.move(event),up=event=>{if(gesture.up(event)&&event.button===0)pick(event);},cancel=event=>gesture.cancel(event),lost=event=>{event.preventDefault();contextLost=true;if(frame)caf(frame);frame=0;},restored=()=>{contextLost=false;invalidate();};
+ const down=event=>{wheelZooming=false;gesture.down(event);},move=event=>gesture.move(event),up=event=>{if(gesture.up(event)&&event.button===0)pick(event);},cancel=event=>gesture.cancel(event),lost=event=>{event.preventDefault();contextLost=true;if(frame)caf(frame);frame=0;},restored=()=>{contextLost=false;invalidate();};
  function dispose(){if(!alive)return;alive=false;clearTimeout(settleTimer);netInspection?.dispose();netStatus?.remove();terminalAnnotations?.dispose();terminalStatus?.remove();if(frame)caf(frame);observer?.disconnect();controls?.removeEventListener('change',invalidate);controls?.removeEventListener('start',startMotion);controls?.removeEventListener('end',endMotion);controls?.dispose();
-  if(renderer){for(const [name,handler]of [['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',cancel],['webglcontextlost',lost],['webglcontextrestored',restored]])renderer.domElement.removeEventListener(name,handler);renderer.renderLists?.dispose();renderer.dispose();renderer.forceContextLoss?.();renderer.domElement.remove();}
+  if(renderer){for(const [name,handler]of [['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',cancel],['wheel',onWheel],['webglcontextlost',lost],['webglcontextrestored',restored]])renderer.domElement.removeEventListener(name,handler);renderer.renderLists?.dispose();renderer.dispose();renderer.forceContextLoss?.();renderer.domElement.remove();}
   scene.remove(tree.root);tree.release();overlay.clear();overlayMaterial.dispose();for(const material of layerMaterials.values())material.dispose();layerMaterials.clear();dimMaterial.dispose();dimLineMaterial.dispose();scene.clear();
  }
  try{
@@ -185,6 +186,7 @@ export function createSharedProbeViewport({THREE,OrbitControls,host,source,sourc
   const canvas=renderer.domElement;canvas.style.width='100%';canvas.style.height='100%';canvas.style.display='block';canvas.style.touchAction='none';canvas.tabIndex=0;canvas.setAttribute('aria-label','Interactive 3D probe. Drag to orbit, right-drag to pan, wheel or pinch to zoom, tap to select.');host.append(canvas);
   controls=new OrbitControls(camera,canvas);controls.screenSpacePanning=true;controls.enableDamping=false;controls.addEventListener('change',invalidate);controls.addEventListener('start',startMotion);controls.addEventListener('end',endMotion);
   for(const [name,handler]of [['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',cancel],['webglcontextlost',lost],['webglcontextrestored',restored]])canvas.addEventListener(name,handler);
+  canvas.addEventListener('wheel',onWheel,{passive:true});
   if(netInspection&&host.ownerDocument){netStatus=host.ownerDocument.createElement('small');netStatus.setAttribute('role','status');netStatus.style.cssText='position:absolute;left:6px;right:6px;top:4px;pointer-events:none;font:10px/1.3 system-ui;background:var(--surface);color:var(--muted);';host.append(netStatus);}
   if(terminalSource){
    if(host.ownerDocument){terminalStatus=host.ownerDocument.createElement('small');terminalStatus.setAttribute('role','status');terminalStatus.style.cssText='position:absolute;left:6px;right:6px;bottom:4px;pointer-events:none;font:10px/1.3 system-ui;background:var(--surface);color:var(--muted);';host.append(terminalStatus);}

@@ -302,3 +302,12 @@ test('workspace-chrome highlight popup exposes protocol highlight button when pr
   chrome.updateHighlights(doc, { nets: [], objectCount: 0, canFit: false, fit() {}, clear() {}, dpOffer: null, protocolOffer: null });
   assert.equal(view.proto.hidden, true);
 });
+
+test('3D board and probe viewports never hide board context during scroll-zoom', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const board3d = fs.readFileSync(path.join(__dirname, '../spike/board3d.js'), 'utf8');
+  const probe = fs.readFileSync(path.join(__dirname, '../spike/probeViewport.mjs'), 'utf8');
+  assert.match(board3d, /motionPreview=moving&&!wheelPreview&&selectionDim&&netInspection\.group\.visible&&denseContext\(\)/);
+  assert.match(probe, /motionPreview=moving&&!wheelZooming&&selectionDim&&previewOutline&&netActive&&denseContext\?\.\(\)/);
+});

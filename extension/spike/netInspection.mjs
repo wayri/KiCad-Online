@@ -37,7 +37,7 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
   resources.add(mesh);mesh.userData.layer=layer;mesh.userData.records=records.map(record=>record.track||record);mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();group.add(mesh);return mesh;
  }
  function update(selection={},enabled=true,{mounting='all',padVisible=()=>true}={}){
-  const nets=[...selectionNetNames(selection,board)].sort(),key=JSON.stringify([nets,mounting]);
+  const nets=[...selectionNetNames(selection,board)].sort(),key=JSON.stringify([nets,mounting,zones.length]);
   if(!enabled||!nets.length){if(signature)clear();state=emptyState();return snapshot();}
   if(key===signature){group.visible=state.active;return snapshot();}
   clear();signature=key;state={active:false,nets,tracks:0,pads:0,vias:0,platedPads:0,fills:0,boundaries:0,omitted:0,sourceLimited,warnings:[...plan.warnings]};
@@ -114,7 +114,14 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
  }
  function withMotionDetail(render){
   // Keep selected routes, vias, and filled zones visible during panning and orbiting.
-  return render();
+  const boosted=[];
+  for(const object of group.children){
+   if(object.visible&&object.userData.record?.filled&&object.material&&Number.isFinite(object.material.opacity)&&object.material.opacity<.42){
+    boosted.push([object.material,object.material.opacity]);
+    object.material.opacity=.42;
+   }
+  }
+  try{return render();}finally{for(const [mat,opacity] of boosted)mat.opacity=opacity;}
  }
  function snapshot(){return {...state,colorMode,nets:[...state.nets],warnings:[...state.warnings],layers:plan.layers.map(({name,z})=>({name,z})),meshes:group.children.length};}
  return {group,update,setColorMode,clear,dispose:clear,state:snapshot,withMotionDetail};

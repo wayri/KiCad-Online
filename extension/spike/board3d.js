@@ -1487,7 +1487,7 @@ export function mountBoard3D(container, source, options = {}) {
   function renderViewport(capture){
     if(!active||contextLost){if(capture)throw Error('The active 3D graphics are unavailable.');return;}
     const moving=!capture&&(cameraMoving||cameraSettling||Boolean(explodeFrame));
-    const motionPreview=moving&&selectionDim&&netInspection.group.visible&&(denseContext()||wheelPreview);
+    const motionPreview=moving&&!wheelPreview&&selectionDim&&netInspection.group.visible&&denseContext();
     const quickZoom=moving&&wheelPreview&&(graphics.constrained||denseContext()||netInspection.group.visible);
     // The selected-net preview already removes most draw work. Keep the
     // desktop drawing buffer allocated when its resolution is already modest.

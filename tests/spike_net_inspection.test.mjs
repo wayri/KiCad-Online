@@ -112,12 +112,26 @@ test('motion keeps selected routes, via rings and barrels and restores plane det
  assert.ok(fill&&barrel&&boundary&&track&&via);
  assert.throws(()=>view.withMotionDetail(()=>{
   assert.equal(fill.visible,true);
+  assert.ok(fill.material.opacity>=.42);
   assert.ok(boundary.visible&&track.visible&&via.visible&&barrel.visible);
   throw Error('draw failed');
  }),/draw failed/);
  assert.ok(fill.visible&&barrel.visible);
+ assert.equal(fill.material.opacity,.28);
  view.clear();board.tracks=[];board.vias=[];board.pads.splice(0);
  view.update({netNames:['SIGNAL']});
  view.withMotionDetail(()=>assert.ok(view.group.children.find(object=>object.userData.record?.filled).visible));
+ view.dispose();
+});
+
+test('net inspection rebuilds when deferred zones arrive for the active net',{skip:!THREE},()=>{
+ const {view,zones}=fixture();
+ const savedZones=zones.splice(0);
+ let state=view.update({netNames:['SIGNAL']});
+ assert.equal(state.fills,0);
+ zones.push(...savedZones);
+ state=view.update({netNames:['SIGNAL']});
+ assert.equal(state.fills,1);
+ assert.ok(view.group.children.some(object=>object.userData.record?.filled));
  view.dispose();
 });
