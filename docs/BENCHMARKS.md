@@ -1,5 +1,35 @@
 # KiCad Online benchmark portfolio
 
+## Latest 0.68.20 5-viewer Chrome 159 comparison
+
+[![KiCad Online v0.68.20 5-Viewer Chrome 159 Benchmark](images/0.68.20/benchmark-0.68.20-5viewer.svg)](images/0.68.20/benchmark-0.68.20-5viewer.svg)
+
+Measured on 9 December 2026 using Chrome 159 (ANGLE D3D11, Intel Arc 140T on Windows, 1280 × 760 viewport at DPR 1) comparing KiCad Online `0.68.20` (`c47b6f5`) against KiCAD Prism, KiCad WebView, HuaQiu ECAD Viewer, and KiCanvas on the pinned public fixtures.
+
+### Berkeley Lab Marble (42.02 MiB, ~205k primitives, cold trial t0)
+
+| Viewer | Viewport Ready | Wheel Median | Wheel p95 | Final Draw | JS Heap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **KiCad Online 0.68.20** | **2,547 ms** (#1) | **5.7 ms** (#1) | 11.9 ms | 6 ms | **240.1 MiB** (#1) |
+| KiCAD Prism | 2,701 ms | 9.2 ms | 51.3 ms | 15 ms | 682.1 MiB |
+| KiCad WebView (baseline) | 2,910 ms | 6.8 ms | 13.1 ms | 93 ms | 700.3 MiB |
+| HuaQiu / ECAD Viewer | 7,987 ms | 5.9 ms | **9.9 ms** | **4 ms** | 928.5 MiB |
+| KiCanvas | 9,370 ms | 7.2 ms | 19.4 ms | 5 ms | 840.4 MiB |
+
+### KERO Encoder (0.69 MiB, warm trial t1 / cold heap t0)
+
+| Viewer | Viewport Ready | Wheel Median | Wheel p95 | Final Draw | Cold JS Heap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **KiCad Online 0.68.20** | 136 ms | **5.4 ms** (#1) | **11.5 ms** (#1) | 8 ms | **4.3 MiB** (#1) |
+| HuaQiu / ECAD Viewer | **85 ms** | 6.8 ms | 14.1 ms | 10 ms | 26.6 MiB |
+| KiCad WebView (baseline) | 110 ms | 9.3 ms | 15.2 ms | 109 ms | 10.3 MiB |
+| KiCanvas | 160 ms | 5.9 ms | 15.5 ms | **5 ms** | 11.0 MiB |
+| KiCAD Prism | 161 ms | 8.4 ms | 57.0 ms | **5 ms** | 24.6 MiB |
+
+---
+
+## Historical 0.50.4 90-trial portfolio
+
 The 0.50.4 run compared five browser rendering surfaces on six pinned public PCB files. Ninety trials were collected on 5 December 2026 using Chrome 158.0.8127.107, ANGLE D3D11 and an Intel Arc 140T on Windows. All boards used a 1280 × 760 viewport at DPR 1.
 
 ## Layout benchmark matrix
@@ -78,6 +108,24 @@ The balanced-quality test used three GND-selected trials per board at 1100 × 75
 | IcePi SBC | [45037f8522e6](https://github.com/cheyao/icepi-sbc/blob/45037f8522e6b95649ab43772b08fe223cb87f01/cm0.kicad_pcb) | 5.45 MiB | `430a3b232c9b6e8219fbd726fc47128079de88286b93ab543ed676d9634188c1` |
 | Jumperless V5 | [743e2af7b3ee](https://github.com/Architeuthis-Flux/JumperlessV5/blob/743e2af7b3ee332aaa7ebcf9ba2af20f62c32568/Jumperless23V50/MainBoard/JumperlessV5r7/JumperlessV5r7.kicad_pcb) | 32.90 MiB | `86aee0dd91ba71f2ce653cd6ff314fbdae97e199e5a6a3c811ae283a63e6e578` |
 | Marble | [a426777d92c0](https://github.com/BerkeleyLab/Marble/blob/a426777d92c0f22a546d4740b419a3937e0c1f90/design/Marble.kicad_pcb) | 42.02 MiB | `482850dbaaef9157e2e98af765a3c0d4d9c9f800daae224a54bf10e0621f52b0` |
+
+![Six saved PCBs rendered by KiCad Online during the benchmark](images/0.50.3/layout-benchmark-fixtures.png)
+
+## Prior Schematic and 3D motion measurements
+
+The 0.50.2 release runs used a 1100 × 750 viewport and percentile animation-frame gaps during gestures. These measurements use a different protocol from wheel-to-frame latency above.
+
+| View | Board(s) | Gesture | Worst trial p95 | Largest observed gap |
+| --- | --- | --- | ---: | ---: |
+| Layout | CM5 Minima, IcePi SBC, Jumperless V5 | Zoom | 17.0 ms | 17.4 ms |
+| Layout | CM5 Minima, IcePi SBC, Jumperless V5 | Pan | 16.9 ms | 17.1 ms |
+| Schematic | CM5 Minima, IcePi SBC | Zoom | 16.8 ms | 16.8 ms |
+| Schematic | CM5 Minima, IcePi SBC | Pan | 16.8 ms | 16.9 ms |
+| 3D X-ray, GND selected | Jumperless V5 | Zoom | 16.9 ms | 366.6 ms |
+| 3D X-ray, GND selected | Jumperless V5 | Pan | 16.9 ms | 17.6 ms |
+| 3D X-ray, GND selected | Jumperless V5 | Orbit | 16.8 ms | 17.0 ms |
+
+[0.50.2 validation notes](release-intelligence/2026-12-04-v0.50.2.md) · [Layout and Schematic data](benchmarks/0.50.2-release-viewport.csv) · [Final selected-net 3D data](benchmarks/0.50.2-selected-net-3d.csv)
 
 ## Viewer artifacts and reproduction
 
