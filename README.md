@@ -5,7 +5,7 @@
 <h1 align="center">KiCad Online</h1>
 
 <p align="center">
-  Inspect KiCad schematics, PCB layouts, 3D boards, Gerbers, Bills of Materials, PrintView mechanical drawings, and experimental OrCAD/Allegro &amp; PSpice projects directly in your browser, VS Code, or Android — no desktop CAD installation or rendering server required.
+  Inspect KiCad, Altium Designer, Autodesk EAGLE, and OrCAD/Allegro &amp; PSpice schematics, PCB layouts, 3D boards, Gerbers, Bills of Materials, and PrintView mechanical drawings directly in your browser, VS Code, or Android — on GitHub, GitLab, Google Drive, or locally, with no desktop CAD installation or rendering server required.
 </p>
 
 <p align="center">
@@ -28,9 +28,17 @@
 
 ---
 
-## Open KiCad files in a browser
+## Open KiCad, Altium, EAGLE & OrCAD/Allegro files in a browser
 
-Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board, or complete KiCad project from a local folder, GitHub, or GitLab. Inspect the PCB in 2D or 3D, cross-probe parts and nets, and review changes between revisions.
+Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), Altium Designer (`.SchDoc`, `.PcbDoc`, `.PrjPcb`), Autodesk EAGLE (`.sch`, `.brd`), and experimental OrCAD Capture / Allegro / PSpice (`.DSN`, `.BRD`) projects from a local folder, ZIP archive, GitHub, GitLab, or Google Drive. Inspect the PCB in 2D or 3D, cross-probe parts and nets, run in-browser Fast DC Drop and Fast Interference Check screening, and review changes between revisions.
+
+| Ecosystem / Format | Supported Files | Highlights |
+| --- | --- | --- |
+| **KiCad (8–10, 4–7 limited)** | `.kicad_sch`, `.kicad_pcb`, `.kicad_pro`, `.kicad_sym`, `.kicad_mod`, Gerbers, Excellon, STEP/VRML | Full schematic, PCB, 3D, BoM, PrintView, visual Git diffs & anchored comments |
+| **Altium Designer** *(Experimental)* | `.SchDoc`, `.PcbDoc`, `.PrjPcb` | In-browser schematic, PCB layout, 3D view, BoM & local/cloud project loading |
+| **Autodesk EAGLE / Fusion** *(Experimental)* | `.sch`, `.brd` | In-browser schematic, PCB layout, 3D view & cross-probing |
+| **OrCAD Capture / Allegro / PSpice** *(Experimental)* | `.DSN`, `.BRD`, PSpice simulation files | Embedded `Cache` vector symbols across all sheets, `.BRD` cross-probing & simulation viewing |
+| **Fabrication & Reports** | Gerber (RS-274X/X2), Excellon drill, `.egres`, Touchstone `.sNp`, CSV/RAW, ERC/DRC | Fabrication layer stack inspection, waveform A/B cursors & saved report viewing |
 
 - [Install KiCad Online](docs/INSTALL.md) for Chrome, Firefox, or another supported platform.
 - [KiCad WebView](https://github.com/wayri/kicad-webview) provides a JavaScript SDK and standalone HTML export for publishing interactive designs on a website.
@@ -51,7 +59,7 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 
 - **WebGL2 Large-Board Rendering & Memory Efficiency:** Monomorphic typed-array worker streaming loads the 42 MiB / 205k-primitive Berkeley Lab Marble PCB in **2,547 ms** with **5.7 ms** median wheel-to-frame latency and **240.1 MiB** sampled JS heap in Chrome 159.
 - **GitHub, GitLab, Direct Google Drive & Offline Local Viewing:** Open projects directly from public, private, or SAML SSO GitHub & GitLab repositories (using your signed-in browser session), directly from **Google Drive** without API setup, or from local folders and ZIP archives — parsed 100% locally in-browser.
-- **Experimental OrCAD / Allegro & PSpice Support:** Native browser parsing of OrCAD Capture `.DSN` schematics (real embedded `Cache` vector symbols, pins, globals, and off-page connectors across all sheets), Allegro `.BRD` layouts with schematic-to-board cross-probing, and PSpice simulation files.
+- **Multi-ECAD Support (Altium, EAGLE, OrCAD/Allegro & PSpice — Experimental):** Native in-browser import for **Altium Designer** (`.SchDoc`, `.PcbDoc`, `.PrjPcb`), **Autodesk EAGLE** (`.sch`, `.brd`), **OrCAD Capture** `.DSN` schematics (real embedded `Cache` vector symbols, pins, globals, and off-page connectors across all sheets), **Allegro** `.BRD` layouts with schematic-to-board cross-probing, and **PSpice** simulation files.
 - **Fast DC Drop (Experimental Screening):** Harmonic voltage-drop and current-density heatmaps across traces and copper zones with directional current-flow arrows, live draggable source/sink contacts, sculpted 3D topographic mountain terrain with hill-shading and Marching-Squares iso-contours, and live 2D/3D zone & peak hover probing.
 - **Fast Interference Check & Impedance (Experimental Screening):** Continuous Gaussian-falloff 3D crosstalk halos, seam-free 2D overlays, clear aggressor vs. victim separation, parameter-driven 3D victim curtains (`NEXT`, `FEXT`, `Total`, `TDR Z₀`), and coated-microstrip / stripline single-ended & differential-pair impedance screening.
 - **Interactive 3D, X-Ray, Precision Ruler & Annotate Studio:** Symmetric orthographic 3D frustum clipping, calibrated X-ray dimming for high-contrast net/result inspection, STEP/VRML 3D models, back-side pad picking, 2D/3D measurement ruler with center snapping for holes, vias, pads, and arcs, and world-coordinate **Annotate** markup.
@@ -118,6 +126,8 @@ Primary sources for the feature descriptions are the [KiCAD Prism project](https
 
 - **How do I view KiCad `.kicad_sch` and `.kicad_pcb` files online on GitHub or GitLab without installing KiCad?**
   Install **KiCad Online** for Chrome/Edge/Brave or Firefox, open any KiCad repository on GitHub or GitLab (or pick a local folder/ZIP or direct Google Drive link in the dashboard), and cross-probe 2D schematics, PCB layouts, interactive 3D boards, Gerbers, and BoMs directly in browser memory.
+- **How do I view Altium (`.SchDoc`/`.PcbDoc`), EAGLE (`.sch`/`.brd`), or OrCAD/Allegro (`.DSN`/`.BRD`) files online without desktop CAD software?**
+  Open the **KiCad Online** dashboard in Chrome, Edge, Firefox, or VS Code and load a local folder, ZIP archive, GitHub/GitLab repository, or direct Google Drive link. KiCad Online parses Altium, EAGLE, and OrCAD/Allegro files locally in browser memory for schematic, PCB, 3D, and BoM inspection (experimental multi-ECAD support; validate sign-off in native tools).
 - **Does KiCad Online work with private repositories, organization-managed repos, and SAML SSO?**
   Yes. Browser-session mode reads project files through your signed-in GitHub or GitLab tab session with zero cloud upload and zero GitHub API token quota (with optional Fine-Grained PAT + ETag caching and self-managed HTTPS GitLab support).
 - **Should I use KiCad Online or KiCad WebView?**
@@ -127,7 +137,7 @@ Primary sources for the feature descriptions are the [KiCAD Prism project](https
 
 ## Compatibility, Limits & Documentation
 
-- **KiCad coverage:** KiCad **8–10** `.kicad_sch` / `.kicad_pcb` (limited coverage for KiCad 4–7; see [format matrix](docs/KICAD-COMPATIBILITY.md)), plus experimental OrCAD Capture `.DSN`, Allegro `.BRD`, and PSpice viewing.
+- **ECAD coverage:** KiCad **8–10** `.kicad_sch` / `.kicad_pcb` (limited coverage for KiCad 4–7; see [format matrix](docs/KICAD-COMPATIBILITY.md)), plus experimental **Altium Designer** (`.SchDoc`, `.PcbDoc`, `.PrjPcb`), **Autodesk EAGLE** (`.sch`, `.brd`), and **OrCAD Capture / Allegro / PSpice** (`.DSN`, `.BRD`) viewing.
 - **Read-only inspection:** Displays saved ERC/DRC, EMerge (`.egres`, Touchstone `.sNp`), and simulation outputs without running native KiCad engines. Validate sign-off decisions in native tools.
 - **Guides:** [User Guide](USER-GUIDE.md) · [Install](docs/INSTALL.md) · [Comments](docs/COMMENTS.md) · [Fast PI](docs/FAST-PI.md) · [VS Code Guide](vscode-extension/GUIDE.md) · [Security](SECURITY.md) · [AI/LLM Reference (`llms-full.txt`)](https://wayri.github.io/llms-full.txt)
 
