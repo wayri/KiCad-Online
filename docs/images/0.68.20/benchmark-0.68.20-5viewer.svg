@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1376" height="786" viewBox="0 0 1376 786" role="img" aria-labelledby="title desc">
-<title id="title">KiCad Online v0.68.20 — 5-Viewer Chrome 159 Performance Benchmark</title>
-<desc id="desc">Visual bar comparison and full metric matrix comparing KiCad Online 0.68.20 against KiCAD Prism, KiCad WebView, HuaQiu ECAD Viewer, and KiCanvas on 42 MiB Berkeley Lab Marble and KERO Encoder in Chrome 159.</desc>
+<title id="title">PCB layout browser benchmarks (v0.68.20, Chrome 159)</title>
+<desc id="desc">Bar comparison and metric matrix comparing KiCad Online 0.68.20, KiCAD Prism, KiCad WebView, HuaQiu ECAD Viewer, and KiCanvas on 42 MiB Berkeley Lab Marble and KERO Encoder in Chrome 159.</desc>
 <style>
   text { font-family: system-ui, -apple-system, Segoe UI, Arial, sans-serif; fill: #eef4fa; }
   .title { font-size: 28px; font-weight: 750; }
@@ -18,9 +18,9 @@
   .win { fill: #8de6bf; font-weight: 700; }
 </style>
 <rect width="1376" height="786" rx="14" fill="#111821"/>
-<text x="24" y="42" class="title">KiCad Online v0.68.20 — 5-Viewer Chrome 159 Benchmark</text>
+<text x="24" y="42" class="title">PCB layout benchmarks — 5-viewer Chrome 159 run</text>
 <text x="24" y="66" class="muted">Chrome 159 · 1280×760 · DPR 1 · ANGLE D3D11 · Intel Arc 140T WebGL2 · Pinned public BerkeleyLab/Marble (42 MiB) &amp; wayri/KERO (0.69 MiB)</text>
-<text x="1352" y="42" class="win" font-size="15" text-anchor="end">◆ Best in category</text>
+<text x="1352" y="42" class="win" font-size="15" text-anchor="end">◆ Lowest observed</text>
 
 <rect x="24" y="84" width="654" height="218" rx="10" fill="#17212d" stroke="#273647"/>
 <text x="40" y="112" class="card-title">42 MiB Marble — Viewport Ready (Cold t0)</text>
@@ -28,7 +28,7 @@
 <text x="40" y="148" class="bar-lbl-win">KiCad Online 0.68.20</text>
 <rect x="176" y="135" width="402" height="18" rx="4" fill="#0f1620"/>
 <rect x="176" y="135" width="109.3" height="18" rx="4" fill="#2dd4a8"/>
-<text x="588" y="148" class="bar-val-win">2,547 ms #1</text>
+<text x="588" y="148" class="bar-val-win">2,547 ms</text>
 <text x="40" y="180" class="bar-lbl">KiCAD Prism</text>
 <rect x="176" y="167" width="402" height="18" rx="4" fill="#0f1620"/>
 <rect x="176" y="167" width="115.9" height="18" rx="4" fill="#445b75"/>
@@ -46,12 +46,12 @@
 <rect x="176" y="263" width="402.0" height="18" rx="4" fill="#445b75"/>
 <text x="588" y="276" class="bar-val">9,370 ms</text>
 <rect x="698" y="84" width="654" height="218" rx="10" fill="#17212d" stroke="#273647"/>
-<text x="714" y="112" class="card-title">42 MiB Marble — JS Heap Footprint (2.8×–3.9× Smaller)</text>
+<text x="714" y="112" class="card-title">42 MiB Marble — Sampled JS Heap (Cold t0)</text>
 <text x="1336" y="112" class="muted-sm" text-anchor="end">Lower is better (MiB)</text>
 <text x="714" y="148" class="bar-lbl-win">KiCad Online 0.68.20</text>
 <rect x="850" y="135" width="402" height="18" rx="4" fill="#0f1620"/>
 <rect x="850" y="135" width="104.0" height="18" rx="4" fill="#2dd4a8"/>
-<text x="1262" y="148" class="bar-val-win">240.1 MiB #1</text>
+<text x="1262" y="148" class="bar-val-win">240.1 MiB</text>
 <text x="714" y="180" class="bar-lbl">KiCAD Prism</text>
 <rect x="850" y="167" width="402" height="18" rx="4" fill="#0f1620"/>
 <rect x="850" y="167" width="295.3" height="18" rx="4" fill="#445b75"/>

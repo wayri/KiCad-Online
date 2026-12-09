@@ -10,7 +10,7 @@ Measured on 9 December 2026 using Chrome 159 (ANGLE D3D11, Intel Arc 140T on Win
 
 | Viewer | Viewport Ready | Wheel Median | Wheel p95 | Final Draw | JS Heap |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **KiCad Online 0.68.20** | **2,547 ms** (#1) | **5.7 ms** (#1) | 11.9 ms | 6 ms | **240.1 MiB** (#1) |
+| **KiCad Online 0.68.20** | **2,547 ms** | **5.7 ms** | 11.9 ms | 6 ms | **240.1 MiB** |
 | KiCAD Prism | 2,701 ms | 9.2 ms | 51.3 ms | 15 ms | 682.1 MiB |
 | KiCad WebView (baseline) | 2,910 ms | 6.8 ms | 13.1 ms | 93 ms | 700.3 MiB |
 | HuaQiu / ECAD Viewer | 7,987 ms | 5.9 ms | **9.9 ms** | **4 ms** | 928.5 MiB |
@@ -20,7 +20,7 @@ Measured on 9 December 2026 using Chrome 159 (ANGLE D3D11, Intel Arc 140T on Win
 
 | Viewer | Viewport Ready | Wheel Median | Wheel p95 | Final Draw | Cold JS Heap |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **KiCad Online 0.68.20** | 136 ms | **5.4 ms** (#1) | **11.5 ms** (#1) | 8 ms | **4.3 MiB** (#1) |
+| **KiCad Online 0.68.20** | 136 ms | **5.4 ms** | **11.5 ms** | 8 ms | **4.3 MiB** |
 | HuaQiu / ECAD Viewer | **85 ms** | 6.8 ms | 14.1 ms | 10 ms | 26.6 MiB |
 | KiCad WebView (baseline) | 110 ms | 9.3 ms | 15.2 ms | 109 ms | 10.3 MiB |
 | KiCanvas | 160 ms | 5.9 ms | 15.5 ms | **5 ms** | 11.0 MiB |

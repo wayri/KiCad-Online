@@ -3,7 +3,7 @@ KiCad Online
 Inspect KiCad schematics, PCB layouts, 3D boards, Gerbers, Bills of Materials, and experimental OrCAD/Allegro & PSpice projects directly in your browser — on GitHub, GitLab, Google Drive, or locally, with no desktop CAD installation or rendering server required.
 
 KEY CAPABILITIES
-• #1 Large-Board Speed & Memory (Chrome 159 Benchmark): Instanced WebGL2 + monomorphic typed-array worker streaming loads the 42 MiB / 205k-primitive Berkeley Lab Marble PCB in 2,547 ms (#1 vs. Prism, KiCad WebView, HuaQiu, and KiCanvas), with 5.7 ms median wheel-to-frame latency and 240.1 MiB JS heap (2.8×–3.9× lower than all peers).
+• Fast WebGL2 Rendering & Low Memory Footprint: Instanced WebGL2 rendering with monomorphic typed-array worker streaming loads dense multi-layer boards smoothly (measured at 2,547 ms cold ready, 5.7 ms median wheel latency, and 240.1 MiB JS heap on the 42 MiB / 205k-primitive Berkeley Lab Marble PCB in Chrome 159).
 • Multi-Host & Direct Cloud Access: Open KiCad projects directly from public, private, or SAML SSO GitHub & GitLab repositories (using your signed-in browser session — no API token needed), directly from Google Drive without API setup, or from local folders and ZIP archives with full offline support.
 • Experimental OrCAD / Allegro & PSpice Support: Native in-browser parsing of OrCAD Capture .DSN schematics (real embedded Cache vector symbols, pins, globals, and off-page connectors across all sheets), Allegro .BRD board layouts with schematic-to-board cross-probing, and PSpice simulation files.
 • Fast DC Drop (Experimental Screening): Harmonic voltage-drop and current-density heatmaps across traces and copper zones with directional current-flow arrows, live draggable source/sink contacts, sculpted 3D topographic mountain terrain with hill-shading and Marching-Squares iso-contours, and live 2D/3D zone & peak hover probing.
@@ -13,7 +13,7 @@ KEY CAPABILITIES
 • Visual Design Review, BoM, Gerbers & PrintView: Pin coordinate-anchored point/area comments to GitHub & GitLab Issues/Discussions with Highlight Change deltas, grouped BoM tables with variant/DNP markers and CSV export, Gerber/Excellon inspection, Simulation workbooks with A/B cursors, saved ERC/DRC/EMerge viewers, and multi-sheet PrintView mechanical drawing sheets (PDF/SVG/JSON).
 
 WHAT'S NEW IN 0.68.20
-• #1 5-Viewer Chrome 159 Performance: 2,547 ms cold ready and 240.1 MiB JS heap on 42 MiB Marble; 5.4 ms median / 11.5 ms p95 wheel latency and 4.3 MiB cold heap on KERO.
+• Improved Large-Board Performance (Chrome 159): Measured at 2,547 ms cold ready and 240.1 MiB JS heap on 42 MiB Marble; 5.4 ms median / 11.5 ms p95 wheel latency and 4.3 MiB cold heap on KERO.
 • OrCAD Capture .DSN, Allegro .BRD & PSpice (Experimental): Real embedded Cache vector symbol renderer, multi-sheet schematic viewing, .BRD cross-probing, and direct Google Drive loading without API keys.
 • Sculpted 3D Fast DC Drop & Continuous Fast Interference Check: Topographic 3D DC-drop terrain with contours, directional current arrows on zones, live 2D/3D zone hover probing, Gaussian-falloff 3D crosstalk halos, and NEXT/FEXT/Total/TDR Z0 3D victim curtains.
 • Precision UX Upgrades: Non-compressing top ribbon with seamless hover-marquee, collapsible context-aware bottom status bar, and 2D/3D ruler center snapping for holes, vias, pads, and arcs.
