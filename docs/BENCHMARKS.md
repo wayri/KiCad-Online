@@ -2,6 +2,8 @@
 
 ## Latest 0.68.20 5-viewer Chrome 159 comparison
 
+[![KiCad Online v0.68.20 5-Viewer Chrome 159 Benchmark](images/0.68.20/benchmark-0.68.20-5viewer.svg)](images/0.68.20/benchmark-0.68.20-5viewer.svg)
+
 Measured on 9 December 2026 using Chrome 159 (ANGLE D3D11, Intel Arc 140T on Windows, 1280 × 760 viewport at DPR 1) comparing KiCad Online `0.68.20` (`c47b6f5`) against KiCAD Prism, KiCad WebView, HuaQiu ECAD Viewer, and KiCanvas on the pinned public fixtures.
 
 ### Berkeley Lab Marble (42.02 MiB, ~205k primitives, cold trial t0)

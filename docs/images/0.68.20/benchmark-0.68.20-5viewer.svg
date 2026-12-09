@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1376" height="786" viewBox="0 0 1376 786" role="img" aria-labelledby="title desc">
+<title id="title">KiCad Online v0.68.20 — 5-Viewer Chrome 159 Performance Benchmark</title>
+<desc id="desc">Visual bar comparison and full metric matrix comparing KiCad Online 0.68.20 against KiCAD Prism, KiCad WebView, HuaQiu ECAD Viewer, and KiCanvas on 42 MiB Berkeley Lab Marble and KERO Encoder in Chrome 159.</desc>
+<style>
+  text { font-family: system-ui, -apple-system, Segoe UI, Arial, sans-serif; fill: #eef4fa; }
+  .title { font-size: 28px; font-weight: 750; }
+  .muted { font-size: 14px; fill: #9fb2c7; }
+  .muted-sm { font-size: 12px; fill: #8ba0b8; }
+  .card-title { font-size: 16px; font-weight: 700; fill: #dce9ff; }
+  .bar-lbl { font-size: 13px; fill: #b8c7d9; }
+  .bar-lbl-win { font-size: 13px; font-weight: 700; fill: #8de6bf; }
+  .bar-val { font-size: 13px; font-variant-numeric: tabular-nums; fill: #c6d4e3; }
+  .bar-val-win { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; fill: #8de6bf; }
+  .hdr { font-size: 15px; font-weight: 700; }
+  .board { font-size: 15px; font-weight: 700; fill: #dce9ff; }
+  .metric { font-size: 14px; fill: #c0cddb; }
+  .val { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .win { fill: #8de6bf; font-weight: 700; }
+</style>
+<rect width="1376" height="786" rx="14" fill="#111821"/>
+<text x="24" y="42" class="title">KiCad Online v0.68.20 — 5-Viewer Chrome 159 Benchmark</text>
+<text x="24" y="66" class="muted">Chrome 159 · 1280×760 · DPR 1 · ANGLE D3D11 · Intel Arc 140T WebGL2 · Pinned public BerkeleyLab/Marble (42 MiB) &amp; wayri/KERO (0.69 MiB)</text>
+<text x="1352" y="42" class="win" font-size="15" text-anchor="end">◆ Best in category</text>
+
+<rect x="24" y="84" width="654" height="218" rx="10" fill="#17212d" stroke="#273647"/>
+<text x="40" y="112" class="card-title">42 MiB Marble — Viewport Ready (Cold t0)</text>
+<text x="662" y="112" class="muted-sm" text-anchor="end">Lower is better (ms)</text>
+<text x="40" y="148" class="bar-lbl-win">KiCad Online 0.68.20</text>
+<rect x="176" y="135" width="402" height="18" rx="4" fill="#0f1620"/>
+<rect x="176" y="135" width="109.3" height="18" rx="4" fill="#2dd4a8"/>
+<text x="588" y="148" class="bar-val-win">2,547 ms #1</text>
+<text x="40" y="180" class="bar-lbl">KiCAD Prism</text>
+<rect x="176" y="167" width="402" height="18" rx="4" fill="#0f1620"/>
+<rect x="176" y="167" width="115.9" height="18" rx="4" fill="#445b75"/>
+<text x="588" y="180" class="bar-val">2,701 ms</text>
+<text x="40" y="212" class="bar-lbl">KiCad WebView</text>
+<rect x="176" y="199" width="402" height="18" rx="4" fill="#0f1620"/>
+<rect x="176" y="199" width="124.8" height="18" rx="4" fill="#445b75"/>
+<text x="588" y="212" class="bar-val">2,910 ms</text>
+<text x="40" y="244" class="bar-lbl">HuaQiu / ECAD</text>
+<rect x="176" y="231" width="402" height="18" rx="4" fill="#0f1620"/>
+<rect x="176" y="231" width="342.7" height="18" rx="4" fill="#445b75"/>
+<text x="588" y="244" class="bar-val">7,987 ms</text>
+<text x="40" y="276" class="bar-lbl">KiCanvas</text>
+<rect x="176" y="263" width="402" height="18" rx="4" fill="#0f1620"/>
+<rect x="176" y="263" width="402.0" height="18" rx="4" fill="#445b75"/>
+<text x="588" y="276" class="bar-val">9,370 ms</text>
+<rect x="698" y="84" width="654" height="218" rx="10" fill="#17212d" stroke="#273647"/>
+<text x="714" y="112" class="card-title">42 MiB Marble — JS Heap Footprint (2.8×–3.9× Smaller)</text>
+<text x="1336" y="112" class="muted-sm" text-anchor="end">Lower is better (MiB)</text>
+<text x="714" y="148" class="bar-lbl-win">KiCad Online 0.68.20</text>
+<rect x="850" y="135" width="402" height="18" rx="4" fill="#0f1620"/>
+<rect x="850" y="135" width="104.0" height="18" rx="4" fill="#2dd4a8"/>
+<text x="1262" y="148" class="bar-val-win">240.1 MiB #1</text>
+<text x="714" y="180" class="bar-lbl">KiCAD Prism</text>
+<rect x="850" y="167" width="402" height="18" rx="4" fill="#0f1620"/>
+<rect x="850" y="167" width="295.3" height="18" rx="4" fill="#445b75"/>
+<text x="1262" y="180" class="bar-val">682.1 MiB</text>
+<text x="714" y="212" class="bar-lbl">KiCad WebView</text>
+<rect x="850" y="199" width="402" height="18" rx="4" fill="#0f1620"/>
+<rect x="850" y="199" width="303.2" height="18" rx="4" fill="#445b75"/>
+<text x="1262" y="212" class="bar-val">700.3 MiB</text>
+<text x="714" y="244" class="bar-lbl">KiCanvas</text>
+<rect x="850" y="231" width="402" height="18" rx="4" fill="#0f1620"/>
+<rect x="850" y="231" width="363.9" height="18" rx="4" fill="#445b75"/>
+<text x="1262" y="244" class="bar-val">840.4 MiB</text>
+<text x="714" y="276" class="bar-lbl">HuaQiu / ECAD</text>
+<rect x="850" y="263" width="402" height="18" rx="4" fill="#0f1620"/>
+<rect x="850" y="263" width="402.0" height="18" rx="4" fill="#445b75"/>
+<text x="1262" y="276" class="bar-val">928.5 MiB</text>
+
+<rect x="24" y="320" width="1328" height="42" rx="7" fill="#202d3c"/>
+<text x="40" y="346" class="hdr">Board &amp; Metric</text>
+<text x="360" y="346" class="hdr" text-anchor="middle">KiCad Online 0.68.20</text>
+<text x="592" y="346" class="hdr" text-anchor="middle">KiCAD Prism</text>
+<text x="824" y="346" class="hdr" text-anchor="middle">KiCad WebView</text>
+<text x="1056" y="346" class="hdr" text-anchor="middle">HuaQiu / ECAD</text>
+<text x="1256" y="346" class="hdr" text-anchor="middle">KiCanvas</text>
+<rect x="24" y="372" width="1328" height="188" rx="8" fill="#1a2430"/>
+<rect x="24" y="372" width="1328" height="28" rx="6" fill="#2a3b52"/>
+<text x="40" y="391" class="board">Berkeley Lab Marble (42.02 MiB · ~205k primitives · Cold Trial 0)</text>
+<path d="M24 400H1352" stroke="#2a394b"/>
+<text x="40" y="421" class="metric">Viewport Ready</text>
+<rect x="282" y="404" width="156" height="24" rx="5" fill="#214337"/>
+<text x="360" y="421" class="val win" text-anchor="middle">◆ 2,547 ms</text>
+<text x="592" y="421" class="val" text-anchor="middle">2,701 ms</text>
+<text x="824" y="421" class="val" text-anchor="middle">2,910 ms</text>
+<text x="1056" y="421" class="val" text-anchor="middle">7,987 ms</text>
+<text x="1256" y="421" class="val" text-anchor="middle">9,370 ms</text>
+<path d="M24 432H1352" stroke="#2a394b"/>
+<text x="40" y="453" class="metric">Wheel Median</text>
+<rect x="282" y="436" width="156" height="24" rx="5" fill="#214337"/>
+<text x="360" y="453" class="val win" text-anchor="middle">◆ 5.7 ms</text>
+<text x="592" y="453" class="val" text-anchor="middle">9.2 ms</text>
+<text x="824" y="453" class="val" text-anchor="middle">6.8 ms</text>
+<text x="1056" y="453" class="val" text-anchor="middle">5.9 ms</text>
+<text x="1256" y="453" class="val" text-anchor="middle">7.2 ms</text>
+<path d="M24 464H1352" stroke="#2a394b"/>
+<text x="40" y="485" class="metric">Wheel p95</text>
+<text x="360" y="485" class="val" text-anchor="middle">11.9 ms</text>
+<text x="592" y="485" class="val" text-anchor="middle">51.3 ms</text>
+<text x="824" y="485" class="val" text-anchor="middle">13.1 ms</text>
+<rect x="978" y="468" width="156" height="24" rx="5" fill="#214337"/>
+<text x="1056" y="485" class="val win" text-anchor="middle">◆ 9.9 ms</text>
+<text x="1256" y="485" class="val" text-anchor="middle">19.4 ms</text>
+<path d="M24 496H1352" stroke="#2a394b"/>
+<text x="40" y="517" class="metric">Final Draw</text>
+<text x="360" y="517" class="val" text-anchor="middle">6 ms</text>
+<text x="592" y="517" class="val" text-anchor="middle">15 ms</text>
+<text x="824" y="517" class="val" text-anchor="middle">93 ms</text>
+<rect x="978" y="500" width="156" height="24" rx="5" fill="#214337"/>
+<text x="1056" y="517" class="val win" text-anchor="middle">◆ 4 ms</text>
+<text x="1256" y="517" class="val" text-anchor="middle">5 ms</text>
+<path d="M24 528H1352" stroke="#2a394b"/>
+<text x="40" y="549" class="metric">JS Heap</text>
+<rect x="282" y="532" width="156" height="24" rx="5" fill="#214337"/>
+<text x="360" y="549" class="val win" text-anchor="middle">◆ 240.1 MiB</text>
+<text x="592" y="549" class="val" text-anchor="middle">682.1 MiB</text>
+<text x="824" y="549" class="val" text-anchor="middle">700.3 MiB</text>
+<text x="1056" y="549" class="val" text-anchor="middle">928.5 MiB</text>
+<text x="1256" y="549" class="val" text-anchor="middle">840.4 MiB</text>
+<rect x="24" y="574" width="1328" height="188" rx="8" fill="#1a2430"/>
+<rect x="24" y="574" width="1328" height="28" rx="6" fill="#2a3b52"/>
+<text x="40" y="593" class="board">wayri/KERO Encoder (0.69 MiB · Warm Trial 1 / Cold Heap Trial 0)</text>
+<path d="M24 602H1352" stroke="#2a394b"/>
+<text x="40" y="623" class="metric">Viewport Ready</text>
+<text x="360" y="623" class="val" text-anchor="middle">136 ms</text>
+<text x="592" y="623" class="val" text-anchor="middle">161 ms</text>
+<text x="824" y="623" class="val" text-anchor="middle">110 ms</text>
+<rect x="978" y="606" width="156" height="24" rx="5" fill="#214337"/>
+<text x="1056" y="623" class="val win" text-anchor="middle">◆ 85 ms</text>
+<text x="1256" y="623" class="val" text-anchor="middle">160 ms</text>
+<path d="M24 634H1352" stroke="#2a394b"/>
+<text x="40" y="655" class="metric">Wheel Median</text>
+<rect x="282" y="638" width="156" height="24" rx="5" fill="#214337"/>
+<text x="360" y="655" class="val win" text-anchor="middle">◆ 5.4 ms</text>
+<text x="592" y="655" class="val" text-anchor="middle">8.4 ms</text>
+<text x="824" y="655" class="val" text-anchor="middle">9.3 ms</text>
+<text x="1056" y="655" class="val" text-anchor="middle">6.8 ms</text>
+<text x="1256" y="655" class="val" text-anchor="middle">5.9 ms</text>
+<path d="M24 666H1352" stroke="#2a394b"/>
+<text x="40" y="687" class="metric">Wheel p95</text>
+<rect x="282" y="670" width="156" height="24" rx="5" fill="#214337"/>
+<text x="360" y="687" class="val win" text-anchor="middle">◆ 11.5 ms</text>
+<text x="592" y="687" class="val" text-anchor="middle">57.0 ms</text>
+<text x="824" y="687" class="val" text-anchor="middle">15.2 ms</text>
+<text x="1056" y="687" class="val" text-anchor="middle">14.1 ms</text>
+<text x="1256" y="687" class="val" text-anchor="middle">15.5 ms</text>
+<path d="M24 698H1352" stroke="#2a394b"/>
+<text x="40" y="719" class="metric">Final Draw</text>
+<text x="360" y="719" class="val" text-anchor="middle">8 ms</text>
+<rect x="514" y="702" width="156" height="24" rx="5" fill="#214337"/>
+<text x="592" y="719" class="val win" text-anchor="middle">◆ 5 ms</text>
+<text x="824" y="719" class="val" text-anchor="middle">109 ms</text>
+<text x="1056" y="719" class="val" text-anchor="middle">10 ms</text>
+<rect x="1184" y="702" width="144" height="24" rx="5" fill="#214337"/>
+<text x="1256" y="719" class="val win" text-anchor="middle">◆ 5 ms</text>
+<path d="M24 730H1352" stroke="#2a394b"/>
+<text x="40" y="751" class="metric">Cold JS Heap</text>
+<rect x="282" y="734" width="156" height="24" rx="5" fill="#214337"/>
+<text x="360" y="751" class="val win" text-anchor="middle">◆ 4.3 MiB</text>
+<text x="592" y="751" class="val" text-anchor="middle">24.6 MiB</text>
+<text x="824" y="751" class="val" text-anchor="middle">10.3 MiB</text>
+<text x="1056" y="751" class="val" text-anchor="middle">26.6 MiB</text>
+<text x="1256" y="751" class="val" text-anchor="middle">11.0 MiB</text>
+</svg>

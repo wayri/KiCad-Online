@@ -45,6 +45,8 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 
 ## Key & Cutting-Edge Capabilities
 
+[![KiCad Online v0.68.20 Capabilities Architecture](docs/images/0.68.20/capabilities-0.68.20-overview.svg)](docs/images/0.68.20/capabilities-0.68.20-overview.svg)
+
 - **#1 Large-Board WebGL2 Speed & Memory:** Monomorphic typed-array worker streaming loads the 42 MiB / 205k-primitive Berkeley Lab Marble PCB in **2,547 ms** (#1 across 5 viewers) with **5.7 ms** median wheel latency and **240.1 MiB** JS heap (2.8×–3.9× lower than all peers).
 - **GitHub, GitLab, Direct Google Drive & Offline Local Viewing:** Open projects directly from public, private, or SAML SSO GitHub & GitLab repositories (using your signed-in browser session), directly from **Google Drive** without API setup, or from local folders and ZIP archives — parsed 100% locally in-browser.
 - **Experimental OrCAD / Allegro & PSpice Support:** Native browser parsing of OrCAD Capture `.DSN` schematics (real embedded `Cache` vector symbols, pins, globals, and off-page connectors across all sheets), Allegro `.BRD` layouts with schematic-to-board cross-probing, and PSpice simulation files.
@@ -62,6 +64,8 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 - **Assembly, Manufacturing & PrintView Packages:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, and export revision-pinned PrintView mechanical drawing packages (PDF/SVG/JSON) without modifying source CAD files.
 
 ## Layout performance benchmarks (`v0.68.20` Chrome 159)
+
+[![KiCad Online v0.68.20 5-Viewer Chrome 159 Benchmark](docs/images/0.68.20/benchmark-0.68.20-5viewer.svg)](docs/BENCHMARKS.md)
 
 Measured on Chrome 159 (`1280×760`, DPR 1, ANGLE D3D11, Intel Arc 140T WebGL2) across five browser PCB viewers on the pinned public **Berkeley Lab Marble** (42.02 MiB, ~205k primitives, cold trial 0) and **KERO Encoder** (0.69 MiB, warm trial 1 / cold heap trial 0) fixtures:
 
@@ -94,13 +98,17 @@ See the full [benchmark report](docs/BENCHMARKS.md) for the complete 5-viewer Ch
 
 Primary sources for the feature descriptions are the [KiCAD Prism project](https://github.com/krishna-swaroop/KiCAD-Prism), [HuaQiu ECAD Viewer project](https://github.com/Huaqiu-Electronics/ecad-viewer), [KiCanvas docs](https://kicanvas.org/home/), [KiRI project](https://github.com/leoheck/kiri), [KiCad WebView docs](https://wayri.github.io/kicad-webview/docs/), and [ECAD Forge project](https://github.com/SunboX/ecadforge_app). For steps and examples, see the [KiCad Online comparison guide](docs/COMPARISON.md).
 
-## Screenshots (`v0.20.9` Neutral-Graphite Workspace)
+## Feature Screenshots & Visual Showcase
 
-| PCB Layout & Explorer | Hierarchical Schematic & Sheets | Scoped `Highlight change` Comment Delta |
+| PCB Layout & Explorer | Hierarchical Schematic & Sheets | 3D X-Ray & Net Selection |
 | :---: | :---: | :---: |
-| ![PCB layout in neutral-graphite dark UI](docs/images/0.20.8/pcb-neutral-dark.jpg) | ![Schematic viewer with explorer and hierarchy](docs/images/0.20.8/schematic-neutral-dark.jpg) | ![Comments dock and Highlight change delta](docs/images/0.20.8/comments-delta-dark.jpg) |
+| ![PCB layout in neutral-graphite dark UI](docs/images/0.20.8/pcb-neutral-dark.jpg) | ![Schematic viewer with explorer and hierarchy](docs/images/0.20.8/schematic-neutral-dark.jpg) | ![3D board X-ray and net selection](docs/images/features/refined-3d-selection.png) |
 
-| Project Dashboard | BoM & Linked Schematic | View & Page Setup (`110%` UI Scale) |
+| 3D Analysis & Field Overlay | Simulation Workbook A/B Cursors | Scoped `Highlight change` Comment Delta |
+| :---: | :---: | :---: |
+| ![3D simulation and field overlay](docs/images/features/refined-3d-simulation.png) | ![Transient simulation with A/B cursors](docs/images/simulation-workbook/transient-cursors.jpg) | ![Comments dock and Highlight change delta](docs/images/0.20.8/comments-delta-dark.jpg) |
+
+| Project Dashboard | BoM & Assembly Review | View & Page Setup (`110%` UI Scale) |
 | :---: | :---: | :---: |
 | ![Project dashboard](docs/images/0.20.8/dashboard-neutral-dark.jpg) | ![BoM and assembly review](docs/images/0.20.8/bom-neutral-dark.jpg) | ![View and page setup with UI scale](docs/images/0.20.8/settings-ui-scale.jpg) |
 
