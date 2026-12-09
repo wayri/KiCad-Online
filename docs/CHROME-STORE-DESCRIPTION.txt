@@ -11,11 +11,11 @@ KEY FEATURES
 • BoM, Assembly, Gerbers & 3D: Grouped BoM tables with variant/DNP filtering and CSV export, Gerber and drill inspection, saved ERC/DRC and simulation viewer, and experimental Fast PI DC screening.
 • PrintView Drawing Sheets: Build multi-sheet mechanical/assembly drawings (Modern or KiCad title block) with copper-hidden orthographic views, auto/snapped dimensions, notes, paginated BoM tables, direct Print (Ctrl+P), and PDF/SVG/JSON export.
 
-WHAT'S NEW IN 0.30.0
-• Private & Organization Repositories: Comment, list and read conversations on private and organization-managed GitHub and GitLab repositories (SAML SSO, org OAuth restrictions, fine-grained tokens, self-managed GitLab) through your signed-in browser session — no extra account token required.
-• Polished Docked Commenting: Comments live in the right dock with an inline destination/severity bar, conversation search, one-click Publish (Ctrl+Enter), Save local and Web fallback, and quick "+ Comment" buttons.
-• Redesigned Top Bar & Icons: Project name and view selectors in the top bar, centred search, fixed toolbar slots, a redesigned icon set and a decluttered Setup menu.
-• Block-Diagram Minimap: Inline multi-instance sheet expansion, hierarchy folding for large designs, floating/maximise/fit controls, and availability in Layout and 3D with bulk block selection.
+WHAT'S NEW IN 0.60.20
+• #1 Large-Board Speed & Memory (Chrome 159 Benchmark): Ready in 2,547 ms on the 42 MiB / 205k-primitive Berkeley Lab Marble PCB (beating Prism, KiCad WebView, HuaQiu, and KiCanvas), 5.7 ms median wheel-to-frame latency, and 240.1 MiB JS heap (2.8x–3.9x smaller than all peers).
+• OrCAD / Allegro & PSpice Support (Experimental): Native browser parsing of OrCAD Capture .DSN schematics (real embedded Cache vector symbols, pins, globals, and off-page connectors across all sheets), Allegro .BRD layouts with schematic-to-board cross-probing, and PSpice simulation data — locally or directly from Google Drive and GitHub without API setup.
+• Fast DC Drop & Fast Interference Check: Smooth harmonic voltage-drop and current-density heatmaps with directional flow arrows across copper zones, sculpted 3D topographic terrain with Marching-Squares contours and live hover probing, continuous Gaussian-falloff 3D crosstalk halos, and parameter-driven 3D victim curtains (NEXT, FEXT, Total, TDR Z0).
+• Polished Workspace & Precision Ruler: Non-compressing top ribbon with seamless hover-marquee for long filenames, collapsible context-aware bottom status bar (live hover probe, selected part/net), and 2D/3D ruler center snapping for holes, vias, pads, and arcs.
 
 PRIVACY & LIMITS
 • Files are processed locally in your browser; explicit GitHub/GitLab actions only transfer the data needed for that action.
