@@ -2080,6 +2080,27 @@
     $('commentSeverity').onchange=$('commentState').onchange=colorCommentControls;
     const connectionsHeading=$("netMembers").querySelector?.('h3');connectionsHeading?.remove();$("netMembers").append(collapsible("Connections",[$("netMemberList")],true,'property:connections'));
     const panelSpaceStatus=make('span');panelSpaceStatus.id='panelSpaceStatus';panelSpaceStatus.className='hint';panelSpaceStatus.hidden=true;$("selectionStatus").parentElement?.append(panelSpaceStatus);
+    const reviewFooter=$("selectionStatus").parentElement;
+    if(reviewFooter){
+      const statusHideBtn=button('Hide ▾',()=>setFooterStatusHidden(true,true),'status-hide-btn');
+      statusHideBtn.title='Hide bottom status bar and rendering notes';
+      reviewFooter.append(statusHideBtn);
+      const statusRestoreBtn=button('Status ▴',()=>setFooterStatusHidden(false,true),'status-restore-pill');
+      statusRestoreBtn.id='statusRestorePill';statusRestoreBtn.title='Show bottom status bar';statusRestoreBtn.hidden=true;
+      $('drawingHost')?.append(statusRestoreBtn);
+      const footerHiddenKey='pocket-kivi:2d-status-hidden:v1';
+      function setFooterStatusHidden(hidden,persist=true){
+        const hide=Boolean(hidden);
+        reviewFooter.hidden=hide;
+        const diag=$('diagnostics');
+        if(diag){if(hide){diag.open=false;diag.dataset.hiddenByStatus='1';diag.hidden=true;}else if(diag.dataset.hiddenByStatus==='1'){delete diag.dataset.hiddenByStatus;options.updateDiagnostics?.();}}
+        statusRestoreBtn.hidden=!hide;
+        if(persist){try{localStorage.setItem(footerHiddenKey,hide?'1':'0');}catch{}}
+        requestAnimationFrame(()=>{try{draw();}catch{}});
+      }
+      try{if(localStorage.getItem(footerHiddenKey)==='1')setFooterStatusHidden(true,false);}catch{}
+      resizeCleanups.push(()=>{statusHideBtn.remove();statusRestoreBtn.remove();});
+    }
     for(const id of ["propertiesButton","commentsButton"]){$(id).setAttribute("aria-controls",id==="propertiesButton"?"designInspector":"commentsSidebar");}
     function showCommentTab(tab){commentTab=tab;addPane.hidden=tab!=="add";viewPane.hidden=tab!=="view";if(tab==='add'){$('commentsPane').classList.remove('chat-active');commentsSidebar.classList.remove('chat-active');}for(const [node,name]of [[addTab,"add"],[viewTab,"view"]]){node.setAttribute("aria-selected",String(tab===name));node.tabIndex=tab===name?0:-1;}}
     commentTabs.addEventListener("keydown",event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const tab=event.key==="Home"?"add":event.key==="End"?"view":commentTab==="add"?"view":"add";showCommentTab(tab);(tab==="add"?addTab:viewTab).focus();});showCommentTab("view");
@@ -5459,8 +5480,14 @@
             pulsingNetRaf=requestAnimationFrame(tick);
           });
         }
+        // Dispose previous Trace Impedance panel BEFORE opening the next one so the old
+        // panel's clearResistanceProfile() never wipes out the newly rendered results overlay.
+        const prevImpedanceView=traceImpedanceView;
+        traceImpedanceView=null;
+        prevImpedanceView?.dispose?.();
+        let panelRef=null;
         const next=panel.open(document,{
-          onResistanceProfile:route=>setTraceResistance(route,path),
+          onResistanceProfile:route=>{if(panelRef&&traceImpedanceView&&traceImpedanceView!==panelRef)return;setTraceResistance(route,path);},
           onHoverNet:setPulsingNet,
           onFastPI:async payload=>{
             if(!fastPISession?.runTrace||path!==currentFile())throw Error('Open the source board to run Fast DC drop.');
@@ -5480,7 +5507,7 @@
           findPartner:name=>pairForNet(netModel.nets.find(net=>net.kind==='pcb'&&net.path===path&&net.name===name))?.name,
           tuningProfile:name=>root.KiCadProjectSearch?.netTuningProfile?.(name,classConfig||savedTuningConfig)
         });
-        traceImpedanceView?.dispose();
+        panelRef=next;
         traceImpedanceView=next;
         traceSelectionKey=key;
         if(rightDockApi)rightDockApi.activate('impedance');
@@ -6522,8 +6549,8 @@
     function rulerPoint(event){
       const c=getCanvas(),at=point(event);if(!at)return null;
       const pitch=Number($('rulerPitch').value);if(!Number.isFinite(pitch)||pitch<.001||pitch>100){$('rulerSnapStatus').textContent='Grid spacing must be 0.001-100 mm';return null;}
-      const primitives=measurementCandidates(c,at,event.pointerType==='touch'?18:8,event.shiftKey);
-      rulerSnap=KiCadReviewTools.snap(at,primitives,{includeHoles:true,circleCenters:true,mode:$('rulerSnap').value||'geometry-grid',filter:rulerFilter.value,tolerancePixels:event.pointerType==='touch'?18:8,pitch,zoom:c.viewport.camera.zoom,origin:measurePoints.length&&measurePoints.length<($('rulerKind').value==='angle'?3:2)?measurePoints.at(-1):null,constrain:event.shiftKey,bypass:event.altKey,arcThrough:KiCadOwnedCanvas.arcThrough});
+      const primitives=measurementCandidates(c,at,event.pointerType==='touch'?20:12,event.shiftKey);
+      rulerSnap=KiCadReviewTools.snap(at,primitives,{includeHoles:true,circleCenters:true,mode:$('rulerSnap').value||'geometry-grid',filter:rulerFilter.value,tolerancePixels:event.pointerType==='touch'?20:12,pitch,zoom:c.viewport.camera.zoom,origin:measurePoints.length&&measurePoints.length<($('rulerKind').value==='angle'?3:2)?measurePoints.at(-1):null,constrain:event.shiftKey,bypass:event.altKey,arcThrough:KiCadOwnedCanvas.arcThrough});
       $('rulerSnapStatus').textContent=`${rulerSnap.kind} - ${rulerSnap.point.x.toFixed(4)}, ${rulerSnap.point.y.toFixed(4)} mm`+(rulerSnap.constrained?' - axis constrained':'');return rulerSnap.point;
     }
     let touchPicker=null,touchIndex=null,touchPcbNets=null,touchModel=null,touchPath=null;
@@ -6784,9 +6811,21 @@
             }
             activeHoverNet=[bubbleNet,meta,layerTag,latest.clientX,latest.clientY,metrics];
             renderNetHover(...activeHoverNet);
+            if(analysisSample){
+              const selEl=$('selectionStatus');
+              if(selEl){
+                if(selEl.dataset.savedStatus===undefined)selEl.dataset.savedStatus=selEl.textContent||'';
+                const probeLine=['Probe',netDisplayName(bubbleNet),meta,...metrics.slice(0,3)].filter(Boolean).join(' · ');
+                selEl.textContent=probeLine;selEl.title=probeLine;
+              }
+            }
             if(bubbleNet.id||hoverCopper?.netName)loadSavedTuningProfiles();
           }else{
             netHoverBubble.hidden=true;activeHoverNet=null;
+            const selEl=$('selectionStatus');
+            if(selEl&&selEl.dataset.savedStatus!==undefined){
+              selEl.textContent=selEl.dataset.savedStatus;delete selEl.dataset.savedStatus;
+            }
           }
           const cursor=links.length?'pointer':'';
           const title=links.length?links.map(link=>link.kind==='sheet'?'Go to page '+link.page:link.target).join('\n').slice(0,300):'';

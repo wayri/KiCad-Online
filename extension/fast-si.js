@@ -1040,16 +1040,14 @@
       }
     }
 
-    // Also include aggressor segments lightly for spatial reference in non-hotspot modes
-    if (mode !== "hotspots") {
-      for (const seg of tdrSegs) {
-        profile.push({
-          start: seg.start, end: seg.end, layer: seg.layer,
-          widthMm: Math.max(seg.widthMm, 0.22),
-          stepResistanceOhm: 0, cumulativeStartOhm: maxVal * 0.08, cumulativeOhm: maxVal * 0.08,
-          siMeta: { kind: "aggressor", net: siResult.net, z0Ohm: seg.z0Ohm }
-        });
-      }
+    // Always include the selected aggressor net clearly for spatial reference across all overlay modes
+    for (const seg of tdrSegs) {
+      profile.push({
+        start: seg.start, end: seg.end, layer: seg.layer,
+        widthMm: Math.max(seg.widthMm, 0.22),
+        stepResistanceOhm: 0, cumulativeStartOhm: maxVal * 0.08, cumulativeOhm: maxVal * 0.08,
+        siMeta: { kind: "aggressor", net: siResult.net, z0Ohm: seg.z0Ohm }
+      });
     }
 
     const modeLabel = mode === "next" ? "NEXT" : mode === "fext" ? "FEXT" : mode === "field" ? "H-Rings & E-Field" : mode === "hotspots" ? "Hotspots" : "Crosstalk";

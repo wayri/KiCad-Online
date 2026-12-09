@@ -70,10 +70,19 @@
    }
    if(p.type==='arc'){
     if(corners){candidate(p.start,'endpoint',0);candidate(p.end,'endpoint',0);}
-    if(edges&&options.arcThrough){const arc=options.arcThrough(p.start,p.mid,p.end);if(arc)circle(arc,'arc edge',true);}continue;
+    if(options.arcThrough){
+     const arc=options.arcThrough(p.start,p.mid,p.end);
+     if(arc){
+      if(geometry&&options.circleCenters&&valid(arc))candidate(arc,'arc center',0);
+      if(edges)circle(arc,'arc edge',true);
+     }
+    }continue;
    }
    if((p.type==='circle'||p.type==='pad')&&valid(p)&&Number.isFinite(p.r)){if(edges)circle(p,'circle edge');continue;}
    const pts=(p.points||[p.start,p.end]).filter(valid),closed=p.type==='polygon'||p.type==='pad';
+   if(geometry&&options.circleCenters&&p.hole&&pts.length>=3){
+    candidate({x:pts.reduce((n,q)=>n+q.x,0)/pts.length,y:pts.reduce((n,q)=>n+q.y,0)/pts.length},'hole center',0);
+   }
    // Curved pad outlines are tessellated by the renderer. Their sample vertices
    // are not physical sharp corners; retain edge snapping without inventing them.
    if(corners&&!(p.kind==='pad'&&pts.length>4))for(const q of pts)candidate(q,closed?'corner':'endpoint',0);

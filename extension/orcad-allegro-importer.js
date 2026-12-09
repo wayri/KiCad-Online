@@ -430,7 +430,148 @@
     return { text: new TextDecoder("latin1").decode(data.subarray(off + 2, off + 2 + len)), end: off + 3 + len };
   }
 
-  function parseDsnPageStream(data, pageTitle) {
+  /**
+   * Parse embedded LibraryPart vector graphics & pin definitions from the .DSN `Cache` stream
+   * following OpenOrCadParser's StructLibraryPart / Prim* / StructSymbolPin binary specification.
+   */
+  function parseDsnCacheSymbols(cacheBytes) {
+    const map = new Map();
+    if (!cacheBytes || cacheBytes.length < 32) return map;
+    const dv = new DataView(cacheBytes.buffer, cacheBytes.byteOffset, cacheBytes.byteLength);
+    const primTypes = new Set([40, 41, 42, 43, 44, 45, 46, 47, 48, 87]);
+    const validCoord = (v) => Number.isFinite(v) && Math.abs(v) <= 10000;
+
+    for (let i = 0; i < cacheBytes.length - 16; i++) {
+      if (cacheBytes[i] !== 0xFF || cacheBytes[i + 1] !== 0xE4 || cacheBytes[i + 2] !== 0x5C || cacheBytes[i + 3] !== 0x39) continue;
+      const nameStr = readLenStr(cacheBytes, dv, i + 8);
+      if (!nameStr || !/\.(?:Normal|Convert)$/i.test(nameStr.text)) continue;
+      const key = nameStr.text;
+      if (map.has(key)) continue;
+      const srcStr = readLenStr(cacheBytes, dv, nameStr.end);
+      if (!srcStr) continue;
+      let p = srcStr.end + 4;
+      if (p + 2 > cacheBytes.length) continue;
+      const primCount = dv.getUint16(p, true);
+      p += 2;
+      if (primCount > 600) continue;
+
+      const prims = [];
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const trackPt = (x, y) => {
+        if (!validCoord(x) || !validCoord(y)) return;
+        if (x < minX) minX = x; if (y < minY) minY = y;
+        if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+      };
+
+      for (let k = 0; k < primCount && p < cacheBytes.length - 8; k++) {
+        // Scan forward up to 64 bytes for matching [type, type] primitive header
+        let found = false;
+        const limit = Math.min(cacheBytes.length - 8, p + 64);
+        for (let scan = p; scan < limit; scan++) {
+          const t = cacheBytes[scan];
+          if (t === cacheBytes[scan + 1] && primTypes.has(t)) {
+            p = scan;
+            found = true;
+            break;
+          }
+        }
+        if (!found) break;
+        const type = cacheBytes[p];
+        p += 2;
+        if (p + 8 > cacheBytes.length) break;
+        const byteLen = dv.getUint32(p, true);
+        if (byteLen < 8 || byteLen > 65536 || p + byteLen > cacheBytes.length) break;
+
+        if (type === 40 && byteLen >= 24) {
+          // Rect
+          const x1 = dv.getInt32(p + 8, true), y1 = dv.getInt32(p + 12, true);
+          const x2 = dv.getInt32(p + 16, true), y2 = dv.getInt32(p + 20, true);
+          const fillStyle = byteLen >= 36 ? dv.getUint32(p + 32, true) : 1;
+          if (validCoord(x1) && validCoord(y1) && validCoord(x2) && validCoord(y2)) {
+            prims.push({ type: "rect", x1, y1, x2, y2, filled: fillStyle === 0 });
+            trackPt(x1, y1); trackPt(x2, y2);
+          }
+        } else if (type === 41 && byteLen >= 24) {
+          // Line
+          const x1 = dv.getInt32(p + 8, true), y1 = dv.getInt32(p + 12, true);
+          const x2 = dv.getInt32(p + 16, true), y2 = dv.getInt32(p + 20, true);
+          if (validCoord(x1) && validCoord(y1) && validCoord(x2) && validCoord(y2)) {
+            prims.push({ type: "line", x1, y1, x2, y2 });
+            trackPt(x1, y1); trackPt(x2, y2);
+          }
+        } else if (type === 42 && byteLen >= 40) {
+          // Arc (bbox x1,y1,x2,y2 + startX,startY,endX,endY)
+          const x1 = dv.getInt32(p + 8, true), y1 = dv.getInt32(p + 12, true);
+          const x2 = dv.getInt32(p + 16, true), y2 = dv.getInt32(p + 20, true);
+          const sx = dv.getInt32(p + 24, true), sy = dv.getInt32(p + 28, true);
+          const ex = dv.getInt32(p + 32, true), ey = dv.getInt32(p + 36, true);
+          if (validCoord(x1) && validCoord(y1) && validCoord(x2) && validCoord(y2)) {
+            prims.push({ type: "arc", x1, y1, x2, y2, sx, sy, ex, ey });
+            trackPt(x1, y1); trackPt(x2, y2);
+          }
+        } else if (type === 43 && byteLen >= 24) {
+          // Ellipse / Circle
+          const x1 = dv.getInt32(p + 8, true), y1 = dv.getInt32(p + 12, true);
+          const x2 = dv.getInt32(p + 16, true), y2 = dv.getInt32(p + 20, true);
+          const fillStyle = byteLen >= 36 ? dv.getUint32(p + 32, true) : 1;
+          if (validCoord(x1) && validCoord(y1) && validCoord(x2) && validCoord(y2)) {
+            prims.push({ type: "ellipse", x1, y1, x2, y2, filled: fillStyle === 0 });
+            trackPt(x1, y1); trackPt(x2, y2);
+          }
+        } else if ((type === 44 || type === 45) && byteLen >= 18) {
+          // Polygon (44) or Polyline (45)
+          const ptsOff = type === 44 ? (byteLen >= 26 && dv.getUint16(p + 24, true) * 4 + 26 <= byteLen ? p + 24 : p + 16)
+            : (byteLen >= 18 && dv.getUint16(p + 16, true) * 4 + 18 <= byteLen ? p + 16 : p + 8);
+          const count = dv.getUint16(ptsOff, true);
+          if (count >= 2 && count <= 256 && ptsOff + 2 + count * 4 <= p + byteLen) {
+            const pts = [];
+            for (let pi = 0; pi < count; pi++) {
+              const px = dv.getInt16(ptsOff + 2 + pi * 4, true);
+              const py = dv.getInt16(ptsOff + 4 + pi * 4, true);
+              pts.push([px, py]);
+              trackPt(px, py);
+            }
+            prims.push({ type: type === 44 ? "polygon" : "polyline", pts });
+          }
+        }
+        p += byteLen;
+        if (p + 8 <= cacheBytes.length && cacheBytes[p] === 0xFF && cacheBytes[p + 1] === 0xE4 && cacheBytes[p + 2] === 0x5C && cacheBytes[p + 3] === 0x39) {
+          p += 8;
+        }
+      }
+
+      // Extract StructSymbolPin records immediately following the primitives
+      const pins = [];
+      const scanEnd = Math.min(cacheBytes.length - 32, p + 65536);
+      for (let q = p; q < scanEnd; q++) {
+        if (cacheBytes[q] !== 0xFF || cacheBytes[q + 1] !== 0xE4 || cacheBytes[q + 2] !== 0x5C || cacheBytes[q + 3] !== 0x39) continue;
+        // Stop if we reach the next LibraryPart header (.Normal / .Convert)
+        const maybeNext = readLenStr(cacheBytes, dv, q + 8);
+        if (maybeNext && /\.(?:Normal|Convert)$/i.test(maybeNext.text)) break;
+        const pre = q >= 9 ? cacheBytes[q - 9] : 0;
+        const pre2 = q >= 13 ? cacheBytes[q - 13] : 0;
+        if (pre !== 0x1a && pre !== 0x1b && pre2 !== 0x1a && pre2 !== 0x1b) continue;
+        if (!maybeNext || maybeNext.end + 18 > cacheBytes.length) continue;
+        const pp = maybeNext.end;
+        const sx = dv.getInt32(pp, true), sy = dv.getInt32(pp + 4, true);
+        const hx = dv.getInt32(pp + 8, true), hy = dv.getInt32(pp + 12, true);
+        if (validCoord(sx) && validCoord(sy) && validCoord(hx) && validCoord(hy)) {
+          pins.push({ name: maybeNext.text, sx, sy, hx, hy });
+          trackPt(sx, sy);
+        }
+      }
+
+      // OrCAD body bounding box W, H in 10-mil units (snapped to 10-unit grid)
+      const W = Number.isFinite(maxX) ? Math.max(10, Math.ceil(maxX / 10) * 10) : 20;
+      const H = Number.isFinite(maxY) ? Math.max(10, Math.ceil(maxY / 10) * 10) : 20;
+      if (prims.length || pins.length) {
+        map.set(key, { name: key, prims, pins, W, H, minX: Number.isFinite(minX) ? minX : 0, minY: Number.isFinite(minY) ? minY : 0, maxX: Number.isFinite(maxX) ? maxX : W, maxY: Number.isFinite(maxY) ? maxY : H });
+      }
+    }
+    return map;
+  }
+
+  function parseDsnPageStream(data, pageTitle, cacheSymbols = null) {
     const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
     const markers = [];
     for (let i = 4; i < data.length - 8; i++) {
@@ -513,11 +654,14 @@
         const sName = readLenStr(data, dv, m.off + 16);
         const base = sName.end;
         if (base + 16 > data.length) continue;
-        // OrCAD Capture stores bbox as (y1, x1, y2, x2, originX, originY) in 10-mil units!
+        // OrCAD Capture PlacedInstance: bbox (y1, x1, y2, x2) + origin (locX, locY) + rotMirror at base+17
         const y1u = dv.getInt16(base + 4, true);
         const x1u = dv.getInt16(base + 6, true);
         const y2u = dv.getInt16(base + 8, true);
         const x2u = dv.getInt16(base + 10, true);
+        const locXu = dv.getInt16(base + 12, true);
+        const locYu = dv.getInt16(base + 14, true);
+        const rotMirror = base + 17 < data.length ? data[base + 17] : 0;
         if (x1u < 0 || x2u < 0 || y1u < 0 || y2u < 0 || Math.abs(x2u - x1u) > 8000 || Math.abs(y2u - y1u) > 8000) continue;
         const x1 = Math.min(x1u, x2u) * ORCAD_UNIT_TO_MM, x2 = Math.max(x1u, x2u) * ORCAD_UNIT_TO_MM;
         const y1 = Math.min(y1u, y2u) * ORCAD_UNIT_TO_MM, y2 = Math.max(y1u, y2u) * ORCAD_UNIT_TO_MM;
@@ -542,7 +686,7 @@
           endMi++;
         }
         const blockEnd = endMi < markers.length ? markers[endMi].off : Math.min(data.length, m.off + 4096);
-        for (let off = base + 12; off < blockEnd - 4; off++) {
+        for (let off = base + 18; off < blockEnd - 4; off++) {
           const ls = readLenStr(data, dv, off);
           if (!ls) continue;
           const t = ls.text.trim();
@@ -557,62 +701,194 @@
         else if (seenRefs.has(ref)) ref = `${ref}_${++symSeq}`;
         seenRefs.add(ref);
 
-        // Compute symbol center & body inset slightly from pin tips so pins connect cleanly
-        const cx = (x1 + x2) * 0.5, cy = (y1 + y2) * 0.5;
-        let halfW = Math.max(1.27, (x2 - x1) * 0.5);
-        let halfH = Math.max(1.27, (y2 - y1) * 0.5);
-        if (pins.length) {
-          let hasLeft = false, hasRight = false, hasTop = false, hasBot = false;
-          for (const p of pins) {
-            if (p.absX <= x1 + 1.5) hasLeft = true;
-            if (p.absX >= x2 - 1.5) hasRight = true;
-            if (p.absY <= y1 + 1.5) hasTop = true;
-            if (p.absY >= y2 - 1.5) hasBot = true;
-          }
-          if ((hasLeft || hasRight) && halfW > 3.2) halfW = Math.max(1.27, halfW - 2.54);
-          if ((hasTop || hasBot) && halfH > 3.2) halfH = Math.max(1.27, halfH - 2.54);
-        }
-        const relPins = pins.map((p, idx) => {
-          const rx = p.absX - cx;
-          const ry = -(p.absY - cy); // KiCad lib_symbol space has +Y up
-          let rot = 0;
-          if (Math.abs(rx) >= Math.abs(ry)) rot = rx <= 0 ? 0 : 180;
-          else rot = ry <= 0 ? 90 : 270;
-          return { number: p.number || String(idx + 1), name: p.name || String(idx + 1), rx, ry, rot };
-        });
+        const cacheDef = cacheSymbols?.get(sName.text) || null;
+        if (cacheDef && (cacheDef.prims.length || cacheDef.pins.length)) {
+          // Verified exact OrCAD local -> page transform using (locX, locY, W, H, rot, mirror)
+          const rot = rotMirror & 0x03;
+          const mirrorX = (rotMirror & 0x04) !== 0;
+          const mirrorY = (rotMirror & 0x08) !== 0;
+          const W = cacheDef.W, H = cacheDef.H;
+          const xformPt = (lx, ly) => {
+            let x = mirrorX ? (W - lx) : lx;
+            let y = mirrorY ? (H - ly) : ly;
+            let wx, wy;
+            if (rot === 0) { wx = locXu + x; wy = locYu + y; }
+            else if (rot === 1) { wx = locXu + y; wy = locYu + W - x; }
+            else if (rot === 2) { wx = locXu + W - x; wy = locYu + H - y; }
+            else { wx = locXu + H - y; wy = locYu + x; }
+            return [wx * ORCAD_UNIT_TO_MM, wy * ORCAD_UNIT_TO_MM];
+          };
 
-        symbols.push({
-          ref,
-          value,
-          libId: `OrCAD:${cellName.replace(/[^A-Za-z0-9_.-]/g, "_")}_${++symSeq}`,
-          footprint: "",
-          partNumber: "",
-          x: cx, y: cy, angle: 0,
-          halfW, halfH,
-          pins: relPins
-        });
+          // Compute exact transformed body bounds for clean KiCad symbol center & Ref/Value placement
+          let bMinX = Infinity, bMinY = Infinity, bMaxX = -Infinity, bMaxY = -Infinity;
+          const trackB = (px, py) => {
+            if (px < bMinX) bMinX = px; if (py < bMinY) bMinY = py;
+            if (px > bMaxX) bMaxX = px; if (py > bMaxY) bMaxY = py;
+          };
+          const wPrims = [];
+          for (const pr of cacheDef.prims) {
+            if (pr.type === "line") {
+              const p1 = xformPt(pr.x1, pr.y1), p2 = xformPt(pr.x2, pr.y2);
+              trackB(p1[0], p1[1]); trackB(p2[0], p2[1]);
+              wPrims.push({ type: "line", p1, p2 });
+            } else if (pr.type === "rect") {
+              const p1 = xformPt(pr.x1, pr.y1), p2 = xformPt(pr.x2, pr.y2);
+              trackB(p1[0], p1[1]); trackB(p2[0], p2[1]);
+              wPrims.push({ type: "rect", p1, p2, filled: pr.filled });
+            } else if (pr.type === "ellipse") {
+              const p1 = xformPt(pr.x1, pr.y1), p2 = xformPt(pr.x2, pr.y2);
+              trackB(p1[0], p1[1]); trackB(p2[0], p2[1]);
+              wPrims.push({ type: "ellipse", p1, p2, filled: pr.filled });
+            } else if (pr.type === "arc") {
+              const p1 = xformPt(pr.x1, pr.y1), p2 = xformPt(pr.x2, pr.y2);
+              const sp = xformPt(pr.sx, pr.sy), ep = xformPt(pr.ex, pr.ey);
+              trackB(p1[0], p1[1]); trackB(p2[0], p2[1]);
+              wPrims.push({ type: "arc", p1, p2, sp, ep });
+            } else if (pr.type === "polygon" || pr.type === "polyline") {
+              const pts = pr.pts.map(([px, py]) => {
+                const wp = xformPt(px, py);
+                trackB(wp[0], wp[1]);
+                return wp;
+              });
+              wPrims.push({ type: pr.type, pts });
+            }
+          }
+          const wPins = cacheDef.pins.map((cp) => {
+            const s = xformPt(cp.sx, cp.sy), h = xformPt(cp.hx, cp.hy);
+            trackB(s[0], s[1]);
+            return { name: cp.name, s, h };
+          });
+          if (!Number.isFinite(bMinX)) { bMinX = x1; bMinY = y1; bMaxX = x2; bMaxY = y2; }
+          const cx = (bMinX + bMaxX) * 0.5, cy = (bMinY + bMaxY) * 0.5;
+          const halfW = Math.max(1.27, (bMaxX - bMinX) * 0.5);
+          const halfH = Math.max(1.27, (bMaxY - bMinY) * 0.5);
+
+          // Convert world primitives into KiCad lib_symbol local coordinates (+Y up)
+          const toLib = ([px, py]) => [px - cx, -(py - cy)];
+          const graphics = wPrims.map((pr) => {
+            if (pr.type === "line") return { type: "line", p1: toLib(pr.p1), p2: toLib(pr.p2) };
+            if (pr.type === "rect") return { type: "rect", p1: toLib(pr.p1), p2: toLib(pr.p2), filled: pr.filled };
+            if (pr.type === "ellipse") return { type: "ellipse", p1: toLib(pr.p1), p2: toLib(pr.p2), filled: pr.filled };
+            if (pr.type === "arc") return { type: "arc", p1: toLib(pr.p1), p2: toLib(pr.p2), sp: toLib(pr.sp), ep: toLib(pr.ep) };
+            return { type: pr.type, pts: pr.pts.map(toLib) };
+          });
+
+          // Match T0x10 placed pin numbers to exact transformed Cache pins
+          const usedPlaced = new Set();
+          const relPins = [];
+          const showPinNames = wPins.length > 2 && !/^(R|C|L|D|RES|CAP|BEAD|T POINT)/i.test(cellName);
+          for (let pi = 0; pi < wPins.length; pi++) {
+            const wp = wPins[pi];
+            let bestIdx = -1, bestDist = 3.2;
+            for (let j = 0; j < pins.length; j++) {
+              if (usedPlaced.has(j)) continue;
+              const d = Math.hypot(pins[j].absX - wp.h[0], pins[j].absY - wp.h[1]);
+              if (d < bestDist) { bestDist = d; bestIdx = j; }
+            }
+            let num = String(pi + 1);
+            if (bestIdx >= 0) { usedPlaced.add(bestIdx); num = pins[bestIdx].number || num; }
+            const [hx, hy] = toLib(wp.h);
+            const [sx, sy] = toLib(wp.s);
+            const dx = sx - hx, dy = sy - hy;
+            const len = Math.hypot(dx, dy);
+            let pinRot = 0;
+            if (len > 1e-4) {
+              if (Math.abs(dx) >= Math.abs(dy)) pinRot = dx >= 0 ? 0 : 180;
+              else pinRot = dy >= 0 ? 90 : 270;
+            }
+            relPins.push({ number: num, name: wp.name || num, rx: hx, ry: hy, rot: pinRot, len: Math.max(0, len) });
+          }
+          // Include any remaining unmatched T0x10 pins
+          for (let j = 0; j < pins.length; j++) {
+            if (usedPlaced.has(j)) continue;
+            const p = pins[j];
+            const rx = p.absX - cx, ry = -(p.absY - cy);
+            const pinRot = Math.abs(rx) >= Math.abs(ry) ? (rx <= 0 ? 0 : 180) : (ry <= 0 ? 90 : 270);
+            relPins.push({ number: p.number, name: p.name, rx, ry, rot: pinRot, len: 2.54 });
+          }
+
+          symbols.push({
+            ref,
+            value,
+            libId: `OrCAD:${cellName.replace(/[^A-Za-z0-9_.-]/g, "_")}_${++symSeq}`,
+            footprint: "",
+            partNumber: "",
+            x: cx, y: cy, angle: 0,
+            halfW, halfH,
+            graphics,
+            showPinNames,
+            pins: relPins
+          });
+        } else {
+          // Fallback box when Cache definition is absent
+          const cx = (x1 + x2) * 0.5, cy = (y1 + y2) * 0.5;
+          let halfW = Math.max(1.27, (x2 - x1) * 0.5);
+          let halfH = Math.max(1.27, (y2 - y1) * 0.5);
+          if (pins.length) {
+            let hasLeft = false, hasRight = false, hasTop = false, hasBot = false;
+            for (const p of pins) {
+              if (p.absX <= x1 + 1.5) hasLeft = true;
+              if (p.absX >= x2 - 1.5) hasRight = true;
+              if (p.absY <= y1 + 1.5) hasTop = true;
+              if (p.absY >= y2 - 1.5) hasBot = true;
+            }
+            if ((hasLeft || hasRight) && halfW > 3.2) halfW = Math.max(1.27, halfW - 2.54);
+            if ((hasTop || hasBot) && halfH > 3.2) halfH = Math.max(1.27, halfH - 2.54);
+          }
+          const relPins = pins.map((p, idx) => {
+            const rx = p.absX - cx;
+            const ry = -(p.absY - cy);
+            let rot = 0;
+            if (Math.abs(rx) >= Math.abs(ry)) rot = rx <= 0 ? 0 : 180;
+            else rot = ry <= 0 ? 90 : 270;
+            return { number: p.number || String(idx + 1), name: p.name || String(idx + 1), rx, ry, rot, len: 2.54 };
+          });
+
+          symbols.push({
+            ref,
+            value,
+            libId: `OrCAD:${cellName.replace(/[^A-Za-z0-9_.-]/g, "_")}_${++symSeq}`,
+            footprint: "",
+            partNumber: "",
+            x: cx, y: cy, angle: 0,
+            halfW, halfH,
+            pins: relPins
+          });
+        }
       } else if (m.type === 0x25 || m.type === 0x26) {
-        // Global Power (0x25) or Off-Page Connector (0x26)
-        // Layout after \0: u32 id, i16 y1, i16 x1, i16 y2, i16 x2, i16 pinX, i16 pinY
+        // Global Power (0x25) or Off-Page Connector (0x26) — exact StructGraphicInst layout:
+        // base+0: u32 dbId, base+4: i16 locY, base+6: i16 locX, base+8: i16 y2, base+10: i16 x2, base+12: i16 x1, base+14: i16 y1
         const sName = readLenStr(data, dv, m.off + 16);
         if (!sName) continue;
         const base = sName.end;
         if (base + 16 > data.length) continue;
-        const y1u = dv.getInt16(base + 4, true);
-        const x1u = dv.getInt16(base + 6, true);
-        const pinXu = dv.getInt16(base + 12, true);
-        const pinYu = dv.getInt16(base + 14, true);
-        const px = (pinXu > 0 && pinXu < 20000 ? pinXu : x1u) * ORCAD_UNIT_TO_MM;
-        const py = (pinYu > 0 && pinYu < 20000 ? pinYu : y1u) * ORCAD_UNIT_TO_MM;
+        const locYu = dv.getInt16(base + 4, true);
+        const locXu = dv.getInt16(base + 6, true);
+        const y2u = dv.getInt16(base + 8, true);
+        const x2u = dv.getInt16(base + 10, true);
+        const x1u = dv.getInt16(base + 12, true);
+        const y1u = dv.getInt16(base + 14, true);
+        if (locXu < 0 || locXu > 20000 || locYu < 0 || locYu > 20000) continue;
+        const px = locXu * ORCAD_UNIT_TO_MM;
+        const py = locYu * ORCAD_UNIT_TO_MM;
         const touchedNet = wirePointToNet.get(ptKey(px, py));
         const fallbackName = sName.text.replace(/_BAR$/i, "").replace(/^OFFPAGE.*$/i, "").trim();
         const labelName = touchedNet || fallbackName;
         if (!labelName) continue;
+        const midX = (x1u + x2u) * 0.5, midY = (y1u + y2u) * 0.5;
+        const dx = midX - locXu, dy = midY - locYu;
         if (m.type === 0x25) {
           const isGnd = /GND|VSS|EARTH/i.test(labelName) || /GND|EARTH/i.test(sName.text);
-          powerSymbols.push({ name: labelName, x: px, y: py, isGnd });
+          let angle = 0;
+          if (Math.abs(dx) > Math.abs(dy) + 1) {
+            angle = isGnd ? (dx > 0 ? 90 : 270) : (dx > 0 ? 270 : 90);
+          } else {
+            angle = isGnd ? (dy < -1 ? 180 : 0) : (dy > 1 ? 180 : 0);
+          }
+          powerSymbols.push({ name: labelName, x: px, y: py, isGnd, angle });
         } else {
-          const angle = /-L$/i.test(sName.text) ? 180 : 0;
+          // Point global_label flag outward away from the wire connection point
+          const angle = dx < -0.5 ? 180 : 0;
           labels.push({ name: labelName, x: px, y: py, angle, global: true });
         }
       }
@@ -638,10 +914,11 @@
     }
     pageStreams.sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
 
+    const cacheSymbols = parseDsnCacheSymbols(cfb.streams.get("Cache"));
     const parsedPages = [];
     for (const [streamName, data] of pageStreams) {
       const pageTitle = streamName.split("/").pop() || baseTitle;
-      const parsed = parseDsnPageStream(data, pageTitle);
+      const parsed = parseDsnPageStream(data, pageTitle, cacheSymbols);
       if (parsed && (parsed.symbols.length || parsed.wires.length || parsed.labels.length)) {
         parsedPages.push({ streamName, pageTitle, ...parsed });
       }
@@ -786,8 +1063,8 @@
       }
     }
     for (const sym of data.symbols) {
-      maxX = Math.max(maxX, sym.x + (sym.halfW || 8) + 20);
-      maxY = Math.max(maxY, sym.y + (sym.halfH || 8) + 20);
+      maxX = Math.max(maxX, sym.x + (sym.halfW || 8) + 35);
+      maxY = Math.max(maxY, sym.y + (sym.halfH || 8) + 35);
       if (libDefs.has(sym.libId)) continue;
       const pins = sym.pins?.length ? sym.pins : [{ number: "1", name: "1" }, { number: "2", name: "2" }];
       const hasExactPins = pins.some((p) => Number.isFinite(p.rx) && Number.isFinite(p.ry));
@@ -795,7 +1072,9 @@
       const halfH = Number.isFinite(sym.halfH) ? sym.halfH : Math.max(2.54, Math.ceil(pins.length / 2) * 2.54);
       const pinLines = pins.map((pin, idx) => {
         if (hasExactPins && Number.isFinite(pin.rx) && Number.isFinite(pin.ry)) {
-          return `        (pin passive line (at ${fmt(pin.rx)} ${fmt(pin.ry)} ${pin.rot || 0}) (length 2.54) (name ${q(pin.name || pin.number)} (effects (font (size 0.9 0.9)))) (number ${q(pin.number || String(idx + 1))} (effects (font (size 0.9 0.9)))))`;
+          const pLen = Number.isFinite(pin.len) ? pin.len : 2.54;
+          const hideName = sym.showPinNames === false ? " hide" : "";
+          return `        (pin passive line (at ${fmt(pin.rx)} ${fmt(pin.ry)} ${pin.rot || 0}) (length ${fmt(pLen)}) (name ${q(pin.name || pin.number)} (effects (font (size 0.9 0.9))${hideName})) (number ${q(pin.number || String(idx + 1))} (effects (font (size 0.9 0.9)))))`;
         }
         const left = idx % 2 === 0;
         const row = Math.floor(idx / 2);
@@ -804,13 +1083,44 @@
         const rot = left ? 0 : 180;
         return `        (pin passive line (at ${px} ${py} ${rot}) (length 2.54) (name ${q(pin.name || pin.number)} (effects (font (size 1.016 1.016)))) (number ${q(pin.number || String(idx + 1))} (effects (font (size 1.016 1.016)))))`;
       });
+      const gfxLines = [];
+      if (Array.isArray(sym.graphics) && sym.graphics.length) {
+        for (const g of sym.graphics) {
+          if (g.type === "line") {
+            gfxLines.push(`        (polyline (pts (xy ${fmt(g.p1[0])} ${fmt(g.p1[1])}) (xy ${fmt(g.p2[0])} ${fmt(g.p2[1])})) (stroke (width 0.254) (type default)) (fill (type none)))`);
+          } else if (g.type === "rect") {
+            gfxLines.push(`        (rectangle (start ${fmt(g.p1[0])} ${fmt(g.p1[1])}) (end ${fmt(g.p2[0])} ${fmt(g.p2[1])}) (stroke (width 0.254) (type default)) (fill (type ${g.filled ? "background" : "none"})))`);
+          } else if (g.type === "ellipse") {
+            const ecx = (g.p1[0] + g.p2[0]) * 0.5, ecy = (g.p1[1] + g.p2[1]) * 0.5;
+            const er = Math.max(0.254, (Math.abs(g.p2[0] - g.p1[0]) + Math.abs(g.p2[1] - g.p1[1])) * 0.25);
+            gfxLines.push(`        (circle (center ${fmt(ecx)} ${fmt(ecy)}) (radius ${fmt(er)}) (stroke (width 0.254) (type default)) (fill (type ${g.filled ? "background" : "none"})))`);
+          } else if (g.type === "arc") {
+            const acx = (g.p1[0] + g.p2[0]) * 0.5, acy = (g.p1[1] + g.p2[1]) * 0.5;
+            const rx = Math.max(0.254, Math.abs(g.p2[0] - g.p1[0]) * 0.5), ry = Math.max(0.254, Math.abs(g.p2[1] - g.p1[1]) * 0.5);
+            const a0 = Math.atan2(g.sp[1] - acy, g.sp[0] - acx), a1 = Math.atan2(g.ep[1] - acy, g.ep[0] - acx);
+            let da = a1 - a0;
+            if (da <= 0) da += Math.PI * 2;
+            const am = a0 + da * 0.5;
+            const mx = acx + Math.cos(am) * rx, my = acy + Math.sin(am) * ry;
+            gfxLines.push(`        (arc (start ${fmt(g.sp[0])} ${fmt(g.sp[1])}) (mid ${fmt(mx)} ${fmt(my)}) (end ${fmt(g.ep[0])} ${fmt(g.ep[1])}) (stroke (width 0.254) (type default)) (fill (type none)))`);
+          } else if ((g.type === "polygon" || g.type === "polyline") && g.pts?.length >= 2) {
+            const pts = g.type === "polygon" ? [...g.pts, g.pts[0]] : g.pts;
+            const ptsStr = pts.map(([x, y]) => `(xy ${fmt(x)} ${fmt(y)})`).join(" ");
+            gfxLines.push(`        (polyline (pts ${ptsStr}) (stroke (width 0.254) (type default)) (fill (type ${g.type === "polygon" ? "background" : "none"})))`);
+          }
+        }
+      }
+      if (!gfxLines.length) {
+        gfxLines.push(`        (rectangle (start ${fmt(-halfW)} ${fmt(halfH)}) (end ${fmt(halfW)} ${fmt(-halfH)}) (stroke (width 0.254) (type default)) (fill (type background)))`);
+      }
+      const pinNamesClause = sym.showPinNames === false ? " (pin_names (offset 0.5) hide)" : "";
       libDefs.set(sym.libId, [
-        `    (symbol ${q(sym.libId)} (in_bom yes) (on_board yes)`,
+        `    (symbol ${q(sym.libId)}${pinNamesClause} (in_bom yes) (on_board yes)`,
         `      (property "Reference" ${q(sym.ref.replace(/\d.*$/, "") || "U")} (at 0 ${fmt(halfH + 1.905)} 0) (effects (font (size 1.27 1.27))))`,
         `      (property "Value" ${q(sym.value || sym.libId)} (at 0 ${fmt(-(halfH + 1.905))} 0) (effects (font (size 1.27 1.27))))`,
         `      (property "Footprint" ${q(sym.footprint || "")} (at 0 0 0) (effects (font (size 1.27 1.27)) hide))`,
         `      (symbol ${q(sym.libId + "_0_1")}`,
-        `        (rectangle (start ${fmt(-halfW)} ${fmt(halfH)}) (end ${fmt(halfW)} ${fmt(-halfH)}) (stroke (width 0.254) (type default)) (fill (type background)))`,
+        ...gfxLines,
         `      )`,
         `      (symbol ${q(sym.libId + "_1_1")}`,
         ...pinLines,
@@ -849,10 +1159,12 @@
       const pid = ps.isGnd ? "power:GND" : "power:VCC";
       const pref = `#PWR${String(++pwrIdx).padStart(3, "0")}`;
       const puuid = detUuid(`pwr:${outPath}:${pwrIdx}:${ps.name}:${ps.x}:${ps.y}`);
-      const valY = ps.isGnd ? ps.y + 4.8 : ps.y - 3.2;
-      lines.push(`  (symbol (lib_id ${q(pid)}) (at ${fmt(ps.x)} ${fmt(ps.y)} 0) (unit 1) (in_bom no) (on_board yes) (dnp no) (uuid ${q(puuid)})`);
-      lines.push(`    (property "Reference" ${q(pref)} (at ${fmt(ps.x)} ${fmt(valY)} 0) (effects (font (size 1.016 1.016)) hide))`);
-      lines.push(`    (property "Value" ${q(ps.name)} (at ${fmt(ps.x)} ${fmt(valY)} 0) (effects (font (size 1.016 1.016))))`);
+      const pang = ps.angle || 0;
+      const valX = pang === 90 ? ps.x + (ps.isGnd ? 3.5 : -3.5) : pang === 270 ? ps.x + (ps.isGnd ? -3.5 : 3.5) : ps.x;
+      const valY = (pang === 90 || pang === 270) ? ps.y : (ps.isGnd ? (pang === 180 ? ps.y - 4.2 : ps.y + 4.5) : (pang === 180 ? ps.y + 3.2 : ps.y - 3.2));
+      lines.push(`  (symbol (lib_id ${q(pid)}) (at ${fmt(ps.x)} ${fmt(ps.y)} ${pang}) (unit 1) (in_bom no) (on_board yes) (dnp no) (uuid ${q(puuid)})`);
+      lines.push(`    (property "Reference" ${q(pref)} (at ${fmt(valX)} ${fmt(valY)} 0) (effects (font (size 1.016 1.016)) hide))`);
+      lines.push(`    (property "Value" ${q(ps.name)} (at ${fmt(valX)} ${fmt(valY)} 0) (effects (font (size 1.016 1.016))))`);
       lines.push(`    (pin "1" (uuid ${q(detUuid(`pwrpin:${puuid}:1`))}))`);
       lines.push(`    (instances (project ${q(data.title || "OrCAD")} (path ${q("/" + docUuid)} (reference ${q(pref)}) (unit 1))))`);
       lines.push(`  )`);

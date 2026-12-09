@@ -89,7 +89,14 @@ const STYLE = `
   .bar button{display:inline-flex;align-items:center;justify-content:center;gap:5px;background:transparent;border-color:transparent}.bar button:hover,.bar button[aria-expanded=true]{background:var(--button);border-color:var(--button-border)}.bar svg{width:15px;height:15px;flex-shrink:0}.view-select{max-width:105px;background:transparent}.bar .divider{width:1px;height:18px;background:var(--border);flex-shrink:0}
   label{display:flex;align-items:center;gap:7px;white-space:nowrap;color:var(--muted);font-size:11px}input{accent-color:var(--accent)}.visibility-options{position:absolute;right:10px;top:10px;z-index:6;width:min(260px,calc(100% - 20px));max-height:calc(100% - 20px);overflow:auto;padding:12px;background:var(--menu);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 24px #0004;display:grid;gap:12px}.visibility-options[hidden]{display:none}.visibility-options fieldset{min-width:0;margin:0;padding:0;border:0;display:grid;gap:9px}.visibility-options fieldset+fieldset{border-top:1px solid var(--border);padding-top:12px}.visibility-options legend{padding:0 0 8px;color:var(--muted);font-size:10px;font-weight:650;letter-spacing:.06em;text-transform:uppercase}.visibility-options select{min-width:0;width:130px;margin-left:auto}.visibility-options input{width:16px;height:16px;margin:0}.display-heading{display:flex;align-items:center;justify-content:space-between;font-weight:600}.display-heading button{min-height:24px;padding:1px 6px}.quality-help{margin:0;color:var(--muted);font-size:10px;line-height:1.5}
   .stage{position:relative;flex:1;min-height:0;overflow:hidden}.canvas{position:absolute;inset:0}.canvas canvas{display:block;width:100%;height:100%}
-  .hint{padding:4px 10px;color:var(--muted);background:var(--bar);font-size:10px;border-top:1px solid var(--border);flex-shrink:0}
+  .status-dock{display:flex;flex-direction:column;flex-shrink:0}.status-dock[hidden]{display:none}
+  .hint{display:flex;align-items:center;gap:8px;padding:4px 10px;color:var(--muted);background:var(--bar);font-size:10.5px;border-top:1px solid var(--border);flex-shrink:0;min-height:24px}
+  .hint-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hint-toggle{margin-left:auto;min-height:20px;height:20px;padding:0 6px;font-size:10px;line-height:1;background:transparent;border:1px solid transparent;color:var(--muted);border-radius:4px;flex-shrink:0}
+  .hint-toggle:hover{background:var(--button);border-color:var(--border);color:var(--ink)}
+  .status-restore-pill{position:absolute;left:10px;bottom:8px;z-index:5;min-height:22px;height:22px;padding:0 8px;font-size:10px;border-radius:999px;background:var(--panel);border:1px solid var(--border);color:var(--muted);box-shadow:0 3px 10px #0004;opacity:.88}
+  .status-restore-pill:hover{opacity:1;color:var(--ink);border-color:var(--accent)}
+  .status-restore-pill[hidden]{display:none}
   .inspector{position:absolute;right:12px;bottom:12px;width:min(280px,45%);max-height:50%;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:7px;padding:10px;box-shadow:0 8px 28px #0005}
   .inspector[hidden],.menu[hidden]{display:none}.inspector h2{font-size:13px;margin:0 0 6px;color:var(--accent)}.inspector dl{display:grid;grid-template-columns:auto 1fr;gap:3px 8px;margin:0}.inspector dt{color:var(--muted)}.inspector dd{margin:0;overflow-wrap:anywhere}
   .menu{position:absolute;z-index:4;display:grid;gap:3px;padding:5px;border:1px solid var(--border);border-radius:5px;background:var(--menu);box-shadow:0 7px 25px #0005}
@@ -192,14 +199,40 @@ export function mountBoard3D(container, source, options = {}) {
   const bar = document.createElement("div"); bar.className = "bar"; bar.setAttribute("part", "drawing-toolbar");
   const stage = document.createElement("div"); stage.className = "stage";
   const canvasHost = document.createElement("div"); canvasHost.className = "canvas";
+  const statusDock = document.createElement("div"); statusDock.className = "status-dock";
   const hint = document.createElement("div"); hint.className = "hint";
-  hint.textContent = "Drag to orbit · right-drag to pan · wheel to zoom · click to inspect";
+  const hintText = document.createElement("span"); hintText.className = "hint-text";
+  const defaultHintText = "Drag to orbit · right-drag to pan · wheel to zoom · click to inspect";
+  hintText.textContent = defaultHintText;
+  const hintToggle = document.createElement("button"); hintToggle.type = "button"; hintToggle.className = "hint-toggle";
+  hintToggle.textContent = "Hide ▾"; hintToggle.title = "Hide bottom status bar and rendering notes";
+  hint.append(hintText, hintToggle);
+  const statusRestorePill = document.createElement("button"); statusRestorePill.type = "button"; statusRestorePill.className = "status-restore-pill";
+  statusRestorePill.textContent = "Status ▴"; statusRestorePill.title = "Show bottom status bar"; statusRestorePill.hidden = true;
   const inspector = document.createElement("div"); inspector.className = "inspector"; inspector.hidden = true;
   const menu = document.createElement("div"); menu.className = "menu"; menu.hidden = true;
   const notice = document.createElement("div"); notice.className = "notice";
   notice.textContent = "Material preview · mask openings follow saved pad layer flags · footprint stand-ins where linked models are unavailable.";
-  const qualityNotice=document.createElement('div');qualityNotice.className='quality-notice';qualityNotice.hidden=true;qualityNotice.setAttribute('role','status');stage.append(qualityNotice);
-  stage.append(canvasHost, inspector, menu); shell.append(bar, stage, hint, notice); shadow.append(style, shell); container.append(host);
+  const qualityNotice=document.createElement('div');qualityNotice.className='quality-notice';qualityNotice.hidden=true;qualityNotice.setAttribute('role','status');stage.append(qualityNotice, statusRestorePill);
+  statusDock.append(hint, notice);
+  stage.append(canvasHost, inspector, menu); shell.append(bar, stage, statusDock); shadow.append(style, shell); container.append(host);
+  const statusHiddenKey = 'pocket-kivi:3d-status-hidden:v1';
+  let lastSelectionHint = '', lastProbeHint = '';
+  function updateContextHint(){
+    const text = lastProbeHint || lastSelectionHint || defaultHintText;
+    if(hintText.textContent !== text){ hintText.textContent = text; hintText.title = text; }
+  }
+  function setStatusHidden(hidden, persist = true){
+    const hide = Boolean(hidden);
+    statusDock.hidden = hide;
+    statusRestorePill.hidden = !hide;
+    if(hide && typeof diagDetails !== 'undefined') diagDetails.open = false;
+    if(persist){ try{ localStorage.setItem(statusHiddenKey, hide ? '1' : '0'); }catch{} }
+    if(typeof resize === 'function') requestAnimationFrame(()=>{ if(active) resize(); });
+  }
+  hintToggle.addEventListener('click', ()=>setStatusHidden(true, true));
+  statusRestorePill.addEventListener('click', ()=>setStatusHidden(false, true));
+  try{ if(localStorage.getItem(statusHiddenKey) === '1'){ statusDock.hidden = true; statusRestorePill.hidden = false; } }catch{}
 
   const title = document.createElement("strong"); title.className = "title"; title.textContent = "3D VIEW";
   const detail = document.createElement("span"); detail.className = "detail";
@@ -1147,6 +1180,42 @@ export function mountBoard3D(container, source, options = {}) {
   measurementHistory.onchange=()=>{const record=measurementSession.replay(measurementHistory.value);if(record){updateMeasurementPanel();options.onMeasurement?.(record);}};
   const escapeMeasurement=event=>{if(event.key==='Escape'&&measuring){event.preventDefault();event.stopPropagation();setMeasurementMode(false);measureButton.focus();}};
   shadow.addEventListener('keydown',escapeMeasurement);
+  // Lazily precompute center-snap targets for holes, drills, vias, and pads ONLY when Measure is used
+  let centerSnapTargets=null;
+  const centerSnapTmp=new THREE.Vector3();
+  function getCenterSnapTargets(){
+    if(centerSnapTargets)return centerSnapTargets;
+    centerSnapTargets=[];
+    const seen=new Set();
+    const pushTarget=(at,z,kind,priority)=>{
+      if(!Array.isArray(at)||!Number.isFinite(at[0])||!Number.isFinite(at[1]))return;
+      const [wx,wy]=world(at);
+      const k=`${Math.round(wx*200)}:${Math.round(wy*200)}:${Math.round(z*100)}:${kind}`;
+      if(seen.has(k))return;seen.add(k);
+      centerSnapTargets.push({wx,wy,z,kind,priority});
+    };
+    for(const via of board.vias||[]){
+      if(!via?.at)continue;
+      const span=copperPlan.viaSpans?.get(via.id);
+      const zTop=(copperPlan.byLayer?.get(span?.from||'F.Cu')?.z??top)+0.015;
+      const zBot=(copperPlan.byLayer?.get(span?.to||'B.Cu')?.z??bottom)-0.015;
+      pushTarget(via.at,zTop,'via center',0);
+      if(Math.abs(zTop-zBot)>0.05)pushTarget(via.at,zBot,'via center',0);
+    }
+    for(const pad of nativePads||[]){
+      if(!pad?.at)continue;
+      const hasDrill=(pad.drill>0)||(pad.drillWidth>0)||pad.nativeType==='np_thru_hole'||pad.nativeType==='thru_hole';
+      if(hasDrill){
+        pushTarget(pad.at,top+0.015,'hole center',0);
+        pushTarget(pad.at,bottom-0.015,'hole center',0);
+      }else{
+        const isBack=Array.isArray(pad.layers)&&pad.layers.length&&pad.layers.every(l=>String(l).startsWith('B.'));
+        const z=isBack?(bottom-0.015):(top+0.015);
+        pushTarget(pad.at,z,pad.shape==='circle'?'circle center':'pad center',1);
+      }
+    }
+    return centerSnapTargets;
+  }
   function measurementCategory(object){
     if(object===substrate)return 'board';
     return measurementCategories.get(object)||'models';
@@ -1155,7 +1224,7 @@ export function mountBoard3D(container, source, options = {}) {
     const rect=renderer.domElement.getBoundingClientRect();
     if(rect.width<=0||rect.height<=0)return null;
     const coords={x:event.clientX-rect.left,y:event.clientY-rect.top},mode=measurementSnap.value,filter=measurementFilter.value;
-    const tolerance=event.pointerType==='touch'?20:12;
+    const tolerance=event.pointerType==='touch'?20:14;
     camera.updateMatrixWorld();
     const visible=pickables.filter(item=>{for(let node=item;node;node=node.parent)if(!node.visible)return false;return true;});
     const cast=(x,y,objects=visible)=>{
@@ -1170,6 +1239,31 @@ export function mountBoard3D(container, source, options = {}) {
       const clip=new THREE.Vector4(p.x,p.y,p.z,1).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix);
       return clip.w>0?{x:(clip.x/clip.w+1)*rect.width/2,y:(1-clip.y/clip.w)*rect.height/2,z:clip.z/clip.w,w:clip.w}:null;
     };
+    // Priority snap to hole, via, circle, and pad centers
+    if(filter==='all'||filter==='board'){
+      const targets=getCenterSnapTargets();
+      let bestCenter=null,bestDist=tolerance,bestPri=Infinity;
+      const expTop=explode?.offset?.('F.Cu')||0,expBot=explode?.offset?.('B.Cu')||0;
+      for(let i=0;i<targets.length;i++){
+        const t=targets[i];
+        const zOff=t.z>=0?expTop:expBot;
+        centerSnapTmp.set(t.wx,t.wy,t.z+zOff);
+        const sc=project(centerSnapTmp);
+        if(!sc)continue;
+        const d=Math.hypot(sc.x-coords.x,sc.y-coords.y);
+        if(d<=tolerance&&(t.priority<bestPri||(t.priority===bestPri&&d<bestDist))){
+          bestCenter={point:centerSnapTmp.clone(),kind:t.kind,screen:sc,distance:d};
+          bestDist=d;bestPri=t.priority;
+        }
+      }
+      if(bestCenter){
+        const first=cast(bestCenter.screen.x,bestCenter.screen.y);
+        const camDist=camera.isOrthographicCamera?Infinity:measurementRay.ray.origin.distanceTo(bestCenter.point);
+        if(!first||first.object===substrate||first.distance+Math.max(.08,camDist*.002)>=camDist){
+          return {point:bestCenter.point,kind:bestCenter.kind,object:substrate,approximate:false,distance:bestCenter.distance};
+        }
+      }
+    }
     const processed=new Map();
     function snap(entry){
       if(!eligible(entry))return null;
@@ -1227,7 +1321,7 @@ export function mountBoard3D(container, source, options = {}) {
       measurementPreviewTimer=null;if(!measuring||!measurementPointer)return;
       measurementHover=measurementPoint(measurementPointer);
       const step=measurementSession.pending?'Choose the second point.':'Choose the first point.';
-      const target=measurementHover?.kind==='mesh vertex'?'Corner snapped':measurementHover?.kind==='mesh edge'?'Edge snapped':measurementHover?'Surface point':'Move over visible geometry';
+      const target=measurementHover?.kind==='hole center'?'Hole center snapped':measurementHover?.kind==='via center'?'Via center snapped':measurementHover?.kind==='circle center'?'Circle center snapped':measurementHover?.kind==='pad center'?'Pad center snapped':measurementHover?.kind==='mesh vertex'?'Corner snapped':measurementHover?.kind==='mesh edge'?'Edge snapped':measurementHover?'Surface point':'Move over visible geometry';
       measurementStatus.textContent=target+' · '+step;updateMeasurementGraphics();invalidate();
     },48);
   }
@@ -1237,7 +1331,7 @@ export function mountBoard3D(container, source, options = {}) {
     if(!hit){updateMeasurementPanel('No visible target. Try another point or change the geometry filter.');return;}
     measurementHover=hit;
     const result=measurementSession.add({x:hit.point.x+centerX,y:centerY-hit.point.y,z:hit.point.z,approximate:hit.approximate});
-    const target=hit.kind==='mesh vertex'?'Corner':hit.kind==='mesh edge'?'Edge':'Surface point';
+    const target=hit.kind==='hole center'?'Hole center':hit.kind==='via center'?'Via center':hit.kind==='circle center'?'Circle center':hit.kind==='pad center'?'Pad center':hit.kind==='mesh vertex'?'Corner':hit.kind==='mesh edge'?'Edge':'Surface point';
     updateMeasurementPanel(target+' selected. '+(measurementSession.pending?'Choose the second point.':'Measurement complete.'));
     if(result?.distance!==undefined)options.onMeasurement?.(result);
   }
@@ -1262,7 +1356,25 @@ export function mountBoard3D(container, source, options = {}) {
     netInspectionHelp.hidden=!netState.active;
     netInspectionHelp.textContent='Full net 3D reveals saved copper on all layers, including hidden layers, with '+(selectionDim?'translucent grey':'original-color')+' context. '+netState.warnings.slice(0,2).join(' ');
     netInspectionHelp.title=netState.warnings.join('\n');
-    hint.textContent=netState.active?'Full net 3D · '+netState.nets.join(', ')+' · '+netState.tracks+' track segments · '+netState.vias+' vias'+(netState.omitted?' · '+netState.omitted+' omitted (see Display)':''):'Drag to orbit · right-drag to pan · wheel to zoom · click to inspect';
+    const selRefs=Array.isArray(externalSelection.references)?externalSelection.references:(externalSelection.reference?[externalSelection.reference]:[]);
+    if(netState.active){
+      lastSelectionHint='Net · '+netState.nets.join(', ')+' · '+netState.tracks+' tracks · '+netState.vias+' vias'+(netState.omitted?' · '+netState.omitted+' omitted':'');
+    }else if(selRefs.length){
+      const firstComp=(board.components||[]).find(c=>c.reference===selRefs[0]);
+      if(firstComp){
+        const posStr=Array.isArray(firstComp.at)?`(${firstComp.at[0].toFixed(2)}, ${firstComp.at[1].toFixed(2)} mm)`:'';
+        const fpShort=firstComp.footprint?String(firstComp.footprint).split(':').pop():'';
+        const bits=[firstComp.reference,firstComp.value,fpShort,firstComp.layer||(firstComp.side==='back'?'B.Cu':'F.Cu'),posStr].filter(Boolean);
+        lastSelectionHint='Part · '+bits.join(' · ')+(selRefs.length>1?` (+${selRefs.length-1} more)`:'');
+      }else{
+        lastSelectionHint='Selected · '+selRefs.slice(0,4).join(', ')+(selRefs.length>4?` (+${selRefs.length-4})`:'');
+      }
+    }else if(netNames.size){
+      lastSelectionHint='Net · '+[...netNames].slice(0,4).join(', ')+(netNames.size>4?` (+${netNames.size-4})`:'');
+    }else{
+      lastSelectionHint='';
+    }
+    updateContextHint();
     if(netState.active){
       selectionGeometry.clear();footprintFocus.clear();
       selectionNotice.hidden=!netState.omitted;selectionNotice.style.display=netState.omitted?'block':'none';
@@ -1545,6 +1657,7 @@ export function mountBoard3D(container, source, options = {}) {
     traceSnapEvent=null;traceSnapLastKey='';
     const wasVisible=traceSnapGroup.visible;
     traceSnapGroup.visible=false;traceSnapHud.hidden=true;
+    if(lastProbeHint){lastProbeHint='';updateContextHint();}
     if(wasVisible)invalidate();
   }
   function buildTraceElevation(){
@@ -1559,11 +1672,20 @@ export function mountBoard3D(container, source, options = {}) {
     }
     tracePlotPill.hidden=false;
     tracePlotPill.setAttribute('aria-pressed',String(traceElevationEnabled));
+    const siMode=traceRouteMeta.siMode||null;
     const fieldMode=traceRouteMeta.fieldMode||(Number.isFinite(traceRouteMeta.dropCurrentA)&&traceRouteMeta.dropCurrentA>0?'drop':'resistance');
     const dropA=Number.isFinite(traceRouteMeta.dropCurrentA)&&traceRouteMeta.dropCurrentA>0?traceRouteMeta.dropCurrentA:1;
     const copperMmByLayer=new Map((traceRouteMeta.sections||[]).map(s=>[s.layer,Number.isFinite(s.copperThicknessMm)&&s.copperThicknessMm>0?s.copperThicknessMm:0.035]));
-    const plotHeightMm=Math.max(6,Math.min(18,(Number.isFinite(fittedRadius)?fittedRadius:50)*0.16));
+    const plotHeightMm=Math.max(5.5,Math.min(15,(Number.isFinite(fittedRadius)?fittedRadius:50)*0.13));
     const stepMetric=(step,atStart=false)=>{
+      if(siMode&&step.siMeta){
+        const sm=step.siMeta;
+        if(sm.kind==='aggressor')return 0;
+        if(siMode==='next')return Number.isFinite(sm.nextMv)?sm.nextMv:step.cumulativeOhm;
+        if(siMode==='fext')return Number.isFinite(sm.fextMv)?sm.fextMv:step.cumulativeOhm;
+        if(siMode==='tdr')return Number.isFinite(sm.mismatchOhm)?Math.abs(sm.mismatchOhm):step.cumulativeOhm;
+        return Number.isFinite(sm.totalMv)?sm.totalMv:step.cumulativeOhm;
+      }
       const startOhm=Number.isFinite(step.cumulativeStartOhm)?step.cumulativeStartOhm:Math.max(0,step.cumulativeOhm-step.stepResistanceOhm);
       const ohm=atStart?startOhm:step.cumulativeOhm;
       if(fieldMode==='drop')return ohm*dropA*1000;
@@ -1577,10 +1699,10 @@ export function mountBoard3D(container, source, options = {}) {
       }
       return ohm;
     };
-    let maxMetric=fieldMode==='drop'?totalR*dropA*1000:fieldMode==='resistance'?totalR:0;
-    if(fieldMode==='current-density'||fieldMode==='power-loss'){
+    let maxMetric=siMode?0:(fieldMode==='drop'?totalR*dropA*1000:fieldMode==='resistance'?totalR:0);
+    if(siMode||fieldMode==='current-density'||fieldMode==='power-loss'){
       for(const step of steps)if(!step.isZone)maxMetric=Math.max(maxMetric,stepMetric(step,false));
-      if(!(maxMetric>0))maxMetric=1;
+      if(!(maxMetric>0))maxMetric=totalR||1;
     }
     const curtainPos=[],curtainCol=[],topPos=[],topCol=[],tickPos=[];
     const rawSegs=[];
@@ -1596,11 +1718,15 @@ export function mountBoard3D(container, source, options = {}) {
       const [wx0,wy0]=world([sx,sy]),[wx1,wy1]=world([ex,ey]);
       const startOhm=Number.isFinite(step.cumulativeStartOhm)?step.cumulativeStartOhm:Math.max(0,step.cumulativeOhm-step.stepResistanceOhm);
       const endOhm=step.cumulativeOhm;
+      const isAggressor=Boolean(siMode&&step.siMeta?.kind==='aggressor');
       const m0=stepMetric(step,true),m1=stepMetric(step,false);
-      const f0=Math.max(0,Math.min(1,m0/maxMetric)),f1=Math.max(0,Math.min(1,m1/maxMetric));
+      const f0=isAggressor?0:Math.max(0,Math.min(1,m0/maxMetric));
+      const f1=isAggressor?0:Math.max(0,Math.min(1,m1/maxMetric));
       const topZ0=baseZ+f0*plotHeightMm,topZ1=baseZ+f1*plotHeightMm;
       const [r0,g0,b0]=traceColorAt(f0),[r1,g1,b1]=traceColorAt(f1);
-      if(traceElevationEnabled){
+      // In interference check modes, keep the selected aggressor net crisp & flat on the board
+      // and plot the 3D Z-height parameter curtain specifically on the victim nets (or TDR Z0).
+      if(traceElevationEnabled&&!isAggressor&&(f0>1e-3||f1>1e-3)){
         // Vertical ribbon curtain (2 triangles per trace step)
         curtainPos.push(wx0,wy0,baseZ, wx1,wy1,baseZ, wx1,wy1,topZ1,  wx0,wy0,baseZ, wx1,wy1,topZ1, wx0,wy0,topZ0);
         curtainCol.push(r0*.65,g0*.65,b0*.65, r1*.65,g1*.65,b1*.65, r1,g1,b1,  r0*.65,g0*.65,b0*.65, r1,g1,b1, r0,g0,b0);
@@ -1650,8 +1776,9 @@ export function mountBoard3D(container, source, options = {}) {
         }
       }
       // 2D->3D sculpted topographic mountain surface & iso-contours from the harmonic zone field
-      const zoneFields=Array.isArray(traceZoneFields)?traceZoneFields:[];
-      const zonePolys=Array.isArray(traceRouteMeta.zonePolygons)?traceRouteMeta.zonePolygons:[];
+      // (Skip coupling bridge quads in siMode so victim parameter curtains remain clean & unobstructed)
+      const zoneFields=siMode?[]:(Array.isArray(traceZoneFields)?traceZoneFields:[]);
+      const zonePolys=siMode?[]:(Array.isArray(traceRouteMeta.zonePolygons)?traceRouteMeta.zonePolygons:[]);
       if(zoneFields.length||zonePolys.length){
         const zMeshPos=[],zMeshCol=[],zSkirtPos=[],zSkirtCol=[],zIsoPos=[],zIsoFlatPos=[];
         const isoLevels=[0.125,0.25,0.375,0.5,0.625,0.75,0.875];
@@ -1930,6 +2057,8 @@ export function mountBoard3D(container, source, options = {}) {
         traceSnapHud.innerHTML=`<strong>${zf.net||traceRouteMeta?.net||'Zone'} · ${zf.layer} (Zone)</strong>`+
           `<div class="snap-row"><span class="snap-muted">Resistance</span><span>${resLabel} (${pct.toFixed(1)}%)</span></div>`+
           dropRow+fieldRow;
+        lastProbeHint=`Probe · ${zf.net||traceRouteMeta?.net||'Zone'} · ${zf.layer} (Zone) · ${resLabel} (${pct.toFixed(1)}%)`+(dropA?` · ${(ohm*dropA*1000).toFixed(2)} mV @ ${dropA.toPrecision(3)} A`:'')+((zf.fieldMode==='current-density'||zf.fieldMode==='power-loss')?` · ${(scVal*100).toFixed(0)}% peak`:'');
+        updateContextHint();
         traceSnapHud.hidden=false;
         snapProjA.set(wx,wy,topZ).project(camera);
         const sx=(snapProjA.x+1)*halfW,sy=(1-snapProjA.y)*halfH;
@@ -1971,11 +2100,13 @@ export function mountBoard3D(container, source, options = {}) {
           traceSnapHud.innerHTML=`<strong>${sm.net||bestSeg.net} · ${bestSeg.layer}</strong>`+
             `<div class="snap-row"><span class="snap-muted">Local Z₀</span><span>${Number(sm.z0Ohm||50).toFixed(2)} Ω</span></div>`+
             (Number.isFinite(sm.mismatchOhm)?`<div class="snap-row"><span class="snap-muted">ΔZ₀ Mismatch</span><span>${sm.mismatchOhm.toFixed(2)} Ω</span></div>`:'');
+          lastProbeHint=`Probe · ${sm.net||bestSeg.net} · ${bestSeg.layer} · Z₀ ${Number(sm.z0Ohm||50).toFixed(2)} Ω`+(Number.isFinite(sm.mismatchOhm)?` · ΔZ₀ ${sm.mismatchOhm.toFixed(2)} Ω`:'');
         }else{
           traceSnapHud.innerHTML=`<strong>Victim: ${sm.victimNet} · ${bestSeg.layer}</strong>`+
             `<div class="snap-row"><span class="snap-muted">NEXT</span><span>${sm.nextMv.toFixed(2)} mV (${sm.nextDb.toFixed(1)} dB)</span></div>`+
             `<div class="snap-row"><span class="snap-muted">FEXT</span><span>${sm.fextMv.toFixed(2)} mV (${sm.fextDb.toFixed(1)} dB)</span></div>`+
             `<div class="snap-row"><span class="snap-muted">Gap / Overlap</span><span>${sm.gapMm.toFixed(3)} mm · ${sm.overlapMm.toFixed(1)} mm (${sm.pass3W?'3W OK':'3W!'})</span></div>`;
+          lastProbeHint=`Probe · Victim ${sm.victimNet} · ${bestSeg.layer} · NEXT ${sm.nextMv.toFixed(2)} mV (${sm.nextDb.toFixed(1)} dB) · FEXT ${sm.fextMv.toFixed(2)} mV · gap ${sm.gapMm.toFixed(3)} mm`;
         }
       }else{
         const resLabel=ohm>=1?`${ohm.toFixed(3)} Ω`:`${(ohm*1000).toFixed(2)} mΩ`;
@@ -1984,7 +2115,9 @@ export function mountBoard3D(container, source, options = {}) {
           `<div class="snap-row"><span class="snap-muted">Distance</span><span>${distMm.toFixed(2)} / ${bestSeg.totalDist.toFixed(2)} mm</span></div>`+
           `<div class="snap-row"><span class="snap-muted">Resistance</span><span>${resLabel} (${pct.toFixed(1)}%)</span></div>`+
           dropRow;
+        lastProbeHint=`Probe · ${bestSeg.net||'Trace'} · ${bestSeg.layer} · ${distMm.toFixed(2)} mm · ${resLabel} (${pct.toFixed(1)}%)`+(bestSeg.dropA?` · ${(ohm*bestSeg.dropA*1000).toFixed(2)} mV @ ${bestSeg.dropA.toPrecision(3)} A`:'');
       }
+      updateContextHint();
       traceSnapHud.hidden=false;
       snapProjA.set(wx,wy,topZ).project(camera);
       const sx=(snapProjA.x+1)*halfW,sy=(1-snapProjA.y)*halfH;
@@ -2730,11 +2863,11 @@ export function mountBoard3D(container, source, options = {}) {
     const resultsActive=traceResistanceOverlays.length>0||Boolean(analysisOverlay)||siFieldGroup.visible||traceElevationGroup.visible;
     const motionPreview=moving&&!wheelPreview&&!xrayActive&&!resultsActive&&selectionDim&&netInspection.group.visible&&denseContext();
     const xrayOrResultsMoving=moving&&(xrayActive||resultsActive||(selectionDim&&netInspection.group.visible));
-    // Always hide heavy 3D STEP/WRL parts and silkscreen while orbiting/panning/zooming
-    // with Fast PI / Fast SI / Trace Drop results active so navigation stays 60+ FPS.
-    const hidePartsForMotion=xrayNetMoving||(moving&&resultsActive)||(xrayOrResultsMoving&&denseContext());
-    const hideSilkForWheel=moving&&(resultsActive||(wheelPreview&&denseContext()&&(xrayActive||(selectionDim&&netInspection.group.visible))));
-    const hideBgCopperForWheel=moving&&wheelPreview&&denseContext()&&!xrayActive&&(resultsActive||(selectionDim&&netInspection.group.visible));
+    // Hide only heavy 3D STEP/WRL parts during dense motion so navigation stays 60+ FPS;
+    // NEVER hide board copper or silkscreen during resultsActive scroll/pan (prevents board/results flashing dark).
+    const hidePartsForMotion=xrayNetMoving||(moving&&resultsActive&&denseContext())||(xrayOrResultsMoving&&denseContext());
+    const hideSilkForWheel=moving&&!resultsActive&&wheelPreview&&denseContext()&&(xrayActive||(selectionDim&&netInspection.group.visible));
+    const hideBgCopperForWheel=false;
     const quickZoom=moving&&wheelPreview&&graphics.constrained&&(denseContext()||netInspection.group.visible);
     // Avoid dynamic setPixelRatio() swapchain reallocations on desktop GPUs during zoom;
     // only downscale on constrained GPUs.

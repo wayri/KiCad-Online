@@ -341,7 +341,7 @@ document.addEventListener('dragover',e=>{if([...e.dataTransfer?.types||[]].inclu
 window.addEventListener('message',e=>{if(e.origin!==location.origin)return;const primary=$('primaryViewer').contentWindow,secondary=$('secondaryViewer').contentWindow,simWin=$('simulationViewer')?.contentWindow;
  if(simWin&&e.source===simWin){
   const m=e.data;
-  if(m?.type==='kicad-review:close-simulation'){showSimulationFrame(false);const f=$('primaryFile').value||'';const target=simulationReturnMode&&simulationReturnMode!=='simulation'?simulationReturnMode:(isPcbPath(f)?'layout':'schematic');if(target==='project'){openProject();return;}if(target==='split'){currentMode='split';updateHeaderState(f);return;}switchMode(target);return;}
+  if(m?.type==='kicad-review:close-simulation'){showSimulationFrame(false);const f=$('primaryFile').value||'';const target=simulationReturnMode&&simulationReturnMode!=='simulation'?simulationReturnMode:(isPcbPath(f)?'layout':'schematic');if(target==='project'){openProject();return;}if(target==='split'){currentMode='split';updateHeaderState(f);return;}switchLocalView(target);return;}
   if(m?.type==='kicad-review:probe-simulation'&&active){
    showSimulationFrame(false);
    const target=m.file&&active.paths.has(m.file)?m.file:findProjectDrawing(false)||findProjectDrawing(true);
