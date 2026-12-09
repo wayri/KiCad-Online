@@ -11,7 +11,7 @@ KEY FEATURES
 • BoM, Assembly, Gerbers & 3D: Grouped BoM tables with variant/DNP filtering and CSV export, Gerber and drill inspection, saved ERC/DRC and simulation viewer, and experimental Fast PI DC screening.
 • PrintView Drawing Sheets: Build multi-sheet mechanical/assembly drawings (Modern or KiCad title block) with copper-hidden orthographic views, auto/snapped dimensions, notes, paginated BoM tables, direct Print (Ctrl+P), and PDF/SVG/JSON export.
 
-WHAT'S NEW IN 0.60.20
+WHAT'S NEW IN 0.68.20
 • #1 Large-Board Speed & Memory (Chrome 159 Benchmark): Ready in 2,547 ms on the 42 MiB / 205k-primitive Berkeley Lab Marble PCB (beating Prism, KiCad WebView, HuaQiu, and KiCanvas), 5.7 ms median wheel-to-frame latency, and 240.1 MiB JS heap (2.8x–3.9x smaller than all peers).
 • OrCAD / Allegro & PSpice Support (Experimental): Native browser parsing of OrCAD Capture .DSN schematics (real embedded Cache vector symbols, pins, globals, and off-page connectors across all sheets), Allegro .BRD layouts with schematic-to-board cross-probing, and PSpice simulation data — locally or directly from Google Drive and GitHub without API setup.
 • Fast DC Drop & Fast Interference Check: Smooth harmonic voltage-drop and current-density heatmaps with directional flow arrows across copper zones, sculpted 3D topographic terrain with Marching-Squares contours and live hover probing, continuous Gaussian-falloff 3D crosstalk halos, and parameter-driven 3D victim curtains (NEXT, FEXT, Total, TDR Z0).
