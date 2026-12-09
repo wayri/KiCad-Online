@@ -228,7 +228,7 @@
    };
   }
 
-  let standaloneTopBar=null,standaloneBrandCluster=null,standaloneActionCluster=null,standaloneProjectName=null,standaloneSearchSlot=null;
+  let standaloneTopBar=null,standaloneBrandCluster=null,standaloneNavCluster=null,standaloneActionCluster=null,standaloneProjectName=null,standaloneSearchSlot=null;
   if(!embeddedHeader&&fullWorkspace){
    standaloneTopBar=create('header','standalone-top-bar');
    standaloneTopBar.id='standaloneTopBar';
@@ -239,7 +239,7 @@
    standaloneProjectName.id='standaloneProjectName';
    standaloneProjectName.setAttribute('aria-label','Active project');
    standaloneBrandCluster.append(brand,standaloneProjectName);
-   const standaloneNavCluster=create('div','standalone-nav-cluster');
+   standaloneNavCluster=create('div','standalone-nav-cluster');
    standaloneNavCluster.append(viewNavigation);
    standaloneSearchSlot=create('div','standalone-search-slot');
    standaloneActionCluster=create('div','standalone-action-cluster');
@@ -256,13 +256,44 @@
    const params=new URLSearchParams(host.KiCadVSCodeContext?.search||host.location?.search||'');
    const rawFile=activeSheet||params.get('file')||'Project';
    const baseFile=rawFile.split('/').at(-1)||'';
-   const stem=baseFile.replace(/\.(?:kicad_(?:pcb|sch|pro)|prjpcb|schdoc|pcbdoc|pro|sch|brd)$/i,'')||'Project';
-   if(standaloneProjectName.textContent!==stem)standaloneProjectName.textContent=stem;
+   const stem=baseFile.replace(/\.(?:kicad_(?:pcb|sch|pro)|prjpcb|schdoc|pcbdoc|opj|dsn|edf|alg|mcm|pro|sch|brd)$/i,'')||'Project';
+   standaloneProjectName._marqueeName=stem;
+   standaloneProjectName._marqueeFile=baseFile&&baseFile!==stem?baseFile:'';
+   if(standaloneProjectName.dataset?.marqueeActive!=='true'&&standaloneProjectName.textContent!==stem){
+    standaloneProjectName.textContent=stem;
+   }
    if(standaloneProjectName.dataset){
     if(baseFile&&baseFile!==stem)standaloneProjectName.dataset.activeFile=baseFile;
     else delete standaloneProjectName.dataset.activeFile;
    }
    standaloneProjectName.title=rawFile?`${stem} · ${rawFile}`:stem;
+   if(!standaloneProjectName._marqueeBound){
+    standaloneProjectName._marqueeBound=true;
+    standaloneProjectName.addEventListener?.('pointerenter',()=>{
+     if(standaloneProjectName.scrollWidth<=standaloneProjectName.clientWidth+2)return;
+     const nm=standaloneProjectName._marqueeName||'',fl=standaloneProjectName._marqueeFile||'';
+     const mk=(clone)=>{
+      const s=doc.createElement('span');
+      s.className='marquee-copy';
+      if(clone)s.setAttribute('aria-hidden','true');
+      s.append(doc.createTextNode(nm));
+      if(fl){const sub=doc.createElement('span');sub.className='marquee-copy-file';sub.textContent=' · '+fl;s.append(sub);}
+      return s;
+     };
+     const track=doc.createElement('span');
+     track.className='marquee-track';
+     track.append(mk(false),mk(true));
+     const sec=Math.max(4.5,Math.min(24,(standaloneProjectName.scrollWidth+36)/45));
+     standaloneProjectName.style?.setProperty?.('--marquee-duration',sec.toFixed(2)+'s');
+     if(standaloneProjectName.dataset)standaloneProjectName.dataset.marqueeActive='true';
+     standaloneProjectName.replaceChildren(track);
+    });
+    standaloneProjectName.addEventListener?.('pointerleave',()=>{
+     if(standaloneProjectName.dataset?.marqueeActive!=='true')return;
+     delete standaloneProjectName.dataset.marqueeActive;
+     standaloneProjectName.textContent=standaloneProjectName._marqueeName||'';
+    });
+   }
   }
 
   function syncViewNavigation(){const mode=doc.getElementById('mode3d'),board=Boolean(mode&&!mode.hidden),three=mode?.getAttribute('aria-pressed')==='true';for(const [key,node]of viewButtons){const target=key==='3d'?mode:key==='simulation'?doc.getElementById('openSavedReports'):key==='analytics'?doc.getElementById('openProjectAnalytics'):null;node.disabled=key==='3d'?!board||Boolean(mode.disabled):key==='analytics'?!target||target.disabled:target?target.disabled:false;if(key==='analytics')continue;const active=key===(three?'3d':board?'layout':'schematic');if(node.getAttribute('aria-pressed')!==String(active))node.setAttribute('aria-pressed',String(active));}}
@@ -506,7 +537,7 @@
    const openFastSILayout=create('button','','Open Layout');openFastSILayout.type='button';
    openFastSILayout.setAttribute('data-icon','board');
    openFastSILayout.onclick=()=>doc.getElementById('viewOppositeDrawing')?.click();
-   fastSILayoutNotice.append(create('p','hint','Fast SI & Crosstalk uses saved PCB copper. Open the Layout or 3D view to inspect coupled traces and hotspots.'),openFastSILayout);
+   fastSILayoutNotice.append(create('p','hint','Fast Interference Check uses saved PCB copper. Open the Layout or 3D view to inspect coupled traces and hotspots.'),openFastSILayout);
    // Move Explorer sub-panes into Right Side Panel
    const explorerDefs=[
     ['parts','Parts','parts','partsPane'],
@@ -568,7 +599,7 @@
     [['inspect','Inspect','inspect'],['explorer','Explorer','explorer'],['layers','Layers','layers']],
     [['impedance','Trace impedance','calculator']],
     [['comments','Comments','comment']],
-    [['power','Fast DC drop','power'],['si','Fast SI & Crosstalk','fast-si']]
+    [['power','Fast DC drop','power'],['si','Fast Interference Check','fast-si']]
    ];
    const tabButtons=new Map();
    let activeTab='inspect';
@@ -825,7 +856,7 @@
       const search=projectSearch||drawingSearch;
       if(search&&search.parentNode!==standaloneSearchSlot)move(search,standaloneSearchSlot);
       const dashBtn=doc.getElementById('openProjectDashboard');
-      if(dashBtn&&dashBtn.parentNode!==standaloneBrandCluster)move(dashBtn,standaloneBrandCluster,standaloneProjectName);
+      if(dashBtn&&standaloneNavCluster&&dashBtn.parentNode!==standaloneNavCluster)move(dashBtn,standaloneNavCluster,viewNavigation);
       const altBadge=doc.getElementById('altiumExperimentalBadge');
       if(altBadge&&altBadge.parentNode!==standaloneBrandCluster)move(altBadge,standaloneBrandCluster);
       const themeBtn=doc.getElementById('themeButton');

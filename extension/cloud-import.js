@@ -193,7 +193,37 @@
       const origins = [target.origin, ...(target.fallbackOrigin ? [target.fallbackOrigin] : [])];
       await requestPermission(origins);
     }
+    const useBackgroundFetch = fetchImpl === root.fetch && typeof root.chrome?.runtime?.sendMessage === "function";
+    const decodeBase64 = (b64) => {
+      const bin = atob(b64 || "");
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    };
     const doFetch = async (url) => {
+      if (useBackgroundFetch) {
+        const res = await new Promise((resolve, reject) => {
+          root.chrome.runtime.sendMessage({ type: "dashboard-cloud-fetch", url }, (reply) => {
+            const err = root.chrome.runtime.lastError;
+            if (err) { reject(Error(err.message || "Extension background fetch failed.")); return; }
+            if (!reply || reply.ok === false) { reject(Error(reply?.error || "Cloud download failed.")); return; }
+            resolve(reply.result || reply);
+          });
+        });
+        const data = res && res.chunked && root.KiCadChunkedReplies?.read
+          ? await root.KiCadChunkedReplies.read(res, (msg) => new Promise((resolve, reject) => {
+              root.chrome.runtime.sendMessage(msg, (r) => root.chrome.runtime.lastError ? reject(Error(root.chrome.runtime.lastError.message)) : resolve(r?.result || r));
+            }))
+          : res;
+        const bytes = decodeBase64(data.base64);
+        if (bytes.byteLength > MAX_CLOUD_BYTES) throw Error("Cloud file exceeds the 512 MiB viewer limit.");
+        const cd = data.contentDisposition || "";
+        const ct = data.contentType || "";
+        return {
+          bytes,
+          headers: { get: (k) => { const lk = String(k || "").toLowerCase(); return lk === "content-disposition" ? cd : lk === "content-type" ? ct : ""; } }
+        };
+      }
       const resp = await fetchImpl(url, { credentials: "omit", redirect: "follow" });
       if (!resp.ok) throw Error(`Cloud download failed (HTTP ${resp.status}). Ensure the link is shared publicly ("Anyone with the link").`);
       const buf = await resp.arrayBuffer();

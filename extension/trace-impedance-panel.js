@@ -583,7 +583,7 @@
       piBox.append(controlsRow, kpiStrip);
       const hasAreaOrMulti = (path.tracks || 0) > 1 || Boolean(path.zonePolygons?.length);
       if (onFastPI && hasAreaOrMulti) {
-        const fullPiBtn = make("button", path.zonePolygons?.length ? "Expand Full Net Fast PI (2D/3D Plane)" : "Expand Full Net Fast PI");
+        const fullPiBtn = make("button", path.zonePolygons?.length ? "Expand Full Net Fast DC Drop (2D/3D Plane)" : "Expand Full Net Fast DC Drop");
         fullPiBtn.type = "button";
         fullPiBtn.className = "trace-pi-inplace-btn";
         fullPiBtn.onclick = async () => {
@@ -647,8 +647,8 @@
       chart.className = "trace-impedance-drop-chart";
       if (onFastPI) {
         chart.type = "button";
-        chart.setAttribute("aria-label", "Open Fast PI using the selected current for " + path.net);
-        chart.title = "Open Fast PI using the selected current";
+        chart.setAttribute("aria-label", "Open Fast DC drop using the selected current for " + path.net);
+        chart.title = "Open Fast DC drop using the selected current";
       }
       const figure = make("div"), currentAxis = make("div"), voltageAxis = make("div");
       figure.className = "trace-impedance-drop-figure";
@@ -656,7 +656,7 @@
       voltageAxis.className = "trace-impedance-drop-voltage";
       const maxField = field("Maximum current (A)", maxInput);
       const sliderField = field("Current", slider);
-      const fastPIButton = onFastPI ? action("Open Fast PI", launchFastPI) : null;
+      const fastPIButton = onFastPI ? action("Open Fast DC drop", launchFastPI) : null;
       let launching = false;
       sliderField.className = "trace-impedance-drop-slider";
       point.setAttribute("aria-hidden", "true");
@@ -810,7 +810,7 @@
         try {
           await onFastPI({route: path, currentA: amps, assumptions});
         } catch (error) {
-          launchStatus.textContent = error?.message || "Fast PI could not be opened.";
+          launchStatus.textContent = error?.message || "Fast DC drop could not be opened.";
           launchStatus.hidden = false;
         } finally {
           launching = false;
@@ -851,9 +851,9 @@
       if (onFastSI && path.net) {
         const headRow = make("div");
         headRow.className = "trace-impedance-card-head";
-        const siBtn = action("SI & Crosstalk", () => onFastSI(path.net));
+        const siBtn = action("Interference check", () => onFastSI(path.net));
         siBtn.className = "trace-impedance-si-btn";
-        siBtn.title = "Open Fast SI & Crosstalk for " + path.net;
+        siBtn.title = "Open Fast Interference Check for " + path.net;
         headRow.append(make("h3", path.net), siBtn);
         card.append(headRow, scopeNote);
       } else {

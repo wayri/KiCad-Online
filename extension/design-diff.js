@@ -506,7 +506,7 @@
     let total = 0;
     for (const file of files) {
       if (!file || typeof file.path !== "string" || typeof file.content !== "string" ||
-        !/(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc))$/i.test(file.path) || paths.has(file.path)) {
+        !/(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc|dsn|edf|alg|mcm))$/i.test(file.path) || paths.has(file.path)) {
         throw new Error("Invalid or duplicate KiCad file entry.");
       }
       paths.add(file.path);

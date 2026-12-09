@@ -203,7 +203,7 @@ test("pad-to-pad voltage drop stays interactive and hands Fast PI the selected l
   const inlineCurrent = plot.find(node => node.attributes["aria-label"] === "Analysis current (A)");
   assert.ok(inlineCurrent);
   assert.equal(Number(inlineCurrent.value), 1.12);
-  const fastPiBtn = plot.find(node => node.textContent === "Open Fast PI");
+  const fastPiBtn = plot.find(node => node.textContent === "Open Fast DC drop");
   await fastPiBtn.onclick();
   assert.equal(handedOff[0].currentA, 1.12);
   chart.onkeydown({key: "Home", preventDefault() {}});

@@ -1498,9 +1498,11 @@
     };
   }
 
-  function resistanceSurfaces(route){
+  function resistanceSurfaces(route,options={}){
     const steps=route?.resistanceProfile;
     if(!Array.isArray(steps)||steps.length>maxProfileSteps||!positive(route.resistanceOhm))return [];
+    const fastPreview=Boolean(options&&options.fastPreview);
+    route._zoneFields=[];
     const fieldMode=route.fieldMode||(positive(route.dropCurrentA)?'drop':'resistance');
     const dropCurrentA=positive(route.dropCurrentA)?route.dropCurrentA:1;
     const copperMmByLayer=new Map((route.sections||[]).map(s=>[s.layer,positive(s.copperThicknessMm)?s.copperThicknessMm:0.035]));
@@ -1671,13 +1673,14 @@
     const solveZoneHarmonic=(zp,minX,minY,maxX,maxY,sx,sy,ex,ey,zStart,zEnd)=>{
       const spanX=maxX-minX,spanY=maxY-minY;
       const aspect=spanX/Math.max(1e-6,spanY);
+      const targetCells=fastPreview?900:5400,maxDim=fastPreview?40:96,minDim=fastPreview?16:24;
       let cols,rows;
       if(aspect>=1){
-        cols=Math.max(24,Math.min(96,Math.round(Math.sqrt(5400*aspect))));
-        rows=Math.max(20,Math.min(96,Math.round(cols/aspect)));
+        cols=Math.max(minDim,Math.min(maxDim,Math.round(Math.sqrt(targetCells*aspect))));
+        rows=Math.max(14,Math.min(maxDim,Math.round(cols/aspect)));
       }else{
-        rows=Math.max(24,Math.min(96,Math.round(Math.sqrt(5400/aspect))));
-        cols=Math.max(20,Math.min(96,Math.round(rows*aspect)));
+        rows=Math.max(minDim,Math.min(maxDim,Math.round(Math.sqrt(targetCells/aspect))));
+        cols=Math.max(14,Math.min(maxDim,Math.round(rows*aspect)));
       }
       const dx=spanX/cols,dy=spanY/rows;
       const mask=rasterizePolyScanline(zp.points,cols,rows,minX,minY,dx,dy);
@@ -1734,7 +1737,7 @@
       // Build compact list of free interior cells for fast SOR iteration
       const freeCells=[];
       for(let i=0;i<mask.length;i++)if(mask[i]&&!fixed[i])freeCells.push(i);
-      const omega=1.72,iters=Math.min(110,Math.max(60,Math.round(Math.max(cols,rows)*1.25)));
+      const omega=1.72,iters=fastPreview?28:Math.min(110,Math.max(60,Math.round(Math.max(cols,rows)*1.25)));
       const invDx2=1/(dx*dx),invDy2=1/(dy*dy);
       for(let it=0;it<iters;it++){
         for(let k=0;k<freeCells.length;k++){
@@ -1803,8 +1806,21 @@
       nz.sort((a,b)=>a-b);
       const jRef=nz.length?nz[Math.min(nz.length-1,Math.floor(nz.length*0.96))]:1;
       const scalar=new Float32Array(cols*rows);
-      const fStart=Math.max(0,Math.min(1,zStart/Math.max(1e-12,route.resistanceOhm)));
-      const fEnd=Math.max(0,Math.min(1,zEnd/Math.max(1e-12,route.resistanceOhm)));
+      const rawStart=Math.max(0,Math.min(1,zStart/Math.max(1e-12,route.resistanceOhm)));
+      const rawEnd=Math.max(0,Math.min(1,zEnd/Math.max(1e-12,route.resistanceOhm)));
+      // When a wide copper plane carries a small fraction of total route resistance (e.g. fed by thin
+      // lead-in traces), expand its visual ramp around its route midpoint so the least-resistance
+      // voltage-drop gradient across the plane remains vivid instead of collapsing to one flat color.
+      let fStart=rawStart,fEnd=rawEnd;
+      if((fieldMode==='drop'||fieldMode==='resistance')&&(fEnd-fStart)<0.45){
+        const mid=(fStart+fEnd)*0.5,halfSpan=0.38;
+        fStart=Math.max(0.04,mid-halfSpan);
+        fEnd=Math.min(0.96,mid+halfSpan);
+        if(fEnd-fStart<0.62){
+          if(fStart<=0.05)fEnd=Math.min(0.96,fStart+0.68);
+          else fStart=Math.max(0.04,fEnd-0.68);
+        }
+      }
       for(let i=0;i<mask.length;i++){
         if(!mask[i])continue;
         if(fieldMode==='current-density'){
@@ -1844,9 +1860,9 @@
         if(!changed)break;
       }
       // Bilinearly upsample scalar to high-definition texture (up to 256px) and map through OKLab LUT
-      const texMax=256;
-      const texW=aspect>=1?texMax:Math.max(64,Math.round(texMax*aspect));
-      const texH=aspect>=1?Math.max(64,Math.round(texMax/aspect)):texMax;
+      const texMax=fastPreview?96:256;
+      const texW=aspect>=1?texMax:Math.max(fastPreview?32:64,Math.round(texMax*aspect));
+      const texH=aspect>=1?Math.max(fastPreview?32:64,Math.round(texMax/aspect)):texMax;
       const rgba=new Uint8Array(texW*texH*4);
       const sampleScalar=(u,v)=>{
         const gx=u*cols-0.5,gy=v*rows-0.5;
@@ -1905,7 +1921,10 @@
         points:zp.points,layer:zp.layer,
         bounds:{minX,minY,maxX,maxY},
         width:texW,height:texH,rgba,
-        gridCols:cols,gridRows:rows,gridMask:mask,gridScalar:scalar,
+        gridCols:cols,gridRows:rows,gridMask:mask,gridScalar:scalar,gridPotential:V,
+        zStartOhm:zStart,zEndOhm:zEnd,totalRouteOhm:route.resistanceOhm,
+        dropCurrentA:positive(route.dropCurrentA)?route.dropCurrentA:null,
+        fieldMode,net:route.net||'',
         arrows
       };
     };
@@ -1925,6 +1944,8 @@
       const zField=solveZoneHarmonic(zp,minX,minY,maxX,maxY,sx,sy,ex,ey,zStart,zEnd);
       if(zField){
         surface.zoneFields.push(zField);
+        if(!Array.isArray(route._zoneFields))route._zoneFields=[];
+        route._zoneFields.push(zField);
         if(zField.arrows.length)surface.currentArrows.push(...zField.arrows);
         // Emit clean non-overlapping grid quads inside mask for legacy triangle consumers/tests
         const {gridCols:cols,gridRows:rows,gridMask:mask,gridScalar:scalar}=zField;
@@ -1991,6 +2012,27 @@
           dropMv: amps ? cum * amps * 1000 : null,
           dropMvPerMm: amps ? ohmPerMm * amps * 1000 : null,
           via: false, zone: Boolean(step.isZone), distanceMm: d
+        };
+      }
+    }
+    if (!best && Array.isArray(route._zoneFields)) {
+      for (const zf of route._zoneFields) {
+        if (!zf.bounds || !zf.gridMask || !(zf.gridCols >= 2 && zf.gridRows >= 2)) continue;
+        const { minX, minY, maxX, maxY } = zf.bounds;
+        if (pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) continue;
+        const c = Math.max(0, Math.min(zf.gridCols - 1, Math.floor(((pt.x - minX) / Math.max(1e-6, maxX - minX)) * zf.gridCols)));
+        const r = Math.max(0, Math.min(zf.gridRows - 1, Math.floor(((pt.y - minY) / Math.max(1e-6, maxY - minY)) * zf.gridRows)));
+        const idx = r * zf.gridCols + c;
+        if (!zf.gridMask[idx]) continue;
+        const vPot = zf.gridPotential ? Math.max(0, Math.min(1, zf.gridPotential[idx])) : 0.5;
+        const zStart = Number.isFinite(zf.zStartOhm) ? zf.zStartOhm : 0;
+        const zEnd = Number.isFinite(zf.zEndOhm) ? zf.zEndOhm : route.resistanceOhm;
+        const cum = zStart + (zEnd - zStart) * vPot;
+        return {
+          layer: zf.layer, cumulativeOhm: cum, ohmPerMm: null,
+          dropMv: amps ? cum * amps * 1000 : null,
+          dropMvPerMm: null,
+          via: false, zone: true, distanceMm: 0
         };
       }
     }

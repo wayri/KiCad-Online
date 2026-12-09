@@ -1634,107 +1634,180 @@ export function mountBoard3D(container, source, options = {}) {
         cGeo.setAttribute('position',new THREE.Float32BufferAttribute(curtainPos,3));
         cGeo.setAttribute('color',new THREE.Float32BufferAttribute(curtainCol,3));
         const cMesh=new THREE.Mesh(cGeo,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.44,side:THREE.DoubleSide,depthWrite:false,depthTest:false,toneMapped:false}));
-        cMesh.renderOrder=126;
+        cMesh.renderOrder=126;cMesh.frustumCulled=false;
         const tGeo=new THREE.BufferGeometry();
         tGeo.setAttribute('position',new THREE.Float32BufferAttribute(topPos,3));
         tGeo.setAttribute('color',new THREE.Float32BufferAttribute(topCol,3));
         const tLine=new THREE.LineSegments(tGeo,new THREE.LineBasicMaterial({vertexColors:true,depthTest:false,toneMapped:false}));
-        tLine.renderOrder=127;
+        tLine.renderOrder=127;tLine.frustumCulled=false;
         traceElevationGroup.add(cMesh,tLine);
         if(tickPos.length){
           const kGeo=new THREE.BufferGeometry();
           kGeo.setAttribute('position',new THREE.Float32BufferAttribute(tickPos,3));
           const kLines=new THREE.LineSegments(kGeo,new THREE.LineBasicMaterial({color:0xb8eaff,transparent:true,opacity:.28,depthTest:false,toneMapped:false}));
-          kLines.renderOrder=126;
+          kLines.renderOrder=126;kLines.frustumCulled=false;
           traceElevationGroup.add(kLines);
         }
       }
-      // 2D->3D Z-elevation contour surface & iso-contour map whenever area/zones are involved
+      // 2D->3D sculpted topographic mountain surface & iso-contours from the harmonic zone field
+      const zoneFields=Array.isArray(traceZoneFields)?traceZoneFields:[];
       const zonePolys=Array.isArray(traceRouteMeta.zonePolygons)?traceRouteMeta.zonePolygons:[];
-      if(zonePolys.length){
-        const zMeshPos=[],zMeshCol=[],zIsoPos=[],zIsoFlatPos=[];
-        const ptInPoly=(x,y,pts)=>{
-          let inside=false;
-          for(let i=0,j=pts.length-1;i<pts.length;j=i++){
-            const xi=pts[i][0],yi=pts[i][1],xj=pts[j][0],yj=pts[j][1];
-            if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))inside=!inside;
-          }
-          return inside;
-        };
+      if(zoneFields.length||zonePolys.length){
+        const zMeshPos=[],zMeshCol=[],zSkirtPos=[],zSkirtCol=[],zIsoPos=[],zIsoFlatPos=[];
         const isoLevels=[0.125,0.25,0.375,0.5,0.625,0.75,0.875];
-        for(const zp of zonePolys){
-          if(!Array.isArray(zp.points)||zp.points.length<3)continue;
-          let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
-          for(const [px,py] of zp.points){if(px<minX)minX=px;if(py<minY)minY=py;if(px>maxX)maxX=px;if(py>maxY)maxY=py;}
-          const spanX=maxX-minX,spanY=maxY-minY;
-          if(!(spanX>1e-4&&spanY>1e-4))continue;
-          const layerInfo=copperPlan.byLayer.get(zp.layer);
-          const baseZ=(layerInfo?layerInfo.z:(zp.layer==='B.Cu'?bottom:top))+explode.offset(zp.layer)+(zp.layer==='B.Cu'?-0.06:0.06);
-          const [sx,sy]=zp.start||[minX,minY],[ex,ey]=zp.end||[maxX,maxY];
-          const vx=ex-sx,vy=ey-sy,vLenSq=Math.max(1e-6,vx*vx+vy*vy);
-          const fStart=Math.max(0,Math.min(1,(zp.cumulativeStartOhm||0)/totalR));
-          const fEnd=Math.max(0,Math.min(1,(zp.cumulativeEndOhm||totalR)/totalR));
-          const cols=24,rows=24;
-          const grid=Array.from({length:rows+1},()=>new Array(cols+1).fill(null));
-          for(let r=0;r<=rows;r++){
-            const py=minY+(r/rows)*spanY;
-            for(let c=0;c<=cols;c++){
-              const px=minX+(c/cols)*spanX;
-              if(!ptInPoly(px,py,zp.points))continue;
-              const proj=Math.max(0,Math.min(1,((px-sx)*vx+(py-sy)*vy)/vLenSq));
-              const f=fStart+(fEnd-fStart)*proj;
-              const [wx,wy]=world([px,py]);
-              grid[r][c]={wx,wy,z:baseZ+f*plotHeightMm,f,rgb:traceColorAt(f)};
+        const mtnHeight=Math.max(plotHeightMm,Math.min(15.0,Math.max(5.0,(fittedRadius||40)*0.16)));
+        if(zoneFields.length){
+          // Directional key light for crisp 3D topographic hill-shading (peaks, ridges, side slopes)
+          const lx=0.45,ly=-0.52,lz=0.725;
+          for(const zf of zoneFields){
+            const cols=zf.gridCols|0,rows=zf.gridRows|0,mask=zf.gridMask;
+            const srcField=(fieldMode==='current-density'||fieldMode==='power-loss')?zf.gridScalar:(zf.gridPotential||zf.gridScalar);
+            if(!(cols>=2&&rows>=2&&mask&&srcField&&zf.bounds))continue;
+            const {minX,minY,maxX,maxY}=zf.bounds;
+            const spanX=maxX-minX,spanY=maxY-minY;
+            if(!(spanX>1e-4&&spanY>1e-4))continue;
+            const layerInfo=copperPlan.byLayer.get(zf.layer);
+            const baseZ=(layerInfo?layerInfo.z:(zf.layer==='B.Cu'?bottom:top))+explode.offset(zf.layer)+(zf.layer==='B.Cu'?-0.06:0.06);
+            // Subsample high-res harmonic grid to <= 56x56 for silky <2ms 3D terrain mesh
+            const step=Math.max(1,Math.ceil(Math.max(cols,rows)/56));
+            const sCols=Math.max(2,Math.floor((cols-1)/step)+1);
+            const sRows=Math.max(2,Math.floor((rows-1)/step)+1);
+            const rawH=new Float32Array(sCols*sRows);
+            const sMask=new Uint8Array(sCols*sRows);
+            let hMin=Infinity,hMax=-Infinity;
+            for(let r=0;r<sRows;r++){
+              const sr=Math.min(rows-1,r*step);
+              for(let c=0;c<sCols;c++){
+                const sc=Math.min(cols-1,c*step);
+                const sIdx=sr*cols+sc,dIdx=r*sCols+c;
+                if(!mask[sIdx])continue;
+                sMask[dIdx]=1;
+                const val=Math.max(0,Math.min(1,srcField[sIdx]||0));
+                rawH[dIdx]=val;
+                if(val<hMin)hMin=val;
+                if(val>hMax)hMax=val;
+              }
             }
-          }
-          for(let r=0;r<rows;r++){
-            for(let c=0;c<cols;c++){
-              const a=grid[r][c],b=grid[r][c+1],d=grid[r+1][c],e=grid[r+1][c+1];
-              if(a&&b&&e){
-                zMeshPos.push(a.wx,a.wy,a.z, b.wx,b.wy,b.z, e.wx,e.wy,e.z);
-                zMeshCol.push(...a.rgb,...b.rgb,...e.rgb);
+            const hSpan=hMax-hMin;
+            // Normalize terrain elevation to [0.05..1.0] so mountains always have clear sculpted relief
+            const normH=new Float32Array(sCols*sRows);
+            for(let i=0;i<sMask.length;i++){
+              if(!sMask[i])continue;
+              const u=hSpan>1e-4?(rawH[i]-hMin)/hSpan:rawH[i];
+              normH[i]=0.05+0.95*u;
+            }
+            // One gentle masked smoothing pass for organic contour slopes
+            const smoothH=new Float32Array(normH);
+            for(let r=0;r<sRows;r++){
+              for(let c=0;c<sCols;c++){
+                const idx=r*sCols+c;
+                if(!sMask[idx])continue;
+                let s=normH[idx]*4,w=4;
+                if(c>0&&sMask[idx-1]){s+=normH[idx-1];w++;}
+                if(c+1<sCols&&sMask[idx+1]){s+=normH[idx+1];w++;}
+                if(r>0&&sMask[idx-sCols]){s+=normH[idx-sCols];w++;}
+                if(r+1<sRows&&sMask[idx+sCols]){s+=normH[idx+sCols];w++;}
+                smoothH[idx]=s/w;
               }
-              if(a&&e&&d){
-                zMeshPos.push(a.wx,a.wy,a.z, e.wx,e.wy,e.z, d.wx,d.wy,d.z);
-                zMeshCol.push(...a.rgb,...e.rgb,...d.rgb);
+            }
+            const dxW=(spanX/(cols-1))*step,dyW=(spanY/(rows-1))*step;
+            const grid=new Array(sRows*sCols).fill(null);
+            for(let r=0;r<sRows;r++){
+              const py=minY+((Math.min(rows-1,r*step)+0.5)/rows)*spanY;
+              for(let c=0;c<sCols;c++){
+                const idx=r*sCols+c;
+                if(!sMask[idx])continue;
+                const px=minX+((Math.min(cols-1,c*step)+0.5)/cols)*spanX;
+                const f=smoothH[idx];
+                const [wx,wy]=world([px,py]);
+                // Surface gradient for 3D hill-shading
+                const hL=(c>0&&sMask[idx-1])?smoothH[idx-1]:f;
+                const hR=(c+1<sCols&&sMask[idx+1])?smoothH[idx+1]:f;
+                const hU=(r>0&&sMask[idx-sCols])?smoothH[idx-sCols]:f;
+                const hD=(r+1<sRows&&sMask[idx+sCols])?smoothH[idx+sCols]:f;
+                const dzdx=((hR-hL)*mtnHeight)/Math.max(1e-3,2*dxW);
+                const dzdy=((hD-hU)*mtnHeight)/Math.max(1e-3,2*dyW);
+                const nLen=Math.hypot(-dzdx,dzdy,1)||1;
+                const ndotl=Math.max(0,((-dzdx)*lx+(dzdy)*ly+lz)/nLen);
+                const shade=0.62+0.46*ndotl+0.12*Math.pow(f,1.6);
+                const baseCol=traceColorAt(f);
+                const rgb=[Math.min(1,baseCol[0]*shade),Math.min(1,baseCol[1]*shade),Math.min(1,baseCol[2]*shade)];
+                grid[idx]={wx,wy,z:baseZ+f*mtnHeight,f,rgb,baseCol};
               }
-              if(a&&b&&d&&e){
-                // Marching-squares iso-contour lines on both 3D surface and 2D base plane
-                const edges=[[a,b],[b,e],[e,d],[d,a]];
-                for(const lv of isoLevels){
-                  const hits=[];
-                  for(const [p0,p1] of edges){
-                    if((p0.f<=lv&&p1.f>lv)||(p1.f<=lv&&p0.f>lv)){
-                      const t=(lv-p0.f)/(p1.f-p0.f);
-                      hits.push([p0.wx+(p1.wx-p0.wx)*t,p0.wy+(p1.wy-p0.wy)*t,baseZ+lv*plotHeightMm+0.05]);
+            }
+            const pushSkirt=(p0,p1)=>{
+              const c0=p0.baseCol,c1=p1.baseCol;
+              zSkirtPos.push(p0.wx,p0.wy,baseZ, p1.wx,p1.wy,baseZ, p1.wx,p1.wy,p1.z,
+                             p0.wx,p0.wy,baseZ, p1.wx,p1.wy,p1.z, p0.wx,p0.wy,p0.z);
+              zSkirtCol.push(c0[0]*0.42,c0[1]*0.42,c0[2]*0.42, c1[0]*0.42,c1[1]*0.42,c1[2]*0.42, c1[0]*0.82,c1[1]*0.82,c1[2]*0.82,
+                             c0[0]*0.42,c0[1]*0.42,c0[2]*0.42, c1[0]*0.82,c1[1]*0.82,c1[2]*0.82, c0[0]*0.82,c0[1]*0.82,c0[2]*0.82);
+            };
+            for(let r=0;r<sRows-1;r++){
+              for(let c=0;c<sCols-1;c++){
+                const i00=r*sCols+c,i10=i00+1,i01=i00+sCols,i11=i01+1;
+                const a=grid[i00],b=grid[i10],d=grid[i01],e=grid[i11];
+                if(a&&b&&e){
+                  zMeshPos.push(a.wx,a.wy,a.z, b.wx,b.wy,b.z, e.wx,e.wy,e.z);
+                  zMeshCol.push(...a.rgb,...b.rgb,...e.rgb);
+                }
+                if(a&&e&&d){
+                  zMeshPos.push(a.wx,a.wy,a.z, e.wx,e.wy,e.z, d.wx,d.wy,d.z);
+                  zMeshCol.push(...a.rgb,...e.rgb,...d.rgb);
+                }
+                // Boundary vertical skirts for solid sculptural 3D volume
+                if(a&&b&&(r===0||!grid[i00-sCols]||!grid[i10-sCols]))pushSkirt(a,b);
+                if(d&&e&&(r===sRows-2||!grid[i01+sCols]||!grid[i11+sCols]))pushSkirt(d,e);
+                if(a&&d&&(c===0||!grid[i00-1]||!grid[i01-1]))pushSkirt(a,d);
+                if(b&&e&&(c===sCols-2||!grid[i10+1]||!grid[i11+1]))pushSkirt(b,e);
+                if(a&&b&&d&&e){
+                  const edges=[[a,b],[b,e],[e,d],[d,a]];
+                  for(const lv of isoLevels){
+                    const hits=[];
+                    for(const [p0,p1] of edges){
+                      if((p0.f<=lv&&p1.f>lv)||(p1.f<=lv&&p0.f>lv)){
+                        const t=(lv-p0.f)/(p1.f-p0.f);
+                        hits.push([p0.wx+(p1.wx-p0.wx)*t,p0.wy+(p1.wy-p0.wy)*t,baseZ+lv*mtnHeight+0.07]);
+                      }
                     }
-                  }
-                  if(hits.length>=2){
-                    zIsoPos.push(hits[0][0],hits[0][1],hits[0][2], hits[1][0],hits[1][1],hits[1][2]);
-                    zIsoFlatPos.push(hits[0][0],hits[0][1],baseZ+0.05, hits[1][0],hits[1][1],baseZ+0.05);
+                    if(hits.length>=2){
+                      zIsoPos.push(hits[0][0],hits[0][1],hits[0][2], hits[1][0],hits[1][1],hits[1][2]);
+                      zIsoFlatPos.push(hits[0][0],hits[0][1],baseZ+0.06, hits[1][0],hits[1][1],baseZ+0.06);
+                    }
                   }
                 }
               }
             }
           }
         }
+        if(zSkirtPos.length){
+          const skGeo=new THREE.BufferGeometry();
+          skGeo.setAttribute('position',new THREE.Float32BufferAttribute(zSkirtPos,3));
+          skGeo.setAttribute('color',new THREE.Float32BufferAttribute(zSkirtCol,3));
+          skGeo.computeBoundingSphere();
+          const skMesh=new THREE.Mesh(skGeo,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.48,side:THREE.DoubleSide,depthWrite:false,depthTest:true,toneMapped:false}));
+          skMesh.renderOrder=125;skMesh.frustumCulled=false;
+          traceElevationGroup.add(skMesh);
+        }
         if(zMeshPos.length){
           const zmGeo=new THREE.BufferGeometry();
           zmGeo.setAttribute('position',new THREE.Float32BufferAttribute(zMeshPos,3));
           zmGeo.setAttribute('color',new THREE.Float32BufferAttribute(zMeshCol,3));
-          const zmMesh=new THREE.Mesh(zmGeo,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.52,side:THREE.DoubleSide,depthWrite:false,depthTest:false,toneMapped:false}));
-          zmMesh.renderOrder=126;
+          zmGeo.computeBoundingSphere();
+          const zmMesh=new THREE.Mesh(zmGeo,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.80,side:THREE.DoubleSide,depthWrite:false,depthTest:true,toneMapped:false}));
+          zmMesh.renderOrder=126;zmMesh.frustumCulled=false;zmMesh.userData.isZoneTerrain=true;
           traceElevationGroup.add(zmMesh);
         }
         if(zIsoPos.length){
           const isoGeo=new THREE.BufferGeometry();
           isoGeo.setAttribute('position',new THREE.Float32BufferAttribute(zIsoPos,3));
-          const isoLines=new THREE.LineSegments(isoGeo,new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.72,depthTest:false,toneMapped:false}));
-          isoLines.renderOrder=128;
+          isoGeo.computeBoundingSphere();
+          const isoLines=new THREE.LineSegments(isoGeo,new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.78,depthWrite:false,depthTest:true,toneMapped:false}));
+          isoLines.renderOrder=128;isoLines.frustumCulled=false;
           const flatGeo=new THREE.BufferGeometry();
           flatGeo.setAttribute('position',new THREE.Float32BufferAttribute(zIsoFlatPos,3));
-          const flatLines=new THREE.LineSegments(flatGeo,new THREE.LineBasicMaterial({color:0x9be8ff,transparent:true,opacity:.45,depthTest:false,toneMapped:false}));
-          flatLines.renderOrder=127;
+          flatGeo.computeBoundingSphere();
+          const flatLines=new THREE.LineSegments(flatGeo,new THREE.LineBasicMaterial({color:0x9be8ff,transparent:true,opacity:.32,depthWrite:false,depthTest:false,toneMapped:false}));
+          flatLines.renderOrder=127;flatLines.frustumCulled=false;
           traceElevationGroup.add(isoLines,flatLines);
         }
       }
@@ -1757,7 +1830,7 @@ export function mountBoard3D(container, source, options = {}) {
     if(traceSnapFrame)return;
     traceSnapFrame=requestAnimationFrame(()=>{
       traceSnapFrame=0;
-      if(!active||!traceSnapEvent||cameraMoving||wheelPreview||measuring||!traceSnapSamples.length)return;
+      if(!active||!traceSnapEvent||cameraMoving||wheelPreview||measuring||activeDropDrag||(!traceSnapSamples.length&&!traceZoneFields.length))return;
       const rect=cachedCanvasRect||renderer.domElement.getBoundingClientRect();
       if(!(rect.width>0&&rect.height>0))return;
       const mx=traceSnapEvent.clientX-rect.left,my=traceSnapEvent.clientY-rect.top;
@@ -1780,6 +1853,92 @@ export function mountBoard3D(container, source, options = {}) {
         const seg=traceSnapSamples[i];
         checkSegment(seg.wx0,seg.wy0,seg.baseZ,seg.wx1,seg.wy1,seg.baseZ,seg);
         if(traceElevationEnabled)checkSegment(seg.wx0,seg.wy0,seg.topZ0,seg.wx1,seg.wy1,seg.topZ1,seg);
+      }
+      if(!bestSeg&&traceZoneFields.length){
+        // Probe directly over 2D/3D zone fields (including raised 3D mountain peaks when enabled)
+        dropDragNdc.set((mx/rect.width)*2-1,-(my/rect.height)*2+1);
+        dropDragRaycaster.setFromCamera(dropDragNdc,camera);
+        let terrainHitPt=null;
+        if(traceElevationEnabled&&traceElevationGroup.visible){
+          const terrainMesh=traceElevationGroup.children.find(ch=>ch.userData?.isZoneTerrain);
+          if(terrainMesh){
+            const hits=dropDragRaycaster.intersectObject(terrainMesh,false);
+            if(hits.length)terrainHitPt=hits[0].point;
+          }
+        }
+        const mtnHeight=Math.min(15.0,Math.max(5.0,(fittedRadius||40)*0.16));
+        let zoneHit=null;
+        for(const zf of traceZoneFields){
+          if(!zf.bounds||!zf.gridMask||!(zf.gridCols>=2&&zf.gridRows>=2))continue;
+          if(!layerInspection.visible(zf.layer))continue;
+          const layerInfo=copperPlan.byLayer.get(zf.layer);
+          const baseZ=(layerInfo?layerInfo.z:(zf.layer==='B.Cu'?bottom:top))+explode.offset(zf.layer)+(zf.layer==='B.Cu'?-0.06:0.06);
+          let wx,wy,hitTopZ=null;
+          if(terrainHitPt){
+            wx=terrainHitPt.x;wy=terrainHitPt.y;hitTopZ=terrainHitPt.z;
+          }else{
+            dropDragPlane.set(new THREE.Vector3(0,0,1),-baseZ);
+            if(!dropDragRaycaster.ray.intersectPlane(dropDragPlane,dropDragHit))continue;
+            wx=dropDragHit.x;wy=dropDragHit.y;
+          }
+          const bx=wx+centerX,by=centerY-wy;
+          const {minX,minY,maxX,maxY}=zf.bounds;
+          if(bx<minX||bx>maxX||by<minY||by>maxY)continue;
+          const cols=zf.gridCols,rows=zf.gridRows;
+          const u=(bx-minX)/Math.max(1e-6,maxX-minX);
+          const v=(by-minY)/Math.max(1e-6,maxY-minY);
+          const c=Math.max(0,Math.min(cols-1,Math.floor(u*cols)));
+          const r=Math.max(0,Math.min(rows-1,Math.floor(v*rows)));
+          const idx=r*cols+c;
+          if(!zf.gridMask[idx])continue;
+          const vPot=zf.gridPotential?Math.max(0,Math.min(1,zf.gridPotential[idx])):0.5;
+          const scVal=zf.gridScalar?Math.max(0,Math.min(1,zf.gridScalar[idx])):vPot;
+          const zStart=Number.isFinite(zf.zStartOhm)?zf.zStartOhm:0;
+          const zEnd=Number.isFinite(zf.zEndOhm)?zf.zEndOhm:(zf.totalRouteOhm||0);
+          const ohm=zStart+(zEnd-zStart)*vPot;
+          const totalR=zf.totalRouteOhm||traceRouteMeta?.resistanceOhm||1;
+          const pct=totalR>0?(ohm/totalR)*100:0;
+          const fElev=(zf.fieldMode==='current-density'||zf.fieldMode==='power-loss')?scVal:vPot;
+          const topZ=traceElevationEnabled?(hitTopZ!==null?hitTopZ:(baseZ+(0.05+0.95*fElev)*mtnHeight)):baseZ;
+          zoneHit={zf,wx,wy,baseZ,topZ,ohm,pct,vPot,scVal,fElev};
+          break;
+        }
+        if(!zoneHit){hideTraceSnap();return;}
+        const {zf,wx,wy,baseZ,topZ,ohm,pct,scVal,fElev}=zoneHit;
+        const key=`z:${wx.toFixed(2)},${wy.toFixed(2)},${topZ.toFixed(2)}`;
+        if(key!==traceSnapLastKey){
+          traceSnapLastKey=key;
+          traceSnapStemBuf[0]=wx;traceSnapStemBuf[1]=wy;traceSnapStemBuf[2]=baseZ;
+          traceSnapStemBuf[3]=wx;traceSnapStemBuf[4]=wy;traceSnapStemBuf[5]=topZ;
+          traceSnapStemGeo.attributes.position.needsUpdate=true;
+          traceSnapStem.visible=traceElevationEnabled;
+          const camDist=camera.isOrthographicCamera?(camera.top-camera.bottom)/Math.max(1e-6,camera.zoom):camera.position.distanceTo(snapProjA.set(wx,wy,topZ));
+          const dotR=Math.max(0.08,Math.min(1.2,camDist*0.0055));
+          traceSnapBaseDot.position.set(wx,wy,baseZ);traceSnapBaseDot.scale.setScalar(dotR*0.85);
+          traceSnapTopDot.position.set(wx,wy,topZ);traceSnapTopDot.scale.setScalar(dotR*1.15);
+          traceSnapTopDot.visible=traceElevationEnabled;
+          const [r,g,b]=traceColorAt(scVal);
+          traceSnapTopDot.material.color.setRGB(r,g,b);
+          traceSnapGroup.visible=true;
+          invalidate();
+        }
+        const resLabel=ohm>=1?`${ohm.toFixed(3)} Ω`:`${(ohm*1000).toFixed(2)} mΩ`;
+        const dropA=zf.dropCurrentA||(Number.isFinite(traceRouteMeta?.dropCurrentA)&&traceRouteMeta.dropCurrentA>0?traceRouteMeta.dropCurrentA:null);
+        const dropRow=dropA?`<div class="snap-row"><span class="snap-muted">Drop @ ${dropA.toPrecision(3)} A</span><span>${(ohm*dropA*1000).toFixed(2)} mV (${pct.toFixed(1)}%)</span></div>`:'';
+        const fieldRow=(zf.fieldMode==='current-density'||zf.fieldMode==='power-loss')
+          ?`<div class="snap-row"><span class="snap-muted">${zf.fieldMode==='power-loss'?'Local loss':'Local density'}</span><span>${(scVal*100).toFixed(0)}% of peak</span></div>`:'';
+        traceSnapHud.innerHTML=`<strong>${zf.net||traceRouteMeta?.net||'Zone'} · ${zf.layer} (Zone)</strong>`+
+          `<div class="snap-row"><span class="snap-muted">Resistance</span><span>${resLabel} (${pct.toFixed(1)}%)</span></div>`+
+          dropRow+fieldRow;
+        traceSnapHud.hidden=false;
+        snapProjA.set(wx,wy,topZ).project(camera);
+        const sx=(snapProjA.x+1)*halfW,sy=(1-snapProjA.y)*halfH;
+        const hudW=traceSnapHud.offsetWidth||180,hudH=traceSnapHud.offsetHeight||64;
+        const left=Math.max(8,Math.min(rect.width-hudW-8,sx+14));
+        const topPx=Math.max(8,Math.min(rect.height-hudH-8,sy-hudH-10<8?sy+14:sy-hudH-10));
+        traceSnapHud.style.left=`${Math.round(left)}px`;
+        traceSnapHud.style.top=`${Math.round(topPx)}px`;
+        return;
       }
       if(!bestSeg){hideTraceSnap();return;}
       const wx=bestSeg.wx0+(bestSeg.wx1-bestSeg.wx0)*bestT;
@@ -1836,16 +1995,23 @@ export function mountBoard3D(container, source, options = {}) {
       traceSnapHud.style.top=`${Math.round(topPx)}px`;
     });
   }
+  let lastSiExplode=0;
   function syncTraceResistance(){
     for(const entry of traceResistanceOverlays){
       entry.placement.update(entry.overlay.group);
       entry.overlay.group.visible=layerInspection.visible(entry.placement.layer);
+    }
+    const curExplode=explode?.get?.()||0;
+    if(siFieldGroup.visible&&traceRouteMeta&&Math.abs(curExplode-lastSiExplode)>1e-4){
+      lastSiExplode=curExplode;
+      buildSIField3D(traceRouteMeta);
     }
     if(traceRouteMeta)buildTraceElevation();
   }
   function clearTraceResistance(){
     for(const entry of traceResistanceOverlays)entry.overlay.dispose();
     traceResistanceOverlays=[];
+    traceZoneFields=[];
     traceRouteMeta=null;
     disposeGroupChildren(traceElevationGroup);
     traceElevationGroup.visible=false;
@@ -1863,8 +2029,10 @@ export function mountBoard3D(container, source, options = {}) {
   function buildSIField3D(routeMeta){
     disposeGroupChildren(siFieldGroup);
     siFieldGroup.visible=false;
+    lastSiExplode=explode?.get?.()||0;
     if(!routeMeta||(!routeMeta.siMagneticRings?.length&&!routeMeta.siNoiseHalos?.length&&!routeMeta.siElectricLines?.length))return;
-    const palette=[[30,74,196],[25,190,198],[142,216,112],[250,196,58],[227,42,46]];
+    // Refined perceptual EM palette: slate-indigo -> cyan-teal -> warm amber -> coral -> crimson
+    const palette=[[59,111,216],[34,184,207],[245,184,65],[249,115,22],[239,68,68]];
     const rgbAt=f=>{
       const c=Math.max(0,Math.min(1,f)),p=c*(palette.length-1),i=Math.min(palette.length-2,Math.floor(p)),t=p-i;
       return [(palette[i][0]+t*(palette[i+1][0]-palette[i][0]))/255,(palette[i][1]+t*(palette[i+1][1]-palette[i][1]))/255,(palette[i][2]+t*(palette[i+1][2]-palette[i][2]))/255];
@@ -1873,80 +2041,209 @@ export function mountBoard3D(container, source, options = {}) {
       const entry=copperPlan.byLayer?.get(layer);
       return entry?entry.z+(explode?.offset?.(layer)||0):top+(explode?.offset?.('F.Cu')||0);
     };
-    // 1. Smooth RGBA alpha-falloff noise & crosstalk glow (fades smoothly to alpha=0 at outer edge,
-    //    with round end-caps so corners never show hard overlapping rectangles)
+    // Helper: chain connected segments on the same bucket into continuous polylines to eliminate vertex overlap seams
+    const chainSegments=(items,keyFn)=>{
+      const buckets=new Map();
+      for(const it of items){
+        const k=keyFn(it);
+        if(!buckets.has(k))buckets.set(k,[]);
+        buckets.get(k).push(it);
+      }
+      const chains=[];
+      const ptKey=(x,y)=>`${Math.round(x*50)}:${Math.round(y*50)}`;
+      for(const [key,list] of buckets){
+        const used=new Uint8Array(list.length);
+        const byEnd=new Map();
+        const addEnd=(pk,idx)=>{if(!byEnd.has(pk))byEnd.set(pk,[]);byEnd.get(pk).push(idx);};
+        list.forEach((s,i)=>{addEnd(ptKey(s.ax,s.ay),i);addEnd(ptKey(s.bx,s.by),i);});
+        for(let i=0;i<list.length;i++){
+          if(used[i])continue;
+          used[i]=1;
+          const s0=list[i];
+          const pts=[[s0.ax,s0.ay],[s0.bx,s0.by]];
+          let extended=true;
+          while(extended){
+            extended=false;
+            const tail=pts[pts.length-1];
+            for(const ni of (byEnd.get(ptKey(tail[0],tail[1]))||[])){
+              if(used[ni])continue;
+              const ns=list[ni];
+              if(Math.hypot(ns.ax-tail[0],ns.ay-tail[1])<0.04){used[ni]=1;pts.push([ns.bx,ns.by]);extended=true;break;}
+              if(Math.hypot(ns.bx-tail[0],ns.by-tail[1])<0.04){used[ni]=1;pts.push([ns.ax,ns.ay]);extended=true;break;}
+            }
+          }
+          extended=true;
+          while(extended){
+            extended=false;
+            const head=pts[0];
+            for(const ni of (byEnd.get(ptKey(head[0],head[1]))||[])){
+              if(used[ni])continue;
+              const ns=list[ni];
+              if(Math.hypot(ns.bx-head[0],ns.by-head[1])<0.04){used[ni]=1;pts.unshift([ns.ax,ns.ay]);extended=true;break;}
+              if(Math.hypot(ns.ax-head[0],ns.ay-head[1])<0.04){used[ni]=1;pts.unshift([ns.bx,ns.by]);extended=true;break;}
+            }
+          }
+          chains.push({key,sample:s0,pts});
+        }
+      }
+      return chains;
+    };
+    // 1. Studio-grade continuous Gaussian-falloff ShaderMaterial halos (zero stepped bands, zero internal cap seams)
     if(routeMeta.siNoiseHalos?.length){
-      const pos=[],col=[];
-      const pushTri=(ax,ay,az,ca, bx,by,bz,cb, cx,cy,cz,cc)=>{
-        pos.push(ax,ay,az,bx,by,bz,cx,cy,cz);
-        col.push(ca[0],ca[1],ca[2],ca[3], cb[0],cb[1],cb[2],cb[3], cc[0],cc[1],cc[2],cc[3]);
-      };
+      const segs=[];
       for(const h of routeMeta.siNoiseHalos){
         const [ax,ay]=world(h.start),[bx,by]=world(h.end);
-        const dx=bx-ax,dy=by-ay,len=Math.hypot(dx,dy);
-        if(!(len>1e-4))continue;
-        const ux=dx/len,uy=dy/len,nx=-uy,ny=ux,z=layerZ(h.layer)+0.04;
-        const r=Math.max((h.widthMm||0.25)*1.4,Math.min(1.6,h.haloRadiusMm||0.75));
+        if(!(Math.hypot(bx-ax,by-ay)>1e-4))continue;
         const sev=Math.max(0.18,Math.min(1,h.severity||0.38));
-        const rgbIn=rgbAt(sev),rgbMid=rgbAt(Math.max(0.1,sev*0.6)),rgbOut=rgbAt(Math.max(0.05,sev*0.25));
-        const cIn=[rgbIn[0],rgbIn[1],rgbIn[2],0.34*sev+0.10];
-        const cMid=[rgbMid[0],rgbMid[1],rgbMid[2],0.14*sev+0.04];
-        const cOut=[rgbOut[0],rgbOut[1],rgbOut[2],0.0];
-        const halfW=(h.widthMm||0.25)*0.5;
-        const rMid=halfW+r*0.42,rOut=halfW+r;
-        // Two smooth gradient bands on each side (inner -> mid -> zero-alpha outer edge)
-        for(const side of [-1,1]){
-          const i0x=ax+nx*halfW*side,i0y=ay+ny*halfW*side,i1x=bx+nx*halfW*side,i1y=by+ny*halfW*side;
-          const m0x=ax+nx*rMid*side,m0y=ay+ny*rMid*side,m1x=bx+nx*rMid*side,m1y=by+ny*rMid*side;
-          const o0x=ax+nx*rOut*side,o0y=ay+ny*rOut*side,o1x=bx+nx*rOut*side,o1y=by+ny*rOut*side;
-          pushTri(i0x,i0y,z,cIn, i1x,i1y,z,cIn, m1x,m1y,z,cMid);
-          pushTri(i0x,i0y,z,cIn, m1x,m1y,z,cMid, m0x,m0y,z,cMid);
-          pushTri(m0x,m0y,z,cMid, m1x,m1y,z,cMid, o1x,o1y,z,cOut);
-          pushTri(m0x,m0y,z,cMid, o1x,o1y,z,cOut, o0x,o0y,z,cOut);
+        const bucket=Math.round(sev*8);
+        const r=Math.max((h.widthMm||0.25)*1.35,Math.min(1.5,h.haloRadiusMm||0.72));
+        segs.push({ax,ay,bx,by,layer:h.layer||'F.Cu',sev,bucket,halfW:(h.widthMm||0.25)*0.5+r});
+      }
+      const chains=chainSegments(segs,s=>`${s.layer}|${s.bucket}`);
+      const pos=[],uv=[],col=[];
+      const pushVert=(x,y,z,u,v,c)=>{pos.push(x,y,z);uv.push(u,v);col.push(c[0],c[1],c[2],c[3]);};
+      for(const ch of chains){
+        const pts=ch.pts;
+        if(pts.length<2)continue;
+        const z=layerZ(ch.sample.layer)+0.04;
+        const hw=ch.sample.halfW;
+        const sev=ch.sample.sev;
+        const rgb=rgbAt(sev);
+        const c=[rgb[0],rgb[1],rgb[2],0.30*sev+0.12];
+        // Compute smooth mitered normals at every polyline vertex (clamped to avoid spikes at acute bends)
+        const n=pts.length;
+        const leftPts=[],rightPts=[];
+        for(let i=0;i<n;i++){
+          let nx=0,ny=0,scale=1;
+          if(i===0){
+            const dx=pts[1][0]-pts[0][0],dy=pts[1][1]-pts[0][1],l=Math.hypot(dx,dy)||1;
+            nx=-dy/l;ny=dx/l;
+          }else if(i===n-1){
+            const dx=pts[n-1][0]-pts[n-2][0],dy=pts[n-1][1]-pts[n-2][1],l=Math.hypot(dx,dy)||1;
+            nx=-dy/l;ny=dx/l;
+          }else{
+            const d0x=pts[i][0]-pts[i-1][0],d0y=pts[i][1]-pts[i-1][1],l0=Math.hypot(d0x,d0y)||1;
+            const d1x=pts[i+1][0]-pts[i][0],d1y=pts[i+1][1]-pts[i][1],l1=Math.hypot(d1x,d1y)||1;
+            const n0x=-d0y/l0,n0y=d0x/l0,n1x=-d1y/l1,n1y=d1x/l1;
+            let mx=n0x+n1x,my=n0y+n1y,ml=Math.hypot(mx,my);
+            if(ml<1e-4){nx=n0x;ny=n0y;}
+            else{mx/=ml;my/=ml;const dot=Math.max(0.45,mx*n0x+my*n0y);scale=Math.min(1.65,1/dot);nx=mx;ny=my;}
+          }
+          leftPts.push([pts[i][0]+nx*hw*scale,pts[i][1]+ny*hw*scale]);
+          rightPts.push([pts[i][0]-nx*hw*scale,pts[i][1]-ny*hw*scale]);
         }
-        // Soft round semicircular end-caps so 45-degree bends blend seamlessly
-        const capSegs=8;
-        for(const [cx,cy,dir] of [[ax,ay,-1],[bx,by,1]]){
-          const baseAng=Math.atan2(uy*dir,ux*dir);
+        for(let i=0;i<n-1;i++){
+          const l0=leftPts[i],r0=rightPts[i],l1=leftPts[i+1],r1=rightPts[i+1];
+          // Two triangles per continuous ribbon span; v=-1 at right edge, 0 at center, +1 at left edge
+          pushVert(l0[0],l0[1],z,0,1,c); pushVert(r0[0],r0[1],z,0,-1,c); pushVert(r1[0],r1[1],z,0,-1,c);
+          pushVert(l0[0],l0[1],z,0,1,c); pushVert(r1[0],r1[1],z,0,-1,c); pushVert(l1[0],l1[1],z,0,1,c);
+        }
+        // Soft round semicircular end-caps ONLY at the true open start and end of the polyline
+        const capSegs=10;
+        for(const [endIdx,prevIdx] of [[0,1],[n-1,n-2]]){
+          const cx=pts[endIdx][0],cy=pts[endIdx][1];
+          const dx=cx-pts[prevIdx][0],dy=cy-pts[prevIdx][1],l=Math.hypot(dx,dy)||1;
+          const baseAng=Math.atan2(dy/l,dx/l);
           for(let s=0;s<capSegs;s++){
             const a0=baseAng-Math.PI*0.5+(Math.PI*s)/capSegs;
             const a1=baseAng-Math.PI*0.5+(Math.PI*(s+1))/capSegs;
-            const x0=cx+Math.cos(a0)*rOut,y0=cy+Math.sin(a0)*rOut;
-            const x1=cx+Math.cos(a1)*rOut,y1=cy+Math.sin(a1)*rOut;
-            pushTri(cx,cy,z,cMid, x0,y0,z,cOut, x1,y1,z,cOut);
+            pushVert(cx,cy,z,0,0,c);
+            pushVert(cx+Math.cos(a0)*hw,cy+Math.sin(a0)*hw,z,1,0,c);
+            pushVert(cx+Math.cos(a1)*hw,cy+Math.sin(a1)*hw,z,1,0,c);
           }
         }
       }
       if(pos.length){
         const geo=new THREE.BufferGeometry();
         geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-        geo.setAttribute('color',new THREE.Float32BufferAttribute(col,4));
-        const mat=new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:1.0,side:THREE.DoubleSide,depthWrite:false,depthTest:false});
+        geo.setAttribute('aUv',new THREE.Float32BufferAttribute(uv,2));
+        geo.setAttribute('aColor',new THREE.Float32BufferAttribute(col,4));
+        geo.computeBoundingSphere();
+        const mat=new THREE.ShaderMaterial({
+          vertexShader:`
+            attribute vec2 aUv;
+            attribute vec4 aColor;
+            varying vec2 vUv;
+            varying vec4 vColor;
+            void main(){
+              vUv=aUv;
+              vColor=aColor;
+              gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+            }
+          `,
+          fragmentShader:`
+            varying vec2 vUv;
+            varying vec4 vColor;
+            void main(){
+              float d=clamp(length(vUv),0.0,1.0);
+              float gauss=exp(-3.4*d*d)*(1.0-smoothstep(0.72,1.0,d));
+              float core=0.14*exp(-14.0*d*d);
+              vec3 rgb=mix(vColor.rgb,vec3(1.0),core);
+              gl_FragColor=vec4(rgb,vColor.a*gauss);
+            }
+          `,
+          transparent:true,depthWrite:false,depthTest:false,side:THREE.DoubleSide,toneMapped:false
+        });
         const mesh=new THREE.Mesh(geo,mat);
         mesh.renderOrder=118;
+        mesh.frustumCulled=false;
         siFieldGroup.add(mesh);
       }
     }
-    // 2. Crisp high-contrast aggressor spine drawn cleanly ON TOP of the soft halo
+    // 2. Crisp high-contrast aggressor spine (subtle dark-ink halo + luminous cyan core) drawn cleanly ON TOP
     if(routeMeta.resistanceProfile?.length){
-      const aggPos=[],aggCol=[];
+      const aggSegs=[];
       for(const step of routeMeta.resistanceProfile){
         if(step.siMeta?.kind!=='aggressor')continue;
         const [ax,ay]=world(step.start),[bx,by]=world(step.end);
-        const dx=bx-ax,dy=by-ay,len=Math.hypot(dx,dy);
-        if(!(len>1e-4))continue;
-        const nx=-dy/len,ny=dx/len,hw=Math.max(0.08,(step.widthMm||0.2)*0.42),z=layerZ(step.layer)+0.11;
-        aggPos.push(ax+nx*hw,ay+ny*hw,z, ax-nx*hw,ay-ny*hw,z, bx-nx*hw,by-ny*hw,z,
-                    ax+nx*hw,ay+ny*hw,z, bx-nx*hw,by-ny*hw,z, bx+nx*hw,by+ny*hw,z);
-        for(let k=0;k<6;k++)aggCol.push(0.42,0.94,1.0,0.95);
+        if(!(Math.hypot(bx-ax,by-ay)>1e-4))continue;
+        aggSegs.push({ax,ay,bx,by,layer:step.layer||'F.Cu',hw:Math.max(0.07,(step.widthMm||0.2)*0.40)});
       }
-      if(aggPos.length){
+      const aggChains=chainSegments(aggSegs,s=>`${s.layer}|${Math.round(s.hw*100)}`);
+      const inkPos=[],corePos=[];
+      for(const ch of aggChains){
+        const pts=ch.pts;
+        if(pts.length<2)continue;
+        const zInk=layerZ(ch.sample.layer)+0.09,zCore=layerZ(ch.sample.layer)+0.11;
+        const hwCore=ch.sample.hw,hwInk=hwCore+0.055;
+        const emitStrip=(target,hw,z)=>{
+          const n=pts.length,lp=[],rp=[];
+          for(let i=0;i<n;i++){
+            let nx=0,ny=0,sc=1;
+            if(i===0){const dx=pts[1][0]-pts[0][0],dy=pts[1][1]-pts[0][1],l=Math.hypot(dx,dy)||1;nx=-dy/l;ny=dx/l;}
+            else if(i===n-1){const dx=pts[n-1][0]-pts[n-2][0],dy=pts[n-1][1]-pts[n-2][1],l=Math.hypot(dx,dy)||1;nx=-dy/l;ny=dx/l;}
+            else{
+              const d0x=pts[i][0]-pts[i-1][0],d0y=pts[i][1]-pts[i-1][1],l0=Math.hypot(d0x,d0y)||1;
+              const d1x=pts[i+1][0]-pts[i][0],d1y=pts[i+1][1]-pts[i][1],l1=Math.hypot(d1x,d1y)||1;
+              const n0x=-d0y/l0,n0y=d0x/l0,n1x=-d1y/l1,n1y=d1x/l1;
+              let mx=n0x+n1x,my=n0y+n1y,ml=Math.hypot(mx,my);
+              if(ml<1e-4){nx=n0x;ny=n0y;}else{mx/=ml;my/=ml;sc=Math.min(1.6,1/Math.max(0.45,mx*n0x+my*n0y));nx=mx;ny=my;}
+            }
+            lp.push([pts[i][0]+nx*hw*sc,pts[i][1]+ny*hw*sc]);
+            rp.push([pts[i][0]-nx*hw*sc,pts[i][1]-ny*hw*sc]);
+          }
+          for(let i=0;i<n-1;i++){
+            target.push(lp[i][0],lp[i][1],z, rp[i][0],rp[i][1],z, rp[i+1][0],rp[i+1][1],z,
+                        lp[i][0],lp[i][1],z, rp[i+1][0],rp[i+1][1],z, lp[i+1][0],lp[i+1][1],z);
+          }
+        };
+        emitStrip(inkPos,hwInk,zInk);
+        emitStrip(corePos,hwCore,zCore);
+      }
+      if(inkPos.length){
+        const iGeo=new THREE.BufferGeometry();
+        iGeo.setAttribute('position',new THREE.Float32BufferAttribute(inkPos,3));
+        iGeo.computeBoundingSphere();
+        const iMesh=new THREE.Mesh(iGeo,new THREE.MeshBasicMaterial({color:0x071826,transparent:true,opacity:0.68,side:THREE.DoubleSide,depthWrite:false,depthTest:false,toneMapped:false}));
+        iMesh.renderOrder=130;iMesh.frustumCulled=false;
+        siFieldGroup.add(iMesh);
+      }
+      if(corePos.length){
         const aGeo=new THREE.BufferGeometry();
-        aGeo.setAttribute('position',new THREE.Float32BufferAttribute(aggPos,3));
-        aGeo.setAttribute('color',new THREE.Float32BufferAttribute(aggCol,4));
-        const aMat=new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:1.0,side:THREE.DoubleSide,depthWrite:false,depthTest:false});
-        const aMesh=new THREE.Mesh(aGeo,aMat);
-        aMesh.renderOrder=132;
+        aGeo.setAttribute('position',new THREE.Float32BufferAttribute(corePos,3));
+        aGeo.computeBoundingSphere();
+        const aMesh=new THREE.Mesh(aGeo,new THREE.MeshBasicMaterial({color:0x7ef3ff,transparent:true,opacity:0.96,side:THREE.DoubleSide,depthWrite:false,depthTest:false,toneMapped:false}));
+        aMesh.renderOrder=132;aMesh.frustumCulled=false;
         siFieldGroup.add(aMesh);
       }
     }
@@ -1970,10 +2267,10 @@ export function mountBoard3D(container, source, options = {}) {
         for(const zl of zLevels){
           (ring.radii||[]).forEach((rawRad,idx)=>{
             const rad=Math.max(0.14,Math.min(0.95,rawRad));
-            const segs=32,pts=[];
+            const segs=36,pts=[];
             for(let s=0;s<segs;s++){const ang=2*Math.PI*s/segs;pts.push([wx+Math.cos(ang)*rad,wy+Math.sin(ang)*rad,zl]);}
             const [r,g,b]=rgbAt(Math.max(0.18,sev*(1-idx*0.26)));
-            pushLoop(pts,r,g,b,Math.max(0.20,(0.72-idx*0.22)*(0.6+0.4*sev)));
+            pushLoop(pts,r,g,b,Math.max(0.18,(0.62-idx*0.20)*(0.6+0.4*sev)));
           });
         }
       }else if(ring.kind==='trace-ring'||ring.kind==='zone-ring'){
@@ -1989,7 +2286,7 @@ export function mountBoard3D(container, source, options = {}) {
           const rx=Math.min(1.15,halfW+hMm*sh*1.15);
           const rzUp=Math.min(0.75,hMm*sh*1.15+0.08);
           const rzDown=Math.min(hMm*0.45,rzUp*0.28);
-          const segs=32,pts=[];
+          const segs=36,pts=[];
           for(let s=0;s<segs;s++){
             const theta=2*Math.PI*s/segs;
             const u=Math.cos(theta)*rx;
@@ -1998,7 +2295,7 @@ export function mountBoard3D(container, source, options = {}) {
             pts.push([wx+nx*u,wy+ny*u,zBase+dz]);
           }
           const [r,g,b]=rgbAt(Math.max(0.18,sev*(1-idx*0.24)));
-          pushLoop(pts,r,g,b,Math.max(0.22,(0.78-idx*0.24)*(0.6+0.4*sev)));
+          pushLoop(pts,r,g,b,Math.max(0.18,(0.66-idx*0.22)*(0.6+0.4*sev)));
         });
       }
     }
@@ -2012,12 +2309,12 @@ export function mountBoard3D(container, source, options = {}) {
       const archH=Math.min(0.45,Math.max(0.08,dist*0.28));
       const sev=Math.max(0.2,Math.min(1,el.severity||0.5));
       const [r,g,b]=rgbAt(Math.min(1,0.45+sev*0.55));
-      const segs=10;
+      const segs=12;
       for(let s=0;s<segs;s++){
         const t0=s/segs,t1=(s+1)/segs;
         const p0x=ax+(bx-ax)*t0,p0y=ay+(by-ay)*t0,p0z=z0+Math.sin(Math.PI*t0)*archH;
         const p1x=ax+(bx-ax)*t1,p1y=ay+(by-ay)*t1,p1z=z0+Math.sin(Math.PI*t1)*archH;
-        const alpha=0.35+0.45*sev;
+        const alpha=0.28+0.40*sev;
         linePos.push(p0x,p0y,p0z,p1x,p1y,p1z);
         lineCol.push(r,g,b,alpha,r,g,b,alpha);
       }
@@ -2026,9 +2323,11 @@ export function mountBoard3D(container, source, options = {}) {
       const lGeo=new THREE.BufferGeometry();
       lGeo.setAttribute('position',new THREE.Float32BufferAttribute(linePos,3));
       lGeo.setAttribute('color',new THREE.Float32BufferAttribute(lineCol,4));
-      const lMat=new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:1.0,depthTest:false});
+      lGeo.computeBoundingSphere();
+      const lMat=new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:1.0,depthWrite:false,depthTest:false,toneMapped:false});
       const lines=new THREE.LineSegments(lGeo,lMat);
       lines.renderOrder=145;
+      lines.frustumCulled=false;
       siFieldGroup.add(lines);
     }
     siFieldGroup.visible=siFieldGroup.children.length>0;
@@ -2331,6 +2630,7 @@ export function mountBoard3D(container, source, options = {}) {
       }
     };
   }
+  let traceZoneFields=[];
   function setTraceResistanceOverlay(surfaces,routeMeta=null){
     const keepElevation=traceElevationEnabled;
     clearTraceResistance();
@@ -2345,6 +2645,7 @@ export function mountBoard3D(container, source, options = {}) {
         const placement=dcBoardLayerOverlay(surface,copperPlan.byLayer,explode,centerX,centerY);
         if(!placement)continue;
         const hasZoneTex=Array.isArray(surface.zoneFields)&&surface.zoneFields.length>0;
+        if(hasZoneTex)traceZoneFields.push(...surface.zoneFields);
         const hasArrows=Array.isArray(surface.currentArrows)&&surface.currentArrows.length>0;
         if(hasZoneTex||hasArrows){
           const zoneOverlay=buildZoneFieldGroup3D(surface,placement,Boolean(traceRouteMeta?.siMode));
@@ -2356,7 +2657,9 @@ export function mountBoard3D(container, source, options = {}) {
           :surface;
         if(traceSurface.triangles.length){
           const overlay=createResultOverlay(traceSurface,placement.transform);
-          overlay.mesh.material.depthTest=false;overlay.mesh.material.opacity=.94;overlay.mesh.renderOrder=125;
+          overlay.mesh.material.depthTest=false;overlay.mesh.material.toneMapped=false;
+          overlay.mesh.material.opacity=traceRouteMeta?.siMode?.86:.94;
+          overlay.mesh.renderOrder=125;overlay.mesh.frustumCulled=false;
           scene.add(overlay.group);traceResistanceOverlays.push({overlay,placement});
         }
       }
@@ -2410,21 +2713,22 @@ export function mountBoard3D(container, source, options = {}) {
     }finally{applyingWheelZoom=false;}
     if(wheelZoom.pending)invalidate();
     else if(cameraSettling&&motionSettleTimer===null&&!cameraMoving)settleCamera(150);
-    if(pulsingNets.size&&pulseOverlayGroup.visible&&!cameraMoving&&!wheelPreview){
+    const resultsBusy=traceResistanceOverlays.length>0||Boolean(analysisOverlay)||siFieldGroup.visible||traceElevationGroup.visible;
+    if(pulsingNets.size&&pulseOverlayGroup.visible&&!cameraMoving&&!wheelPreview&&!resultsBusy&&!activeDropDrag){
       const phase=0.18+0.74*(0.5+0.5*Math.sin((time||performance.now())*0.0052));
       pulseOverlayMat.opacity=phase;
-      if(!pulseTimer)pulseTimer=setTimeout(()=>{pulseTimer=null;if(active&&pulsingNets.size&&!cameraMoving&&!wheelPreview)invalidate();},50);
+      if(!pulseTimer)pulseTimer=setTimeout(()=>{pulseTimer=null;if(active&&pulsingNets.size&&!cameraMoving&&!wheelPreview&&!activeDropDrag)invalidate();},50);
     }
     renderViewport();
   }
   let pulseTimer=null;
   function renderViewport(capture){
     if(!active||contextLost){if(capture)throw Error('The active 3D graphics are unavailable.');return;}
-    const moving=!capture&&(cameraMoving||cameraSettling||Boolean(explodeFrame));
+    const moving=!capture&&(cameraMoving||cameraSettling||Boolean(explodeFrame)||Boolean(activeDropDrag));
     const xrayActive=layerInspection.inspecting()||explode.get()>0;
     const xrayNetMoving=moving&&xrayActive&&netInspection.group.visible;
-    const motionPreview=moving&&!wheelPreview&&!xrayActive&&selectionDim&&netInspection.group.visible&&denseContext();
-    const resultsActive=traceResistanceOverlays.length>0||Boolean(analysisOverlay)||siFieldGroup.visible;
+    const resultsActive=traceResistanceOverlays.length>0||Boolean(analysisOverlay)||siFieldGroup.visible||traceElevationGroup.visible;
+    const motionPreview=moving&&!wheelPreview&&!xrayActive&&!resultsActive&&selectionDim&&netInspection.group.visible&&denseContext();
     const xrayOrResultsMoving=moving&&(xrayActive||resultsActive||(selectionDim&&netInspection.group.visible));
     // Always hide heavy 3D STEP/WRL parts and silkscreen while orbiting/panning/zooming
     // with Fast PI / Fast SI / Trace Drop results active so navigation stays 60+ FPS.
@@ -2445,7 +2749,8 @@ export function mountBoard3D(container, source, options = {}) {
     const prevPartsVisible=parts.visible;
     if(hidePartsForMotion&&prevPartsVisible)parts.visible=false;
     const prevPulseVisible=pulseOverlayGroup.visible;
-    if(moving&&prevPulseVisible)pulseOverlayGroup.visible=false;
+    const hidePulse=(moving||resultsActive)&&prevPulseVisible;
+    if(hidePulse)pulseOverlayGroup.visible=false;
     const hiddenSilk=[],hiddenCopper=[];
     if(hideSilkForWheel){for(const face of silkscreen)if(face.mesh.visible){face.mesh.visible=false;hiddenSilk.push(face.mesh);}}
     if(hideBgCopperForWheel){for(const group of copperGroups.values())if(group.visible){group.visible=false;hiddenCopper.push(group);}}
@@ -2463,7 +2768,7 @@ export function mountBoard3D(container, source, options = {}) {
       else graphicsNotice('The graphics device could not draw this view. Try Low quality or reopen 3D.');
     }finally{
       if(hidePartsForMotion)parts.visible=prevPartsVisible;
-      if(moving&&prevPulseVisible)pulseOverlayGroup.visible=prevPulseVisible;
+      if(hidePulse)pulseOverlayGroup.visible=prevPulseVisible;
       for(const mesh of hiddenSilk)mesh.visible=true;
       for(const group of hiddenCopper)group.visible=true;
       if(deferShadow)renderer.shadowMap.needsUpdate=true;

@@ -76,7 +76,7 @@ async function readFiles(entries,{stripFolder=false}={}){
    else if(altium.isAltiumBoard(path)){const converted=altium.convertPcbDoc(bytes,path,{preservePaths:true});files.push({path:converted.path,content:converted.content});}
    else{const content=new TextDecoder('utf-8').decode(bytes);const parsed=altium.parsePrjPcb(content,path);if(parsed?.name&&projectName==='Local project')projectName=parsed.name+' (Experimental · Altium)';files.push({path,content});}
   }else if(isOrCad){
-   if(orcad.isOrCadSchematic(path)){const converted=orcad.convertDsn(bytes,path,{preservePaths:true});files.push({path:converted.path,content:converted.content});}
+   if(orcad.isOrCadSchematic(path)){const converted=orcad.convertDsn(bytes,path,{preservePaths:true});files.push({path:converted.path,content:converted.content});if(Array.isArray(converted.extraFiles))for(const ef of converted.extraFiles){if(!seen.has(ef.path)){seen.add(ef.path);files.push({path:ef.path,content:ef.content});inventory.push({path:ef.path,type:'blob'});}}}
    else if(orcad.isAllegroBoardPath(path)){const converted=orcad.convertAllegroBoard(bytes,path,{preservePaths:true});files.push({path:converted.path,content:converted.content});}
    else{const content=new TextDecoder('utf-8').decode(bytes);const parsed=orcad.parseOpj(content,path);if(parsed?.name&&projectName==='Local project')projectName=parsed.name+' (Experimental · OrCAD)';files.push({path,content});}
   }else if(!binaryAnalysis&&local.textFile(path)){

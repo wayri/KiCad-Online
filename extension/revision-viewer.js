@@ -124,7 +124,7 @@
     loading?.show('Preparing saved objects and drawing geometry…');
     const prepare=()=>{
       const snapshot=KiCadDesignDiff.prepareProject(files,{forConnectivity:true,compactCopper:pcb}),model=KiCadDesignModel.buildProject(files,null,snapshot,{forConnectivity:true});
-      const sheets=files.filter(file=>/\.(kicad_sch|sch|schdoc)$/i.test(file.path));
+      const sheets=files.filter(file=>/\.(kicad_sch|sch|schdoc|dsn|edf)$/i.test(file.path));
       const design=(pcb?KiCadPCBRenderer:KiCadSchematicRenderer).build(KiCadDesignDiff.preparedFile(snapshot,initialFile),initialFile,{packedZones:pcb,textVariables:files.find(f=>f.path===initialFile)?.textVariables,sheetNumber:sheets.findIndex(file=>file.path===initialFile)+1,sheetCount:sheets.length,sheetName:'/',...(globalThis.KiCadFileCompatibility?.textContext?.(files,initialFile,{rootFile:initialFile,parse:(content,file)=>KiCadDesignDiff.preparedFile(snapshot,file.path)})||{})});
       const nets=globalThis.KiCadNetModel?.build(files,new Map([[initialFile,design]]),snapshot);
       const rootAst=rootFile!==initialFile&&KiCadDesignDiff.preparedFile(snapshot,rootFile);
@@ -439,8 +439,8 @@
       if(!designs.has(path)||designInstances.get(path)!==identity){
         const file=files.find(source=>source.path===path);
         if(!file)throw new Error('The referenced sheet is absent.');
-        const sheets=files.filter(source=>/\.(?:kicad_sch|sch|schdoc)$/i.test(source.path));
-        designs.set(path,(pcb?KiCadPCBRenderer:KiCadSchematicRenderer).build(KiCadDesignDiff.parse(file.content,{libraries:file.legacyLibraries}),path,{textVariables:file.textVariables,sheetNumber:sheets.findIndex(source=>source.path===path)+1,sheetCount:sheets.length,sheetName:path===rootFile?'/':'/'+path.split('/').at(-1).replace(/\.(?:kicad_sch|sch|schdoc)$/i,'')+'/',...context}));
+        const sheets=files.filter(source=>/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(source.path));
+        designs.set(path,(pcb?KiCadPCBRenderer:KiCadSchematicRenderer).build(KiCadDesignDiff.parse(file.content,{libraries:file.legacyLibraries}),path,{textVariables:file.textVariables,sheetNumber:sheets.findIndex(source=>source.path===path)+1,sheetCount:sheets.length,sheetName:path===rootFile?'/':'/'+path.split('/').at(-1).replace(/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i,'')+'/',...context}));
         designInstances.set(path,identity);
       }
       return designs.get(path);
@@ -450,7 +450,7 @@
 
       if(scene)return;const file=files.find(source=>source.path===path);if(!file)throw new Error('The referenced sheet is absent.');
 
-      if(/\.(?:kicad_pcb|pcbdoc)$/i.test(path)!==pcb)throw new Error('Cannot mix board and schematic drawings.');
+      if(/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(path)!==pcb)throw new Error('Cannot mix board and schematic drawings.');
 
       let instancePath=context.instancePath;
       if(!instancePath&&context.viaSheet?.uuid){const parent=sheetContext(context.viaSheet.path,sheetInstances.get(context.viaSheet.path));if(parent.instancePath)instancePath=parent.instancePath+'/'+context.viaSheet.uuid;}
@@ -477,12 +477,12 @@
     const probeProjects=new Map(),probeDesigns=new Map(),probeModels=new WeakMap(),probeNets=new WeakMap();let probeInventory=null,probeEngine=null,probeMasterPath=null,probeMasterLoading=false;
     async function probeFiles(kind){
       if(!probeProjects.has(kind))probeProjects.set(kind,(async()=>{
-        const known=files.filter(f=>(/\.(?:kicad_pcb|pcbdoc)$/i.test(f.path)?'layout':/\.(kicad_sch|sch|schdoc)$/i.test(f.path)?'schematic':null)===kind);
+        const known=files.filter(f=>(/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(f.path)?'layout':/\.(kicad_sch|sch|schdoc|dsn|edf)$/i.test(f.path)?'schematic':null)===kind);
         if(known.length)return known;
         const projectRoot=KiCadBrowserData.rootSheetPath(files,rootFile)||rootFile;
         const response=await (probeInventory||=send({type:'drawing-files',repository,ref,file:projectRoot}));
         if(!response?.ok)throw Error(response?.error||'Project drawing inventory unavailable.');
-        const paths=(response.result?.files||[]).map(f=>typeof f==='string'?f:f.path).filter(p=>kind==='layout'?/\.(?:kicad_pcb|pcbdoc)$/i.test(p):/\.(kicad_sch|sch|schdoc)$/i.test(p));
+        const paths=(response.result?.files||[]).map(f=>typeof f==='string'?f:f.path).filter(p=>kind==='layout'?/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(p):/\.(kicad_sch|sch|schdoc|dsn|edf)$/i.test(p));
         const candidates=KiCadNetQuickView.probeFileCandidates(paths,{kind,rootFile,files,pairedFile:params.get('pairedFile')});
         if(!candidates.length)throw Error('No saved '+kind+' drawing in this project.');
         if(candidates.length>8)throw Error('More than eight possible '+kind+' drawings. Select a project or paired drawing to scope the probe.');
@@ -505,7 +505,7 @@
       const source=await probeFiles('schematic');if(disposed)throw Error('Workspace closed.');
         if(!schematicProbeContexts.has(source)){
           if(!probeModels.has(source))probeModels.set(source,KiCadDesignModel.buildProject(source));
-          const model=probeModels.get(source),rendered=new Map(source.filter(f=>/\.(kicad_sch|sch|schdoc)$/i.test(f.path)).map(f=>[f.path,probeDesign(source,f.path,false)]));
+          const model=probeModels.get(source),rendered=new Map(source.filter(f=>/\.(kicad_sch|sch|schdoc|dsn|edf)$/i.test(f.path)).map(f=>[f.path,probeDesign(source,f.path,false)]));
           const {nets,busNets=[]}=KiCadNetModel.build(source,rendered);
           const placements=KiCadReviewWorkspace.sheetOverviewEntries(model.sheets.filter(s=>s.kind==='schematic'),model.objects.filter(o=>o.kind==='sheet')).flatMap(e=>e.placements||[]);
           schematicProbeContexts.set(source,{model,rendered,nets,busNets,placements});
@@ -513,7 +513,7 @@
         const {model,rendered,nets,busNets,placements}=schematicProbeContexts.get(source),canonical=selection?.canonical||row?.selection?.canonical||row?.group?.canonical;
         const valid=KiCadPairedReview.validSelection(canonical),matching=new Map();
         if(valid&&canonical.kind==='net'){
-          const schematic=/\.(?:kicad_sch|schdoc)$/i.test(canonical.path),bound=selection?.net||selection?.group||row?.group;let seeds=schematic?nets.filter(n=>n.path===canonical.path&&(n.name===canonical.netName||n.names?.includes(canonical.netName))):nets.filter(n=>n.globalNames?.includes(canonical.netName)||KiCadPairedReview.qualifiedNetName(n,model.objects)===canonical.netName);
+          const schematic=/\.(?:kicad_sch|schdoc|dsn|edf)$/i.test(canonical.path),bound=selection?.net||selection?.group||row?.group;let seeds=schematic?nets.filter(n=>n.path===canonical.path&&(n.name===canonical.netName||n.names?.includes(canonical.netName))):nets.filter(n=>n.globalNames?.includes(canonical.netName)||KiCadPairedReview.qualifiedNetName(n,model.objects)===canonical.netName);
         if(schematic&&bound?.path===canonical.path){const exact=nets.filter(n=>n.path===canonical.path&&n.id===bound.id);if(exact.length===1)seeds=exact;}
         if(!schematic&&!seeds.length){const combined=[...new Map([...model.objects,...(selection?.objects||row?.entry?.objects||[])].map(o=>[JSON.stringify([o.kind,o.path,o.uuid||o.id]),o])).values()],mapped=KiCadPairedReview.relatedNetByTerminals(nets,combined,canonical,bound,{instancePath:row?.entry?.nativePath});if(mapped.net)seeds=[mapped.net];}
         const selected=[];
@@ -537,9 +537,9 @@
       if(!probeModels.has(source))probeModels.set(source,KiCadDesignModel.buildProject(source));
       const model=probeModels.get(source),canonical=selection?.canonical;
       if(!KiCadPairedReview.validSelection(canonical))throw Error('Select a saved part, net or pin before switching probe views.');
-      const targetBoard=kind==='layout',sameKind=/\.(?:kicad_pcb|pcbdoc)$/i.test(canonical.path)===targetBoard;
+      const targetBoard=kind==='layout',sameKind=/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(canonical.path)===targetBoard;
       const getDesign=path=>probeDesign(source,path,targetBoard);
-      const paths=source.filter(f=>targetBoard?/\.(?:kicad_pcb|pcbdoc)$/i.test(f.path):/\.(kicad_sch|sch|schdoc)$/i.test(f.path)).map(f=>f.path);
+      const paths=source.filter(f=>targetBoard?/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(f.path):/\.(kicad_sch|sch|schdoc|dsn|edf)$/i.test(f.path)).map(f=>f.path);
       let object,group,path;
       if(canonical.kind==='part'||canonical.kind==='pin'){
         if(sameKind){const matches=model.objects.filter(o=>o.path===canonical.path&&o.kind===(targetBoard?'footprint':'symbol')&&(canonical.ownerUuid||canonical.uuid?o.uuid===(canonical.ownerUuid||canonical.uuid):o.reference===canonical.reference));if(matches.length===1)object=matches[0];}
@@ -1438,7 +1438,7 @@
       if(pcb&&typeof workspace.setCompanionSchematic==='function'){
         void (async()=>{
           try{
-            const inlineSch=files.filter(f=>/\.(?:kicad_sch|sch|schdoc)$/i.test(f.path));
+            const inlineSch=files.filter(f=>/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(f.path));
             const schFiles=inlineSch.length?inlineSch:await probeFiles('schematic');
             if(disposed||!Array.isArray(schFiles)||!schFiles.length)return;
             const schSnap=KiCadDesignDiff.prepareProject(schFiles,{forConnectivity:true});

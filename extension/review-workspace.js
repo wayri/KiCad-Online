@@ -637,7 +637,7 @@
       // A reused source is rendered once; backing pages show its placements.
       for(let depth=Math.min(3,instanceCount-1);depth>0;depth--){const offset=depth*3;primitives.push({type:'polygon',points:[{x:x+offset,y:y+offset},{x:x+w+offset,y:y+offset},{x:x+w+offset,y:y+h+offset},{x:x+offset,y:y+h+offset}],color:dark?'#344958':'#d4dfe8',fill:true,stroke:false,pick:false});}
       const background={type:'polygon',points:[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}],color:dark?'#192a34':'#ffffff',fill:true,stroke:false,pick:false};
-      const shortName=String(entry.label||entry.path).split(/[\\/]/).at(-1).replace(/\.(?:kicad_sch|sch|schdoc)$/i,'');
+      const shortName=String(entry.label||entry.path).split(/[\\/]/).at(-1).replace(/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i,'');
       const showPageOrdinal=!isMini&&!root.KiCadAndroidRuntime&&Boolean(root.document?.body?.hasAttribute?.('data-workspace-chrome'));
       const cardTitle=showPageOrdinal?`${index+1} · ${shortName}`:shortName;
       primitives.push(background);
@@ -3055,7 +3055,7 @@
       const additive=Boolean(opts.additive||$('multiHighlight')?.checked);
       const includeGround=Boolean(opts.includeGround);
       const shouldFit=opts.fit!==false;
-      if(!pcb&&files.some(f=>f.path===sheetPath&&/\.(?:kicad_sch|sch|schdoc)$/i.test(f.path))){
+      if(!pcb&&files.some(f=>f.path===sheetPath&&/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(f.path))){
         const wantInst=occurrence?.nativePath||'';
         const curInst=options.getSheetInstance?.(sheetPath)||'';
         if(currentFile()!==sheetPath||(wantInst&&wantInst!==curInst)){
@@ -3414,7 +3414,7 @@
       const shared=root.KiCadPairedReview.groupSelection([...items.values()]);if(shared.omittedItems)notice(`${shared.omittedItems} selections exceed the shared selection budget.`);publishSelection(shared.selection);
     }
     function highlightSheet(path,sheetObject=null,multi=$('multiHighlight').checked){
-      const loaded=new Set(files.filter(f=>/\.(?:kicad_sch|sch|schdoc)$/i.test(f.path)).map(f=>f.path)),paths=new Set();const pending=[path];
+      const loaded=new Set(files.filter(f=>/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(f.path)).map(f=>f.path)),paths=new Set();const pending=[path];
       while(pending.length&&paths.size<200){const next=pending.shift();if(!loaded.has(next)||paths.has(next))continue;paths.add(next);for(const link of objects)if(link.kind==='sheet'&&link.path===next){const target=sheetTarget(link);if(target&&!paths.has(target))pending.push(target);}}
       if(!paths.size){notice('This sheet file is not loaded. Open the project hierarchy before highlighting it.');return;}
       const members=objects.filter(o=>paths.has(o.path)).sort((a,b)=>Number(!['symbol','footprint'].includes(a.kind))-Number(!['symbol','footprint'].includes(b.kind)));if(sheetObject)members.unshift(sheetObject);
@@ -3458,7 +3458,7 @@
     function selectSearchObject(object,multi,event,move=true){
       multi=Boolean(multi||event?.ctrlKey||event?.metaKey||event?.shiftKey);
       if(object.kind==='sheet'){selectObject(object,true,true,false,multi,true);highlightSheet(sheetTarget(object,files.map(f=>f.path)),object,multi);return;}
-      if(/\.(?:kicad_pcb|pcbdoc)$/i.test(object.path)!==pcb){request(root.KiCadVSCodeContext?'open-project-drawing':'open-viewer-window',{repository,ref,file:object.path}).catch(error=>notice(error.message));notice(`Opening ${object.path} in another viewer; this result belongs to the other drawing type.`);return;}
+      if(/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(object.path)!==pcb){request(root.KiCadVSCodeContext?'open-project-drawing':'open-viewer-window',{repository,ref,file:object.path}).catch(error=>notice(error.message));notice(`Opening ${object.path} in another viewer; this result belongs to the other drawing type.`);return;}
       if(object.kind==='bus'){
         if(object.path!==currentFile())openSheet(object.path);
         const busIdx=sheetBusIndex(object.path),exactBus=busIdx.groups.find(g=>g.name===object.busName)||(object.uuid?busIdx.byUuid.get(object.uuid):null);
@@ -4791,9 +4791,9 @@
     function activeResultsOffer(){
       if(resistanceView&&resistanceView.path===currentFile()){
         const netLabel=resistanceView.route?.net||'Trace';
-        const modeLabel=resistanceView.route?.siMode?'Fast SI':resistanceView.route?.dropCurrentA?'Drop heat map':'Resistance overlay';
+        const modeLabel=resistanceView.route?.siMode?'Interference':resistanceView.route?.dropCurrentA?'Drop heat map':'Resistance overlay';
         return {
-          chip:resistanceView.route?.siMode?`Fast SI · ${netLabel}`:`${modeLabel} · ${netLabel}`,
+          chip:resistanceView.route?.siMode?`Interference · ${netLabel}`:`${modeLabel} · ${netLabel}`,
           label:'Clear results',
           title:'Clear displayed analysis results overlay',
           action:clearResultsOverlay
@@ -4801,9 +4801,9 @@
       }
       if(fastPISession?.hasOverlay?.()){
         return {
-          chip:'Fast PI results',
+          chip:'Fast DC drop results',
           label:'Clear results',
-          title:'Clear displayed Fast PI analysis overlay',
+          title:'Clear displayed Fast DC drop overlay',
           action:clearResultsOverlay
         };
       }
@@ -4849,7 +4849,9 @@
         const fieldMode=route?.fieldMode||(Number.isFinite(route?.dropCurrentA)&&route.dropCurrentA>0?'drop':'resistance');
         const dropCurrentA=Number.isFinite(route?.dropCurrentA)&&route.dropCurrentA>0?route.dropCurrentA:1;
         const copperMmByLayer=new Map((route?.sections||[]).map(s=>[s.layer,Number.isFinite(s.copperThicknessMm)&&s.copperThicknessMm>0?s.copperThicknessMm:0.035]));
-        const palette=[[22,52,168],[26,128,224],[22,198,202],[112,222,118],[246,214,68],[244,128,42],[216,36,48]];
+        const palette=route?.siMode
+          ?[[59,111,216],[34,184,207],[245,184,65],[249,115,22],[239,68,68]]
+          :[[22,52,168],[26,128,224],[22,198,202],[112,222,118],[246,214,68],[244,128,42],[216,36,48]];
         const colorAt=f=>{
           const c=Math.max(0,Math.min(1,f)),pos=c*(palette.length-1),idx=Math.min(palette.length-2,Math.floor(pos)),t=pos-idx;
           return 'rgb('+palette[idx].map((v,i)=>Math.round(v+t*(palette[idx+1][i]-v))).join(',')+')';
@@ -4861,20 +4863,65 @@
         };
         // Smooth vector-exact zone gradients clipped to saved zone polygons.
         let gradIdx=0;
-        // Fast SI Noise & Crosstalk soft feathered glow around aggressor traces & zones
-        for(const h of route?.siNoiseHalos||[]){
-          if(!h.start||!h.end||!h.layer)continue;
-          const group=getGroup(h.layer);
-          const sev=Math.max(0.16,Math.min(1,h.severity||0.35));
-          const colOuter=colorAt(Math.max(0.08,sev*0.35));
-          const colMid=colorAt(Math.min(1,sev*0.68));
-          const colInner=colorAt(Math.min(1,sev));
-          const r=Math.max(h.widthMm*1.4,Math.min(1.6,h.haloRadiusMm||0.75));
-          for(const [wMul,op,col] of [[2.0,0.055,colOuter],[1.4,0.095,colOuter],[0.9,0.15,colMid],[0.45,0.22,colInner]]){
-            group.append(svg('line',{
-              x1:h.start[0],y1:h.start[1],x2:h.end[0],y2:h.end[1],
-              stroke:col,'stroke-width':h.widthMm+r*wMul,'stroke-linecap':'round','stroke-opacity':op
-            }));
+        // Fast SI Noise & Crosstalk: coalesce connected segments per (layer, severityBucket) into continuous
+        // polylines and draw outer->mid->inner feathered layers so vertices never show cap-overlap knots.
+        if(route?.siNoiseHalos?.length){
+          const buckets=new Map();
+          for(const h of route.siNoiseHalos){
+            if(!h.start||!h.end||!h.layer)continue;
+            const sev=Math.max(0.16,Math.min(1,h.severity||0.35));
+            const bKey=`${h.layer}|${Math.round(sev*8)}`;
+            const r=Math.max(h.widthMm*1.35,Math.min(1.5,h.haloRadiusMm||0.72));
+            if(!buckets.has(bKey))buckets.set(bKey,{layer:h.layer,sev,w:h.widthMm||0.25,r,segs:[]});
+            const entry=buckets.get(bKey);
+            entry.segs.push([h.start[0],h.start[1],h.end[0],h.end[1]]);
+            if(r>entry.r)entry.r=r;
+          }
+          const ptKey=(x,y)=>`${Math.round(x*50)}:${Math.round(y*50)}`;
+          const chainsByLayer=[];
+          for(const entry of buckets.values()){
+            const list=entry.segs,used=new Uint8Array(list.length),byEnd=new Map();
+            const addEnd=(pk,idx)=>{if(!byEnd.has(pk))byEnd.set(pk,[]);byEnd.get(pk).push(idx);};
+            list.forEach((s,i)=>{addEnd(ptKey(s[0],s[1]),i);addEnd(ptKey(s[2],s[3]),i);});
+            const dParts=[];
+            for(let i=0;i<list.length;i++){
+              if(used[i])continue;
+              used[i]=1;
+              const pts=[[list[i][0],list[i][1]],[list[i][2],list[i][3]]];
+              let ext=true;
+              while(ext){
+                ext=false;const tail=pts[pts.length-1];
+                for(const ni of (byEnd.get(ptKey(tail[0],tail[1]))||[])){
+                  if(used[ni])continue;const ns=list[ni];
+                  if(Math.hypot(ns[0]-tail[0],ns[1]-tail[1])<0.04){used[ni]=1;pts.push([ns[2],ns[3]]);ext=true;break;}
+                  if(Math.hypot(ns[2]-tail[0],ns[3]-tail[1])<0.04){used[ni]=1;pts.push([ns[0],ns[1]]);ext=true;break;}
+                }
+              }
+              ext=true;
+              while(ext){
+                ext=false;const head=pts[0];
+                for(const ni of (byEnd.get(ptKey(head[0],head[1]))||[])){
+                  if(used[ni])continue;const ns=list[ni];
+                  if(Math.hypot(ns[2]-head[0],ns[3]-head[1])<0.04){used[ni]=1;pts.unshift([ns[0],ns[1]]);ext=true;break;}
+                  if(Math.hypot(ns[0]-head[0],ns[1]-head[1])<0.04){used[ni]=1;pts.unshift([ns[2],ns[3]]);ext=true;break;}
+                }
+              }
+              dParts.push('M'+pts.map(p=>p[0].toFixed(3)+' '+p[1].toFixed(3)).join('L'));
+            }
+            if(dParts.length)chainsByLayer.push({...entry,d:dParts.join(' ')});
+          }
+          // Render outer->mid->inner across all chains so outer halos never paint over inner cores
+          const haloBands=[[2.1,0.055,0.45],[1.48,0.09,0.68],[0.95,0.14,0.86],[0.48,0.20,1.0]];
+          for(const [wMul,op,colScale] of haloBands){
+            for(const ch of chainsByLayer){
+              getGroup(ch.layer).append(svg('path',{
+                d:ch.d,fill:'none',
+                stroke:colorAt(Math.max(0.08,ch.sev*colScale)),
+                'stroke-width':(ch.w+ch.r*wMul).toFixed(3),
+                'stroke-linecap':'round','stroke-linejoin':'round',
+                'stroke-opacity':(op*(0.65+0.45*ch.sev)).toFixed(3)
+              }));
+            }
           }
         }
         // High-definition 2D harmonic zone field textures clipped to exact vector zone polygons
@@ -4966,12 +5013,32 @@
             svgRuns.push({layer:step.layer,x,y,X,Y,ux,uy,w,startOhm,endOhm,metricFrac,isAggressor:step.siMeta?.kind==='aggressor'});
           }
         }
+        // Draw victim traces first, then aggressor spine with crisp contrast halo on top
+        const aggRuns=[];
         for(const run of svgRuns){
           const isAgg=route?.siMode&&run.isAggressor;
+          if(isAgg){aggRuns.push(run);continue;}
           getGroup(run.layer).append(svg('line',{
             x1:run.x,y1:run.y,x2:run.X,y2:run.Y,
-            stroke:isAgg?'#67e8f9':colorAt(run.metricFrac),
-            'stroke-width':isAgg?Math.max(run.w*0.85,0.16):run.w,
+            stroke:colorAt(run.metricFrac),
+            'stroke-width':route?.siMode?(run.w*0.86):run.w,
+            'stroke-opacity':route?.siMode?'0.88':'1',
+            'stroke-linecap':'round','stroke-linejoin':'round'
+          }));
+        }
+        for(const run of aggRuns){
+          const g=getGroup(run.layer);
+          const coreW=Math.max(run.w*0.78,0.14);
+          g.append(svg('line',{
+            x1:run.x,y1:run.y,x2:run.X,y2:run.Y,
+            stroke:'rgba(7,24,38,0.68)',
+            'stroke-width':coreW+0.11,
+            'stroke-linecap':'round','stroke-linejoin':'round'
+          }));
+          g.append(svg('line',{
+            x1:run.x,y1:run.y,x2:run.X,y2:run.Y,
+            stroke:'#7ef3ff',
+            'stroke-width':coreW,
             'stroke-linecap':'round','stroke-linejoin':'round'
           }));
         }
@@ -5198,7 +5265,7 @@
     function dragTraceDropHandle(which,rawWorldPt,force=false){
       if(!resistanceView?.route||!traceImpedanceSource?.ast)return;
       const now=performance.now();
-      if(!force&&now-dropDragThrottle<16)return;
+      if(!force&&now-dropDragThrottle<50)return;
       dropDragThrottle=now;
       const ti=root.KiCadTraceImpedance;
       if(!ti?.clampPointToNet||!ti?.routeResistanceBetween)return;
@@ -5216,7 +5283,7 @@
       if(!updated)return;
       updated._dragged=true;
       resistanceView.route=updated;
-      resistanceView.surfaces=ti.resistanceSurfaces(updated);
+      resistanceView.surfaces=ti.resistanceSurfaces(updated,{fastPreview:!force});
       resistanceView.groups=null;
       if(scene){
         scene.setTraceResistanceOverlay?.(resistanceView.surfaces,updated);
@@ -6908,7 +6975,7 @@
     const repositionViewOptions=()=>{positionViewOptions();root.requestAnimationFrame?.(positionViewOptions);};root.addEventListener?.('resize',repositionViewOptions);resizeCleanups.push(()=>root.removeEventListener?.('resize',repositionViewOptions));
     const updateReviewToolsHint=()=>{const hasNotes=!$("diagnostics").hidden;const caption=hasNotes?'View options · notes':'View options';if(root.KiCadUIIcons)root.KiCadUIIcons.label(controlsButton,caption);else controlsButton.textContent=caption;controlsButton.title='View options, object visibility, assembly variants and highlights'+(hasNotes?' · '+$("diagnosticCount").textContent:'');};
     const reviewToolsObserver=root.MutationObserver?new root.MutationObserver(updateReviewToolsHint):null;reviewToolsObserver?.observe($("diagnostics"),{attributes:true,childList:true,subtree:true,characterData:true});updateReviewToolsHint();
-    const companionValid=path=>typeof path==='string'&&KiCadBrowserData.validPath(path)&&/\.(?:kicad_pcb|pcbdoc)$/i.test(path)!==pcb;
+    const companionValid=path=>typeof path==='string'&&KiCadBrowserData.validPath(path)&&/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(path)!==pcb;
     const companionChooser=make("div");companionChooser.id="companionChooser";companionChooser.hidden=true;const companionSelect=make("select");companionSelect.id="oppositeDrawingSelect";companionSelect.setAttribute("aria-label",pcb?"Choose schematic drawing":"Choose PCB layout");
     const companionMessage=make("p");companionMessage.className="hint";
     const openCompanion=async path=>{if(!companionValid(path))throw new Error("Choose a saved drawing of the opposite type.");await request(root.KiCadVSCodeContext?"open-project-drawing":"open-viewer-window",{repository,ref,file:path});companionChooser.hidden=true;};
@@ -7361,8 +7428,8 @@
     function openFastSI(host){
       try{
         const path=currentFile(),file=files.find(entry=>entry.path===path);
-        if(!pcb||!file)throw Error('Fast SI & Crosstalk needs a PCB layout or 3D board.');
-        if(!root.KiCadFastSIPanel||!root.KiCadFastSI)throw Error('Fast SI & Crosstalk is unavailable in this viewer.');
+        if(!pcb||!file)throw Error('Fast Interference Check needs a PCB layout or 3D board.');
+        if(!root.KiCadFastSIPanel||!root.KiCadFastSI)throw Error('Fast Interference Check is unavailable in this viewer.');
         if(host)fastSIHost=host;
         if(traceImpedanceSource?.path!==path||traceImpedanceSource.content!==file.content){
           const ast=root.KiCadDesignDiff.parse(file.content,{compactCopper:true});
@@ -7673,7 +7740,7 @@
       applyWindowSelection(canonical);publishSelection(canonical);
     }
     netQuickView=root.KiCadNetQuickView?.mount({holder:document.body,getEntries:probeEntries,getHighlightMode:()=>highlightMode,getNetHighlightColor:()=>netHighlightColor,getLabelVisibility:()=>({showNumbers:getCanvas()?.showTerminalNumbers!==false,showNetNames:getCanvas()?.showNetNames===true}),resolveSelection:resolveProbeSelection,onSelect:applyProbeSelection,getSchematicRows:options.getSchematicProbeRows,
-      resolveViews:async(row,selection,mode)=>{const current=selection||{kind:row.group.canonical?.kind,canonical:row.group.canonical,primitives:row.group.primitives};const resolved=await options.resolveProbeViews?.(row,current,mode);if(resolved)return resolved;const board=/\.(?:kicad_pcb|pcbdoc)$/i.test(row.entry.path);return (mode==='schematic'?!board:board)?row:[];},
+      resolveViews:async(row,selection,mode)=>{const current=selection||{kind:row.group.canonical?.kind,canonical:row.group.canonical,primitives:row.group.primitives};const resolved=await options.resolveProbeViews?.(row,current,mode);if(resolved)return resolved;const board=/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(row.entry.path);return (mode==='schematic'?!board:board)?row:[];},
       mount3D:async(holder,config)=>{const factory=options.mountProbe3D||(scene?.createProbeViewport?((host,value)=>{if(value.entry.path!==currentFile())throw Error('This board is not loaded in the active 3D scene.');return scene.createProbeViewport(host,{...value,selection:value.group});}):null);if(!factory)throw Error('3D probes are unavailable in this drawing host.');let filter='all';const viewport=await factory(holder,{...config,onSelect:(record,gesture={})=>{if(!record)return;const pickFilter=gesture.individual?'object':filter,entry=config.entry,nets=probeNets(entry),reference=record.reference||record.ref,pinNumber=record.pinNumber??(record.type==='Pad'?record.name:undefined),kind=record.kind||record.probeKind||(record.type==='Component'?'part':record.type==='Pad'?'pin':null);let selection;
         if(!gesture.individual&&(pickFilter==='net'||kind==='net'||!record.uuid&&!reference&&(record.net!==undefined||record.netName))){const matches=nets.filter(n=>(record.net!==undefined||record.netCode!==undefined)&&(String(n.code)===String(record.net??record.netCode)||n.name===String(record.net??record.netCode))||record.netName&&n.name===record.netName);if(matches.length===1){const net=matches[0];selection={kind:'net',net,group:net,netName:net.name,objects:entry.objects,primitives:net.primitives,canonical:probeCanonical({kind:'net',net,objects:entry.objects},entry.path)};}}
         else {const candidates=entry.design.primitives.filter(p=>pinNumber!==undefined?String(p.pinNumber??p.name??'')===String(pinNumber)&&(record.ownerUuid?p.ownerUuid===record.ownerUuid:record.uuid?p.uuid===record.uuid||p.ownerUuid===record.uuid:reference&&p.reference===reference):record.uuid?p.uuid===record.uuid||p.ownerUuid===record.uuid:reference&&p.reference===reference);if(candidates.length)selection=resolveProbeSelection(entry,candidates[0],gesture.individual?'object':pickFilter!=='all'?pickFilter:kind==='part'?'part':pinNumber!==undefined?'pin':'all');}

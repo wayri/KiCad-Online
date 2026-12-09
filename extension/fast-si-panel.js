@@ -1,4 +1,4 @@
-/* Docked Fast SI & Crosstalk side panel: auto-solved from selection with full manual override,
+/* Docked Fast Interference Check side panel: auto-solved from selection with full manual override,
  * multi-mode 2D/3D overlays (Crosstalk, NEXT, FEXT, E/H Field, Hotspots, TDR), and hotspot zoom. */
 ((root) => {
   "use strict";
@@ -14,7 +14,7 @@
   } = {}) {
     const engine = root.KiCadFastSI || (typeof require === "function" ? require("./fast-si.js") : null);
     const ti = root.KiCadTraceImpedance || (typeof require === "function" ? require("./trace-impedance.js") : null);
-    if (!engine) throw new Error("Fast SI engine is unavailable.");
+    if (!engine) throw new Error("Fast Interference Check engine is unavailable.");
 
     const make = (tag, text, cls) => {
       const el = doc.createElement(tag);
@@ -25,7 +25,7 @@
     const fmt = (n, unit, digits = 2) => (Number.isFinite(n) ? `${Number(n.toFixed(digits))} ${unit}` : "—");
 
     const surface = make("section", "", "fast-si-panel");
-    surface.setAttribute("aria-label", "Fast SI & Crosstalk");
+    surface.setAttribute("aria-label", "Fast Interference Check");
 
     const allNets = (ti?.listNets ? ti.listNets(ast) : [])
       .filter(n => n?.name && !/^(?:GND|AGND|DGND|PGND|VSS|VCC|VDD|\+\d|\-\d)/i.test(n.name));
@@ -42,8 +42,18 @@
     const editBtn = make("button", "Edit inputs", "fast-si-edit-btn");
     editBtn.type = "button";
     editBtn.setAttribute("aria-expanded", "false");
-    const badge = make("span", "2D MoM + MTL", "fast-si-badge");
-    topBar.append(editBtn, badge);
+    const badge = make("span", "2D MoM screening", "fast-si-badge");
+    const scopeDisclosure = make("details", "", "analysis-info");
+    const scopeSummary = make("summary", "ⓘ");
+    scopeSummary.setAttribute("aria-label", "Fast Interference Check assumptions and scope");
+    scopeSummary.title = "Screening scope and assumptions";
+    const scopeBody = make("div", "", "analysis-info-content");
+    scopeBody.append(
+      make("strong", "Fast Interference Check scope"),
+      make("p", "Quasi-static 2D MoM + segmented MTL pairwise screening · net-preset or manual edge inputs · excludes IBIS driver/receiver models, simultaneous multi-aggressor superposition, and 3D full-wave discontinuities. Use full-wave EM / SPICE+IBIS for sign-off.")
+    );
+    scopeDisclosure.append(scopeSummary, scopeBody);
+    topBar.append(editBtn, badge, scopeDisclosure);
 
     // Collapsible manual setup drawer (auto-populated from net preset)
     const setupBox = make("form", "", "fast-si-setup");
@@ -96,7 +106,7 @@
     const broadsideRow = make("label", "", "fast-si-check-row");
     broadsideRow.append(broadsideCheck, make("span", "Include broadside adjacent layers"));
 
-    const runBtn = make("button", "Run Fast SI", "fast-si-run-btn");
+    const runBtn = make("button", "Run Interference Check", "fast-si-run-btn");
     runBtn.type = "submit";
     const autoBtn = make("button", "Reset to Auto", "fast-si-reset-btn");
     autoBtn.type = "button";
@@ -114,7 +124,7 @@
     // View mode & 3D plot controls
     const viewBar = make("div", "", "fast-si-viewbar");
     const modeSelect = make("select");
-    modeSelect.setAttribute("aria-label", "Fast SI overlay mode");
+    modeSelect.setAttribute("aria-label", "Fast Interference Check overlay mode");
     for (const [val, txt] of [
       ["crosstalk", "Crosstalk & Noise Halo (mV)"],
       ["field", "Magnetic H-Rings & E-Field (2D/3D)"],
@@ -345,7 +355,7 @@
     function run() {
       if (disposed) return;
       if (!currentNet) {
-        status.textContent = "Select any routed trace or net on the PCB to run automatic Fast SI & Crosstalk simulation.";
+        status.textContent = "Select any routed trace or net on the PCB to run an automatic crosstalk & interference check.";
         output.replaceChildren();
         return;
       }
@@ -361,7 +371,7 @@
         pushOverlay();
       } catch (err) {
         lastResult = null;
-        status.textContent = err?.message || "Fast SI analysis could not run for this net.";
+        status.textContent = err?.message || "Fast Interference Check could not run for this net.";
         output.replaceChildren();
         onClearOverlay?.();
       }
@@ -418,7 +428,7 @@
       clearOverlay() {
         lastResult = null;
         output.replaceChildren();
-        status.textContent = "Results cleared. Select a net or click Run Fast SI to analyze.";
+        status.textContent = "Results cleared. Select a net or click Run Interference Check to analyze.";
         onHoverNet?.(null);
         onClearOverlay?.();
       },

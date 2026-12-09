@@ -12,7 +12,7 @@
   const caches=new Map();let nextId=0;
   const safePath=path=>typeof path==='string'&&path.length<=1000&&!path.startsWith('/')&&
     !/^[A-Za-z]:/.test(path)&&!/[\\\x00-\x1f\x7f]/.test(path)&&path.split('/').every(p=>p&&p!=='.'&&p!=='..');
-  const drawing=path=>/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i.test(path);
+  const drawing=path=>/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc|dsn|edf|alg|mcm|brd)$/i.test(path);
   const bytes=text=>new TextEncoder().encode(text).byteLength;
   const text=(value,max=500)=>String(value??'').slice(0,max);
   const normalizedScope=scope=>({repository:scope?.repository||'',ref:scope?.ref||'',provider:scope?.provider||'github',host:scope?.host||'https://github.com'});
@@ -76,7 +76,7 @@
     }
     if((input.files||[]).length>LIMITS.drawings||input.totalDrawings>files.length)warnings.add(`Indexed ${files.length} of ${input.totalDrawings??input.files.length} drawings (maximum 128, 64 MiB each, 96 MiB total).`);
     let sheets=[];const netTables=new Map();
-    for(const file of files.filter(f=>/\.(?:kicad_pcb|pcbdoc)$/i.test(f.path)&&/\(net\s+\d+\s+"/.test(f.content))){
+    for(const file of files.filter(f=>/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(f.path)&&/\(net\s+\d+\s+"/.test(f.content))){
       try{
         const ast=(dependencies.diff||Diff).parse(file.content),table=new Map();
         for(const form of ast){if(Array.isArray(form)&&form[0]==='net'&&typeof form[2]?.quoted==='string')table.set(String(form[1]),form[2].quoted);}
@@ -94,7 +94,7 @@
             detail:text([object.kind,object.properties?.Value].filter(Boolean).join(' · ')),position:object.position,
             uuid:object.uuid,reference:object.reference,objectKind:object.kind};
           if(typeof properties.Net==='string'&&properties.Net)result.netName=properties.Net;
-          if(object.kind==='footprint'&&/\.(?:kicad_pcb|pcbdoc)$/i.test(object.path))result.canShow3D=true;
+          if(object.kind==='footprint'&&/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(object.path))result.canShow3D=true;
           add(result,{}, {...object,properties});
         }
     }
@@ -205,7 +205,7 @@
     }
     return {reports,warnings};
   }
-  const projectStem=path=>path.replace(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|prjpcb|schdoc|pcbdoc)$/i,'');
+  const projectStem=path=>path.replace(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|prjpcb|schdoc|pcbdoc|opj|dsn|edf|alg|mcm|brd)$/i,'');
   const folder=path=>path.split('/').slice(0,-1).join('/');
   function relatedInventory(inventory,paths,anchors){
     const supported=/\.(?:kicad_pro|pro|prjpcb|wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl|kicad_wks|kicad_dru|kicad_sym|kicad_mod|step|stp|wrl|glb|svg|png|bmp|jpe?g)$/i;

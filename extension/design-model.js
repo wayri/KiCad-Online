@@ -16,11 +16,11 @@
   const RESERVED = new Set(["reference", "uuid", "path", "dnp", "exclude from bom",
     "exclude from board", "unit", "source fingerprint"]);
   const validPath = (path) => typeof path === "string" && path.length <= 500 &&
-    /(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc))$/i.test(path) && !path.startsWith("/") &&
+    /(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc|dsn|edf|alg|mcm))$/i.test(path) && !path.startsWith("/") &&
     path.split("/").every((part) => part && part !== "." && part !== ".." && !/[\\\x00-\x1f]/.test(part));
   // Variant rules also identify parts in inert imported BoM sources. Drawing
   // traversal continues to use validPath and accepts native KiCad files only.
-  const validVariantPath = path => typeof path==='string' && path.length<=500 && /\.(?:kicad_sch|kicad_pcb|schdoc|pcbdoc|csv|tsv|json|html?)$/i.test(path) && !path.startsWith('/') && !/^[A-Za-z]:/.test(path) && path.split('/').every(p=>p&&p!=='.'&&p!=='..'&&!/[\\\x00-\x1f]/.test(p));
+  const validVariantPath = path => typeof path==='string' && path.length<=500 && /\.(?:kicad_sch|kicad_pcb|schdoc|pcbdoc|dsn|edf|alg|mcm|csv|tsv|json|html?)$/i.test(path) && !path.startsWith('/') && !/^[A-Za-z]:/.test(path) && path.split('/').every(p=>p&&p!=='.'&&p!=='..'&&!/[\\\x00-\x1f]/.test(p));
   const textValue = (item) => item && typeof item === "object" && !Array.isArray(item) ? item.quoted : item;
   const kindOf = (form) => Array.isArray(form) ? String(textValue(form[0])) : "";
   const child = (form, name) => form.find((item) => Array.isArray(item) && kindOf(item) === name);

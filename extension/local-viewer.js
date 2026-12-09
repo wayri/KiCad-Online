@@ -78,14 +78,44 @@ function updateHeaderState(activeFile){
   :(activeFile||[...active.paths][0]||'Project').split('/').at(-1).replace(/\.(?:kicad_(?:pcb|sch|pro)|prjpcb|schdoc|pcbdoc|opj|dsn|edf|alg|mcm|brd|pro|sch)$/i,'');
  const cleanName=String(rawName||'Project').replace(/\s*\(Experimental\s*[·-]\s*(?:Altium|OrCAD(?:\s*\/\s*Allegro)?)\)\s*/i,'').trim()||'Project';
  if(projEl){
-  projEl.textContent=cleanName;
   const baseFile=(activeFile||'').split('/').at(-1)||'';
+  projEl._marqueeName=cleanName;
+  projEl._marqueeFile=baseFile;
+  delete projEl.dataset?.marqueeActive;
+  projEl.textContent=cleanName;
   if(projEl.dataset){
    if(baseFile)projEl.dataset.activeFile=baseFile;
    else delete projEl.dataset.activeFile;
   }
   projEl.title=`${cleanName}${activeFile?' · '+activeFile:''} (${active.paths.size} imported files)`;
   projEl.hidden=false;
+  if(!projEl._marqueeBound){
+   projEl._marqueeBound=true;
+   projEl.addEventListener?.('pointerenter',()=>{
+    if(projEl.scrollWidth<=projEl.clientWidth+2)return;
+    const nm=projEl._marqueeName||'',fl=projEl._marqueeFile||'';
+    const mk=(clone)=>{
+     const s=document.createElement('span');
+     s.className='marquee-copy';
+     if(clone)s.setAttribute('aria-hidden','true');
+     s.append(document.createTextNode(nm));
+     if(fl){const sub=document.createElement('span');sub.className='marquee-copy-file';sub.textContent=' · '+fl;s.append(sub);}
+     return s;
+    };
+    const track=document.createElement('span');
+    track.className='marquee-track';
+    track.append(mk(false),mk(true));
+    const sec=Math.max(4.5,Math.min(24,(projEl.scrollWidth+36)/45));
+    projEl.style.setProperty('--marquee-duration',sec.toFixed(2)+'s');
+    projEl.dataset.marqueeActive='true';
+    projEl.replaceChildren(track);
+   });
+   projEl.addEventListener?.('pointerleave',()=>{
+    if(projEl.dataset?.marqueeActive!=='true')return;
+    delete projEl.dataset.marqueeActive;
+    projEl.textContent=projEl._marqueeName||'';
+   });
+  }
  }
  KiCadBrowserData.updateAltiumBadge(altiumEl,active.format);
  if(tabsEl){
@@ -243,7 +273,7 @@ function list(){
  for(const path of paths.slice(0,limit)){const parts=path.split('/'),name=parts.pop();let folder=tree;for(const part of parts){if(!folder.folders.has(part))folder.folders.set(part,{folders:new Map(),files:[]});folder=folder.folders.get(part);}folder.files.push({path,name});}
  const render=(branch,holder,prefix='')=>{
   for(const [name,child]of branch.folders){const details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div'),key=prefix+name+'/';summary.textContent=name;summary.title=key;summary.setAttribute('aria-label','Folder '+key);details.open=Boolean(q)||(folderState.has(key)?folderState.get(key):$('primaryFile').value.startsWith(key));details.ontoggle=()=>{if(!q)folderState.set(key,details.open);};details.append(summary,body);render(child,body,key);holder.append(details);}
-  for(const entry of branch.files){const b=document.createElement('button');b.type='button';b.textContent=entry.name;b.setAttribute('aria-label',entry.name);b.title=entry.path;b.dataset.kind=/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(entry.path)?'schematic':/\.(?:kicad_pcb|pcbdoc)$/i.test(entry.path)?'board':/(?:\.kicad_pro|\.pro|\.prjpcb)$/i.test(entry.path)?'project':/\.(step|stp|wrl|vrml|glb)$/i.test(entry.path)?'model':'document';b.setAttribute('aria-current',$('primaryFile').value===entry.path?'page':'false');const listedOnly=!active.paths.has(entry.path);b.disabled=listedOnly||b.dataset.kind==='model';b.dataset.availability=listedOnly?'listed':'loaded';if(listedOnly)b.title+=' · Listed only: no preview available; file contents were not imported';else if(b.disabled)b.title+=' · model asset used by the board 3D view';b.onclick=()=>{if(!b.disabled)openDrawing(entry.path);};holder.append(b);}
+  for(const entry of branch.files){const b=document.createElement('button');b.type='button';b.textContent=entry.name;b.setAttribute('aria-label',entry.name);b.title=entry.path;b.dataset.kind=/(?:\.kicad_sch|\.sch|\.schdoc|\.dsn|\.edf)$/i.test(entry.path)?'schematic':/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(entry.path)?'board':/(?:\.kicad_pro|\.pro|\.prjpcb|\.opj)$/i.test(entry.path)?'project':/\.(step|stp|wrl|vrml|glb)$/i.test(entry.path)?'model':'document';b.setAttribute('aria-current',$('primaryFile').value===entry.path?'page':'false');const listedOnly=!active.paths.has(entry.path);b.disabled=listedOnly||b.dataset.kind==='model';b.dataset.availability=listedOnly?'listed':'loaded';if(listedOnly)b.title+=' · Listed only: no preview available; file contents were not imported';else if(b.disabled)b.title+=' · model asset used by the board 3D view';b.onclick=()=>{if(!b.disabled)openDrawing(entry.path);};holder.append(b);}
  };render(tree,$('fileList'));
  if(!paths.length){const p=document.createElement('p');p.textContent='No project file matches this filter.';$('fileList').append(p);}
  else if(paths.length>limit){const more=document.createElement('button');more.type='button';more.className='file-tree-more';more.textContent='Show more · '+(paths.length-limit)+' remaining';more.onclick=()=>{active.fileLimit=limit+200;list();};$('fileList').append(more);}

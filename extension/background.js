@@ -72,6 +72,24 @@ async function dashboardDispatch(message,sender){
  if(message.type==='project-recents-list'){const policy=await globalThis.KiCadManagedPolicy?.read();return{entries:await recents().list(),networkEnabled:policy?policy.valid===true&&policy.networkEnabled===true:true};}
  if(message.type==='project-recents-remove')return{entries:await recents().remove(message.id)};
  if(message.type==='project-recents-clear'){if(message.confirmed!==true)throw Error('Confirm clearing local project history.');await recents().clear();return{cleared:true};}
+if(message.type==='dashboard-cloud-fetch'){
+  if(!(dashboardSender(sender)||localWorkspaceSender(sender)))throw Error('Cloud fetch requires an owned dashboard or local workspace page.');
+  const rawUrl=String(message.url||'').trim();
+  let parsed;try{parsed=new URL(rawUrl);}catch{throw Error('Invalid cloud URL.');}
+  if(parsed.protocol!=='https:')throw Error('Cloud import only supports HTTPS URLs.');
+  const resp=await fetch(parsed.href,{credentials:'omit',redirect:'follow'});
+  if(!resp.ok)throw Error(`Cloud download failed (HTTP ${resp.status}). Ensure the link is shared publicly ("Anyone with the link").`);
+  const buf=await resp.arrayBuffer();
+  if(buf.byteLength>512*1024*1024)throw Error('Cloud file exceeds the 512 MiB viewer limit.');
+  const u8=new Uint8Array(buf);
+  let bin='';
+  for(let i=0;i<u8.length;i+=8192)bin+=String.fromCharCode(...u8.subarray(i,i+8192));
+  return {
+    ok:true,status:resp.status,base64:btoa(bin),
+    contentDisposition:resp.headers.get('content-disposition')||'',
+    contentType:resp.headers.get('content-type')||''
+  };
+}
  if(message.type==='dashboard-import-snapshot'){
   await globalThis.KiCadManagedPolicy?.assertNetwork();
   const {sourceKind,url,driveKey}=message;

@@ -184,11 +184,11 @@
    return true;
   }
   if(!value||typeof value!=='object'||!['part','net','pin','object'].includes(value.kind))return false;
-  if(!bounded(value.path,1000)||!/^.+\.(?:kicad_(?:sch|pcb)|sch|brd|schdoc|pcbdoc)$/i.test(value.path)||value.path.startsWith('/')||value.path.split('/').some(p=>!p||p==='.'||p==='..'||/[\\:]/.test(p)))return false;
+  if(!bounded(value.path,1000)||!/^.+\.(?:kicad_(?:sch|pcb)|sch|brd|schdoc|pcbdoc|dsn|edf|alg|mcm)$/i.test(value.path)||value.path.startsWith('/')||value.path.split('/').some(p=>!p||p==='.'||p==='..'||/[\\:]/.test(p)))return false;
   if(value.kind==='object')return Object.keys(value).every(k=>['kind','path','uuid'].includes(k))&&bounded(value.uuid,200);
   const keys=value.kind==='pin'?['kind','reference','path','uuid','ownerUuid','symbolUuid','pinNumber','tstampPath','rootUuid','unitPaths']:value.kind==='part'?['kind','reference','path','uuid','symbolUuid','tstampPath','rootUuid','unitPaths']:['kind','netName','qualifiedNetName','aliases','path','terminals'];if(Object.keys(value).some(k=>!keys.includes(k)))return false;
   if(value.rootUuid!==undefined&&(typeof value.rootUuid!=='string'||value.rootUuid.length<1||value.rootUuid.length>200||/[\\/:\x00-\x1f\x7f]/.test(value.rootUuid)))return false;
-  if(value.tstampPath!==undefined&&(!nativePath(value.tstampPath)||value.symbolUuid&&value.tstampPath.split('/').at(-1)!==value.symbolUuid||/\.(?:kicad_sch|sch|schdoc)$/i.test(value.path)&&value.kind==='part'&&value.uuid&&value.tstampPath.split('/').at(-1)!==value.uuid))return false;
+  if(value.tstampPath!==undefined&&(!nativePath(value.tstampPath)||value.symbolUuid&&value.tstampPath.split('/').at(-1)!==value.symbolUuid||/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(value.path)&&value.kind==='part'&&value.uuid&&value.tstampPath.split('/').at(-1)!==value.uuid))return false;
   if(value.kind==='net')return bounded(value.netName,500)&&(value.qualifiedNetName===undefined||bounded(value.qualifiedNetName,500))&&
    (value.aliases===undefined||(Array.isArray(value.aliases)&&value.aliases.length>0&&value.aliases.length<=16&&value.aliases.every(a=>bounded(a,500))))&&
    (value.terminals===undefined||validTerminals(value.terminals,value.path));
@@ -198,7 +198,7 @@
  }
  function unitPathText(paths){return paths?.reduce((size,path)=>size+path.length,0)||0;}
  function validUnitPaths(paths,selection){
-  if(!/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path)||!nativePath(selection.tstampPath)||
+  if(!/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(selection.path)||!nativePath(selection.tstampPath)||
    !Array.isArray(paths)||!paths.length||paths.length>MAX_UNIT_PATHS)return false;
   const segments=selection.tstampPath.split('/'),uuid=selection.kind==='pin'?selection.ownerUuid:(selection.uuid);
   if(segments.length<3||!uuid||segments.at(-1)!==uuid)return false;
@@ -262,7 +262,7 @@
  const identityConflict=error=>({error,identityConflict:true});
  function relatedPart(objects,selection){
   if(!validSelection(selection)||selection.kind!=='part')return {error:'Invalid cross-highlight selection.'};
-  const board=/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path),idx=getObjectIndex(objects);
+  const board=/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(selection.path),idx=getObjectIndex(objects);
   const parts=board?idx.footprints:idx.symbols;
   const incomplete=board?idx.incompleteFootprints:idx.incompleteSymbols;
   if(incomplete.some(o=>o.uuid===selection.symbolUuid||o.reference===selection.reference))return identityConflict('Saved component association exceeds its identity budget; select the target explicitly.');
@@ -308,7 +308,7 @@
  // Pin numbers establish electrical terminals only after resolving a unique saved parent.
  function relatedPin(objects,designs,selection){
   if(!validSelection(selection)||selection.kind!=='pin')return {error:'Invalid cross-highlight pin.'};
-  const fromSchematic=/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path);
+  const fromSchematic=/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(selection.path);
   const match=relatedPart(objects,{kind:'part',reference:selection.reference,path:selection.path,
    ...(fromSchematic&&(selection.ownerUuid||selection.uuid)?{uuid:selection.ownerUuid||selection.uuid}:{}),
    ...(!fromSchematic&&selection.symbolUuid?{symbolUuid:selection.symbolUuid}:{}),...(selection.tstampPath?{tstampPath:selection.tstampPath}:{}),...(selection.rootUuid?{rootUuid:selection.rootUuid}:{}),
@@ -368,7 +368,7 @@
  }
  function sourceTerminals(net,objects,{instancePath}={},limit=MAX_TERMINALS){
   if(!Array.isArray(net.members)||net.members.length>MAX_NET_MEMBERS)return [];
-  const schematic=/\.(?:kicad_sch|sch|schdoc)$/i.test(net.path),kind=schematic?'symbol':'footprint';
+  const schematic=/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(net.path),kind=schematic?'symbol':'footprint';
   const parents=new Map(),terminals=new Map();
   const key=(ref,uuid)=>JSON.stringify([ref,schematic?uuid:null]);
   for(const object of objects){
@@ -437,7 +437,7 @@
  }
  function relatedNet(nets,objects,selection,currentPath){
   if(!validSelection(selection)||selection.kind!=='net')return {error:'Invalid cross-highlight network.'};
-  const board=/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path),nIdx=getNetIndex(nets);
+  const board=/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(selection.path),nIdx=getNetIndex(nets);
   const targets=board?nIdx.pcb:nIdx.schematic;
   const nameMap=board?nIdx.pcbByName:nIdx.schByName;
   const exact=nameMap.get(selection.netName)||[];
@@ -515,7 +515,7 @@
  }
  // Match terminal numbers only after resolving the corresponding saved part.
  function matchTerminalNet(targets,objects,path,terminals,namedPath,nIdx=null){
-  const board=/\.(?:kicad_sch|sch|schdoc)$/i.test(path),kind=board?'footprint':'symbol';
+  const board=/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(path),kind=board?'footprint':'symbol';
   const scoped=!board&&namedPath?objects.filter(o=>o.kind==='sheet'||o.kind===kind&&o.path===namedPath):objects;
   const oIdx=getObjectIndex(scoped);
   const partRefs=new Map();
@@ -563,7 +563,7 @@
   if(!validSelection(selection)||selection.kind!=='net'||sourceNet?.path!==selection.path||
    sourceNet.name!==undefined&&sourceNet.name!==selection.netName||
    !Array.isArray(sourceNet.members)||sourceNet.members.length>MAX_NET_MEMBERS)return {error:'No source-bound terminal evidence for this net.'};
-  const board=/\.(?:kicad_sch|sch|schdoc)$/i.test(selection.path),targets=nets.filter(n=>board?n.kind==='pcb':n.kind==='schematic');
+  const board=/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(selection.path),targets=nets.filter(n=>board?n.kind==='pcb':n.kind==='schematic');
   return matchTerminalNet(targets,objects,selection.path,sourceTerminals(sourceNet,objects,context,MAX_NET_MEMBERS));
  }
  function relatedGroup(objects,nets,selection,currentFile){
