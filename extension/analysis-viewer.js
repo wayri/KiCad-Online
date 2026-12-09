@@ -28,7 +28,7 @@
  hoverProbe.type='button';hoverProbe.hidden=true;
  $('probeTools').append(hoverProbe);
  const workspaceProbe=query.get('workspaceProbe')==='1'&&parent!==window;
- const isSchematic=file=>/\.(?:kicad_sch|sch|schdoc)$/i.test(file||'');
+ const isSchematic=file=>/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(file||'');
  function openProbeDrawing(path,file=drawing.value,probe={},focusNet=null,snapshot=resultRevision){
   const requested=isSchematic(file)?file:null;
   if(workspaceProbe){

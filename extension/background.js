@@ -1,6 +1,6 @@
 "use strict";
 
-importScripts("chunked-replies.js", "gerber-renderer.js", "altium-importer.js", "repository-sessions.js", "github-website-reviews.js", "gitlab-website-reviews.js", "github-website-history.js", "github-website-pulls.js", "github-session-reader.js", "github-project-buffer.js", "github-project-view.js", "draftsman-model.js", "draftsman-export.js", "draftsman-repository.js", "managed-policy.js", "parsing.js", "project-launch.js", "legacy-kicad.js", "browser-data.js", "review-comments.js", "review-file-store.js", "credential-vault.js", "provider-oauth.js", "revision-fork.js", "github-review-api.js", "gitlab-provider.js", "gitlab-review-api.js", "gitlab-hosts.js", "mention-users.js", "environment-diagnostics.js", "project-recents.js", "native-kicad.js", "local-project.js", "local-import.js", "drive-snapshot.js", "git-snapshot.js");
+importScripts("chunked-replies.js", "gerber-renderer.js", "altium-importer.js", "orcad-allegro-importer.js", "cloud-import.js", "repository-sessions.js", "github-website-reviews.js", "gitlab-website-reviews.js", "github-website-history.js", "github-website-pulls.js", "github-session-reader.js", "github-project-buffer.js", "github-project-view.js", "draftsman-model.js", "draftsman-export.js", "draftsman-repository.js", "managed-policy.js", "parsing.js", "project-launch.js", "legacy-kicad.js", "browser-data.js", "review-comments.js", "review-file-store.js", "credential-vault.js", "provider-oauth.js", "revision-fork.js", "github-review-api.js", "gitlab-provider.js", "gitlab-review-api.js", "gitlab-hosts.js", "mention-users.js", "environment-diagnostics.js", "project-recents.js", "native-kicad.js", "local-project.js", "local-import.js", "drive-snapshot.js", "git-snapshot.js");
 globalThis.KiCadManagedPolicy?.installFetch();
 
 let mentionService=null;
@@ -391,7 +391,15 @@ async function githubFile(repository, ref, path, signal, previewOnly=false, anal
       return new TextDecoder().decode(Uint8Array.from(binary, ch => ch.charCodeAt(0)));
     }
     if (count > limit) throw new Error("KiCad file exceeds the browser preview size limit.");
-    return analysisBytes?KiCadBrowserData.savedAnalysisPayload(bytes):body;
+    if (analysisBytes) return KiCadBrowserData.savedAnalysisPayload(bytes);
+    if (/\.(?:schdoc|pcbdoc)$/i.test(path) && globalThis.KiCadAltiumImporter) {
+      return (/\.pcbdoc$/i.test(path) ? KiCadAltiumImporter.convertPcbDoc(bytes, path, { preservePaths: true }) : KiCadAltiumImporter.convertSchDoc(bytes, path, { preservePaths: true })).content;
+    }
+    if (/\.(?:dsn|edf|alg|mcm|brd)$/i.test(path) && globalThis.KiCadOrCadAllegroImporter) {
+      if (KiCadOrCadAllegroImporter.isOrCadSchematic(path)) return KiCadOrCadAllegroImporter.convertDsn(bytes, path, { preservePaths: true }).content;
+      if (KiCadOrCadAllegroImporter.isAllegroBoard(path, bytes)) return KiCadOrCadAllegroImporter.convertAllegroBoard(bytes, path, { preservePaths: true }).content;
+    }
+    return body;
   } catch (error) {
     if (error.name === "AbortError") throw new Error("GitHub file retrieval timed out.");
     throw error;
@@ -684,7 +692,7 @@ async function repositoryModelIndex(repository,ref){
 }
 async function projectFile(repository,ref,file,signal,previewOnly=false,analysisBytes=false){
   if(!KiCadBrowserData.validRepository(repository)||!KiCadBrowserData.validRef(ref)||!KiCadGitHub.filePath(file))throw new Error('Invalid project file.');
-  if(previewOnly&&/\.(?:schdoc|pcbdoc)$/i.test(file))throw Error('Converted Altium drawings do not support a bounded text preview.');
+  if(previewOnly&&/\.(?:schdoc|pcbdoc|dsn|edf|alg|mcm)$/i.test(file))throw Error('Converted Altium/OrCAD drawings do not support a bounded text preview.');
   const pinned=previewOnly&&!SHA.test(ref)?(await githubJson('https://api.github.com/repos/'+repository+'/commits/'+encodeURIComponent(ref),signal)).sha:ref;
   if(previewOnly&&!SHA.test(pinned||''))throw Error('No stable project revision.');
   const binary=analysisBytes&&KiCadBrowserData.simulationBinaryPath(file);
@@ -703,7 +711,7 @@ async function openViewerWindow(repository, ref, file, pairedFile) {
   if (!KiCadBrowserData.validRepository(repository) || !KiCadBrowserData.validRef(ref) ||
       !KiCadBrowserData.validPath(file)) throw new Error("Invalid GitHub drawing location.");
   if (pairedFile !== undefined && (!KiCadBrowserData.validPath(pairedFile) ||
-      /\.(?:kicad_pcb|pcbdoc)$/i.test(pairedFile) === /\.(?:kicad_pcb|pcbdoc)$/i.test(file))) {
+      /\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(pairedFile) === /\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(file))) {
     throw new Error("Paired drawing must be the opposite KiCad file type in this repository.");
   }
   const query = new URLSearchParams({ repository, head: ref, file, ...(pairedFile ? { pairedFile } : {}) });

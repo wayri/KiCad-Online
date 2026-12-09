@@ -10,7 +10,7 @@ test('highlight bar derives names, safely displays text, routes actions and hide
  const view=updateHighlights(doc,state);assert.equal(holder.children.length,1);assert.equal(view.bar.hidden,false);assert.equal(view.chips.children[0].textContent,'<VBUS>');assert.equal(view.chips.children[2].textContent,'1 object');
  view.fit.click();view.clear.click();assert.deepEqual([fitted,cleared],[1,1]);
  assert.deepEqual(view.bar.children.at(-1).children.map(button=>button.textContent),
-  ['Highlight DP','Highlight protocol','Multi-highlight','+ Comment','Fit highlights','Clear highlights']);
+  ['Highlight DP','Highlight protocol','Clear results','Multi-highlight','+ Comment','Fit highlights','Clear highlights']);
  const chip=view.chips.children[0];assert.equal(updateHighlights(doc,{...state}),view);assert.equal(view.chips.children[0],chip,'unchanged refresh retains chip nodes');
  setFitAvailability(doc,false);assert.equal(view.fit.disabled,true);setFitAvailability(doc,true);assert.equal(view.fit.disabled,false);assert.equal(view.chips.children[0],chip);
  updateHighlights(doc,{nets:[],objectCount:0,canFit:false});assert.equal(view.bar.hidden,true);assert.equal(view.fit.disabled,true);assert.equal(holder.children.length,1);

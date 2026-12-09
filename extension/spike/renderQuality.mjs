@@ -38,12 +38,24 @@ export const physicalColors=Object.freeze({coatedCopper:0x164631,exposedCopper:0
 
 // Avoid a kilometre-scale far plane for millimetre-scale boards. Updating this
 // on orbit/zoom preserves thin copper depth precision and close inspection.
-export function boardClipRange(distance, radius) {
+export function boardClipRange(distance, radius, orthographic = false) {
   const d = Number.isFinite(distance) && distance > 0 ? distance : 1;
   const r = Number.isFinite(radius) && radius > 0 ? radius : 1;
-  // Outside the target-centered enclosing sphere, empty space ahead of it
-  // can be clipped without losing geometry. Leave a margin at its front.
-  return { near: Math.max(.005, d / 20, (d - r) * .95), far: Math.max(10, d + r * 4) };
+  if (orthographic) {
+    // Orthographic depth is linear, so a symmetric negative near plane never
+    // slices tilted/zoomed boards while preserving sub-micrometre depth precision.
+    const span = Math.max(10, d + r * 4);
+    return { near: -span, far: span };
+  }
+  const far = Math.max(10, d + r * 4);
+  // Outside the enclosing sphere, clip empty space ahead of the board for 24-bit
+  // depth precision; when close to or inside the sphere, pull near plane tight so
+  // angled board edges are never sliced off.
+  const margin = d - r;
+  const near = margin > r * 0.08
+    ? Math.max(.005, d / 20, margin * .9)
+    : Math.max(.005, Math.min(d / 120, margin > 0 ? margin * .5 : d / 120), far / 1800);
+  return { near, far };
 }
 
 // Neutral studio lighting is paired about the board plane, so turning a PCB

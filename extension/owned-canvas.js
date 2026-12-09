@@ -114,9 +114,13 @@ bool resolveStyle(uvec4 meta, vec4 baseColor, out vec4 outColor, out bool matche
   }
   if (isHole) return false;
 
-  uint primIdx = uint(meta.z) | (uint(meta.w) << 16u);
-  float sel = texelFetch(u_selTex, ivec2(int(primIdx & 1023u), int(primIdx >> 10u)), 0).r;
-  matched = sel > 0.25;
+  matched = false;
+  float sel = 0.0;
+  if (u_highlightState >= 0) {
+    uint primIdx = uint(meta.z) | (uint(meta.w) << 16u);
+    sel = texelFetch(u_selTex, ivec2(int(primIdx & 1023u), int(primIdx >> 10u)), 0).r;
+    matched = sel > 0.25;
+  }
 
   if (u_pass == 1) {
     if (!matched) return false;
@@ -278,6 +282,37 @@ void main() {
   fragColor = u_polyColor;
 }`;
 
+const ZONE_QUAD_VERT = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 a_quad;
+uniform vec4 u_cam;
+uniform vec2 u_rot;
+uniform vec2 u_view;
+uniform vec4 u_bounds;
+out vec2 v_uv;
+void main() {
+  vec2 uv = a_quad * 0.5 + 0.5;
+  vec2 worldPos = mix(u_bounds.xy, u_bounds.zw, uv);
+  vec2 d = (worldPos - u_cam.xy) * u_cam.z;
+  d.x *= u_cam.w;
+  vec2 r = vec2(d.x * u_rot.x - d.y * u_rot.y, d.x * u_rot.y + d.y * u_rot.x);
+  vec2 s = u_view * 0.5 + r;
+  vec2 ndc = (s / u_view) * 2.0 - 1.0;
+  gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+  v_uv = vec2(uv.x, 1.0 - uv.y);
+}`;
+
+const ZONE_QUAD_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_tex;
+in vec2 v_uv;
+out vec4 fragColor;
+void main() {
+  vec4 c = texture(u_tex, v_uv);
+  if (c.a <= 0.002) discard;
+  fragColor = c;
+}`;
+
 function compileProgram(gl, vsSrc, fsSrc) {
   const vs = gl.createShader(gl.VERTEX_SHADER);
   gl.shaderSource(vs, vsSrc);
@@ -352,13 +387,26 @@ class WebGL2Scene {
       this.segProg = compileProgram(gl, SEG_VERT, SEG_FRAG);
       this.shapeProg = compileProgram(gl, SHAPE_VERT, SHAPE_FRAG);
       this.polyProg = compileProgram(gl, POLY_VERT, POLY_FRAG);
+      this.zoneQuadProg = compileProgram(gl, ZONE_QUAD_VERT, ZONE_QUAD_FRAG);
       this.segU = getUniforms(gl, this.segProg, INST_UNIFORMS);
       this.shapeU = getUniforms(gl, this.shapeProg, INST_UNIFORMS);
       this.polyU = getUniforms(gl, this.polyProg, ['u_cam', 'u_rot', 'u_view', 'u_polyColor']);
+      this.zoneQuadU = getUniforms(gl, this.zoneQuadProg, ['u_cam', 'u_rot', 'u_view', 'u_bounds', 'u_tex']);
 
       this.quadBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      this.zoneQuadVAO = gl.createVertexArray();
+      gl.bindVertexArray(this.zoneQuadVAO);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+      this.zoneFbo = null;
+      this.zoneTex = null;
+      this.zoneStencil = null;
+      this.zoneCacheKey = null;
+      this.zoneCacheMeta = null;
 
       this.segBuf = gl.createBuffer();
       this.shapeBuf = gl.createBuffer();
@@ -590,6 +638,7 @@ class WebGL2Scene {
     };
 
     const overlays = [];
+    const seenDrills = new Set();
     const primIndex = new WeakMap();
     const layerColors = helpers.layerColors;
     const reviewColors = new Map();
@@ -653,7 +702,14 @@ class WebGL2Scene {
 
       if (p.hole) {
         if ((p.type === 'circle' || (p.type === 'pad' && p.r)) && p.r > 0) {
-          drillsAcc.push(p.x, p.y, p.r, p.r, p.r, 0, -1, strokeRGBA, layerId, flags, i);
+          if (viewport.pcb && p.kind === 'drill') {
+            const dk = `${Math.round(p.x * 1e3)},${Math.round(p.y * 1e3)},${Math.round(p.r * 1e3)},${flags & 15}`;
+            if (seenDrills.has(dk)) continue;
+            seenDrills.add(dk);
+            drillsAcc.push(p.x, p.y, p.r, p.r, p.r, 0, -1, strokeRGBA, 0, flags, i);
+          } else {
+            drillsAcc.push(p.x, p.y, p.r, p.r, p.r, 0, -1, strokeRGBA, layerId, flags, i);
+          }
         } else {
           const pts = getPts(p);
           if (pts.length >= 3) addPolyPoints(pts, strokeRGBA, layerId, flags, i, drillPolys);
@@ -698,9 +754,9 @@ class WebGL2Scene {
         continue;
       }
 
-      // Saved straight tracks already have two validated coordinates. Upload
-      // them directly without allocating a filtered points array per segment.
-      if (p.kind === 'track' && p.type === 'line' && Array.isArray(p.points) && p.points.length === 2) {
+      // Saved straight lines (tracks, gr_line, fp_line) already have two validated coordinates.
+      // Upload them directly without allocating a filtered points array per segment.
+      if (p.type === 'line' && !p.fill && Array.isArray(p.points) && p.points.length === 2) {
         const [start, end] = p.points;
         if (p.stroke !== false && Number.isFinite(start?.x) && Number.isFinite(start?.y) &&
             Number.isFinite(end?.x) && Number.isFinite(end?.y)) {
@@ -799,6 +855,24 @@ class WebGL2Scene {
     }
     this.bgPolys = bgPolys;
     this.bgPolyBatches = bgPolyBatches;
+    this.polyVertTotal = polyVertTotal;
+    this.zoneCacheKey = null;
+    this.bgPolyBounds = null;
+    if (bgPolyBatches.length > 0) {
+      let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+      const layerIds = new Set();
+      for (let i = 0; i < bgPolyBatches.length; i++) {
+        const b = bgPolyBatches[i];
+        if (b.minX < bx0) bx0 = b.minX;
+        if (b.minY < by0) by0 = b.minY;
+        if (b.maxX > bx1) bx1 = b.maxX;
+        if (b.maxY > by1) by1 = b.maxY;
+        layerIds.add(b.layerId);
+      }
+      if (Number.isFinite(bx0) && bx1 > bx0 && by1 > by0) {
+        this.bgPolyBounds = { minX: bx0, minY: by0, maxX: bx1, maxY: by1, layerIds: [...layerIds] };
+      }
+    }
     this.fgPolys = fgPolys;
     this.drillPolys = drillPolys;
     this.overlays = overlays;
@@ -899,7 +973,7 @@ class WebGL2Scene {
       const shift = camera.worldDeltaToScreen({x:saved.x-x,y:saved.y-y});
       const left = (width - saved.rasterWidth * scale) / 2 + shift.x;
       const top = (height - saved.rasterHeight * scale) / 2 + shift.y;
-      if (scale >= 0.65 && scale <= 2.4 && left <= 0.5 && top <= 0.5 &&
+      if (scale >= 0.35 && scale <= 4.0 && left <= 0.5 && top <= 0.5 &&
           left + saved.rasterWidth * scale >= width - 0.5 &&
           top + saved.rasterHeight * scale >= height - 0.5) {
         this.canvas.style.transform = 'translate('+left+'px,'+top+'px) scale('+scale+')';
@@ -1011,6 +1085,7 @@ class WebGL2Scene {
     const flipSign = c.flipped ? -1 : 1;
     const rotCos = c.rotationCos ?? 1, rotSin = c.rotationSin ?? 0;
 
+    const gpuHighlightState = (!hasSelected && highlightState === 0) ? -1 : highlightState;
     const bindCommon = (prog, u, pass) => {
       gl.useProgram(prog);
       gl.uniform4f(u.u_cam, c.center.x, c.center.y, c.zoom, flipSign);
@@ -1022,7 +1097,7 @@ class WebGL2Scene {
       gl.uniform1ui(u.u_mountingMask, footprintMask);
       gl.uniform1ui(u.u_zoneMask, zoneMask >>> 0);
       gl.uniform1i(u.u_pass, pass);
-      gl.uniform1i(u.u_highlightState, highlightState);
+      gl.uniform1i(u.u_highlightState, gpuHighlightState);
       gl.uniform1f(u.u_dimAlpha, dimAlpha);
       gl.uniform3f(u.u_baseGray, baseGray[0], baseGray[1], baseGray[2]);
       gl.uniform4f(u.u_accentColor, accentRGBA[0] / 255, accentRGBA[1] / 255, accentRGBA[2] / 255, 1);
@@ -1127,7 +1202,112 @@ class WebGL2Scene {
       }
     };
 
-    drawPolys(hasSelected || highlightState ? this.bgPolys : this.bgPolyBatches, 0);
+    let usedZoneCache = false;
+    if (!hasSelected && !highlightState && this.bgPolyBounds && this.polyVertTotal >= 20000) {
+      const bb = this.bgPolyBounds;
+      const bw = bb.maxX - bb.minX, bh = bb.maxY - bb.minY;
+      const maxDim = Math.min(2048, this.maxRasterSide || 2048);
+      const texW = bw >= bh ? maxDim : Math.max(64, Math.round(maxDim * (bw / bh)));
+      const texH = bh > bw ? maxDim : Math.max(64, Math.round(maxDim * (bh / bw)));
+      const cacheZoom = Math.min(texW / bw, texH / bh);
+      if (c.zoom <= cacheZoom * 3.5) {
+        let sig = `${catMask}|${sideMask}|${footprintMask}|${zoneMask}`;
+        for (let i = 0; i < bb.layerIds.length; i++) sig += `|${bb.layerIds[i]}:${alphaVec[bb.layerIds[i]]}`;
+        if (this.zoneCacheKey !== sig || !this.zoneFbo || this.zoneCacheMeta?.texW !== texW || this.zoneCacheMeta?.texH !== texH) {
+          if (!this.zoneFbo) this.zoneFbo = gl.createFramebuffer();
+          if (!this.zoneTex) {
+            this.zoneTex = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, this.zoneTex);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          }
+          if (!this.zoneStencil) this.zoneStencil = gl.createRenderbuffer();
+          gl.bindTexture(gl.TEXTURE_2D, this.zoneTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, texW, texH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+          gl.bindRenderbuffer(gl.RENDERBUFFER, this.zoneStencil);
+          gl.renderbufferStorage(gl.RENDERBUFFER, gl.STENCIL_INDEX8, texW, texH);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, this.zoneFbo);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.zoneTex, 0);
+          gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.STENCIL_ATTACHMENT, gl.RENDERBUFFER, this.zoneStencil);
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+            gl.viewport(0, 0, texW, texH);
+            gl.disable(gl.STENCIL_TEST);
+            gl.colorMask(true, true, true, true);
+            gl.clearColor(0, 0, 0, 0);
+            gl.clearStencil(0);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            const fboCx = (bb.minX + bb.maxX) * 0.5, fboCy = (bb.minY + bb.maxY) * 0.5;
+            gl.useProgram(this.polyProg);
+            gl.uniform4f(this.polyU.u_cam, fboCx, fboCy, cacheZoom, 1);
+            gl.uniform2f(this.polyU.u_rot, 1, 0);
+            gl.uniform2f(this.polyU.u_view, texW, texH);
+            gl.bindVertexArray(this.polyVAO);
+            gl.enable(gl.STENCIL_TEST);
+            for (let i = 0; i < this.bgPolyBatches.length; i++) {
+              const poly = this.bgPolyBatches[i];
+              const flags = poly.flags;
+              const catIdx = flags & 15;
+              if (catIdx < 15 && (catMask & (1 << catIdx)) === 0) continue;
+              const sideBits = (flags >> 4) & 3;
+              if (sideBits !== 0 && (sideMask & sideBits) === 0) continue;
+              const mountingBits = (flags >> MOUNTING_SHIFT) & ALL_MOUNTING_BITS;
+              if (mountingBits !== 0 && (footprintMask & mountingBits) === 0) continue;
+              if ((flags & 256) !== 0 && (zoneMask & 1) === 0) continue;
+              const lAlpha = alphaVec[poly.layerId];
+              if (lAlpha <= 0) continue;
+              const ca = (poly.rgba[3] / 255) * lAlpha;
+              if (ca <= 0.002) continue;
+              gl.colorMask(false, false, false, false);
+              gl.stencilFunc(gl.ALWAYS, 0, 0xff);
+              gl.stencilOpSeparate(gl.FRONT, gl.KEEP, gl.KEEP, gl.INCR_WRAP);
+              gl.stencilOpSeparate(gl.BACK, gl.KEEP, gl.KEEP, gl.DECR_WRAP);
+              gl.drawElements(gl.TRIANGLES, poly.fanCount, gl.UNSIGNED_INT, poly.fanOffset);
+              gl.colorMask(true, true, true, true);
+              gl.stencilFunc(gl.NOTEQUAL, 0, 0xff);
+              gl.stencilOp(gl.ZERO, gl.ZERO, gl.ZERO);
+              gl.uniform4f(this.polyU.u_polyColor, poly.rgba[0] / 255, poly.rgba[1] / 255, poly.rgba[2] / 255, ca);
+              gl.drawArrays(gl.TRIANGLES, poly.quadStart, 6);
+            }
+            gl.disable(gl.STENCIL_TEST);
+            gl.colorMask(true, true, true, true);
+            this.zoneCacheKey = sig;
+            this.zoneCacheMeta = {
+              texW, texH,
+              minX: fboCx - (texW * 0.5) / cacheZoom,
+              minY: fboCy - (texH * 0.5) / cacheZoom,
+              maxX: fboCx + (texW * 0.5) / cacheZoom,
+              maxY: fboCy + (texH * 0.5) / cacheZoom,
+            };
+          } else {
+            this.zoneCacheKey = null;
+          }
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, w, h);
+        }
+        if (this.zoneCacheKey === sig && this.zoneCacheMeta) {
+          const m = this.zoneCacheMeta;
+          gl.useProgram(this.zoneQuadProg);
+          gl.uniform4f(this.zoneQuadU.u_cam, c.center.x, c.center.y, c.zoom, flipSign);
+          gl.uniform2f(this.zoneQuadU.u_rot, rotCos, rotSin);
+          gl.uniform2f(this.zoneQuadU.u_view, c.width, c.height);
+          gl.uniform4f(this.zoneQuadU.u_bounds, m.minX, m.minY, m.maxX, m.maxY);
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, this.zoneTex);
+          gl.uniform1i(this.zoneQuadU.u_tex, 1);
+          gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          gl.bindVertexArray(this.zoneQuadVAO);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, this.selTex);
+          usedZoneCache = true;
+        }
+      }
+    }
+    if (!usedZoneCache) drawPolys(hasSelected || highlightState ? this.bgPolys : this.bgPolyBatches, 0);
     if (this.segCount > 0) {
       bindCommon(this.segProg, this.segU, 0);
       gl.bindVertexArray(this.segVAO);
@@ -1179,11 +1359,14 @@ class WebGL2Scene {
       for (const b of [this.quadBuf, this.segBuf, this.shapeBuf, this.drillBuf, this.paperBuf, this.polyBuf, this.polyIndexBuf]) {
         if (b) gl.deleteBuffer(b);
       }
-      for (const v of [this.segVAO, this.shapeVAO, this.drillVAO, this.paperVAO, this.polyVAO]) {
+      for (const v of [this.segVAO, this.shapeVAO, this.drillVAO, this.paperVAO, this.polyVAO, this.zoneQuadVAO]) {
         if (v) gl.deleteVertexArray(v);
       }
       if (this.selTex) gl.deleteTexture(this.selTex);
-      for (const p of [this.segProg, this.shapeProg, this.polyProg]) {
+      if (this.zoneTex) gl.deleteTexture(this.zoneTex);
+      if (this.zoneStencil) gl.deleteRenderbuffer(this.zoneStencil);
+      if (this.zoneFbo) gl.deleteFramebuffer(this.zoneFbo);
+      for (const p of [this.segProg, this.shapeProg, this.polyProg, this.zoneQuadProg]) {
         if (p) gl.deleteProgram(p);
       }
     }
@@ -1640,7 +1823,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       if(!owner||p.kind==='footprint-hit')continue;
       const list=this.ownedGeometry.get(owner)||[];
       list.push(p);this.ownedGeometry.set(owner,list);
-    }this.maxPadExtent=hasUnmeasuredPad?Infinity:maxPad;if(value?.length>=512&&typeof root.requestIdleCallback==='function')this._spatialWarmHandle=root.requestIdleCallback(()=>{this._spatialWarmHandle=null;if(!this.disposed&&!this.isMoving()&&this._primitives===value&&!this.spatialIndex)this.spatialIndex=new SpatialIndex(this.primitives,this.geometryBounds);},{timeout:800});}
+    }this.maxPadExtent=hasUnmeasuredPad?Infinity:maxPad;}
     releaseImages(){for(const entry of this.images?.values()||[]){if(!entry.image)continue;entry.image.onload=entry.image.onerror=null;entry.image.src='';}this.images=new Map();this.imagePixels=0;}
     imageResource(p){
       if(this.images.has(p))return this.images.get(p);
@@ -1948,18 +2131,19 @@ root.KiCadWebGL2 = KiCadWebGL2;
         const canReuse=allowRaster&&this.pcb&&this.primitives.length>=512&&!this.grid;
         const reuseRaster=canReuse&&moving&&this.webgl.compileKeyIsCurrent(this);
         if(reuseRaster){
-          if(!this.webgl.renderMotion(this,helpers,dpr))return false;
-        }else if(canReuse&&!moving){
+          if(!this.webgl.renderMotion(this,helpers,dpr)&&!this.webgl.render(this,helpers,true,dpr))return false;
+        }else if(canReuse&&!moving&&this._hasDrawnFrame){
           if(!this.webgl.renderWithMargin(this,helpers,false,dpr,0.18))return false;
         }else if(!this.webgl.render(this,helpers,moving,dpr))return false;
         const c=this.viewport.camera,ctx=this.ctx;
-        if(!reuseRaster||!this.rasterOverlayCleared){
+        const overlays=this.webgl.overlays||[],view=c.bbox,camZ=c.zoom;
+        const skipOverlay=reuseRaster||(moving&&this.pcb&&overlays.length>500);
+        if(!skipOverlay||!this.rasterOverlayCleared){
           ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,this.canvas.width,this.canvas.height);ctx.setTransform(dpr,0,0,dpr,0,0);
         }
-        this.rasterOverlayCleared=reuseRaster;
+        this.rasterOverlayCleared=skipOverlay;
         if(!this.pcb)this.drawGrid();
-        const overlays=this.webgl.overlays||[],view=c.bbox,camZ=c.zoom;
-        if(!reuseRaster&&overlays.length){
+        if(!skipOverlay&&overlays.length){
           const picked=new Set(this.selected?.kind==='footprint-hit'?(this.ownedGeometry.get(this.selected.ownerUuid||this.selected.uuid)||[]):this.selected?[this.selected]:[]);
           const dnpSymbols=this.dnpSymbolIds,partFocus=this.highlightMode==='part-focus';
           for(let i=0;i<overlays.length;i++){
@@ -2003,24 +2187,35 @@ root.KiCadWebGL2 = KiCadWebGL2;
         if(this.disposed)return;
         if(this.canvas.hidden){this.stopWheelSettleTimer();this.wheelZoom.clear();this.wheelMotion=false;this.webgl?.hide();this.motion?.hide();if(this.hoverCanvas)this.hoverCanvas.hidden=true;return;}
         if(this.wheelMotion){
-          const count=this.pcb?this.primitives.length:0;
-          if(count>=20000){
-            // An exact redraw between notches can stall the next input on
-            // dense boards. Keep their established easing and quiet interval.
-            this.applyWheelZoom(time);
-            if(this.wheelZoom.pending)this.requestDraw();
-            else{
-              const remaining=140-this.wheelZoom.idleFor(time);
-              if(remaining<=0){this.finishMotion();return;}
-              if(this.wheelSettleTimer===null)this.wheelSettleTimer=setTimeout(()=>this.finishMotion(),remaining);
-            }
+          const gpuReady=Boolean(this.webgl?.compileKeyIsCurrent?.(this));
+          if(gpuReady&&this.pcb){
+            // Direct 1-frame WebGL2 zoom: apply the accumulated wheel step
+            // immediately and render crisp GPU geometry without a trailing
+            // easing tail or post-motion settle stall.
+            this.applyWheelZoom();
+            this.wheelMotion=false;
+            this.setHoverNet(null);
+            if(this.hoverCanvas)this.hoverCanvas.hidden=true;
+            const fastWheel=this.primitives.length>=40000;
+            if(this.drawWebGL(fastWheel,false)){this.dispatchEvent(new CustomEvent('kicad:viewframe'));return;}
           }else{
-            const quietMs=count>=512?96:72;
-            const changed=this.applyWheelZoom(time,quietMs);
-            if(this.wheelZoom.moving(time,quietMs)){
-              this.requestDraw();
-              if(!changed&&!this.drag?.moved&&!this.touchMotion)return;
-            }else this.wheelMotion=false;
+            const count=this.pcb?this.primitives.length:0;
+            if(count>=20000){
+              this.applyWheelZoom(time);
+              if(this.wheelZoom.pending)this.requestDraw();
+              else{
+                const remaining=140-this.wheelZoom.idleFor(time);
+                if(remaining<=0){this.finishMotion();return;}
+                if(this.wheelSettleTimer===null)this.wheelSettleTimer=setTimeout(()=>this.finishMotion(),remaining);
+              }
+            }else{
+              const quietMs=count>=512?96:72;
+              const changed=this.applyWheelZoom(time,quietMs);
+              if(this.wheelZoom.moving(time,quietMs)){
+                this.requestDraw();
+                if(!changed&&!this.drag?.moved&&!this.touchMotion)return;
+              }else this.wheelMotion=false;
+            }
           }
         }
         if(!this.isMoving()){this.draw();return;}

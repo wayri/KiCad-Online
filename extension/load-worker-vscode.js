@@ -150,6 +150,8 @@
   }
 
   const spaceCode=code=>code===32||(code>=9&&code<=13)||(code>127&&/\s/.test(String.fromCharCode(code)));
+  const LEXICAL_TAGS=new Set(["uuid","tstamp","tedit","path","lib_id","host","generator","generator_version"]);
+  const LEXICAL_FIRST_ARG=new Set(["module","footprint","symbol","gr_text","pad"]);
   const METADATA_FIELDS=new Set(["version","generator","generator_version","uuid","paper","title_block","property","sheet","symbol","footprint","module","sheet_instances","legacy_source","legacy_diagnostic"]);
   const BOM_FIELDS=new Set([...METADATA_FIELDS,"lib_symbols","variants"]);
   const BOM_RECORDS=new Set(["symbol","sheet","footprint","module"]);
@@ -157,26 +159,52 @@
   // Scan common saved contours directly into bounded numeric batches. Let the
   // ordinary parser handle unfamiliar forms without dropping their fields.
   function readPackedFill(source, start, point, remaining) {
+    const len = source.length;
     let i = start, count = 0, batch;
     const batches = [], batchSize = 4096;
-    while (i < source.length) {
-      const ch = source[i];
-      if (spaceCode(source.charCodeAt(i))) { i++; continue; }
-      if (ch === ';') { const end = source.indexOf('\n', i); i = end < 0 ? source.length : end + 1; continue; }
-      if (ch === ')') {
+    while (i < len) {
+      let code = source.charCodeAt(i);
+      if (code === 32 || (code >= 9 && code <= 13) || (code > 127 && spaceCode(code))) { i++; continue; }
+      if (code === 59) { const end = source.indexOf('\n', i); i = end < 0 ? len : end + 1; continue; }
+      if (code === 41) {
         if (count < 3) return null;
         const points = new Float64Array(count * 2);
-        for (const [index, values] of batches.entries()) {
-          const offset = index * batchSize * 2;
-          points.set(values.subarray(0, points.length - offset), offset);
+        for (let bi = 0; bi < batches.length; bi++) {
+          const offset = bi * batchSize * 2;
+          points.set(batches[bi].subarray(0, points.length - offset), offset);
         }
         return {points, end:i + 1, count};
       }
-      point.lastIndex = i;
-      const match = point.exec(source);
-      if (!match) return null;
-      const x = Number(match[1]), y = Number(match[2]);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("Invalid numeric KiCad value.");
+      let x, y, nextI = -1;
+      // Fast zero-RegExp path for standard `(xy <num> <num>)` vertices.
+      if (code === 40 && i + 5 < len && source.charCodeAt(i + 1) === 120 && source.charCodeAt(i + 2) === 121) {
+        let j = i + 3;
+        let c = source.charCodeAt(j);
+        if (c === 32 || (c >= 9 && c <= 13)) {
+          while (j < len && ((c = source.charCodeAt(j)) === 32 || (c >= 9 && c <= 13))) j++;
+          const x0 = j;
+          while (j < len && (c = source.charCodeAt(j)) !== 32 && c !== 41 && !(c >= 9 && c <= 13)) j++;
+          const x1 = j;
+          while (j < len && ((c = source.charCodeAt(j)) === 32 || (c >= 9 && c <= 13))) j++;
+          const y0 = j;
+          while (j < len && (c = source.charCodeAt(j)) !== 32 && c !== 41 && !(c >= 9 && c <= 13)) j++;
+          const y1 = j;
+          while (j < len && ((c = source.charCodeAt(j)) === 32 || (c >= 9 && c <= 13))) j++;
+          if (j < len && source.charCodeAt(j) === 41 && x1 > x0 && y1 > y0) {
+            const xs = source.slice(x0, x1), ys = source.slice(y0, y1);
+            x = Number(xs); y = Number(ys);
+            if (Number.isFinite(x) && Number.isFinite(y)) nextI = j + 1;
+          }
+        }
+      }
+      if (nextI < 0) {
+        point.lastIndex = i;
+        const match = point.exec(source);
+        if (!match) return null;
+        x = Number(match[1]); y = Number(match[2]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("Invalid numeric KiCad value.");
+        nextI = point.lastIndex;
+      }
       if (count >= remaining) throw new Error("KiCad board exceeds the saved copper limit of 8 million vertices.");
       const offset = count % batchSize;
       if (!offset) {
@@ -191,7 +219,7 @@
       batch[offset * 2] = x;
       batch[offset * 2 + 1] = y;
       count++;
-      i = point.lastIndex;
+      i = nextI;
     }
     return null;
   }
@@ -236,14 +264,15 @@
     const append = (item) => {
       if(skippedDepth)return;
       if (++nodes > nodeLimit) throw new Error("KiCad file has too many S-expression nodes.");
-      (stack.at(-1) || roots).push(item);
+      (stack.length ? stack[stack.length - 1] : roots).push(item);
     };
-    while (i < source.length) {
-      const ch = source[i];
-      if (spaceCode(source.charCodeAt(i))) { i++; continue; }
-      if((ch==="<"||ch===">")&&/^(?:<{7,}|>{7,})(?:\s|$)/.test(source.slice(i,i+120)))throw new Error("Unresolved Git merge conflict at line "+(source.slice(0,i).split("\n").length)+". Resolve the conflict in a separate copy before viewing.");
-      if (ch === ";") { while (i < source.length && source[i] !== "\n") i++; continue; }
-      if (ch === "(") {
+    const len = source.length;
+    while (i < len) {
+      const code = source.charCodeAt(i);
+      if (code === 32 || (code >= 9 && code <= 13) || (code > 127 && spaceCode(code))) { i++; continue; }
+      if((code===60||code===62)&&/^(?:<{7,}|>{7,})(?:\s|$)/.test(source.slice(i,i+120)))throw new Error("Unresolved Git merge conflict at line "+(source.slice(0,i).split("\n").length)+". Resolve the conflict in a separate copy before viewing.");
+      if (code === 59) { const nl = source.indexOf("\n", i); i = nl < 0 ? len : nl + 1; continue; }
+      if (code === 40) {
         if (stack.length >= MAX_DEPTH) throw new Error("KiCad S-expression is too deep.");
         if (isSavedZoneFill()) {
           pointsHeader.lastIndex = i;
@@ -258,7 +287,7 @@
             }
           }
         }
-        if (!skippedDepth && !options.metadataOnly && stack.length && source.startsWith('(xy', i)) {
+        if (!skippedDepth && !options.metadataOnly && stack.length && i + 2 < len && source.charCodeAt(i + 1) === 120 && source.charCodeAt(i + 2) === 121) {
           coordinate.lastIndex = i;
           const match = coordinate.exec(source);
           if (match) {
@@ -272,14 +301,14 @@
         }
         if((options.metadataOnly||options.forBom)&&!skippedDepth){let allowed=null;
           if(stack.length===1)allowed=options.forBom?BOM_FIELDS:METADATA_FIELDS;
-          else if(options.metadataOnly&&stack.length===2&&['symbol','footprint','module'].includes(stack.at(-1)?.[0]))allowed=METADATA_OBJECT_FIELDS;
-          else if(options.metadataOnly&&stack.at(-1)?.[0]==='property')allowed=new Set();
-          if(allowed){let start=i+1;while(start<source.length&&spaceCode(source.charCodeAt(start)))start++;let end=start;while(end<source.length&&!spaceCode(source.charCodeAt(end))&&!['(',')',';'].includes(source[end]))end++;if(!allowed.has(source.slice(start,end)))skippedDepth=stack.length+1;}
+          else if(options.metadataOnly&&stack.length===2&&['symbol','footprint','module'].includes(stack[stack.length-1]?.[0]))allowed=METADATA_OBJECT_FIELDS;
+          else if(options.metadataOnly&&stack[stack.length-1]?.[0]==='property')allowed=new Set();
+          if(allowed){let start=i+1;while(start<len&&spaceCode(source.charCodeAt(start)))start++;let end=start;while(end<len&&!spaceCode(source.charCodeAt(end))&&source.charCodeAt(end)!==40&&source.charCodeAt(end)!==41&&source.charCodeAt(end)!==59)end++;if(!allowed.has(source.slice(start,end)))skippedDepth=stack.length+1;}
         }
         const node = [];
         append(node); stack.push(node); i++; continue;
       }
-      if (ch === ")") {
+      if (code === 41) {
         if (!stack.length) throw new Error("Unexpected closing parenthesis in KiCad file.");
         const node=stack.pop();
         if(node[0]==='pts'&&isSavedZoneFill()) {
@@ -291,22 +320,22 @@
         // identical; replace only a completed child, never a live stack frame.
         if(!skippedDepth&&node.length>0&&node.length<=4){
           const compact=node.length===1?[node[0]]:node.length===2?[node[0],node[1]]:node.length===3?[node[0],node[1],node[2]]:[node[0],node[1],node[2],node[3]];
-          const parent=stack.at(-1)||roots;parent[parent.length-1]=compact;
+          const parent=stack.length?stack[stack.length-1]:roots;parent[parent.length-1]=compact;
         }
         if(skippedDepth&&stack.length<skippedDepth)skippedDepth=0; i++; continue;
       }
       if (!stack.length) throw new Error("Expected a KiCad S-expression.");
-      if (ch === '"') {
+      if (code === 34) {
         let segments=null, chunkStart=++i, closed=false, text='';
-        while(i<source.length){
-          const next=source[i++];
-          if(next==='"'){
+        while(i<len){
+          const next=source.charCodeAt(i++);
+          if(next===34){
             closed=true;
             if(!skippedDepth){const tail=source.slice(chunkStart,i-1);if(segments){segments.push(tail);text=segments.join('');}else text=tail;}
             break;
           }
-          if(next==='\\'){
-            if(i>=source.length)throw new Error("Unterminated KiCad escape sequence.");
+          if(next===92){
+            if(i>=len)throw new Error("Unterminated KiCad escape sequence.");
             const escaped=source[i++];
             if(!skippedDepth){
               segments??=[];segments.push(source.slice(chunkStart,i-2));
@@ -319,22 +348,26 @@
         append(skippedDepth?null:{quoted:text});continue;
       }
       const start = i;
-      while (i < source.length) { const code=source.charCodeAt(i);if(code===40||code===41||code===59||code===34||spaceCode(code))break;i++; }
+      while (i < len) { const c=source.charCodeAt(i);if(c===32||c===40||c===41||c===59||c===34||(c>=9&&c<=13)||(c>127&&spaceCode(c)))break;i++; }
       if (start === i) throw new Error("Unexpected KiCad source character.");
       if(skippedDepth){append(null);continue;}
       const token = source.slice(start, i);
-      // Legacy hexadecimal timestamps and unquoted names may look like
-      // decimal exponents (e.g. 59E99999). Keep identity fields lexical.
-      const parent = stack[stack.length - 1], tag = parent?.[0];
-      const lexical = ["uuid", "tstamp", "tedit", "path", "lib_id", "host", "generator", "generator_version"].includes(tag) ||
-        (["module", "footprint", "symbol"].includes(tag) && parent.length === 1) ||
-        (tag === "net" && parent.length === 2) || (tag === "fp_text" && parent.length === 2) ||
-        (tag === "gr_text" && parent.length === 1) || (tag === "pad" && parent.length === 1);
-      if (NUMBER.test(token) && !lexical) {
-        const number = Number(token);
-        if (!Number.isFinite(number)) throw new Error("Invalid numeric KiCad value.");
-        append(number);
-      } else append(token==='xy'?'xy':token);
+      const c0 = token.charCodeAt(0);
+      if ((c0 >= 48 && c0 <= 57) || c0 === 45 || c0 === 43 || c0 === 46) {
+        // Legacy hexadecimal timestamps and unquoted names may look like
+        // decimal exponents (e.g. 59E99999). Keep identity fields lexical.
+        const parent = stack[stack.length - 1], tag = parent?.[0];
+        const lexical = LEXICAL_TAGS.has(tag) ||
+          (parent.length === 1 && LEXICAL_FIRST_ARG.has(tag)) ||
+          (parent.length === 2 && (tag === "net" || tag === "fp_text"));
+        if (!lexical && NUMBER.test(token)) {
+          const number = Number(token);
+          if (!Number.isFinite(number)) throw new Error("Invalid numeric KiCad value.");
+          append(number);
+          continue;
+        }
+      }
+      append(token==='xy'?'xy':token);
     }
     if (stack.length || roots.length !== 1 || !Array.isArray(roots[0])) {
       throw new Error("Incomplete KiCad S-expression.");
@@ -761,10 +794,13 @@
   }
   function ownProps(source) { return Object.fromEntries(Object.entries(source || {})); }
   function frozenTree(node) {
-    if (node && typeof node === "object" && Object.isFrozen(node)) return node;
-    if (Array.isArray(node)) node.forEach(frozenTree);
-    else if (node && typeof node === "object") Object.values(node).forEach(frozenTree);
-    return node && typeof node === "object" ? Object.freeze(node) : node;
+    if (!node || typeof node !== "object" || Object.isFrozen(node)) return node;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) frozenTree(node[i]);
+    } else {
+      for (const k in node) if (Object.prototype.hasOwnProperty.call(node, k)) frozenTree(node[k]);
+    }
+    return Object.freeze(node);
   }
   function snapshotTree(form, total) {
     let nodes = 0, chars = 0, truncated = false;
@@ -834,7 +870,19 @@
     return frozenTree({ rootUuid: safeText(rootUuid) ? rootUuid : null,
       path: safeText(path, 2000) ? path : null, instances, complete });
   }
-  function savedSettings(item, definitions, total, libraryCache) {
+  const OMITTED_SAVED = Object.freeze({
+    format: "kicad-sexpr",
+    tree: Object.freeze({ omitted: 1 }),
+    properties: Object.freeze([]),
+    propertyCount: 0,
+    truncated: true
+  });
+  const FAST_OMIT_KINDS = new Set(["segment", "arc", "via", "gr_line", "gr_arc", "gr_circle", "gr_rect", "gr_poly", "gr_curve", "gr_text"]);
+  function savedSettings(item, definitions, total, libraryCache, denseBoard = false) {
+    if (denseBoard && FAST_OMIT_KINDS.has(item.kind)) return OMITTED_SAVED;
+    if ((total.nodes >= MAX_SAVED_PROJECT_NODES || total.chars >= MAX_SAVED_PROJECT_CHARS) && !PARTS.has(item.kind) && item.kind !== "sheet") {
+      return OMITTED_SAVED;
+    }
     const source = snapshotTree(item.form, total);
     const properties = sourceProperties(item.form, source.tree);
     const propertyCount = children(item.form, "property").length;
@@ -1099,6 +1147,7 @@
     Object.defineProperty(model, "_rules", { value: rules });
     declareNativeVariants(model, nativeNames);
     const savedBudget = { nodes: 0, chars: 0 }, libraryCache = new Map();
+    const denseBoard = raw.length > 1500;
     for (const item of raw) {
       const number = (ids.get(item.key) || 0) + 1;
       ids.set(item.key, number);
@@ -1126,7 +1175,7 @@
       }
       const record = { id, path: item.path, kind: item.kind, label: item.label,
         uuid: item.metadata.uuid, position: item.metadata.position, properties: props,
-        saved: savedSettings(item, definitionsByPath.get(item.path), savedBudget, libraryCache),
+        saved: savedSettings(item, definitionsByPath.get(item.path), savedBudget, libraryCache, denseBoard),
         reference: part ? props.Reference || null : parent?.reference || null,
         parentId: parent?.id || null,
         ...(sheetTarget ? { sheetTarget } : {}),
@@ -1588,717 +1637,6 @@
 })(typeof globalThis === "object" ? globalThis : this);
 
 ;
-/* Browser-native KiCad schematic primitives. No editor or third-party renderer. */
-((root) => {
-  "use strict";
-  const Compatibility=root.KiCadFileCompatibility||(typeof module==="object"&&module.exports?require("./file-compatibility.js"):null);
-  const Diff = root.KiCadDesignDiff || (typeof module === "object" && module.exports ? require("./design-diff.js") : null);
-  const COLOR = { page: "#a0a0a0", symbol: "#840000", pin: "#840000",
-    wire: "#008400", bus: "#000080", label: "#008400", text: "#0000c2" };
-  const PAPERS = { A0: [1189, 841], A1: [841, 594], A2: [594, 420], A3: [420, 297],
-    A4: [297, 210], A5: [210, 148], USLetter: [279.4, 215.9], USLegal: [355.6, 215.9],
-    USLedger: [431.8, 279.4] };
-  const Worksheet = root.KiCadWorksheet || (typeof module === "object" && module.exports ? require("./worksheet.js") : null);
-  // ASCII advance units measured independently from KiCad 10 native SVG text.
-  // The stroke font uses a 21-unit em; non-ASCII falls back to a full em.
-  const TEXT_ADVANCES = [16,10,16,21,20,24,26,10,14,14,16,26,10,26,10,22,20,20,20,20,20,20,20,20,20,20,10,10,26,26,26,18,27,18,21,21,21,19,18,21,22,10,16,21,17,24,22,22,21,22,21,20,16,22,18,24,20,18,20,14,14,14,12,16,8,19,19,18,19,18,12,19,19,10,10,17,11,28,19,19,19,19,13,17,12,19,16,22,17,16,17,14,20,14,15];
-  function overbarText(string) {
-    const bars = [];
-    let text = "", last = 0;
-    for (const match of String(string).matchAll(/~\{([^{}]*)\}/g)) {
-      text += String(string).slice(last, match.index);
-      const start = text.length;
-      text += match[1];
-      bars.push({ start, end: text.length });
-      last = match.index + match[0].length;
-    }
-    text += String(string).slice(last);
-    return { text, bars };
-  }
-  function textWidth(string, width) {
-    return Array.from(overbarText(string).text).reduce((total, c) => total + (TEXT_ADVANCES[c.charCodeAt(0) - 32] ?? 21) * width / 21, 0) + width * 0.16;
-  }
-  const MAX_PRIMITIVES = Diff?.MAX_RENDER_PRIMITIVES || 1500000;
-  const value = (item) => item && typeof item === "object" && !Array.isArray(item) ? item.quoted : item;
-  const typeOf = (form) => Array.isArray(form) ? String(value(form[0])) : "";
-  const forms = (node, type) => Array.isArray(node) ? node.filter((item) => Array.isArray(item) && typeOf(item) === type) : [];
-  const form = (node, type) => forms(node, type)[0];
-  const scalar = (node, type) => value(form(node, type)?.[1]);
-  const finite = (number) => typeof number === "number" && Number.isFinite(number);
-  const point = (node, type) => {
-    const item = form(node, type);
-    const x = value(item?.[1]), y = value(item?.[2]);
-    return finite(x) && finite(y) ? { x, y } : null;
-  };
-  const ownId = (node) => scalar(node, "uuid") ?? scalar(node, "tstamp") ?? null;
-  const round = (number) => Math.round(number * 1e6) / 1e6;
-  function hasFlag(node, name) {
-    return Array.isArray(node) && node.some((item) => {
-      if (Array.isArray(item) && typeOf(item) === name) {
-        const state = value(item[1]);
-        return state === undefined || state === true || state === "yes" || state === "true" || state === 1;
-      }
-      return !Array.isArray(item) && !(item && typeof item === "object") && item === name;
-    });
-  }
-  function transform(origin = { x: 0, y: 0 }, angle = 0, mirror = "", library = false) {
-    const radians = angle * Math.PI / 180, c = Math.cos(radians), s = Math.sin(radians);
-    return (position) => {
-      const x = position.x, y = library ? -position.y : position.y;
-      // KiCad mirrors the rotated symbol in sheet axes, not in library axes.
-      let rotatedX = x * c + y * s, rotatedY = -x * s + y * c;
-      if (mirror === "x") rotatedY = -rotatedY;
-      if (mirror === "y") rotatedX = -rotatedX;
-      return { x: round(origin.x + rotatedX), y: round(origin.y + rotatedY) };
-    };
-  }
-  function isHidden(node) {
-    const effects = typeOf(node) === "effects" ? node : form(node, "effects");
-    return hasFlag(node, "hide") || hasFlag(effects, "hide") || hasFlag(form(effects, "font"), "hide");
-  }
-  function fontSize(node, fallback = 1.27) {
-    const effects = typeOf(node) === "effects" ? node : form(node, "effects");
-    const font = form(effects, "font"), size = form(font, "size");
-    const x = value(size?.[1]), y = value(size?.[2]);
-    return finite(x) && finite(y) && x > 0 && y > 0 ? round(y) : fallback;
-  }
-  function fontStyle(node) {
-    const effects = form(node, "effects"), font = form(effects, "font");
-    const size = form(font, "size");
-    const fontWidth = value(size?.[1]), fontHeight = value(size?.[2]);
-    const justify = form(effects, "justify")?.slice(1).map(value) || [];
-    return { bold: hasFlag(font, "bold"), italic: hasFlag(font, "italic"),
-      ...(typeof scalar(effects,"href")==="string"?{href:scalar(effects,"href")}:{}),
-      ...(finite(fontWidth) && fontWidth > 0 ? { fontWidth } : {}),
-      ...(finite(fontHeight) && fontHeight > 0 ? { fontHeight } : {}),
-      ...(savedColor(font)&&savedColor(font)!=="rgba(0,0,0,0)"?{sourceColor:savedColor(font),color:savedColor(font)}:{}),
-      ...(scalar(font, "face") ? { fontFace: scalar(font, "face") } : {}),
-      ...(scalar(font, "thickness") ? { textThickness: scalar(font, "thickness") } : {}),
-      lineSpacing: 1.5,
-      align: justify.includes("left") ? "left" : justify.includes("right") ? "right" : "center",
-      baseline: justify.includes("top") ? "top" : justify.includes("bottom") ? "bottom" : "middle" };
-  }
-  function lineWidth(node, fallback = 0.15) {
-    const stroke = form(node, "stroke");
-    const width = scalar(stroke, "width") ?? scalar(node, "width");
-    return finite(width) && width > 0 ? width : fallback;
-  }
-  function savedColor(node) {
-    const rgba=form(node,"color")?.slice(1).map(value);
-    if(!rgba||rgba.length!==4||rgba.some(n=>!finite(n))||rgba.slice(0,3).some(n=>n<0||n>255))return undefined;
-    const [r,g,b,a]=rgba;return `rgba(${r},${g},${b},${Math.max(0,Math.min(1,a))})`;
-  }
-  function graphicStyle(node) {
-    const stroke=form(node,"stroke"),sourceColor=savedColor(stroke),fill=form(node,"fill"),fillColor=savedColor(fill),lineStyle=scalar(stroke,"type");
-    return {...(sourceColor&&sourceColor!=="rgba(0,0,0,0)"?{sourceColor,color:sourceColor}:{}),...(fillColor?{fillColor}:{}),...(["dash","dot","dash_dot","dash_dot_dot"].includes(lineStyle)?{lineStyle}:{})};
-  }
-  function fillType(node) {
-    const type = scalar(form(node, "fill"), "type");
-    return ["outline", "background", "color", "hatch", "reverse_hatch", "cross_hatch"].includes(type) ? type : undefined;
-  }
-  function pathPoints(node) {
-    const pts = form(node, "pts");
-    return forms(pts, "xy").map((xy) => point([xy], "xy")).filter(Boolean);
-  }
-  const MAX_IMAGE_BYTES=4*1024*1024,MAX_IMAGE_PIXELS=16000000,MAX_TOTAL_IMAGE_BYTES=8*1024*1024,MAX_TOTAL_IMAGE_PIXELS=16000000;
-  const PNG_CRC=Uint32Array.from({length:256},(_,n)=>{for(let bit=0;bit<8;bit++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
-  function embeddedImage(node,version){
-    const parts=form(node,"data")?.slice(1).map(value);let length=0;
-    if(!parts?.length)throw Error("No inline bitmap data was saved in the schematic.");
-    if(parts.some(part=>typeof part!=="string"||(length+=part.length)>Math.ceil(MAX_IMAGE_BYTES/3)*4))throw Error("Embedded bitmap exceeds its 4 MiB limit or has invalid base64 data.");
-    const encoded=parts.join("");if(encoded.length%4||! /^[A-Za-z0-9+/]*={0,2}$/.test(encoded))throw Error("Embedded image is not base64 bitmap data.");
-    const binary=atob(encoded);if(binary.length>MAX_IMAGE_BYTES||btoa(binary)!==encoded)throw Error("Embedded bitmap data is oversized or not canonical base64.");
-    const bytes=Uint8Array.from(binary,char=>char.charCodeAt(0)),view=new DataView(bytes.buffer);
-    if(binary.startsWith("BM"))return embeddedBMP(view,encoded,version);
-    if(bytes.length<45||[137,80,78,71,13,10,26,10].some((n,i)=>bytes[i]!==n))throw Error("Embedded image is not a PNG or BMP.");
-    const read=at=>view.getUint32(at),chunkType=at=>String.fromCharCode(...bytes.subarray(at,at+4));
-    const kept=[binary.slice(0,8)];let width=0,height=0,physicalX=null,ended=false,hasData=false,chunks=0;
-    for(let at=8;at<bytes.length;){
-      if(++chunks>4096||at+12>bytes.length)throw Error("Embedded PNG chunk structure is invalid.");
-      const size=read(at),type=chunkType(at+4),end=at+12+size;if(end>bytes.length||!/^[A-Za-z]{4}$/.test(type))throw Error("Embedded PNG chunk is truncated or invalid.");
-      let crc=0xffffffff;for(let i=at+4;i<end-4;i++)crc=PNG_CRC[(crc^bytes[i])&255]^(crc>>>8);if(((crc^0xffffffff)>>>0)!==read(end-4))throw Error("Embedded PNG checksum is invalid.");
-      if(type==="IHDR"){
-        if(at!==8||size!==13)throw Error("Embedded PNG has an invalid header.");width=read(at+8);height=read(at+12);
-        const depth=bytes[at+16],color=bytes[at+17],depths={0:[1,2,4,8,16],2:[8,16],3:[1,2,4,8],4:[8,16],6:[8,16]};
-        if(!width||!height||width*height>MAX_IMAGE_PIXELS||!depths[color]?.includes(depth)||bytes[at+18]!==0||bytes[at+19]!==0||bytes[at+20]>1)throw Error("Embedded PNG exceeds 16 megapixels or uses an invalid header.");
-      }else if(at===8)throw Error("Embedded PNG header is missing.");
-      else if(type==="pHYs"){
-        if(size!==9||physicalX!==null)throw Error("Embedded PNG physical resolution is invalid.");if(bytes[at+16]===1)physicalX=read(at+8);else if(bytes[at+16]!==0)throw Error("Embedded PNG resolution unit is invalid.");
-      }else if(type==="IDAT")hasData=true;
-      else if(type==="IEND"){if(size||!hasData)throw Error("Embedded PNG end marker is invalid.");ended=true;}
-      else if(["acTL","fcTL","fdAT"].includes(type))throw Error("Animated PNGs are not supported in the bounded preview.");
-      else if(type[0]===type[0].toUpperCase()&&type!=="PLTE")throw Error("Embedded PNG has an unsupported critical chunk.");
-      // Older native saves may contain extra bytes after IEND. Forward only
-      // validated PNG chunks and omit metadata requiring extra decompression.
-      if(!["iCCP","zTXt","iTXt"].includes(type))kept.push(binary.slice(at,end));
-      if(ended)break;
-      at=end;
-    }
-    if(!ended)throw Error("Embedded PNG end marker is missing.");
-    return {dataUrl:"data:image/png;base64,"+btoa(kept.join("")),pixelWidth:width,pixelHeight:height,ppi:imageResolution(physicalX,version),bytes:bytes.length};
-  }
-  function imageResolution(physicalX,version){
-    // KiCad parseImage preserves three saved-scale eras. PNG pHYs is pixels/m;
-    // pre-20260623 wxWidgets resolution conversion truncated pixels/cm first.
-    let ppi=300;if(physicalX!==null&&physicalX/100>1){const corrected=Math.round(physicalX*.0254),legacy=Math.floor(physicalX/100)>1?Math.round(Math.floor(physicalX/100)*2.54):corrected;ppi=version<=20230121?300:version<20260623?legacy:corrected;}
-    if(!Number.isFinite(ppi)||ppi<1||ppi>1000000)throw Error("Embedded PNG resolution exceeds the preview limit.");
-    return ppi;
-  }
-  function embeddedBMP(view,encoded,version){
-    const bytes=view.byteLength;
-    if(bytes<54||view.getUint32(2,true)!==bytes||view.getUint32(14,true)!==40)throw Error("Embedded BMP has an unsupported or invalid header.");
-    const offset=view.getUint32(10,true),width=view.getInt32(18,true),height=Math.abs(view.getInt32(22,true)),depth=view.getUint16(28,true);
-    if(width<1||height<1||width*height>MAX_IMAGE_PIXELS||view.getUint16(26,true)!==1||![24,32].includes(depth)||view.getUint32(30,true)!==0)
-      throw Error("Embedded BMP must use uncompressed 24-bit or 32-bit pixels within the 16 megapixel limit.");
-    const pixelBytes=Math.ceil(width*depth/32)*4*height;
-    if(offset<54||offset+pixelBytes!==bytes)throw Error("Embedded BMP pixel data is truncated or invalid.");
-    return {dataUrl:"data:image/bmp;base64,"+encoded,pixelWidth:width,pixelHeight:height,ppi:imageResolution(view.getInt32(38,true),version),bytes};
-  }
-  function pageSettings(ast, warn=()=>{}) {
-    const paper = form(ast, "paper"), name = value(paper?.[1]) || "A4";
-    let size = PAPERS[name];
-    if (name === "User") {
-      const w = value(paper?.[2]), h = value(paper?.[3]);
-      if (finite(w) && finite(h) && w > 20 && h > 20 && w < 2000 && h < 2000) size = [w, h];
-    }
-    if (!size) { warn(`Unsupported paper size ${name}; showing A4 bounds.`); size = PAPERS.A4; }
-    let [width, height] = size;
-    if (paper?.some((item) => value(item) === "portrait") && width > height) [width, height] = [height, width];
-    const title = form(ast, "title_block");
-    return { width, height, format: name, titleBlock: {
-      title: scalar(title, "title") || "", date: scalar(title, "date") || "",
-      rev: scalar(title, "rev") || "", company: scalar(title, "company") || "",
-      comments: Array.from({ length: 9 }, (_, i) => value(forms(title, "comment").find(c => value(c[1]) === i + 1)?.[2]) || "")
-    } };
-  }
-  function build(rootAST, path = "", sheetOptions = {}) {
-    if (!Array.isArray(rootAST) || typeOf(rootAST) !== "kicad_sch") {
-      throw new Error("Schematic renderer requires a parsed kicad_sch root.");
-    }
-    const primitives = [], warnings = [], seenWarnings = new Set();let imageBytes=0,imagePixels=0,imageCount=0;
-    const compatibility=Compatibility?.inspect(rootAST);
-    warnings.push(...(compatibility?.warnings||[]));
-    const warn = (message) => { if (!seenWarnings.has(message)) { seenWarnings.add(message); warnings.push(message); } };
-    function emit(primitive) {
-      if (primitives.length >= MAX_PRIMITIVES) throw new Error("Schematic has too many drawing primitives.");
-      primitives.push({ ...primitive, path });
-    }
-    const variableText=Compatibility?.textResolver(rootAST,{...sheetOptions,path},warn), variableFields=new Map();
-    for(const node of [...forms(rootAST,"symbol"),...forms(rootAST,"sheet")])if(ownId(node))variableFields.set(ownId(node),variableText?.fields(node));
-    const resolveText=(string,owner={})=>variableText?.resolve(string,variableFields.get(owner.ownerUuid||owner.uuid)||{})??String(string??"");
-    const textLinks=(string,owner={})=>Compatibility?.textLinks?.(resolveText(string,owner),owner.href===undefined?undefined:resolveText(owner.href,owner))||[];
-    const page = pageSettings(rootAST, warn);
-    function line(a, b, color, width, owner = {}) {
-      if (a && b) emit({ type: "line", points: [a, b], color, width, ...owner });
-    }
-    function text(position, string, size, angle, color, owner = {}) {
-      if (position && string !== undefined && string !== null && String(string)) {
-        const parsed = overbarText(resolveText(string,owner)),links=textLinks(string,owner);
-        emit({ type: "text", x: position.x, y: position.y, text: parsed.text,
-          ...((parsed.bars.length||String(string)!==parsed.text) ? { rawText: String(string) } : {}),
-          size, angle: finite(angle) ? angle : 0, color, ...owner,...(links.length?{links}:{}) });
-        if (parsed.bars.length) {
-          const width = owner.fontWidth || size, height = owner.fontHeight || size;
-          const lines = parsed.text.split("\n"), radians = (angle || 0) * Math.PI / 180;
-          const map = (x, y) => ({ x: round(position.x + x * Math.cos(radians) - y * Math.sin(radians)),
-            y: round(position.y + x * Math.sin(radians) + y * Math.cos(radians)) });
-          let offset = 0;
-          for (let i = 0; i < lines.length; i++) {
-            const content = lines[i], totalWidth = textWidth(content, width);
-            const origin = owner.align === "left" ? 0 : owner.align === "right" ? -totalWidth : -totalWidth / 2;
-            const y = (i - (lines.length - 1) / 2) * height * (owner.lineSpacing || 1.5)
-              + (owner.baseline === "top" ? height / 2 : owner.baseline === "bottom" ? -height / 2 : 0) - height * 1.0181;
-            for (const bar of parsed.bars) {
-              const start = Math.max(bar.start - offset, 0), end = Math.min(bar.end - offset, content.length);
-              if (end <= start) continue;
-              // Native stroke-font overbars inset the start by .18 em and end
-              // by .02 em. Prefix/suffix advances exclude the pen-width term.
-              const x1 = origin + textWidth(content.slice(0, start), width) + width * 0.02;
-              const x2 = origin + textWidth(content.slice(0, end), width) - width * 0.18;
-              line(map(x1,y), map(x2,y), color, owner.textThickness || 0.1524, { ...owner, kind: "text-overbar",...(["label","global_label","hierarchical_label","sheet-pin"].includes(owner.kind)?{electricalKind:owner.kind}:{}) });
-            }
-            offset += content.length + 1;
-          }
-        }
-      }
-    }
-    function rect(a, b, color, width, owner = {}, fill) {
-      if (!a || !b) return;
-      emit({ type: "polygon", points: [a, { x: b.x, y: a.y }, b,
-        { x: a.x, y: b.y }], color, width, ...(fill ? { fill } : {}), ...owner });
-    }
-    if (Worksheet) {
-      for (const primitive of Worksheet.build(page, path, sheetOptions)) emit(primitive);
-    } else warn("Default worksheet module is unavailable.");
-    warn("Custom .kicad_wks layouts are not rendered; the KiCad default drawing sheet is shown.");
-    if (page.titleBlock.comments.slice(4).some(Boolean)) warn("The KiCad default drawing sheet displays only comments 1–4.");
-    function drawGraphic(node, map, owner, color = COLOR.symbol) {
-      const kind = typeOf(node), width = lineWidth(node, 0.15), fill = fillType(node);owner={...owner,...graphicStyle(node)};
-      if (kind === "polyline" || kind === "wire" || kind === "bus") {
-        const points = pathPoints(node).map(map);
-        if (points.length > 1) emit({ type: "polyline", points, color, width, ...(fill ? { fill } : {}), ...owner });
-        else warn(`${kind} without two points was skipped.`);
-      } else if (kind === "bezier") {
-        const points = pathPoints(node);
-        if (points.length !== 4) { warn("Bezier without four valid control points was skipped."); return; }
-        emit({ type: "bezier", points: points.map(map), color, width, ...(fill ? { fill } : {}), ...owner });
-      } else if (kind === "rectangle") {
-        const a = point(node, "start"), b = point(node, "end");
-        if (!a || !b) { warn("Rectangle without start/end was skipped."); return; }
-        const points = [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }].map(map);
-        emit({ type: "polygon", points, color, width, ...(fill ? { fill } : {}), ...owner });
-      } else if (kind === "circle") {
-        const center = point(node, "center"), radius = scalar(node, "radius");
-        if (!center || !finite(radius) || radius <= 0) { warn("Circle without center/radius was skipped."); return; }
-        const transformed = map(center);
-        emit({ type: "circle", x: transformed.x, y: transformed.y, r: radius,
-          color, width, ...(fill ? { fill } : {}), ...owner });
-      } else if (kind === "arc") {
-        const start = point(node, "start"), mid = point(node, "mid"), end = point(node, "end");
-        if (!start || !mid || !end) { warn("Legacy or incomplete arc without start/mid/end was skipped."); return; }
-        emit({ type: "arc", start: map(start), mid: map(mid), end: map(end), color, width, ...(fill ? { fill } : {}), ...owner });
-      } else if (kind === "text_box" || kind === "table_cell") {
-        if (isHidden(node)) return;
-        const at = point(node, "at") || point(node, "start"), size = point(node, "size"), savedEnd = point(node, "end");
-        const end = savedEnd || (at && size ? { x: at.x + size.x, y: at.y + size.y } : null);
-        if (!at || !end || at.x === end.x || at.y === end.y) { warn("Text box without valid position/size was skipped."); return; }
-        const textOwner={...owner};for(const key of ["color","sourceColor","lineStyle","fillColor"])delete textOwner[key];
-        const left=Math.min(at.x,end.x),right=Math.max(at.x,end.x),top=Math.min(at.y,end.y),bottom=Math.max(at.y,end.y),sizeMM=fontSize(node),style=fontStyle(node),strokeWidth=scalar(form(node,"stroke"),"width"),border=!(finite(strokeWidth)&&strokeWidth<0);
-        emit({type:"polygon",points:[{x:left,y:top},{x:right,y:top},{x:right,y:bottom},{x:left,y:bottom}].map(map),color,width,stroke:border,...(fill?{fill}:{}),...owner,...(style.href!==undefined?{links:textLinks(value(node[1]),{...owner,href:style.href})}:{})});
-        const marginForm=form(node,"margins"),fallbackMargin=sizeMM*.75+(border?width/2:0),margins=marginForm?.slice(1).map(value);
-        if(margins&& (margins.length!==4||margins.some(n=>!finite(n)||n<0))){warn("Text box with invalid saved margins has no rendered text.");return;}
-        const [ml,mt,mr,mb]=margins||[fallbackMargin,fallbackMargin,fallbackMargin,fallbackMargin],inner={left:left+ml,top:top+mt,right:right-mr,bottom:bottom-mb};
-        if(inner.right<=inner.left||inner.bottom<=inner.top){warn("Text box margins leave no text area.");return;}
-        const angle=((value(form(node,"at")?.[3])||0)%360+360)%360;
-        if(angle!==0&&angle!==90){warn("Text box with unsupported non-horizontal/non-vertical text angle has no rendered text.");return;}
-        const vertical=angle===90,available=vertical?inner.bottom-inner.top:inner.right-inner.left,span=vertical?inner.right-inner.left:inner.bottom-inner.top,raw=resolveText(value(node[1]),owner),rows=[];
-        if(raw.length>65536){warn("Text box exceeds its 65536-character preview limit; text was skipped.");return;}
-        // Saved margins and orientation follow SCH_TEXTBOX. Wrapping uses the
-        // same bounded stroke-font advance estimate as other preview labels.
-        for(const paragraph of raw.split(/\r\n|\r|\n/)){
-          let row="",advance=0;
-          for(const word of paragraph.match(/\S+\s*|\s+/g)||[]){
-            const wordWidth=textWidth(word,style.fontWidth||sizeMM);
-            if(row&&advance+wordWidth>available){rows.push(row.trimEnd());row="";advance=0;}
-            for(const char of word){const charWidth=textWidth(char,style.fontWidth||sizeMM)-(style.fontWidth||sizeMM)*.16;if(row&&advance+charWidth>available){rows.push(row.trimEnd());row="";advance=0;}row+=char;advance+=charWidth;}
-          }
-          rows.push(row.trimEnd());
-        }
-        const step=sizeMM*style.lineSpacing,height=sizeMM+Math.max(0,rows.length-1)*step,offset=style.baseline==='top'?0:style.baseline==='bottom'?span-height:(span-height)/2;
-        const inline=style.align==='left'?0:style.align==='right'?available:available/2;
-        const local=(x,y)=>vertical?{x:inner.left+y,y:inner.bottom-x}:{x:inner.left+x,y:inner.top+y};
-        for(let i=0;i<rows.length;i++){const p=local(inline,offset+sizeMM/2+i*step),origin=map(p),axis=map(local(inline+1,offset+sizeMM/2+i*step));text(origin,rows[i],sizeMM,Math.atan2(axis.y-origin.y,axis.x-origin.x)*180/Math.PI,color,{...textOwner,...style,baseline:"middle"});}
-        warn("Text-box wrapping uses preview font metrics; exact KiCad font layout may differ.");
-      } else if (kind === "text") {
-        if (isHidden(node)) return;
-        const at = point(node, "at");
-        if (!at) { warn("Text without position was skipped."); return; }
-        // Library graphic text stores its vertical orientation as 900 (tenths
-        // of a degree). KiCad plots both writing directions upright.
-        const localVertical = !!value(form(node, "at")?.[3]);
-        const origin = map(at), right = map({ x: at.x + 1, y: at.y });
-        const up = map({ x: at.x, y: at.y + 1 }), axis = localVertical ? up : right;
-        const dx = axis.x - origin.x, dy = axis.y - origin.y;
-        const vertical = Math.abs(dy) > Math.abs(dx), style = fontStyle(node);
-        if ((vertical ? dy > 0 : dx < 0) && style.align !== "center")
-          style.align = style.align === "left" ? "right" : "left";
-        const rx = right.x - origin.x, ry = right.y - origin.y;
-        const ux = up.x - origin.x, uy = up.y - origin.y;
-        // Native mirrored text flips vertical justification in the local
-        // horizontal orientation for the identity matrix and vertical otherwise.
-        const mirrored = rx * uy - ry * ux > 0;
-        const identityAxes = rx > 0.5 && uy > 0.5;
-        if (mirrored && localVertical !== identityAxes && style.baseline !== "middle")
-          style.baseline = style.baseline === "top" ? "bottom" : "top";
-        text(origin, value(node[1]), fontSize(node), vertical ? -90 : 0, color, { ...owner, ...style });
-      } else warn(`Unsupported graphic ${kind} was skipped.`);
-    }
-    function renderTable(node,owner) {
-      // Saved format: KiCad SCH_WRITER_V10::saveTable/saveTextBox. Borders
-      // follow SCH_TABLE::DrawBorders, using saved cell geometry and spans.
-      const columns=scalar(node,"column_count"),widths=form(node,"column_widths")?.slice(1).map(value),heights=form(node,"row_heights")?.slice(1).map(value),cells=forms(form(node,"cells"),"table_cell");
-      if(!Number.isInteger(columns)||columns<1||columns>100||!widths||widths.length!==columns||!heights?.length||heights.length>100||columns*heights.length>1000||cells.length!==columns*heights.length||[...widths,...heights].some(n=>!finite(n)||n<=0)) {warn("Schematic table has invalid dimensions or exceeds the 1000-cell preview limit; it was skipped.");return;}
-      const boxes=[],covered=new Set();let characters=0;
-      for(let i=0;i<cells.length;i++){
-        const cell=cells[i],at=point(cell,"at"),size=point(cell,"size"),span=form(cell,"span")?.slice(1).map(value)||[1,1],angle=value(form(cell,"at")?.[3])||0,row=Math.floor(i/columns),col=i%columns;
-        if(angle!==0){warn("Rotated schematic tables are not rendered; open KiCad for their native layout.");return;}
-        if(span.length!==2||span.some(n=>!Number.isInteger(n)||n<0)||row+span[1]>heights.length||col+span[0]>columns||!at||!size||!finite(at.x+size.x)||!finite(at.y+size.y)||(characters+=String(value(cell[1])??'').length)>262144){warn("Schematic table has invalid cell geometry/spans or exceeds its text budget; it was skipped.");return;}
-        if(span[0]===0||span[1]===0){if(!covered.has(i)){warn("Schematic table contains an unbound merged cell; it was skipped.");return;}boxes.push(null);continue;}
-        if(size.x<=0||size.y<=0){warn("Schematic table has invalid cell bounds; it was skipped.");return;}
-        for(let r=row;r<row+span[1];r++)for(let c=col;c<col+span[0];c++){const index=r*columns+c;if(covered.has(index)){warn("Schematic table has overlapping spans; it was skipped.");return;}covered.add(index);}
-        boxes.push({at,end:{x:at.x+size.x,y:at.y+size.y},span,row,col,cell});
-      }
-      const active=boxes.filter(Boolean),border=form(node,"border"),separators=form(node,"separators"),identity=p=>p;
-      for(const box of active)drawGraphic([...box.cell.filter(item=>typeOf(item)!=='stroke'),["stroke",["width",-1]]],identity,{...owner,uuid:ownId(box.cell)||owner.uuid,ownerUuid:owner.uuid,kind:"table-cell"},COLOR.text);
-      const edge=(a,b,style)=>{if((scalar(form(style,"stroke"),"width")??0)<0)return;line(a,b,COLOR.text,lineWidth(style),{...owner,kind:"table-border",...graphicStyle(style)});};
-      for(const {at,end,span,row,col} of active){
-        const columnStyle=row===0&&hasFlag(border,"header")?border:hasFlag(separators,"cols")?separators:null;
-        const rowStyle=row===0&&hasFlag(border,"header")?border:hasFlag(separators,"rows")?separators:null;
-        if(columnStyle&&col+span[0]<columns)edge({x:end.x,y:at.y},end,columnStyle);
-        if(rowStyle&&row+span[1]<heights.length)edge(end,{x:at.x,y:end.y},rowStyle);
-      }
-      if(hasFlag(border,"external")){
-        const left=Math.min(...active.map(b=>b.at.x)),top=Math.min(...active.map(b=>b.at.y)),right=Math.max(...active.map(b=>b.end.x)),bottom=Math.max(...active.map(b=>b.end.y));
-        const corners=[{x:left,y:top},{x:right,y:top},{x:right,y:bottom},{x:left,y:bottom}];for(let i=0;i<4;i++)edge(corners[i],corners[(i+1)%4],border);
-      }
-    }
-    const library = form(rootAST, "lib_symbols"), definitions = new Map();
-    const pinFunctions=Object.create(null),libraryPinFunctions=new WeakMap();
-    function pinFunctionDefinition(pin){
-      if(libraryPinFunctions.has(pin))return libraryPinFunctions.get(pin);
-      const number=String(scalar(pin,'number')??''),defaultName=String(scalar(pin,'name')??'');
-      const alternates=new Map();
-      for(const alternate of forms(pin,'alternate')){
-        const name=value(alternate[1]),electricalType=value(alternate[2]);
-        if(typeof name==='string'&&name&&name!==defaultName)alternates.set(name,{name,electricalType});
-      }
-      const result={number,defaultName,defaultType:value(pin[1]),alternates:[...alternates.values()]};
-      libraryPinFunctions.set(pin,result);
-      return result;
-    }
-    for (const definition of forms(library, "symbol")) {
-      const name = value(definition[1]);
-      if (typeof name === "string") definitions.set(name, definition);
-    }
-    function libraryUnits(name, unit, style, visited = new Set()) {
-      if (visited.has(name) || visited.size > 8) { warn(`Symbol inheritance cycle at ${name}.`); return []; }
-      const definition = definitions.get(name);
-      if (!definition) { warn(`Embedded library symbol ${name} is unavailable.`); return []; }
-      visited.add(name);
-      const selected = [];
-      const base = scalar(definition, "extends");
-      if (base) {
-        const prefix = name.includes(":") ? name.slice(0, name.indexOf(":") + 1) : "";
-        const baseName = definitions.has(base) ? base : `${prefix}${base}`;
-        selected.push(...libraryUnits(baseName, unit, style, visited));
-      }
-      for (const nested of forms(definition, "symbol")) {
-        const unitName = value(nested[1]), match = typeof unitName === "string" && /_(\d+)_(\d+)$/.exec(unitName);
-        if (!match) { warn(`Unrecognized library unit ${unitName} in ${name} was skipped.`); continue; }
-        const unitNumber = Number(match[1]), bodyStyle = Number(match[2]);
-        if ((unitNumber === 0 || unitNumber === unit) && (bodyStyle === 0 || bodyStyle === style)) selected.push(nested);
-      }
-      if (definition.some((item) => Array.isArray(item) && ["pin", "polyline", "rectangle", "circle", "arc", "bezier", "text", "text_box"].includes(typeOf(item)))) {
-        selected.push(definition);
-      }
-      return selected;
-    }
-    function renderPin(pin, map, owner, symbolDef) {
-      const at = point(pin, "at"), length = scalar(pin, "length") ?? 0;
-      if (!at || !finite(length) || length < 0) { warn("Pin without valid position/length was skipped."); return; }
-      const angle = value(form(pin, "at")?.[3]) ?? 0;
-      if (!finite(angle)) { warn("Pin with invalid angle was skipped."); return; }
-      const radians = angle * Math.PI / 180, dx = Math.cos(radians), dy = Math.sin(radians);
-      const inner = { x: at.x + length * dx, y: at.y + length * dy };
-      const name = form(pin, "name"), number = form(pin, "number"), style = value(pin[2]);
-      const pinOwner = { ...owner, ownerUuid: owner.uuid, kind: "pin", pinNumber: String(value(number?.[1]) ?? ""),
-        pinName:String(value(name?.[1]) ?? ""), pinType: value(pin[1]), pinStyle: style, connectPoint: map(at) };
-      const hidden = hasFlag(pin, "hide") || isHidden(pin);
-      if (hidden) {
-        line(map(at), map(at), COLOR.pin, 0, { ...pinOwner, hidden: true, stroke: false, pick: false });
-        return;
-      }
-      // Native KiCad uses 25 mil bubbles and 50 mil clock/low markers.
-      const r = 0.635, h = 1.27;
-      const local = (along, across) => ({ x: inner.x + along * dx - across * dy,
-        y: inner.y + along * dy + across * dx });
-      const marker = { ...pinOwner, kind: "pin-marker" };
-      const poly = (positions) => emit({ type: "polyline", points: positions.map(map), color: COLOR.pin, width: 0.1524, ...marker });
-      let lineEnd = inner;
-      if (["inverted", "inverted_clock"].includes(style)) {
-        const c = map(local(-r, 0));
-        emit({ type: "circle", x: c.x, y: c.y, r, color: COLOR.pin, width: 0.1524, ...marker });
-        lineEnd = local(-h, 0);
-      }
-      if (["clock", "inverted_clock", "clock_low"].includes(style)) poly([local(0,-r),local(h,0),local(0,r)]);
-      if (["input_low", "clock_low"].includes(style)) poly([local(-h,0),local(-h,h),local(0,0)]);
-      if (style === "output_low") poly([local(0,h),local(-h,0)]);
-      if (style === "edge_clock_high") { poly([local(0,-r),local(-h,0),local(0,r)]); lineEnd = local(-h,0); }
-      if (style === "non_logic") {
-        poly([local(r,r),local(-r,-r)]); poly([local(r,-r),local(-r,r)]);
-      }
-      line(map(at), map(lineEnd), COLOR.pin, 0.1524, pinOwner);
-      if (!["line", "inverted", "clock", "inverted_clock", "input_low", "clock_low", "output_low", "edge_clock_high", "non_logic"].includes(style)) warn(
-        "Pin graphic style " + style + " is simplified to a line.");
-      const start = map(at), end = map(inner), horizontal = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
-      const textAngle = horizontal ? 0 : -90;
-      const insideAlign = horizontal ? (end.x >= start.x ? "left" : "right") : (end.y <= start.y ? "left" : "right");
-      const hideNames = hasFlag(form(symbolDef, "pin_names"), "hide");
-      const hideNumbers = hasFlag(form(symbolDef, "pin_numbers"), "hide");
-      if (!hideNames && name && !isHidden(name) && value(name[1]) && value(name[1]) !== "~") {
-        const offset = scalar(form(symbolDef, "pin_names"), "offset") ?? 0.508;
-        const size = fontSize(name);
-        let place, align;
-        if (finite(offset) && offset > 0) { place = map(local(offset,0)); align = insideAlign; }
-        else { place = { x: (start.x + end.x)/2 - (horizontal ? 0 : size/2 + 0.3556),
-          y: (start.y + end.y)/2 - (horizontal ? size/2 + 0.3556 : 0) }; align = "center"; }
-        text(place, value(name[1]), size, textAngle, "#008484", { ...pinOwner, kind: "pin-name", ...fontStyle(name), align });
-      }
-      if (!hideNumbers && number && !isHidden(number) && value(number[1]) && value(number[1]) !== "~") {
-        const size = fontSize(number), gap = size/2 + 0.3556;
-        const offset = scalar(form(symbolDef, "pin_names"), "offset") ?? 0.508;
-        const side = !hideNames && value(name?.[1]) !== "~" && offset === 0 ? -1 : 1;
-        const place = { x: (start.x + end.x)/2 - (horizontal ? 0 : gap * side),
-          y: (start.y + end.y)/2 - (horizontal ? gap * side : 0) };
-        text(place, value(number[1]), size, textAngle, "#a90000", { ...pinOwner, kind: "pin-number", ...fontStyle(number), align: "center" });
-      }
-    }
-    function renderSymbol(node) {
-      const at = point(node, "at");
-      if (!at) { warn("Placed symbol without position was skipped."); return; }
-      const id = scalar(node, "lib_name") ?? scalar(node, "lib_id") ?? value(node[1]);
-      if (typeof id !== "string") { warn("Placed symbol without library ID was skipped."); return; }
-      const unit = scalar(node, "unit") ?? 1, style = scalar(node, "body_style") ?? scalar(node, "convert") ?? 1;
-      const angle = value(form(node, "at")?.[3]) ?? 0;
-      if (![0, 90, 180, 270].includes(((angle % 360) + 360) % 360)) warn(`Symbol ${id} has non-orthogonal rotation ${angle}.`);
-      const mirror = value(form(node, "mirror")?.[1]) || "";
-      if (mirror && !["x", "y"].includes(mirror)) warn(`Symbol ${id} has unsupported mirror ${mirror}.`);
-      const map = transform(at, finite(angle) ? angle : 0, mirror, true);
-      const uuid = ownId(node), reference = forms(node, "property")
-        .find((property) => value(property[1]) === "Reference");
-      const ref = value(reference?.[2]) || "";
-      const owner = { uuid, reference: ref, kind: "symbol" };
-      const mainDefinition = definitions.get(id);
-      if(form(mainDefinition,"power"))owner.powerSymbol=true;
-      const units = libraryUnits(id, finite(unit) ? unit : 1, finite(style) ? style : 1);
-      if (!units.length) warn(`No drawable unit ${unit} style ${style} for ${id}.`);
-      const graphicStart = primitives.length;
-      const pinLabels = new Map(),alternatePins=new Map();
-      const savedFunctions=new Map();
-      for(const pin of forms(node,'pin')){
-        const alternate=scalar(pin,'alternate');
-        if(typeof alternate==='string'&&alternate)savedFunctions.set(String(value(pin[1])??''),alternate);
-      }
-      for (const body of units) for (const item of body) {
-        if (!Array.isArray(item)) continue;
-        const kind = typeOf(item);
-        if (kind === "pin") {
-          const definition=pinFunctionDefinition(item),savedFunction=savedFunctions.get(definition.number);
-          if(definition.number&&(definition.alternates.length||savedFunction)){
-            alternatePins.set(definition.number,{...definition,active:savedFunction||definition.defaultName});
-          }
-          const start = primitives.length;
-          renderPin(item, map, owner, mainDefinition || body);
-          // Coincident visible pins remain separate electrical primitives. Only
-          // coalesce their display labels, otherwise stacked package pins print
-          // several different digits over exactly the same pixels.
-          for (let i = start; i < primitives.length; i++) {
-            const label = primitives[i];
-            if (!["pin-name", "pin-number"].includes(label.kind)) continue;
-            const key = JSON.stringify([label.kind,label.x,label.y,label.angle,label.size,
-              label.align,label.baseline,label.color,label.fontWidth,label.fontHeight,
-              label.fontFace,label.bold,label.italic,label.textThickness,label.lineSpacing,
-              label.href,label.connectPoint,label.kind === "pin-name" ? label.text : null]);
-            const previous = pinLabels.get(key);
-            if (!previous) { pinLabels.set(key,label); continue; }
-            const numbers = previous.pinNumbers || [previous.pinNumber];
-            if (!numbers.includes(label.pinNumber)) numbers.push(label.pinNumber);
-            previous.pinNumbers = numbers;
-            if (label.kind === "pin-number") previous.text = numbers.join(", ");
-            primitives.splice(i--,1);
-          }
-        }
-        else if (["polyline", "rectangle", "circle", "arc", "bezier", "text", "text_box"].includes(kind)) drawGraphic(item, map, owner);
-        else if (kind === "image") warn(`Symbol graphic ${kind} is not rendered.`);
-      }
-      if(typeof uuid==='string'&&alternatePins.size)pinFunctions[uuid]=[...alternatePins.values()];
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      const include = (p) => {
-        if (!p || !finite(p.x) || !finite(p.y)) return;
-        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
-        minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
-      };
-      for (const graphic of primitives.slice(graphicStart)) {
-        if (graphic.uuid !== uuid) continue;
-        if (graphic.hidden) continue;
-        if (Array.isArray(graphic.points)) for (const p of graphic.points) include(p);
-        else if (graphic.type === "circle") {
-          include({ x: graphic.x - graphic.r, y: graphic.y - graphic.r });
-          include({ x: graphic.x + graphic.r, y: graphic.y + graphic.r });
-        } else if (graphic.type === "arc") {
-          include(graphic.start); include(graphic.mid); include(graphic.end);
-        }
-      }
-      if (!finite(minX)) { minX = at.x - 1.5; maxX = at.x + 1.5; minY = at.y - 1.5; maxY = at.y + 1.5; }
-      const pad = 0.4;
-      emit({ type: "polygon", points: [
-        { x: minX - pad, y: minY - pad }, { x: maxX + pad, y: minY - pad },
-        { x: maxX + pad, y: maxY + pad }, { x: minX - pad, y: maxY + pad }],
-      pick: true, stroke: false, fill: false, ...owner });
-      for (const property of forms(node, "property")) {
-        if (isHidden(property)) continue;
-        const position = point(property, "at"), string = value(property[2]);
-        if (!position) { warn(`Visible property ${value(property[1])} has no position.`); continue; }
-        const propertyAngle = value(form(property, "at")?.[3]) || 0;
-        // Field anchors are sheet coordinates, but their angle and justification
-        // remain relative to the parent symbol. Keep text upright as KiCad does.
-        const totalAngle = angle + propertyAngle;
-        const drawAngle = ((totalAngle % 180) + 180) % 180;
-        const basis = transform({ x: 0, y: 0 }, totalAngle, mirror);
-        const horizontal = basis({ x: 1, y: 0 }), vertical = basis({ x: 0, y: 1 });
-        const radians = drawAngle * Math.PI / 180, c = Math.cos(radians), s = Math.sin(radians);
-        const style = fontStyle(property);
-        if (horizontal.x * c - horizontal.y * s < 0) {
-          style.align = ({ left: "right", right: "left" })[style.align] || style.align;
-        }
-        if (vertical.x * s + vertical.y * c < 0) {
-          style.baseline = ({ top: "bottom", bottom: "top" })[style.baseline] || style.baseline;
-        }
-        text(position, string, fontSize(property), -drawAngle, COLOR.symbol,
-          { ...owner, kind: "property", property: value(property[1]), ...style });
-      }
-    }
-    function renderLabel(node, owner, kind = typeOf(node)) {
-      if (isHidden(node)) return;
-      const at = point(node, "at");
-      if (!at) { warn(`${kind} without position was skipped.`); return; }
-      const content = resolveText(value(node[1]),owner), size = fontSize(node), savedAngle = value(form(node, "at")?.[3]) || 0;
-      // A sheet pin's saved angle names its sheet edge. Its marker and text
-      // face into the sheet, opposite the corresponding child-sheet label.
-      const angle=kind==="sheet-pin"?((savedAngle+180)%360+360)%360:savedAngle;
-      const shape = scalar(node, "shape") || (kind === "sheet-pin" ? value(node[2]) : "input");
-      const style = fontStyle(node), color = kind === "global_label" ? COLOR.symbol : "#725600";
-      const labelOwner = { ...owner, kind, connectPoint: at };
-      const map = transform(at, angle);
-      const known = ["input", "output", "bidirectional", "tri_state", "passive"];
-      if (!known.includes(shape)) warn(`Unsupported ${kind} shape ${shape}; using passive outline.`);
-      const drawingShape=kind==="sheet-pin"?({input:"output",output:"input"}[shape]||shape):shape;
-      const input = ["input", "bidirectional", "tri_state"].includes(drawingShape);
-      const output = ["output", "bidirectional", "tri_state"].includes(drawingShape);
-      let positions, place, labelAngle = -angle;
-      // Hierarchical labels and sheet pins use a fixed-size connector icon;
-      // global labels enclose text, so their width follows the text metric.
-      if (kind === "hierarchical_label" || kind === "sheet-pin") {
-        const h = size / 2;
-        if (input && output) positions = [{x:0,y:0},{x:h,y:-h},{x:size,y:0},{x:h,y:h}];
-        else if (input) positions = [{x:0,y:0},{x:h,y:h},{x:size,y:h},{x:size,y:-h},{x:h,y:-h}];
-        else if (output) positions = [{x:size,y:0},{x:h,y:-h},{x:0,y:-h},{x:0,y:h},{x:h,y:h}];
-        else positions = [{x:0,y:-h},{x:size,y:-h},{x:size,y:h},{x:0,y:h}];
-        place = map({x:(style.fontWidth||size) + 0.1905,y:0});
-      } else {
-        const arrow = size * 0.875, h = size, padding = size * 0.375;
-        // Canvas supplies text rather than KiCad's stroke glyphs. Preserve a
-        // width hint so both the outline and displayed text share one metric.
-        const width = Math.max(size, textWidth(content || "", style.fontWidth || size));
-        const span = width + size * 0.8905 + (input ? arrow : 0) + (output ? arrow : 0);
-        positions = [{x:0,y:0},{x:input ? arrow : 0,y:h},{x:span-(output ? arrow : 0),y:h},
-          {x:span,y:0},{x:span-(output ? arrow : 0),y:-h},{x:input ? arrow : 0,y:-h}];
-        place = map({x:padding + (input ? size * 0.75 : 0),y:0});
-        style.textWidth = width;
-      }
-      emit({type:"polygon",points:positions.map(map),color,width:0.1524,...labelOwner});
-      // Keep writing upright for left-facing and downward-facing connectors.
-      const normalized = ((angle % 360) + 360) % 360;
-      let align = "left";
-      if (normalized === 180 || normalized === 270) { labelAngle += 180; align = "right"; }
-      text(place,content,size,labelAngle,color,{...labelOwner,...style,align,baseline:"middle"});
-    }
-    function renderSheet(node) {
-      const at = point(node, "at"), size = point(node, "size"), uuid = ownId(node);
-      if (!at || !size || size.x <= 0 || size.y <= 0) { warn("Sheet without valid position/size was skipped."); return; }
-      const owner = { uuid, kind: "sheet" };
-      rect(at, { x: at.x + size.x, y: at.y + size.y }, COLOR.symbol, lineWidth(node), {...owner,...graphicStyle(node)}, fillType(node)||((savedColor(form(node,"fill"))&&!savedColor(form(node,"fill")).endsWith(",0)"))?"color":undefined));
-      for (const property of forms(node, "property")) {
-        if (isHidden(property)) continue;
-        const position = point(property, "at");
-        text(position, value(property[2]), fontSize(property), -(value(form(property, "at")?.[3]) || 0),
-          COLOR.symbol, { ...owner, kind: "sheet-property", property: value(property[1]), ...fontStyle(property) });
-      }
-      for (const pin of forms(node, "pin")) {
-        renderLabel(pin, { ...owner, pinUuid: ownId(pin) }, "sheet-pin");
-      }
-    }
-    function renderDirective(node, owner) {
-      const at = point(node, "at"), angle = value(form(node, "at")?.[3]);
-      const length = scalar(node, "length") ?? 2.54, shape = scalar(node, "shape") ?? "round";
-      if (!at || ![0, 90, 180, 270].includes(angle) || !finite(length) || length < 0 ||
-          !["dot", "round", "diamond", "rectangle"].includes(shape)) {
-        warn("Directive label with invalid position, orientation, length or shape was skipped.");
-        return;
-      }
-      // KiCad normalizes saved label angles to upright before setting the spin.
-      const map = transform(at, angle % 180 === 0 ? 180 : 270), color = "#484848", width = 0.1524;
-      const radius = shape === "dot" ? 0.3556 : shape === "rectangle" ? 0.4064 : 0.508;
-      const style = { ...owner, connectPoint: at };
-      line(at, map({ x:0, y:length - radius }), color, width, style);
-      if (shape === "round" || shape === "dot") {
-        const center = map({ x:0, y:length });
-        emit({ type:"circle", ...center, r:radius, color, width, ...(shape === "dot" ? { fill:"outline" } : {}), ...style });
-      } else {
-        const corners = shape === "diamond" ? [{ x:0, y:length - radius }, { x:-2 * radius, y:length },
-          { x:0, y:length + radius }, { x:2 * radius, y:length }] :
-          [{ x:-2 * radius, y:length - radius }, { x:-2 * radius, y:length + radius },
-            { x:2 * radius, y:length + radius }, { x:2 * radius, y:length - radius }];
-        emit({ type:"polygon", points:corners.map(map), color, width, ...style });
-      }
-      for (const property of forms(node, "property")) {
-        if (isHidden(property)) continue;
-        text(point(property, "at"), value(property[2]), fontSize(property), -(value(form(property, "at")?.[3]) || 0),
-          "#840084", { ...style, ...fontStyle(property), property:value(property[1]) });
-      }
-    }
-    const identity = (position) => position;
-    for (const node of rootAST) {
-      if (!Array.isArray(node)) continue;
-      const kind = typeOf(node), owner = { uuid: ownId(node), kind };
-      if (kind === "symbol") renderSymbol(node);
-      else if (kind === "sheet") renderSheet(node);
-      else if (kind === "table") renderTable(node,owner);
-      else if (kind === "directive_label" || kind === "netclass_flag") renderDirective(node, owner);
-      else if (kind === "rule_area") {
-        const points = Diff?.ruleAreaPoints(node);
-        if (!points) { warn("Rule area without a valid polygon was skipped."); continue; }
-        const polygon = form(node, "polyline"), style = graphicStyle(polygon);
-        const fill = fillType(polygon);
-        const savedStyle = scalar(form(polygon, "stroke"), "type");
-        emit({ type:"polygon", points, color:"#ff0000", width:lineWidth(polygon, 0.1524),
-          ...(savedStyle !== "solid" ? { lineStyle:"dash" } : {}),
-          ...(fill ? { fill } : {}), ...owner, ...style, uuid:owner.uuid ?? ownId(polygon) });
-      }
-      else if (kind === "wire" || kind === "bus") drawGraphic(node, identity, owner,
-        kind === "bus" ? COLOR.bus : COLOR.wire);
-      else if (["polyline", "rectangle", "circle", "arc", "bezier", "text_box"].includes(kind)) drawGraphic(node, identity, owner, "#0000c2");
-      else if (kind === "junction") {
-        const at = point(node, "at"), diameter = scalar(node, "diameter");
-        if (at) emit({ type: "circle", x: at.x, y: at.y,
-          r: finite(diameter) && diameter > 0 ? diameter / 2 : 0.5,
-          color: COLOR.wire, width: 0.15, fill: "outline", ...owner, ...(savedColor(node)&&savedColor(node)!=="rgba(0,0,0,0)"?{color:savedColor(node),sourceColor:savedColor(node)}:{}) });
-      } else if (kind === "no_connect") {
-        const at = point(node, "at");
-        if (at) {
-          line({ x: at.x - 0.7, y: at.y - 0.7 }, { x: at.x + 0.7, y: at.y + 0.7 }, COLOR.pin, 0.15, owner);
-          line({ x: at.x - 0.7, y: at.y + 0.7 }, { x: at.x + 0.7, y: at.y - 0.7 }, COLOR.pin, 0.15, owner);
-        }
-      } else if (["label", "global_label", "hierarchical_label", "text"].includes(kind)) {
-        if (isHidden(node)) continue;
-        const at = point(node, "at");
-        if (kind === "global_label" || kind === "hierarchical_label") renderLabel(node, owner);
-        else text(at, value(node[1]), fontSize(node), kind==='label'?-(((value(form(node,"at")?.[3])||0)%180+180)%180):-(value(form(node, "at")?.[3]) || 0),
-          kind === "text" ? COLOR.text : COLOR.label, { ...owner, ...fontStyle(node) });
-      } else if (kind === "bus_entry") {
-        const at = point(node, "at"), size = point(node, "size");
-        if (at && size) line(at, { x: at.x + size.x, y: at.y + size.y }, COLOR.bus, 0.3, owner);
-      } else if (kind === "image") {
-        try{
-          const at=point(node,"at"),scale=scalar(node,"scale")??1,rotation=scalar(node,"rotate")??0,opacity=scalar(node,"opacity")??1;
-          if(!at||!finite(scale)||scale<=0||!finite(rotation)||!finite(opacity)||opacity<0||opacity>1)throw Error("Embedded bitmap has invalid position, scale, rotation or opacity.");
-          if(imageCount>=16)throw Error("Schematic exceeds its 16-image preview limit.");
-          const bitmap=embeddedImage(node,Number(scalar(rootAST,"version"))||20230121),pixels=bitmap.pixelWidth*bitmap.pixelHeight;
-          if(imageBytes+bitmap.bytes>MAX_TOTAL_IMAGE_BYTES||imagePixels+pixels>MAX_TOTAL_IMAGE_PIXELS)throw Error("Schematic exceeds its total 8 MiB / 16 megapixel image preview budget.");
-          const width=bitmap.pixelWidth*25.4/bitmap.ppi*scale,height=bitmap.pixelHeight*25.4/bitmap.ppi*scale;if(!finite(width)||!finite(height)||width>100000||height>100000)throw Error("Embedded bitmap physical size exceeds the preview limit.");
-          const map=transform(at,rotation);emit({type:"image",dataUrl:bitmap.dataUrl,pixelWidth:bitmap.pixelWidth,pixelHeight:bitmap.pixelHeight,points:[{x:-width/2,y:-height/2},{x:width/2,y:-height/2},{x:width/2,y:height/2},{x:-width/2,y:height/2}].map(map),opacity,...owner});imageBytes+=bitmap.bytes;imagePixels+=pixels;imageCount++;
-        }catch(error){warn("Schematic image was not rendered: "+error.message);}
-      } else if (kind === "embedded_files") {
-        warn(`Schematic construct ${kind} is not rendered.`);
-      }
-    }
-    return { primitives, page, warnings, compatibility, pinFunctions, embeddedFonts:Compatibility?.embeddedFonts?.(rootAST) };
-  }
-  root.KiCadSchematicRenderer = { build, pageSettings };
-  if (typeof module === "object" && module.exports) module.exports = root.KiCadSchematicRenderer;
-})(typeof globalThis === "object" ? globalThis : this);
-
-;
 /* KiCad Default layer RGB/alpha data, checked against KiCad 10 and upstream defaults.
  * Reference: https://docs.kicad.org/doxygen/builtin__color__themes_8h_source.html
  * Independent lookup API; no KiCad executable or user configuration is required. */
@@ -2344,10 +1682,38 @@
   const Worksheet=root.KiCadWorksheet||(typeof module==="object"&&module.exports?require("./worksheet.js"):null);
   const MAX_PRIMITIVES = root.KiCadDesignDiff?.MAX_RENDER_PRIMITIVES || (typeof require==='function'?require('./design-diff.js').MAX_RENDER_PRIMITIVES:1500000);
   const value = (item) => item && typeof item === "object" && !Array.isArray(item) ? item.quoted : item;
-  const kind = (node) => Array.isArray(node) ? String(value(node[0])) : "";
-  const children = (node, name) => Array.isArray(node) ? node.filter((part) => Array.isArray(part) && kind(part) === name) : [];
-  const child = (node, name) => Array.isArray(node) ? node.find(part => Array.isArray(part) && kind(part) === name) : undefined;
-  const field = (node, name) => value(child(node, name)?.[1]);
+  const kind = (node) => {
+    if (!Array.isArray(node)) return "";
+    const head = node[0];
+    return typeof head === "string" ? head : String(value(head));
+  };
+  const children = (node, name) => {
+    if (!Array.isArray(node)) return [];
+    const out = [];
+    for (let i = 1; i < node.length; i++) {
+      const part = node[i];
+      if (Array.isArray(part)) {
+        const head = part[0];
+        if ((typeof head === "string" ? head : String(value(head))) === name) out.push(part);
+      }
+    }
+    return out;
+  };
+  const child = (node, name) => {
+    if (!Array.isArray(node)) return undefined;
+    for (let i = 1; i < node.length; i++) {
+      const part = node[i];
+      if (Array.isArray(part)) {
+        const head = part[0];
+        if ((typeof head === "string" ? head : String(value(head))) === name) return part;
+      }
+    }
+    return undefined;
+  };
+  const field = (node, name) => {
+    const entry = child(node, name);
+    return entry ? value(entry[1]) : undefined;
+  };
   const num = (item, fallback = 0) => { const result = Number(value(item)); return Number.isFinite(result) ? result : fallback; };
   const point = (node, name) => {
     const entry = child(node, name);
@@ -2388,8 +1754,143 @@
     for(let i=0;i<points.length;i++)points[i]={x:coordinates[i*2],y:coordinates[i*2+1]};
     return points;
   }
+  function packPrimitivesForTransfer(design) {
+    if (!design || !Array.isArray(design.primitives) || design.primitives.length < 2000 || design._packedPrims) return [];
+    const prims = design.primitives;
+    const n = prims.length;
+    const strList = [''];
+    const strMap = new Map([['', 0]]);
+    const intern = s => {
+      if (!s) return 0;
+      let id = strMap.get(s);
+      if (id === undefined) { id = strList.length; strMap.set(s, id); strList.push(s); }
+      return id;
+    };
+    // Tag 1 = 2-pt line (x0,y0,x1,y1,width); Tag 2 = simple circle (x,y,r,width,0)
+    const lineIdx = [], circIdx = [], rest = [], restIdx = [];
+    for (let i = 0; i < n; i++) {
+      const p = prims[i];
+      if (!p || p.frame || p.hidden || p.lineStyle || p.fillColor || p.sourceColor || p.pinOne || p.connectPoint || p.padCenter || p.opacity !== undefined) {
+        rest.push(p); restIdx.push(i); continue;
+      }
+      if (p.type === 'line' && !p.fill && !p.hole && Array.isArray(p.points) && p.points.length === 2 &&
+          Number.isFinite(p.points[0]?.x) && Number.isFinite(p.points[0]?.y) &&
+          Number.isFinite(p.points[1]?.x) && Number.isFinite(p.points[1]?.y)) {
+        lineIdx.push(i);
+      } else if (p.type === 'circle' && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.r)) {
+        circIdx.push(i);
+      } else {
+        rest.push(p); restIdx.push(i);
+      }
+    }
+    const lc = lineIdx.length, cc = circIdx.length;
+    if (lc + cc < 1000) return [];
+    const lineF = new Float32Array(lc * 5);
+    const lineI = new Int32Array(lc * 11);
+    for (let k = 0; k < lc; k++) {
+      const orig = lineIdx[k], p = prims[orig];
+      const fo = k * 5, io = k * 11;
+      lineF[fo] = p.points[0].x; lineF[fo + 1] = p.points[0].y;
+      lineF[fo + 2] = p.points[1].x; lineF[fo + 3] = p.points[1].y;
+      lineF[fo + 4] = p.width || 0.15;
+      lineI[io] = orig;
+      lineI[io + 1] = intern(p.layer);
+      lineI[io + 2] = intern(p.color);
+      lineI[io + 3] = intern(p.kind);
+      lineI[io + 4] = intern(p.uuid);
+      lineI[io + 5] = intern(p.ownerUuid);
+      lineI[io + 6] = intern(p.reference);
+      lineI[io + 7] = intern(p.netName);
+      lineI[io + 8] = intern(p.objectCategory);
+      lineI[io + 9] = intern(p.footprintMounting);
+      lineI[io + 10] = (p.stroke === false ? 1 : 0) | (Number.isInteger(p.netCode) ? ((p.netCode + 1) << 2) : 0);
+    }
+    const circF = new Float32Array(cc * 4);
+    const circI = new Int32Array(cc * 11);
+    for (let k = 0; k < cc; k++) {
+      const orig = circIdx[k], p = prims[orig];
+      const fo = k * 4, io = k * 11;
+      circF[fo] = p.x; circF[fo + 1] = p.y; circF[fo + 2] = p.r; circF[fo + 3] = p.width || 0;
+      circI[io] = orig;
+      circI[io + 1] = intern(p.layer);
+      circI[io + 2] = intern(p.color);
+      circI[io + 3] = intern(p.kind);
+      circI[io + 4] = intern(p.uuid);
+      circI[io + 5] = intern(p.ownerUuid);
+      circI[io + 6] = intern(p.reference);
+      circI[io + 7] = intern(p.netName);
+      circI[io + 8] = intern(p.objectCategory);
+      circI[io + 9] = intern(p.footprintMounting);
+      const bits = (p.fill ? 1 : 0) | (p.hole ? 2 : 0) | (p.stroke === false ? 4 : 0);
+      circI[io + 10] = bits | (Number.isInteger(p.netCode) ? ((p.netCode + 1) << 4) : 0);
+    }
+    const restI = new Int32Array(restIdx);
+    design._packedPrims = { total: n, strings: strList, lineF, lineI, circF, circI, restI };
+    design.primitives = rest;
+    return [lineF.buffer, lineI.buffer, circF.buffer, circI.buffer, restI.buffer];
+  }
+  function unpackPrimitivesFromTransfer(design) {
+    const pk = design?._packedPrims;
+    if (!pk) return;
+    const { total, strings, lineF, lineI, circF, circI, restI } = pk;
+    const rest = design.primitives;
+    const out = new Array(total);
+    for (let k = 0; k < rest.length; k++) out[restI[k]] = rest[k];
+    const lc = lineF.length / 5;
+    for (let k = 0; k < lc; k++) {
+      const fo = k * 5, io = k * 11;
+      const flags = lineI[io + 10];
+      const p = {
+        type: 'line',
+        points: [{ x: lineF[fo], y: lineF[fo + 1] }, { x: lineF[fo + 2], y: lineF[fo + 3] }],
+        width: lineF[fo + 4],
+        layer: strings[lineI[io + 1]] || undefined,
+        color: strings[lineI[io + 2]] || undefined,
+        kind: strings[lineI[io + 3]] || undefined
+      };
+      if (lineI[io + 4]) p.uuid = strings[lineI[io + 4]];
+      if (lineI[io + 5]) p.ownerUuid = strings[lineI[io + 5]];
+      if (lineI[io + 6]) p.reference = strings[lineI[io + 6]];
+      if (lineI[io + 7]) p.netName = strings[lineI[io + 7]];
+      if (lineI[io + 8]) p.objectCategory = strings[lineI[io + 8]];
+      if (lineI[io + 9]) p.footprintMounting = strings[lineI[io + 9]];
+      if (flags & 1) p.stroke = false;
+      const nc = flags >> 2;
+      if (nc > 0) p.netCode = nc - 1;
+      out[lineI[io]] = p;
+    }
+    const cc = circF.length / 4;
+    for (let k = 0; k < cc; k++) {
+      const fo = k * 4, io = k * 11;
+      const flags = circI[io + 10];
+      const p = {
+        type: 'circle',
+        x: circF[fo], y: circF[fo + 1], r: circF[fo + 2],
+        layer: strings[circI[io + 1]] || undefined,
+        color: strings[circI[io + 2]] || undefined,
+        kind: strings[circI[io + 3]] || undefined
+      };
+      if (circF[fo + 3]) p.width = circF[fo + 3];
+      if (flags & 1) p.fill = true;
+      if (flags & 2) p.hole = true;
+      if (flags & 4) p.stroke = false;
+      if (circI[io + 4]) p.uuid = strings[circI[io + 4]];
+      if (circI[io + 5]) p.ownerUuid = strings[circI[io + 5]];
+      if (circI[io + 6]) p.reference = strings[circI[io + 6]];
+      if (circI[io + 7]) p.netName = strings[circI[io + 7]];
+      if (circI[io + 8]) p.objectCategory = strings[circI[io + 8]];
+      if (circI[io + 9]) p.footprintMounting = strings[circI[io + 9]];
+      const nc = flags >> 4;
+      if (nc > 0) p.netCode = nc - 1;
+      out[circI[io]] = p;
+    }
+    design.primitives = out;
+    delete design._packedPrims;
+  }
   function hydrateZonePoints(design) {
-    if(!design?.packedZones||design.releaseZonePoints)return design;
+    if(!design)return design;
+    if(design._packedPrims)unpackPrimitivesFromTransfer(design);
+    if(!design.packedZones||design.releaseZonePoints)return design;
     let cache=new WeakMap();
     for(const primitive of design.primitives)if(primitive.zoneCoordinates){
       Object.defineProperty(primitive,'points',{enumerable:true,get(){
@@ -2820,7 +2321,7 @@
     return { primitives, page, warnings, compatibility, unsupportedCoverageEdges, embeddedFonts:Compatibility?.embeddedFonts?.(ast), layers:layerNames.length ? layerNames : [...new Set(primitives.map((item) => item.layer))], path,
       ...(options.packedZones&&primitives.some(primitive=>primitive.zoneCoordinates)?{packedZones:true}:{}) };
   }
-  root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, footprintMounting, pinOneColor, hydrateZonePoints, viaCopperLayers };
+  root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, footprintMounting, pinOneColor, hydrateZonePoints, packPrimitivesForTransfer, viaCopperLayers };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadPCBRenderer;
 })(typeof globalThis === "object" ? globalThis : this);
 
@@ -3610,1319 +3111,24 @@
 })(typeof globalThis === "object" ? globalThis : this);
 
 ;
-/* Read-only saved KiCad project/setup data. No rule evaluation or default synthesis. */
-((root) => {
-  'use strict';
-  const LIMITS=Object.freeze({bytes:8*1024*1024,depth:64,nodes:100000,entries:50000});
-  const pointer=(parts)=>'/'+parts.map(p=>String(p).replace(/~/g,'~0').replace(/\//g,'~1')).join('/');
-  const human=(key)=>String(key).replace(/_/g,' ').replace(/\b(?:pcb|erc|drc|bom|dnp|3d)\b/gi,m=>m.toUpperCase());
-  const scalar=v=>v&&typeof v==='object'&&!Array.isArray(v)?v.quoted:v;
-  const tag=n=>Array.isArray(n)?String(scalar(n[0])):'';
-  const children=(n,t)=>(n||[]).filter(v=>Array.isArray(v)&&tag(v)===t);
-  const child=(n,t)=>children(n,t)[0];
-  const field=(n,t)=>scalar(child(n,t)?.[1])??null;
-  function validateSize(text,maxBytes=LIMITS.bytes){
-    if(typeof text!=='string')throw new TypeError('KiCad settings source must be text.');
-    if(text.length>maxBytes||new TextEncoder().encode(text).byteLength>maxBytes)throw new Error('Settings file exceeds '+maxBytes/(1024*1024)+' MiB.');
-  }
-  function copyTree(input,boardGeometrySlots=false){
-    let nodes=0;
-    function copy(v,depth){
-      if(boardGeometrySlots&&depth===1&&v===null)return null;
-      if(++nodes>LIMITS.nodes)throw new Error('Settings contain too many values.');
-      if(depth>LIMITS.depth)throw new Error('Settings nesting exceeds 64 levels.');
-      if(v===null||typeof v!=='object'){
-        if(typeof v==='number'&&!Number.isFinite(v))throw new Error('Non-finite saved numeric setting.');
-        return v;
-      }
-      if(Array.isArray(v))return v.map(x=>copy(x,depth+1));
-      const result=Object.create(null);
-      for(const key of Object.keys(v))result[key]=copy(v[key],depth+1);
-      return result;
-    }
-    return copy(input,0);
-  }
-  function flattened(tree,base=[]){
-    const entries=[];
-    function visit(v,parts){
-      const keys=v!==null&&typeof v==='object'?Object.keys(v):[];
-      if(!keys.length){
-        if(entries.length>=LIMITS.entries)throw new Error('Settings have more than 50000 leaf values.');
-        entries.push({path:pointer(parts),label:human(parts.at(-1)||'Value'),value:v});return;
-      }
-      for(const key of keys)visit(v[key],parts.concat(key));
-    }
-    visit(tree,base);return entries;
-  }
-  const sectionLabel={board:'Board setup',schematic:'Schematic setup',erc:'Electrical rules (ERC)',net_settings:'Net classes and assignments',component_class_settings:'Component class rules',text_variables:'Text variables',pcbnew:'PCB editor settings',eeschema:'Schematic editor settings',libraries:'Libraries',meta:'File metadata',boards:'Board files',cvpcb:'Footprint assignment','3dviewports':'Saved 3D views'};
-  function jsonSections(tree){
-    const sections=[];
-    for(const key of Object.keys(tree)){
-      if(key==='board'&&tree[key]&&typeof tree[key]==='object'&&!Array.isArray(tree[key])){
-        for(const sub of Object.keys(tree[key]))sections.push({id:'board/'+sub,label:({design_settings:'Board constraints and defaults',layer_presets:'Layer presets',viewports:'Saved board views'})[sub]||'Board: '+human(sub),entries:flattened(tree[key][sub],[key,sub])});
-      }else sections.push({id:key,label:sectionLabel[key]||human(key),entries:flattened(tree[key],[key])});
-    }
-    return sections;
-  }
-  const GEOMETRY=new Set(['footprint','segment','arc','via','zone','net','group','target','dimension','image','embedded_files']);
-  const isGeometry=form=>GEOMETRY.has(tag(form))||tag(form).startsWith('gr_');
-  // Validate geometry without charging its skipped tokens to the settings budget.
-  // Keep a null slot for each skipped root form to preserve source pointers.
-  function boardSettingsTree(source){
-    const stack=[],roots=[],number=/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
-    let i=0,nodes=0;
-    function append(value){
-      const frame=stack.at(-1);
-      if(!frame){roots.push(value);return;}
-      if(frame.keep){
-        if(stack.length===2&&frame.tree.length===0&&isGeometry([value])){
-          frame.keep=false;frame.parent[frame.index]=null;frame.tree=null;
-        }else {
-          if(stack.length===1&&frame.tree.length>=1500000)throw new Error('KiCad board has too many top-level forms.');
-          if(stack.length>1&&++nodes>LIMITS.nodes)throw new Error('Settings contain too many values.');
-          frame.tree.push(value);
-        }
-      }
-    }
-    while(i<source.length){
-      const ch=source[i];
-      if(/\s/.test(ch)){i++;continue;}
-      if(ch===';'){while(i<source.length&&source[i]!=='\n')i++;continue;}
-      if(ch==='('){
-        if(stack.length>=96)throw new Error('KiCad S-expression is too deep.');
-        const parent=stack.at(-1),keep=!parent||parent.keep;
-        const tree=keep?[]:null,index=parent?.tree?.length;
-        append(tree);stack.push({tree,keep,parent:parent?.tree,index});i++;continue;
-      }
-      if(ch===')'){
-        if(!stack.length)throw new Error('Unexpected closing parenthesis in KiCad file.');
-        stack.pop();i++;continue;
-      }
-      if(!stack.length)throw new Error('Expected a KiCad S-expression.');
-      if(ch==='"'){
-        const keep=stack.at(-1).keep;let value='',closed=false;i++;
-        while(i<source.length){
-          const next=source[i++];if(next==='"'){closed=true;break;}
-          if(next==='\\'){
-            if(i>=source.length)throw new Error('Unterminated KiCad escape sequence.');
-            const escaped=source[i++];
-            if(keep){const decoded=({n:'\n',r:'\r',t:'\t','"':'"','\\':'\\'})[escaped];value+=decoded===undefined?'\\'+escaped:decoded;}
-          }else if(keep)value+=next;
-        }
-        if(!closed)throw new Error('Unterminated quoted KiCad string.');
-        append(keep?{quoted:value}:null);continue;
-      }
-      const start=i;while(i<source.length&&!/[\s();"]/.test(source[i]))i++;
-      if(start===i)throw new Error('Unexpected KiCad source character.');
-      const token=source.slice(start,i);let value=token;
-      if(number.test(token)){value=Number(token);if(!Number.isFinite(value))throw new Error('Invalid numeric KiCad value.');}
-      append(value);
-    }
-    if(stack.length||roots.length!==1||!Array.isArray(roots[0]))throw new Error('Incomplete KiCad S-expression.');
-    return copyTree(roots[0],true);
-  }
-  function sexpr(text,multiple=false,boardSettings=false){
-    if(boardSettings)return boardSettingsTree(text);
-    const parser=root.KiCadDesignDiff||(typeof require==='function'?require('./design-diff.js'):null);
-    if(!parser?.parse)throw new Error('KiCad S-expression parser is unavailable.');
-    // .kicad_dru uses # comments. Keep hashes inside conditions/quoted names intact.
-    if(multiple){let quoted=false,escaped=false,comment=false,out='';for(const c of text){if(comment){if(c==='\n'){comment=false;out+='\n';}continue;}if(escaped){out+=c;escaped=false;continue;}if(quoted&&c==='\\'){out+=c;escaped=true;continue;}if(!quoted&&c==='#'){comment=true;continue;}if(c==='"')quoted=!quoted;out+=c;}text='(custom_rules '+out+'\n)';}
-    const parsed=parser.parse(text);
-    // Keep original top-level indexes for exact source pointers; null slots mark
-    // drawing objects excluded from this settings inspector's returned tree.
-    return copyTree(boardSettings?parsed.map((form,index)=>index&&Array.isArray(form)&&isGeometry(form)?null:form):parsed);
-  }
-  function sectionsForForms(tree){
-    const seen=new Map();
-    return tree.slice(1).filter(Array.isArray).map((form,i)=>{
-      const id=tag(form),count=seen.get(id)||0;seen.set(id,count+1);
-      return {id:id+'#'+count,label:human(id)+(count?' '+(count+1):''),entries:flattened(form,[i+1])};
-    });
-  }
-  function physicalStackup(tree){
-    const setup=child(tree,'setup'),stack=child(setup,'stackup');
-    const stackIndex=setup?.indexOf(stack),setupIndex=tree.indexOf(setup);
-    return stack?{
-      sourcePath:pointer([setupIndex,stackIndex]),
-      layers:children(stack,'layer').map((row,index)=>({
-        index,name:String(scalar(row[1])??''),type:field(row,'type'),
-        thicknessMm:children(row,'thickness').length===1&&typeof field(row,'thickness')==='number'?field(row,'thickness'):null,
-        thicknessValuesMm:children(row,'thickness').map(form=>typeof scalar(form[1])==='number'?scalar(form[1]):null),
-        thicknessLocked:(child(row,'thickness')||[]).slice(2).some(v=>scalar(v)==='locked'),
-        material:field(row,'material'),color:field(row,'color'),epsilonR:field(row,'epsilon_r'),lossTangent:field(row,'loss_tangent'),
-        sourcePath:pointer([setupIndex,stackIndex,stack.indexOf(row)]),tree:row
-      })),
-      copperFinish:field(stack,'copper_finish'),dielectricConstraints:field(stack,'dielectric_constraints'),
-      edgeConnector:field(stack,'edge_connector'),castellatedPads:field(stack,'castellated_pads'),edgePlating:field(stack,'edge_plating'),tree:stack
-    }:null;
-  }
-  function readStackup(text){
-    if(!Array.isArray(text))validateSize(text,64*1024*1024);
-    const tree=Array.isArray(text)?text:sexpr(text,false,true);
-    if(tag(tree)!=='kicad_pcb')throw new Error('Expected a kicad_pcb board.');
-    return physicalStackup(tree);
-  }
-  function boardModel(tree){
-    const stackup=physicalStackup(tree);
-    const layerRows=(child(tree,'layers')||[]).filter(Array.isArray).map(row=>({ordinal:scalar(row[0]),name:scalar(row[1]),type:scalar(row[2]),userName:scalar(row[3])??null}));
-    const thickness=field(child(tree,'general'),'thickness');
-    const sections=[];
-    for(const [index,form] of tree.entries())if(index&&Array.isArray(form))sections.push({id:tag(form)+'#'+index,label:human(tag(form)),entries:flattened(form,[index])});
-    return {sections,stackup,layers:layerRows,boardThicknessMm:typeof thickness==='number'?thickness:null};
-  }
-  function parse(text,options={}){
-    const file=String(options.file||'project.kicad_pro'),basename=file.split(/[\\/]/).at(-1).toLowerCase(),extension=['fp-lib-table','sym-lib-table'].includes(basename)?basename:file.split('.').at(-1).toLowerCase();
-    validateSize(text,extension==='kicad_pcb'?64*1024*1024:LIMITS.bytes);
-    const kind=({kicad_pro:'project',kicad_prl:'local-settings',kicad_pcb:'board-settings',kicad_dru:'custom-rules',kicad_wks:'worksheet','fp-lib-table':'footprint-libraries','sym-lib-table':'symbol-libraries'})[extension];
-    if(!kind)throw new Error('Unsupported KiCad settings file type.');
-    const warnings=['Read-only saved settings. Missing fields are not inferred; custom rules are not evaluated.'];
-    let tree,sections,extra={};
-    if(extension==='kicad_pro'||extension==='kicad_prl'){
-      tree=copyTree(JSON.parse(text));
-      if(!tree||typeof tree!=='object'||Array.isArray(tree))throw new Error('KiCad project/settings JSON must be an object.');
-      sections=jsonSections(tree);
-      if(extension==='kicad_prl')warnings.push('Local editor preferences may be user-specific and are commonly excluded from version control.');
-    }else{
-      tree=sexpr(text,extension==='kicad_dru',extension==='kicad_pcb');
-      if(extension==='kicad_pcb'){
-        if(tag(tree)!=='kicad_pcb')throw new Error('Expected a kicad_pcb board.');
-        extra=boardModel(tree);sections=extra.sections;delete extra.sections;
-        warnings.push('PCB geometry, net records and embedded file payloads are omitted from this settings tree; null slots preserve original source indexes. Use the dedicated layout viewer and source view for those records.');
-        if(extra.stackup?.layers.some(layer=>layer.thicknessValuesMm.length>1))warnings.push('A stackup layer contains multiple saved thickness values. Inspect its saved sublayer tree; no combined thickness is inferred.');
-        if(!extra.stackup)warnings.push('This board has no saved physical stackup. No default stackup is generated.');
-      }else if(extension==='kicad_dru'){
-        sections=sectionsForForms(tree);extra.rules=children(tree,'rule').map(form=>({name:String(scalar(form[1])??''),condition:field(form,'condition'),layer:field(form,'layer'),severity:field(form,'severity'),constraints:children(form,'constraint').map(row=>({type:scalar(row[1]),tree:row})),sourcePath:pointer([tree.indexOf(form)]),tree:form}));
-      }else if(extension==='fp-lib-table'||extension==='sym-lib-table'){
-        const expected=extension.replace(/-/g,'_');
-        if(tag(tree)!==expected)throw new Error('Expected a '+extension+' library table.');
-        sections=sectionsForForms(tree);extra.libraries=children(tree,'lib').map(form=>({name:field(form,'name'),type:field(form,'type'),uri:field(form,'uri'),options:field(form,'options'),description:field(form,'descr'),sourcePath:pointer([tree.indexOf(form)]),tree:form}));
-        warnings.push('Library URIs and environment variables are displayed as saved; no external library is loaded by this inspector.');
-      }else{
-        if(!['kicad_wks','page_layout'].includes(tag(tree)))throw new Error('Expected a KiCad drawing-sheet file.');
-        sections=sectionsForForms(tree);warnings.push('Drawing-sheet elements are inspected as saved data; this view does not render a worksheet preview.');
-      }
-    }
-    if(sections.reduce((sum,section)=>sum+section.entries.length,0)>LIMITS.entries)throw new Error('Settings have more than 50000 leaf values.');
-    return {file,kind,title:({project:'Project settings','local-settings':'Local editor settings','board-settings':'Board setup','custom-rules':'Custom design rules',worksheet:'Drawing sheet','footprint-libraries':'Footprint library table','symbol-libraries':'Symbol library table'})[kind],tree,sections,warnings,...extra};
-  }
-  root.KiCadProjectSettings={LIMITS,parse,readStackup,flatten:flattened};
-  if(typeof module==='object'&&module.exports)module.exports=root.KiCadProjectSettings;
-})(typeof globalThis==='object'?globalThis:this);
-
-;
-/* Bounded, file-scoped search. Patterns use a finite-state matcher, never JS RegExp.
- * compile(query): AND terms, OR/| alternatives, -/NOT exclusions, field:value,
- * quoted phrases, globs, bounded regex, fuzzy terms and positive -DNP / -10k shortcuts.
- * createIndex(objects,{nets,sheets}): saved design-model records and net-model nets.
- * search(index,query,{limit}): results with object, file-scoped identity and snippets.
- * Limits and incompleteness are returned as warnings; malformed queries return error.
- */
-((root) => {
-  "use strict";
-  const LIMITS = Object.freeze({query:2048, terms:64, groups:16, objects:50000,
-    fields:128, fieldChars:4096, indexChars:16*1024*1024, results:1000,
-    patternChars:128, patternAtoms:64, patternSteps:5000000, fuzzyChars:48});
-  const fold = (text) => String(text ?? "").normalize("NFKC").toLowerCase();
-  const order = (a,b) => a < b ? -1 : a > b ? 1 : 0;
-  // Saved schema: KiCad common/project/net_settings.cpp (schema 3/4/5).
-  // Search class membership, not native effective rule values. Explicit labels and
-  // matching patterns compose; priority orders constituents rather than replacing them.
-  function savedColor(value) {
-    if(typeof value!=='string'||value.length>80)return null;
-    const rgba=value.trim().match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*(0(?:\.\d+)?|1(?:\.0+)?|\.\d+))?\s*\)$/i);
-    if(rgba){const rgb=rgba.slice(1,4).map(Number),a=rgba[4]===undefined?1:Number(rgba[4]);return rgb.every(n=>n<=255)&&a>0&&a<=1?`rgba(${rgb.join(',')},${a})`:null;}
-    const hex=value.trim().match(/^#([0-9a-f]{6})([0-9a-f]{2})?$/i);if(hex){const a=hex[2]?parseInt(hex[2],16)/255:1;return a>0?`rgba(${[0,2,4].map(i=>parseInt(hex[1].slice(i,i+2),16)).join(',')},${a})`:null;}return null;
-  }
-  function netClassColor(name,config,pcb=false) {
-    const names=netClasses(name,config);if(!names.length)return null;
-    const field=pcb?'pcbColor':'schematicColor';
-    for(const className of [...names,'Default']){const color=config.classes.find(c=>c.name===className)?.[field];if(color)return color;}return null;
-  }
-  function parseNetClasses(text) {
-    if(typeof text!=="string" || text.length>1024*1024)throw new Error("Project settings must be text under 1 MiB.");
-    let project;try{project=JSON.parse(text);}catch{throw new Error("Project settings JSON is malformed.");}
-    const settings=project?.net_settings;
-    if(!settings || typeof settings!=="object" || Array.isArray(settings))throw new Error("Project has no saved net_settings object.");
-    const warnings=new Set(["Net classes use saved assignments and case-sensitive whole-name wildcards only; native regex matching, bus expansion, rule areas and derived assignments are not evaluated."]),classes=[],assignments=new Map(),patterns=[];
-    let incomplete=false;
-    const safe=(value)=>typeof value==="string"&&value.length>0&&value.length<=500&&!/[\x00-\x1f\x7f]/.test(value);
-    const tuningProfiles=new Map(),ambiguousProfiles=new Set();
-    const savedProfiles=project.tuning_profiles?.tuning_profiles_impedance_geometric;
-    for(const item of (Array.isArray(savedProfiles)?savedProfiles:[]).slice(0,256)){
-      const name=item?.profile_name;
-      if(!safe(name)||ambiguousProfiles.has(name))continue;
-      if(tuningProfiles.has(name)){tuningProfiles.delete(name);ambiguousProfiles.add(name);continue;}
-      const layers=new Map();
-      for(const layer of (Array.isArray(item.layer_entries)?item.layer_entries:[]).slice(0,64)){
-        const name=layer?.signal_layer;
-        if(typeof name!=='string'||!name.endsWith('.Cu')||!safe(name)||!Number.isFinite(layer.width)||layer.width<=0)continue;
-        const references=[layer.top_reference_layer,layer.bottom_reference_layer].filter(value=>safe(value)&&value.endsWith('.Cu')&&value!==name);
-        layers.set(name,{widthMm:layer.width/1e6,gapMm:Number.isFinite(layer.diff_pair_gap)&&layer.diff_pair_gap>0?layer.diff_pair_gap/1e6:null,references});
-      }
-      tuningProfiles.set(name,{name,kind:item.type===1?'differential':item.type===0?'single-ended':null,
-        targetOhms:Number.isFinite(item.target_impedance)&&item.target_impedance>0?item.target_impedance:null,layers});
-    }
-    if(!Array.isArray(settings.classes))throw new Error("Saved net_settings.classes must be an array.");
-    if(settings.classes.length>256)throw new Error("Project exceeds 256 net classes.");
-    for(const [index,item] of settings.classes.entries()) {
-      if(!safe(item?.name)){warnings.add("An invalid net class definition was omitted.");incomplete=true;continue;}
-      if(classes.some(c=>c.name===item.name))throw new Error("Project has duplicate net class names.");
-      classes.push({name:item.name,pcbColor:savedColor(item.pcb_color),schematicColor:savedColor(item.schematic_color),tuningProfile:safe(item.tuning_profile)?item.tuning_profile:null,priority:item.name==="Default"?Number.MAX_SAFE_INTEGER:Number.isFinite(item.priority)?item.priority:index});
-      if(item.nets!==undefined){warnings.add("Legacy per-class nets are not interpreted; resave the project in current KiCad.");incomplete=true;}
-    }
-    if(!classes.some(c=>c.name==="Default"))classes.push({name:"Default",priority:Number.MAX_SAFE_INTEGER});
-    const addImplicit=(name)=>{if(!classes.some(c=>c.name===name)){if(classes.length>=512)throw new Error("Project exceeds 512 defined and implicit net class names.");classes.push({name,priority:Number.MAX_SAFE_INTEGER-1});warnings.add("Assignments to undefined classes are retained as implicit names; no rule values are inferred.");}};
-    const raw=settings.netclass_assignments??{};
-    if(!raw || typeof raw!=="object" || Array.isArray(raw))throw new Error("Saved netclass_assignments must be an object.");
-    if(Object.keys(raw).length>10000)throw new Error("Project exceeds 10000 net class assignments.");
-    for(const [name,value] of Object.entries(raw)) {
-      const names=typeof value==="string"?(value?[value]:[]):value;
-      if(!safe(name)||!Array.isArray(names)||names.length>256||names.some(n=>!safe(n))){warnings.add("An invalid explicit net class assignment was omitted.");incomplete=true;continue;}
-      assignments.set(name,[...new Set(names)]);for(const n of names)addImplicit(n);
-    }
-    const rawPatterns=settings.netclass_patterns??[];
-    if(!Array.isArray(rawPatterns)||rawPatterns.length>1024)throw new Error("Saved netclass_patterns must be an array of at most 1024 entries.");
-    for(const item of rawPatterns) {
-      if(!safe(item?.pattern)||!safe(item?.netclass)){warnings.add("An invalid net class pattern was omitted.");incomplete=true;continue;}
-      // These can have regex/bus meaning in KiCad; avoid inventing memberships.
-      if(/[\[\]{}()|^$\\+]/.test(item.pattern)) {warnings.add("Regex or bus net class patterns were omitted; unmatched nets cannot safely be assumed Default.");incomplete=true;continue;}
-      patterns.push({pattern:item.pattern,netclass:item.netclass});addImplicit(item.netclass);
-    }
-    if(settings.netclass_chain_assignments!==undefined){warnings.add("Chain-derived net class assignments are not evaluated.");incomplete=true;}
-    return {classes,assignments,patterns,warnings:[...warnings],incomplete,tuningProfiles};
-  }
-  function netTuningProfile(name,config){
-    if(!name||!config?.tuningProfiles?.size)return null;
-    const names=netClasses(name,config);
-    if(!names.length)return null;
-    for(const className of new Set([...names,'Default'])){
-      const profile=config.classes.find(item=>item.name===className)?.tuningProfile;
-      if(profile)return config.tuningProfiles.get(profile)||null;
-    }
-    return null;
-  }
-  function wildcard(pattern,name) {
-    // Greedy glob matching with bounded lengths, no constructed regular expression.
-    let p=0,n=0,star=-1,afterStar=0;
-    while(n<name.length) {
-      if(pattern[p]==="?" || pattern[p]===name[n]){p++;n++;}
-      else if(pattern[p]==="*"){star=p++;afterStar=n;}
-      else if(star>=0){p=star+1;n=++afterStar;}
-      else return false;
-    }
-    while(pattern[p]==="*")p++;
-    return p===pattern.length;
-  }
-  function netClasses(name,config) {
-    if(!config || !(config.assignments instanceof Map) || typeof name!=="string" || name.length>500)return [];
-    if(!name)return ["Default"];
-    const found=new Set(config.assignments.get(name)||[]);
-    for(const entry of config.patterns)if(wildcard(entry.pattern,name))found.add(entry.netclass);
-    if(!found.size&&!config.incomplete)found.add("Default");
-    const priorities=new Map(config.classes.map(c=>[c.name,c.priority]));
-    return [...found].sort((a,b)=>(priorities.get(a)??Number.MAX_SAFE_INTEGER)-(priorities.get(b)??Number.MAX_SAFE_INTEGER)||order(a,b));
-  }
-  function patternCompile(source,mode) {
-    if(!source || source.length>LIMITS.patternChars)throw new Error(`Patterns must contain 1–${LIMITS.patternChars} characters.`);
-    const atoms=[];let start=mode==='glob',end=mode==='glob',i=0;
-    const literal=c=>{const value=fold(c);if(value.length!==1)throw new Error('Pattern characters must normalize to one character; use literal search for expanded Unicode.');return {kind:'literal',value};};
-    if(mode==='regex'&&source[0]==='^'){start=true;i++;}
-    const escaped=()=>{if(i>=source.length)throw new Error('Pattern ends with an escape.');const c=source[i++];if(mode==='regex'&&'dDsSwW'.includes(c))return {kind:'category',value:c};if(/[a-z0-9]/i.test(c))throw new Error('Only \\d, \\s, \\w (and uppercase inverses) or escaped punctuation are supported.');return literal(c);};
-    while(i<source.length) {
-      const c=source[i++];let atom;
-      if(mode==='glob') {
-        atom=c==='*'?{kind:'any',repeat:'*'}:c==='?'?{kind:'any'}:c==='\\'?escaped():literal(c);
-      } else {
-        if(c==='$'&&i===source.length){end=true;break;}
-        if('()|{}^$*+?'.includes(c))throw new Error('Regex supports literals, . , character classes, anchors and single-atom * + ?; groups, alternation, counted repeats and lookarounds are unsupported. Use query OR for alternatives.');
-        if(c==='\\')atom=escaped();
-        else if(c==='.')atom={kind:'any'};
-        else if(c==='[') {
-          const negate=source[i]==='^';if(negate)i++;
-          const values=[];
-          while(i<source.length&&source[i]!==']'){let part=source[i++],escapedPart=false;if(part==='\\'){const item=escaped();if(item.kind!=='literal')throw new Error('Character-class escapes must be literal punctuation.');part=item.value;escapedPart=true;}values.push({value:part,escaped:escapedPart});}
-          if(source[i++]!==']'||!values.length)throw new Error('Regex character class is empty or unclosed.');
-          const ranges=[];for(let n=0;n<values.length;n++){const a=fold(values[n].value);if(a.length!==1)throw new Error('Character classes require single-character entries.');if(values[n+1]?.value==='-'&&!values[n+1].escaped&&n+2<values.length){const b=fold(values[n+2].value);if(b.length!==1||a>b)throw new Error('Regex character range is reversed or invalid.');ranges.push([a,b]);n+=2;}else ranges.push([a,a]);}
-          atom={kind:'class',negate,ranges};
-        } else atom=literal(c);
-        if('*+?'.includes(source[i]||'\0'))atom.repeat=source[i++];
-      }
-      atoms.push(atom);if(atoms.length>LIMITS.patternAtoms)throw new Error(`Patterns exceed ${LIMITS.patternAtoms} atoms.`);
-    }
-    if(!atoms.length)throw new Error('Pattern must contain a matching atom.');
-    // Expand + into one required atom and a repeat state. No backtracking stack.
-    return {start,end,atoms:atoms.flatMap(a=>a.repeat==='+'?[{...a,repeat:null},{...a,repeat:'*'}]:[a])};
-  }
-  function patternMatch(pattern,text,budget) {
-    const atoms=pattern.atoms,states=new Set([0]);
-    const charge=()=>{if(--budget.steps<0)throw new Error('Pattern search reached its work budget. Narrow the query with literal type:, sheet: or ref: terms.');};
-    const closure=set=>{for(let j=0;j<atoms.length;j++){charge();if(set.has(j)&&['*','?'].includes(atoms[j].repeat))set.add(j+1);}};
-    const accepts=(atom,c)=>{
-      if(atom.kind==='any')return true;
-      if(atom.kind==='literal')return c===atom.value;
-      if(atom.kind==='class'){const yes=atom.ranges.some(([a,b])=>c>=a&&c<=b);return atom.negate?!yes:yes;}
-      const kind=atom.value.toLowerCase(),yes=kind==='d'?c>='0'&&c<='9':kind==='w'?((c>='a'&&c<='z')||(c>='0'&&c<='9')||c==='_'):/\s/.test(c);
-      return atom.value===kind?yes:!yes;
-    };
-    closure(states);if(!pattern.end&&states.has(atoms.length))return true;
-    let current=states;
-    for(let i=0;i<text.length;i++) {
-      if(!pattern.start)current.add(0);closure(current);const next=new Set();
-      for(const j of current){charge();if(j<atoms.length&&accepts(atoms[j],text[i]))next.add(atoms[j].repeat==='*'?j:j+1);}
-      closure(next);current=next;if(!pattern.end&&current.has(atoms.length))return true;
-      if(pattern.start&&!current.size)return false;
-    }
-    if(!pattern.start)current.add(0);closure(current);return current.has(atoms.length);
-  }
-  const isPart=object=>object.kind==="symbol"||object.kind==="footprint";
-  function fuzzyMatch(term,text,budget){
-    const distance=term.length<6?1:2;
-    const word=/[\p{L}\p{N}_-]+/gu;
-    let token;
-    while((token=word.exec(text))){
-      if(--budget.steps<0)throw Error("Fuzzy search reached its work budget. Narrow the query with type:, sheet: or ref:.");
-      if(Math.abs(token[0].length-term.length)>distance)continue;
-      const candidate=token[0],width=candidate.length;
-      let older=null,previous=Uint8Array.from({length:width+1},(_,j)=>j),current=new Uint8Array(width+1),spare=new Uint8Array(width+1);
-      budget.steps-=term.length*width;
-      if(budget.steps<0)throw Error("Fuzzy search reached its work budget. Narrow the query with type:, sheet: or ref:.");
-      for(let i=1;i<=term.length;i++){
-        current[0]=i;
-        for(let j=1;j<=width;j++){
-          const cost=term[i-1]===candidate[j-1]?0:1;
-          current[j]=Math.min(previous[j]+1,current[j-1]+1,previous[j-1]+cost);
-          if(i>1&&j>1&&term[i-1]===candidate[j-2]&&term[i-2]===candidate[j-1])
-            current[j]=Math.min(current[j],older[j-2]+1);
-        }
-        const next=older||spare;
-        older=previous;previous=current;current=next;
-      }
-      if(previous[width]<=distance)return token.index;
-    }
-    return -1;
-  }
-  function compile(query) {
-    if (typeof query !== "string") return {groups:[],error:"Search must be text."};
-    if (query.length > LIMITS.query) return {groups:[],error:`Search exceeds ${LIMITS.query} characters.`};
-    if (/[\x00-\x1f\x7f]/.test(query)) return {groups:[],error:"Search contains control characters."};
-    const tokens = []; let i=0;
-    while (i < query.length) {
-      if (/\s/.test(query[i])) {i++;continue;}
-      if (query[i] === "|") {tokens.push({operator:"OR"});i++;continue;}
-      let value="",colon=-1,quoted=false,quotedValue=false,inQuote=false,start=i;
-      while (i < query.length && (inQuote || (!/\s/.test(query[i]) && query[i]!=="|"))) {
-        const c=query[i++];
-        if(c==='"') {if(!inQuote&&(colon>=0||!value||value==="-"))quotedValue=true;inQuote=!inQuote;quoted=true;continue;}
-        if(c==="\\" && inQuote && (query[i]==='"' || query[i]==="\\")) {value+=query[i++];continue;}
-        if(c===':' && !inQuote && colon<0) colon=value.length;
-        if((c==='(' || c===')') && !inQuote) return {groups:[],error:"Parentheses are unsupported; separate AND groups with OR."};
-        value+=c;
-      }
-      if(inQuote) return {groups:[],error:`Unclosed quote at character ${start+1}.`};
-      if(!quoted && ["AND","OR","NOT"].includes(value)) tokens.push({operator:value});
-      else tokens.push({value,colon,quotedValue,leadingMinus:query[start]==="-"});
-      if(tokens.length > LIMITS.terms*2) return {groups:[],error:"Too many search terms."};
-    }
-    const groups=[[]];let pending=false,negate=false,total=0;
-    for(const token of tokens) {
-      const group=groups.at(-1);
-      if(token.operator === "OR") {
-        if(!group.length || pending || negate) return {groups:[],error:"OR needs a search term on both sides."};
-        if(groups.length >= LIMITS.groups) return {groups:[],error:"Too many OR groups."};
-        groups.push([]);pending=true;continue;
-      }
-      if(token.operator === "AND") {
-        if(!group.length || pending || negate) return {groups:[],error:"AND needs a search term on both sides."};
-        pending=true;continue;
-      }
-      if(token.operator === "NOT") {
-        if(negate) return {groups:[],error:"NOT must precede a search term."};
-        negate=true;continue;
-      }
-      let text=token.value,colon=token.colon,excluded=negate;
-      const shortcut=token.leadingMinus&&colon<0&&!token.quotedValue;
-      const population=shortcut&&fold(text)==="-dnp";
-      const partValue=shortcut&&/^-[0-9]+(?:\.[0-9]+)?(?:[a-zµμΩω]+[0-9]*)?$/i.test(text);
-      if(token.leadingMinus) {
-        if(!population&&!partValue)excluded=!excluded;
-        text=text.slice(1);if(colon>=0)colon--;
-      }
-      let field=colon>=0?fold(text.slice(0,colon)):null;
-      let raw=colon>=0?text.slice(colon+1):text,mode='literal',pattern=null;
-      if(['regex','glob','fuzzy'].includes(field)){raw=field+':'+raw;field=null;}
-      const prefix=/^(regex|glob|fuzzy):/i.exec(raw);
-      if(prefix){mode=prefix[1].toLowerCase();raw=raw.slice(prefix[0].length);}
-      else if(!token.quotedValue&&!partValue){
-        if(raw.startsWith('~')){mode='fuzzy';raw=raw.slice(1);}
-        else if(/[*?]/.test(raw))mode='glob';
-      }
-      if(mode==='regex'||mode==='glob')try{pattern=patternCompile(raw,mode);}catch(error){return {groups:[],error:error.message};}
-      const term=fold(raw);
-      if(!term || field==="") return {groups:[],error:"Each search term and field must have a value."};
-      if(mode==='fuzzy'&&(!/^[\p{L}\p{N}_-]+$/u.test(term)||term.length<3||term.length>LIMITS.fuzzyChars))
-        return {groups:[],error:"Fuzzy terms need 3–48 letters or digits and may include hyphens or underscores."};
-      if(++total > LIMITS.terms) return {groups:[],error:`Search exceeds ${LIMITS.terms} terms.`};
-      group.push({field,term,excluded,mode,pattern,population,partValue});pending=negate=false;
-    }
-    if(pending || negate) return {groups:[],error:"Search ends with an incomplete operator."};
-    return {groups:tokens.length?groups:[],error:null};
-  }
-  // Bounded KiCad bus expansion: PREFIX[0..7]SUFFIX, PREFIX{A B C}, and {ALIAS}.
-  function expandBusExpression(expr, aliases = new Map()) {
-    if (typeof expr !== "string") return [];
-    const raw = expr.trim();
-    if (!raw || raw.length > 256) return [];
-    const members = [];
-    const push = (name) => {
-      const clean = String(name || "").trim();
-      if (clean && members.length < 256 && !members.includes(clean)) members.push(clean);
-    };
-    const vec = raw.match(/^([^{}\[\]]*)\[(\d+)\.\.(\d+)\]([^{}\[\]]*)$/);
-    if (vec) {
-      const [, prefix, aStr, bStr, suffix] = vec;
-      const a = Number(aStr), b = Number(bStr);
-      if (Number.isSafeInteger(a) && Number.isSafeInteger(b) && Math.abs(b - a) < 256) {
-        const pad = aStr.length > 1 && aStr.startsWith("0") ? aStr.length : (bStr.length > 1 && bStr.startsWith("0") ? bStr.length : 0);
-        const step = a <= b ? 1 : -1;
-        for (let n = a; step > 0 ? n <= b : n >= b; n += step) {
-          push(`${prefix}${pad ? String(n).padStart(pad, "0") : String(n)}${suffix}`);
-        }
-      }
-      return members;
-    }
-    const grp = raw.match(/^([^{}\[\]]*)\{([^{}]+)\}$/);
-    if (grp) {
-      const prefix = grp[1] ? (grp[1].endsWith(".") || grp[1].endsWith("_") || grp[1].endsWith("/") ? grp[1] : `${grp[1]}.`) : "";
-      const parts = grp[2].trim().split(/[\s,;]+/).filter(Boolean);
-      for (const part of parts) {
-        if (members.length >= 256) break;
-        const aliasMembers = aliases instanceof Map ? aliases.get(part) : null;
-        if (aliasMembers?.length) {
-          for (const m of aliasMembers) push(prefix ? `${prefix}${m}` : m);
-        } else {
-          const expanded = /[\[\]{}]/.test(part) ? expandBusExpression(part, aliases) : [part];
-          for (const m of expanded) push(prefix ? `${prefix}${m}` : m);
-        }
-      }
-      return members;
-    }
-    return [];
-  }
-  function extractBuses(objects, nets = []) {
-    const aliases = new Map(), explicit = new Map(), byPathNets = new Map();
-    for (const net of nets || []) {
-      if (!net?.path || !net?.name) continue;
-      if (!byPathNets.has(net.path)) byPathNets.set(net.path, []);
-      byPathNets.get(net.path).push(net);
-    }
-    for (const obj of objects || []) {
-      if (!obj?.path) continue;
-      const text = String(obj.label || obj.properties?.Name || obj.properties?.Text || "").trim();
-      if (!text || text.length > 256) continue;
-      if (obj.kind === "bus_alias" && Array.isArray(obj.members)) aliases.set(text, obj.members.slice(0, 256));
-      if (/(\[\d+\.\.\d+\]|\{[^{}]+\})/.test(text) && ["label", "global_label", "hierarchical_label", "bus", "bus_alias", "sheet"].includes(obj.kind)) {
-        const key = `${obj.path}::${text}`;
-        if (!explicit.has(key)) {
-          const members = expandBusExpression(text, aliases);
-          if (members.length >= 2) {
-            explicit.set(key, {
-              id: `${obj.path}/bus:${text}`, path: obj.path, kind: "bus", label: text, busName: text,
-              busMembers: members, position: obj.position || null,
-              properties: { Bus: text, Members: members.slice(0, 32).join(" ") }
-            });
-          }
-        }
-      }
-    }
-    for (const [path, pathNets] of byPathNets) {
-      const families = new Map();
-      for (const net of pathNets) {
-        const clean = net.name.replace(/^\/+/, "");
-        const m = clean.match(/^([A-Za-z_][A-Za-z0-9_/-]*?)(\d+)(_[A-Za-z0-9_]+)?$/);
-        if (!m) continue;
-        const [, prefix, numStr, suffix = ""] = m;
-        if (/^(Net-|unconnected-|GND|VCC|VDD|VSS)/i.test(prefix)) continue;
-        const famKey = `${prefix}[*]${suffix}`;
-        if (!families.has(famKey)) families.set(famKey, { prefix, suffix, entries: [] });
-        families.get(famKey).entries.push({ num: Number(numStr), numStr, net });
-      }
-      for (const [, fam] of families) {
-        if (fam.entries.length < 3) continue;
-        fam.entries.sort((a, b) => a.num - b.num);
-        const busName = `${fam.prefix}[${fam.entries[0].numStr}..${fam.entries.at(-1).numStr}]${fam.suffix}`;
-        const key = `${path}::${busName}`;
-        if (explicit.has(key)) continue;
-        const memberNames = [...new Set(fam.entries.map(e => e.net.name))].slice(0, 256);
-        explicit.set(key, {
-          id: `${path}/bus:${busName}`, path, kind: "bus", label: busName, busName,
-          busMembers: memberNames, netIds: fam.entries.map(e => e.net.id),
-          position: fam.entries[0].net.members?.find(m => m.position)?.position || null,
-          properties: { Bus: busName, Members: memberNames.slice(0, 32).join(" "), Count: String(memberNames.length) }
-        });
-      }
-    }
-    for (const bus of explicit.values()) {
-      const pathNets = byPathNets.get(bus.path) || [];
-      const memberSet = new Set(bus.busMembers.map(m => fold(m.replace(/^\/+/, ""))));
-      const matched = pathNets.filter(n => {
-        const clean = fold(n.name.replace(/^\/+/, ""));
-        const tail = clean.includes("/") ? clean.slice(clean.lastIndexOf("/") + 1) : clean;
-        return memberSet.has(clean) || memberSet.has(tail);
-      });
-      bus.netIds = [...new Set([...(bus.netIds || []), ...matched.map(n => n.id)])].slice(0, 256);
-      if (!bus.position && matched.length) bus.position = matched[0].members?.find(m => m.position)?.position || null;
-      bus.properties = { ...bus.properties, MatchedNets: String(bus.netIds.length) };
-    }
-    return [...explicit.values()];
-  }
-  function extractTextVariables(objects, textVars = {}) {
-    const vars = new Map();
-    const ensure = (name, path) => {
-      const key = `${path}::${name}`;
-      if (!vars.has(key)) vars.set(key, { name, path, value: textVars?.[name] ?? "", objectIds: new Set() });
-      return vars.get(key);
-    };
-    const paths = new Set((objects || []).map(o => o?.path).filter(Boolean));
-    for (const path of paths) for (const [k, v] of Object.entries(textVars || {})) if (typeof k === "string" && k) ensure(k, path).value = String(v ?? "");
-    const varRegex = /\$\{([A-Za-z0-9_.-]{1,128})\}/g;
-    for (const obj of objects || []) {
-      if (!obj?.path || !obj?.id) continue;
-      for (const raw of [obj.label, obj.reference, ...Object.values(obj.properties || {})]) {
-        if (typeof raw !== "string" || !raw.includes("${")) continue;
-        varRegex.lastIndex = 0;
-        let m;
-        while ((m = varRegex.exec(raw)) !== null) ensure(m[1], obj.path).objectIds.add(obj.id);
-      }
-    }
-    return [...vars.values()].map(v => ({
-      id: `${v.path}/var:${v.name}`, path: v.path, kind: "variable",
-      label: `\${${v.name}}${v.value ? ` = ${v.value}` : ""}`,
-      varName: v.name, varValue: v.value, refObjectIds: [...v.objectIds].slice(0, 256),
-      properties: { Variable: v.name, Value: v.value, References: String(v.objectIds.size) }
-    }));
-  }
-  function createIndex(objects, options={}) {
-    if(!Array.isArray(objects)) throw new TypeError("Search requires design objects.");
-    const warnings=new Set(),entries=[],netNames=new Map(),sheetNames=new Map(),classMembership=new Map();let chars=0,links=0;
-    for(const warning of options.netClasses?.warnings||[])warnings.add(warning);
-    if((options.nets||[]).length>LIMITS.objects)warnings.add(`Only ${LIMITS.objects} networks are indexed.`);
-    if((options.sheets||[]).length>LIMITS.objects)warnings.add(`Only ${LIMITS.objects} sheet names are indexed.`);
-    const addNet=(key,name)=>{if(!netNames.has(key))netNames.set(key,new Set());netNames.get(key).add(name);};
-    netLoop: for(const net of (options.nets||[]).slice(0,LIMITS.objects)) {
-      if(typeof net?.path!=="string" || typeof net.name!=="string") continue;
-      for(const id of (net.objectIds||[]).slice(0,LIMITS.objects)) {if(++links>250000){warnings.add("Net search membership reached its 250000-link budget.");break netLoop;}addNet(`id:${net.path}:${id}`,net.name.slice(0,LIMITS.fieldChars));}
-      for(const member of (net.members||[]).slice(0,LIMITS.objects))if(typeof member.uuid==="string") {if(++links>250000){warnings.add("Net search membership reached its 250000-link budget.");break netLoop;}addNet(`uuid:${net.path}:${member.uuid}`,net.name.slice(0,LIMITS.fieldChars));}
-    }
-    for(const sheet of (options.sheets||[]).slice(0,LIMITS.objects))if(typeof sheet?.path==="string")sheetNames.set(sheet.path,sheet.label||"");
-    const objectNets=new Map();
-    for(const object of objects.slice(0,LIMITS.objects)) {
-      const names=new Set([...(netNames.get(`id:${object.path}:${object.id}`)||[]),...(netNames.get(`uuid:${object.path}:${object.uuid}`)||[])]);
-      if(object.parentId)for(const name of names)addNet(`id:${object.path}:${object.parentId}`,name);
-      objectNets.set(object,names);
-    }
-    if(objects.length > LIMITS.objects)warnings.add(`Search indexes the first ${LIMITS.objects} objects only.`);
-    for(const object of objects.slice(0,LIMITS.objects)) {
-      if(!object || typeof object.path!=="string" || typeof object.id!=="string")continue;
-      const names=new Set([...objectNets.get(object),...(netNames.get(`id:${object.path}:${object.id}`)||[])]);
-      for(const name of options.netNamesFor?.(object)||[])names.add(name);
-      const fields=new Map();
-      const put=(key,value)=> {
-        if(value===undefined || value===null || typeof value==="object")return;
-        key=fold(key);const text=String(value);
-        if(text.length > LIMITS.fieldChars)warnings.add(`Long field values are limited to ${LIMITS.fieldChars} characters.`);
-        const bounded=text.slice(0,LIMITS.fieldChars),previous=fields.get(key);
-        const display=previous&&previous.display!==bounded?`${previous.display} ${bounded}`.slice(0,LIMITS.fieldChars):bounded;
-        fields.set(key,{display,folded:fold(display)});
-      };
-      const propPairs=[];const varNames=[];
-      for(const [key,value] of Object.entries(object.properties||{}).slice(0,LIMITS.fields)){
-        put(key,value);
-        if(value!==undefined&&value!==null&&typeof value!=="object"){
-          const s=String(value);propPairs.push(`${key}=${s}`);
-          if(s.includes("${")){const ms=s.match(/\$\{[A-Za-z0-9_.-]{1,128}\}/g);if(ms)for(const m of ms)varNames.push(m.slice(2,-1),m);}
-        }
-      }
-      if(Object.keys(object.properties||{}).length>LIMITS.fields)warnings.add(`Only ${LIMITS.fields} saved properties per object are indexed.`);
-      // Dashed values refer to saved part fields, separate from generated aliases.
-      const partFields=isPart(object)?[...fields]:null;
-      // Canonical aliases never disappear behind a custom property with the same name.
-      put("ref",object.reference||object.properties?.Reference||"");put("value",object.properties?.Value||object.varValue||"");
-      put("path",object.path);put("type",object.kind);put("sheet",`${object.path} ${sheetNames.get(object.path)||""}`);
-      put("uuid",object.uuid);put("footprint",object.properties?.Footprint||object.properties?.["Library ID"]||"");
-      put("net",[...names].join(" "));put("label",object.label);
-      if(propPairs.length){put("prop",propPairs.join(" "));put("property",propPairs.join(" "));}
-      if(object.varName)varNames.push(object.varName,`\${${object.varName}}`);
-      if(varNames.length){const uniq=[...new Set(varNames)].join(" ");put("var",uniq);put("variable",uniq);}
-      if(object.busName){put("bus",`${object.busName} ${(object.busMembers||[]).slice(0,32).join(" ")}`);}
-      if(options.netClasses) {
-        const classes=[...new Set([...names].flatMap(name=>{if(!classMembership.has(name))classMembership.set(name,netClasses(name,options.netClasses));return classMembership.get(name);} ))].join(" ");
-        put("netclass",classes);put("class",classes);
-      }
-      const size=[...fields.values()].reduce((sum,f)=>sum+f.display.length+f.folded.length,0);
-      if(chars+size>LIMITS.indexChars){warnings.add("Search index reached its text budget; remaining objects were not indexed.");break;}
-      chars+=size;entries.push({object,fields,partFields});
-    }
-    return {entries,warnings:[...warnings],count:entries.length};
-  }
-  function search(index,query, options={}) {
-    const parsed=compile(query),warnings=[...(index?.warnings||[])];
-    if(parsed.error)return {results:[],total:0,truncated:false,error:parsed.error,warnings};
-    const limit=Number.isSafeInteger(options.limit)?Math.max(1,Math.min(LIMITS.results,options.limit)):200;
-    const ranked=[],budget={steps:LIMITS.patternSteps},preferredPath=options.preferredPath;
-    const compare=(a,b)=>b.score-a.score||
-      (preferredPath?Number(b.object.path===preferredPath)-Number(a.object.path===preferredPath):0)||
-      order(a.object.path,b.object.path)||order(a.object.id,b.object.id);
-    let total=0,cutoff=null;
-    const cost=token=>Number(token.pattern||token.mode==='fuzzy'?2:token.field?0:1);
-    const groups=(parsed.groups.length?parsed.groups:[[]]).map(group=>group.slice().sort((a,b)=>cost(a)-cost(b)));
-    try {
-      for(const entry of index?.entries||[]) {
-        let best=null;
-        for(const group of groups) {
-          const matches=[];let score=0,valid=true;
-          for(const token of group) {
-            if(token.population){
-              if((isPart(entry.object)&&entry.object.populated===false)===token.excluded){valid=false;break;}
-              continue;
-            }
-            const fields=token.partValue?(entry.partFields||[]):token.field?[[token.field,entry.fields.get(token.field)]]:entry.fields;
-            let found=false;
-            for(const [name,field] of fields) {
-              if(!field)continue;
-              const offset=field.folded.indexOf(token.term);
-              const fuzzyOffset=token.mode==='fuzzy'&&offset<0?fuzzyMatch(token.term,field.folded,budget):-1;
-              if(!(token.pattern?patternMatch(token.pattern,field.folded,budget):offset>=0||fuzzyOffset>=0))continue;
-              found=true;
-              if(token.excluded)break;
-              const strength=field.folded===token.term?10:offset===0?5:offset>=0||token.pattern?1:0;
-              score+=strength+(name==='ref'?3:0);
-              matches.push({field:name,text:field.display,offset:Math.max(offset,fuzzyOffset)});
-            }
-            if(found===token.excluded){valid=false;break;}
-          }
-          if(valid&&(!best||score>best.score))best={score,matches};
-        }
-        if(!best)continue;
-        total++;
-        const candidate={object:entry.object,score:best.score,matches:best.matches};
-        if(cutoff&&compare(candidate,cutoff)>=0)continue;
-        ranked.push(candidate);
-        if(ranked.length===2*limit){
-          ranked.sort(compare);
-          ranked.length=limit;
-          cutoff=ranked[limit-1];
-        }
-      }
-    }catch(error){return {results:[],total:0,truncated:false,error:error.message,warnings};}
-    ranked.sort(compare);
-    const results=ranked.slice(0,limit).map(({object,score,matches})=>{
-      const seen=new Set(),snippets=[];
-      for(const match of matches){
-        if(seen.has(match.field))continue;
-        seen.add(match.field);
-        const start=Math.max(0,match.offset-36),end=Math.min(match.text.length,start+140);
-        snippets.push({field:match.field,text:`${start?'...':''}${match.text.slice(start,end)}${end<match.text.length?'...':''}`});
-        if(snippets.length===6)break;
-      }
-      return {object,id:object.id,path:object.path,uuid:object.uuid||null,score,matchedFields:[...seen],snippets};
-    });
-    return {results,total,truncated:total>limit,error:null,warnings};
-  }
-
-  const queryHint='-DNP finds unfitted parts. -10k finds 10k across part fields. Try ref:R*, fuzzy:resitor or ref:regex:^R[0-9]+$. Use NOT to exclude.';
-  const api={LIMITS,queryHint,compile,createIndex,search,parseNetClasses,netClasses,savedColor,netClassColor,netTuningProfile,expandBusExpression,extractBuses,extractTextVariables};root.KiCadProjectSearch=api;
-  if(typeof module==="object" && module.exports)module.exports=api;
-})(typeof globalThis==="object"?globalThis:this);
-
-;
-/* Revision-bound drawing-sheet data and safe SVG composition. No CAD edits or network. */
-((root)=>{'use strict';
- const SCHEMA='pocket-kivi-draftsman/v1',MAX_BYTES=4*1024*1024,MAX_SVG=32*1024*1024;
- const papers=Object.freeze({A4:[210,297],A3:[297,420],Letter:[215.9,279.4]});
- const fail=message=>{throw Error('Draftsman: '+message);};
- const bytes=value=>new TextEncoder().encode(value).length;
- const fields=(value,keys)=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k)))fail('Unsupported or unexpected document field.');};
- const text=(value,max=200,empty=true)=>{if(typeof value!=='string'||value.length>max||(!empty&&!value.trim())||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value))fail('Invalid text field.');return value;};
- const number=(value,min,max)=>{if(typeof value!=='number'||!Number.isFinite(value)||value<min||value>max)fail('Invalid measurement or page coordinate.');return value;};
- const id=value=>{if(typeof value!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(value))fail('Invalid item identifier.');return value;};
- const file=value=>{text(value,500,false);if(value.startsWith('/')||/[\\\x00-\x1f\x7f?#%:]/.test(value)||value.split('/').some(v=>!v||v==='.'||v==='..')||! /\.kicad_(pcb|sch)$/i.test(value))fail('Invalid source drawing path.');return value;};
- const point=value=>{fields(value,['x','y']);return{x:number(value.x,-1e6,1e6),y:number(value.y,-1e6,1e6)};};
- function source(value){
-  fields(value,['provider','host','repository','ref','hashes']);
-  if(!['github','gitlab','local'].includes(value.provider))fail('Invalid source provider.');
-  const repository=text(value.repository,300,false),ref=text(value.ref,200,false);if(/[\s\\?#%]/.test(repository)||repository.split('/').some(v=>!v||v==='.'||v==='..')||/[\x00-\x20\\?#%]/.test(ref)||ref.includes('..'))fail('Invalid source repository or revision.');
-  const result={provider:value.provider,repository,ref};
-  if(value.host!==undefined){let host;try{host=new URL(value.host);}catch{fail('Invalid source host.');}if(host.protocol!=='https:'||host.username||host.password||host.search||host.hash||host.pathname!=='/'||host.origin!==value.host)fail('Invalid source host.');result.host=host.origin;}
-  if(value.hashes!==undefined){fields(value.hashes,Object.keys(value.hashes));const keys=Object.keys(value.hashes);if(keys.length>128)fail('Too many source fingerprints.');result.hashes={};for(const name of keys){file(name);if(!/^[a-f0-9]{64}$/.test(value.hashes[name]))fail('Invalid source fingerprint.');Object.defineProperty(result.hashes,name,{value:value.hashes[name],enumerable:true,writable:true,configurable:true});}}
-  return result;
- }
- function pageSize(doc){if(!papers[doc.paper]||!['landscape','portrait'].includes(doc.orientation))fail('Invalid paper size or orientation.');const [short,long]=papers[doc.paper];return doc.orientation==='landscape'?{width:long,height:short}:{width:short,height:long};}
- function sameSource(a,b){const left=source(a),right=source(b);for(const key of ['provider','host','repository','ref'])if((left[key]||'')!==(right[key]||''))fail('Document belongs to a different source revision.');if(right.hashes){const names=new Set([...Object.keys(left.hashes||{}),...Object.keys(right.hashes)]);for(const name of names)if(left.hashes?.[name]!==right.hashes[name])fail('Source drawing fingerprint changed: '+name);}}
- function validate(input,expectedSource){
-  let raw;try{raw=typeof input==='string'?input:JSON.stringify(input);}catch{fail('Document is not JSON.');}if(typeof raw!=='string'||bytes(raw)>MAX_BYTES)fail('Document exceeds 4 MiB.');let doc;try{doc=JSON.parse(raw);}catch{fail('Invalid document JSON.');}
-  fields(doc,['schema','source','template','title','revision','company','units','precision','paper','orientation','accent','fontSize','lineWidth','pages']);if(doc.schema!==SCHEMA)fail('Unsupported document version.');if(doc.template===undefined)doc.template='modern';if(!['modern','kicad'].includes(doc.template))fail('Unsupported worksheet template.');doc.source=source(doc.source);if(expectedSource)sameSource(doc.source,expectedSource);
-  text(doc.title,200);text(doc.revision,80);text(doc.company,200);if(!['mm','in'].includes(doc.units)||!Number.isInteger(doc.precision)||doc.precision<0||doc.precision>4)fail('Invalid units or precision.');if(!/^#[0-9a-fA-F]{6}$/.test(doc.accent))fail('Invalid drawing accent.');number(doc.fontSize,2,5);number(doc.lineWidth,.1,1);const size=pageSize(doc);
-  if(!Array.isArray(doc.pages)||!doc.pages.length||doc.pages.length>20)fail('Document must have 1–20 sheets.');const pageIds=new Set(),viewIds=new Set();let mechanicalViews=0;
-  for(const page of doc.pages){fields(page,['id','title','items']);id(page.id);if(pageIds.has(page.id))fail('Duplicate sheet identifier.');pageIds.add(page.id);text(page.title,160);if(!Array.isArray(page.items)||page.items.length>200)fail('A sheet supports at most 200 drawing items.');const itemIds=new Set(),views=new Map();
-   for(const item of page.items){id(item?.id);if(itemIds.has(item.id))fail('Duplicate drawing item identifier.');itemIds.add(item.id);
-    if(item.type==='view'){if(viewIds.has(item.id))fail('Drawing view identifiers must be unique across sheets.');viewIds.add(item.id);fields(item,['id','type','file','side','layers','x','y','width','height','rotation','scale','caption','renderMode','projection']);file(item.file);if(item.renderMode!==undefined&&item.renderMode!=='mechanical3d')fail('Unsupported drawing rendering mode.');if(item.projection!==undefined&&(!['top','bottom','front','back','left','right','iso'].includes(item.projection)||item.renderMode!=='mechanical3d'))fail('Invalid mechanical projection.');if(item.renderMode==='mechanical3d'&&(!/\.kicad_pcb$/i.test(item.file)||item.side!=='top'||!Array.isArray(item.layers)||item.layers.length||!item.projection))fail('Mechanical views require a PCB, a projection and no copper layers.');if(item.renderMode==='mechanical3d'&&++mechanicalViews>16)fail('At most 16 mechanical views per document.');if(!['top','bottom'].includes(item.side)||![0,90,180,270].includes(item.rotation)||item.scale!=='fit'&&!(typeof item.scale==='number'&&Number.isFinite(item.scale)&&item.scale>=.01&&item.scale<=100))fail('Invalid drawing view.');if(!Array.isArray(item.layers)||item.layers.length>128||new Set(item.layers).size!==item.layers.length)fail('Invalid view layer selection.');for(const layer of item.layers)text(layer,80,false);text(item.caption,200);number(item.x,8,size.width-8);number(item.y,12,size.height-36);number(item.width,5,size.width-16);number(item.height,5,size.height-48);if(item.x+item.width>size.width-8||item.y+item.height>size.height-36)fail('Drawing view is outside the sheet drawing area.');views.set(item.id,item);}
-    else if(item.type==='dimension'){fields(item,['id','type','viewId','kind','a','b','offset']);id(item.viewId);if(!['horizontal','vertical','aligned'].includes(item.kind))fail('Unsupported dimension kind.');point(item.a);point(item.b);number(item.offset,-100,100);const span=item.kind==='horizontal'?Math.abs(item.b.x-item.a.x):item.kind==='vertical'?Math.abs(item.b.y-item.a.y):Math.hypot(item.b.x-item.a.x,item.b.y-item.a.y);if(span<1e-8)fail('A dimension requires two distinct measurement points.');}
-    else if(item.type==='note'){fields(item,['id','type','x','y','width','text']);number(item.x,8,size.width-8);number(item.y,12,size.height-36);number(item.width,10,size.width-16);text(item.text,4000);if(item.x+item.width>size.width-8)fail('Note is outside the sheet.');}
-    else if(item.type==='bom'){fields(item,['id','type','x','y','width','rows']);number(item.x,8,size.width-8);number(item.y,12,size.height-36);number(item.width,40,size.width-16);if(item.x+item.width>size.width-8)fail('BoM is outside the sheet.');if(!Array.isArray(item.rows)||item.rows.length>1000)fail('BoM supports at most 1,000 rows.');for(const row of item.rows){fields(row,['reference','value','footprint','quantity']);text(row.reference,1000);text(row.value,500);text(row.footprint,500);if(!Number.isSafeInteger(row.quantity)||row.quantity<1||row.quantity>1000000)fail('Invalid BoM quantity.');}}
-    else fail('Unsupported drawing item type.');
-   }
-   for(const item of page.items)if(item.type==='dimension'){if(!views.has(item.viewId))fail('Dimension refers to a missing view.');const view=views.get(item.viewId);if(view.renderMode==='mechanical3d'&&view.projection!=='top')fail('Source-coordinate dimensions require a top mechanical view.');}
-  }
-  return doc;
- }
- function create(scope,title='Draftsman drawing'){return validate({schema:SCHEMA,source:source(scope),template:'modern',title,revision:'',company:'',units:'mm',precision:2,paper:'A4',orientation:'landscape',accent:'#245b78',fontSize:2.5,lineWidth:.25,pages:[{id:'sheet-1',title:'Drawing sheet',items:[]}]});}
- function serialize(doc){return JSON.stringify(validate(doc),null,2)+'\n';}
- function viewTransform(view,bounds){
-  fields(bounds,['x','y','width','height']);number(bounds.x,-1e6,1e6);number(bounds.y,-1e6,1e6);number(bounds.width,1e-8,2e6);number(bounds.height,1e-8,2e6);
-  if(![0,90,180,270].includes(view.rotation)||!['top','bottom'].includes(view.side))fail('Invalid view transform.');number(view.x,-2000,2000);number(view.y,-2000,2000);number(view.width,.001,2000);number(view.height,.001,2000);
-  const rotated=view.rotation===90||view.rotation===270,scale=view.scale==='fit'?Math.min(view.width/(rotated?bounds.height:bounds.width),view.height/(rotated?bounds.width:bounds.height)):number(view.scale,.01,100),angle=view.rotation*Math.PI/180,c=Math.round(Math.cos(angle)),s=Math.round(Math.sin(angle)),mirror=view.side==='bottom'?-1:1,cx=bounds.x+bounds.width/2,cy=bounds.y+bounds.height/2,px=view.x+view.width/2,py=view.y+view.height/2;
-  const a=scale*c*mirror,b=scale*s*mirror,cc=-scale*s,d=scale*c,e=px-a*cx-cc*cy,f=py-b*cx-d*cy,det=a*d-b*cc;
-  const toPage=p=>({x:a*p.x+cc*p.y+e,y:b*p.x+d*p.y+f});const toWorld=p=>({x:(d*(p.x-e)-cc*(p.y-f))/det,y:(-b*(p.x-e)+a*(p.y-f))/det});
-  return{toPage,toWorld,scale,matrix:[a,b,cc,d,e,f]};
- }
- function autoDimensions(view,bounds,options={}){const {x,y,width,height}=bounds;viewTransform(view,bounds);const offset=(options.offset===undefined?8:number(options.offset,-100,100))*(view.side==='bottom'?-1:1);return[{id:view.id+'-auto-width',type:'dimension',viewId:view.id,kind:'horizontal',a:{x,y:y+height},b:{x:x+width,y:y+height},offset},{id:view.id+'-auto-height',type:'dimension',viewId:view.id,kind:'vertical',a:{x:x+width,y},b:{x:x+width,y:y+height},offset:-offset}];}
- const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
- const n=value=>Number(value.toFixed(5));
- function svg(input,pageIndex=0,assets={}){
-  const doc=validate(input),size=pageSize(doc);if(!Number.isInteger(pageIndex)||pageIndex<0||pageIndex>=doc.pages.length)fail('Invalid sheet number.');const page=doc.pages[pageIndex],views=new Map(page.items.filter(v=>v.type==='view').map(v=>[v.id,v])),warnings=[],chunks=[];let totalImage=0;
-  const textNode=(x,y,value,extra='')=>`<text x="${n(x)}" y="${n(y)}" ${extra}>${escape(value)}</text>`;
-  const lines=(value,width)=>{const limit=Math.max(4,Math.floor(width/(doc.fontSize*.53))),result=[];for(const paragraph of String(value).split('\n')){if(!paragraph){result.push('');continue;}let line='';for(const word of paragraph.split(/\s+/)){if(line&&line.length+word.length+1>limit){result.push(line);line='';}if(word.length>limit){if(line){result.push(line);line='';}for(let i=0;i<word.length;i+=limit)result.push(word.slice(i,i+limit));}else line+=(line?' ':'')+word;}if(line)result.push(line);}return result;};
-  const checkPage=p=>{if(p.x<6||p.y<6||p.x>size.width-6||p.y>size.height-30)fail('A dimension or note extends outside the sheet drawing area.');};
-  const path=(a,b,extra='')=>`<path d="M ${n(a.x)} ${n(a.y)} L ${n(b.x)} ${n(b.y)}" ${extra}/>`;
-  for(const item of page.items){
-   if(item.type==='view'){
-    const asset=assets[item.id],bounds=asset?.bounds;let drawing='';
-    if(asset?.image!==undefined){if(typeof asset.image!=='string'||asset.image.length>12*1024*1024||!/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(asset.image))fail('View images must be bounded PNG data, never remote URLs.');totalImage+=asset.image.length;if(totalImage>24*1024*1024)fail('Sheet images exceed 24 MiB.');if(!bounds)fail('View image is missing its source bounds.');const transform=viewTransform(item,bounds);drawing=`<image x="${n(bounds.x)}" y="${n(bounds.y)}" width="${n(bounds.width)}" height="${n(bounds.height)}" preserveAspectRatio="none" transform="matrix(${transform.matrix.map(n).join(' ')})" href="${asset.image}"/>`;}
-    else{drawing=`<rect x="${item.x}" y="${item.y}" width="${item.width}" height="${item.height}" fill="#f5f7f9" stroke="#c0c8d0" stroke-dasharray="2 2"/>`+textNode(item.x+3,item.y+7,'Source preview unavailable');warnings.push('Missing source preview: '+item.file);}
-    if(asset?.warnings!==undefined){if(!Array.isArray(asset.warnings)||asset.warnings.length>100)fail('Invalid source rendering notes.');for(const warning of asset.warnings){text(warning,1000);warnings.push(warning);}}
-    chunks.push(`<g data-item="${item.id}"><defs><clipPath id="clip-${page.id}-${item.id}"><rect x="${item.x}" y="${item.y}" width="${item.width}" height="${item.height}"/></clipPath></defs><g clip-path="url(#clip-${page.id}-${item.id})">${drawing}</g>`+textNode(item.x+item.width/2,item.y+item.height+4,item.caption||`${item.file} · ${item.side}`,`text-anchor="middle"`)+`</g>`);
-   }else if(item.type==='dimension'){
-    const view=views.get(item.viewId),bounds=assets[item.viewId]?.bounds;if(!bounds)fail('Cannot dimension without verified source bounds.');const t=viewTransform(view,bounds),start=t.toPage(item.a),end=t.toPage(item.b),kind=item.kind;
-    let a=start,b=end,value=Math.hypot(item.b.x-item.a.x,item.b.y-item.a.y);
-    if(kind==='horizontal'){b=t.toPage({x:item.b.x,y:item.a.y});value=Math.abs(item.b.x-item.a.x);}else if(kind==='vertical'){b=t.toPage({x:item.a.x,y:item.b.y});value=Math.abs(item.b.y-item.a.y);}
-    const length=Math.hypot(b.x-a.x,b.y-a.y),ux=(b.x-a.x)/length,uy=(b.y-a.y)/length,nx=-uy,ny=ux,da={x:a.x+nx*item.offset,y:a.y+ny*item.offset},db={x:b.x+nx*item.offset,y:b.y+ny*item.offset},middle={x:(da.x+db.x)/2,y:(da.y+db.y)/2};checkPage(da);checkPage(db);checkPage(middle);
-    const arrow=(tip,direction)=>`<path d="M ${n(tip.x+ux*direction*2+nx*.7)} ${n(tip.y+uy*direction*2+ny*.7)} L ${n(tip.x)} ${n(tip.y)} L ${n(tip.x+ux*direction*2-nx*.7)} ${n(tip.y+uy*direction*2-ny*.7)}"/>`,label=`${(value/(doc.units==='in'?25.4:1)).toFixed(doc.precision)} ${doc.units}`,labelWidth=Math.max(10,label.length*doc.fontSize*.58),labelHeight=doc.fontSize*1.65;
-    chunks.push(`<g data-item="${item.id}" fill="none" stroke="${doc.accent}" stroke-width="${doc.lineWidth}">`+path(start,{x:da.x+nx*2,y:da.y+ny*2})+path(end,{x:db.x+nx*2,y:db.y+ny*2})+path(da,db)+arrow(da,1)+arrow(db,-1)+`<rect x="${n(middle.x-labelWidth/2)}" y="${n(middle.y-labelHeight/2)}" width="${n(labelWidth)}" height="${n(labelHeight)}" fill="white" stroke="none"/>`+textNode(middle.x,middle.y+doc.fontSize*.35,label,`text-anchor="middle" fill="${doc.accent}" stroke="none"`)+`</g>`);
-   }else if(item.type==='note'){
-    const wrapped=lines(item.text,item.width);for(let i=0;i<wrapped.length;i++){const at={x:item.x,y:item.y+i*doc.fontSize*1.45};checkPage(at);chunks.push(textNode(at.x,at.y,wrapped[i],`data-item="${item.id}"`));}
-   }else if(item.type==='bom'){
-    const rowHeight=doc.fontSize*2.25,max=Math.max(0,Math.floor((size.height-37-item.y)/rowHeight)-1),rows=item.rows.slice(0,max),widths=[.25,.28,.37,.1].map(v=>item.width*v),labels=['Reference','Value','Footprint','Qty'];let x=item.x;
-    chunks.push(`<g data-item="${item.id}"><rect x="${item.x}" y="${item.y}" width="${item.width}" height="${n(rowHeight*(rows.length+1))}" fill="white" stroke="${doc.accent}" stroke-width="${doc.lineWidth}"/>`);
-    for(let i=0;i<labels.length;i++){chunks.push(textNode(x+1,item.y+rowHeight*.7,labels[i],`font-weight="bold"`));x+=widths[i];}
-    rows.forEach((row,index)=>{const y=item.y+rowHeight*(index+1);chunks.push(path({x:item.x,y},{x:item.x+item.width,y},`stroke="#b6c1ca" stroke-width=".15"`));let left=item.x;for(const [i,key]of ['reference','value','footprint','quantity'].entries()){const value=String(row[key]),cap=Math.max(2,Math.floor((widths[i]-2)/(doc.fontSize*.53))),label=value.length>cap?value.slice(0,cap-1)+'…':value;chunks.push(textNode(left+1,y+rowHeight*.7,label));left+=widths[i];}});chunks.push('</g>');if(rows.length<item.rows.length){const message=`${item.rows.length-rows.length} BoM rows not shown; add another BoM sheet.`;warnings.push(message);chunks.push(textNode(item.x,item.y+rowHeight*(rows.length+1)+3,message,`fill="#965b00" font-size="${doc.fontSize*.8}"`));}
-   }
-  }
-  const sourceLabel=`${doc.source.provider} · ${doc.source.repository} @ ${doc.source.ref}`,hashes=Object.values(doc.source.hashes||{}),metadata=escape(JSON.stringify(doc.template==='kicad'?{schema:doc.schema,template:doc.template,source:doc.source,title:doc.title,company:doc.company,revision:doc.revision,sheet:page.title,files:page.items.filter(item=>item.type==='view').map(item=>item.file)}:{schema:doc.schema,source:doc.source}));
-  function kicadWorksheet(){
-   // Engineering-sheet styling only: source coordinates and the existing 8 mm drawing margin stay unchanged.
-   const ink='#000000',right=size.width-8,bottom=size.height-8,left=right-150,top=size.height-28,small=Math.min(doc.fontSize,2.2),body=Math.min(doc.fontSize,2.4),titleSize=Math.min(doc.fontSize*1.15,2.7),zoneFont=Math.max(1.1,Math.min(1.6,doc.fontSize*.52));
-   const fit=(value,width,font)=>{const normalized=String(value).replace(/\s+/g,' ').trim(),limit=Math.max(2,Math.floor(width/(font*.58)));return normalized.length>limit?normalized.slice(0,limit-1)+'…':normalized;};
-   const label=(x,y,value,width,font=body,extra='')=>textNode(x,y,fit(value,width,font),`font-size="${n(font)}" ${extra}`);
-   const stroke=`stroke="${ink}" stroke-width="${doc.lineWidth}"`,frame=[`<g data-worksheet="kicad" fill="none" ${stroke}><rect x="6" y="6" width="${size.width-12}" height="${size.height-12}"/><rect x="8" y="8" width="${size.width-16}" height="${size.height-16}"/>`],zones=[];
-   const columns=Math.ceil((size.width-16)/50),rows=Math.ceil((size.height-16)/50),dx=(size.width-16)/columns,dy=(size.height-16)/rows;
-   for(let i=1;i<columns;i++){const x=8+i*dx;frame.push(path({x,y:6},{x,y:8}),path({x,y:size.height-8},{x,y:size.height-6}));}
-   for(let i=1;i<rows;i++){const y=8+i*dy;frame.push(path({x:6,y},{x:8,y}),path({x:size.width-8,y},{x:size.width-6,y}));}
-   for(let i=0;i<columns;i++){const x=8+(i+.5)*dx;zones.push(textNode(x,7+zoneFont*.35,i+1,'text-anchor="middle"'),textNode(x,size.height-7+zoneFont*.35,i+1,'text-anchor="middle"'));}
-   for(let i=0;i<rows;i++){const y=8+(i+.5)*dy+zoneFont*.35;zones.push(textNode(7,y,String.fromCharCode(65+i),'text-anchor="middle"'),textNode(size.width-7,y,String.fromCharCode(65+i),'text-anchor="middle"'));}
-   frame.push('</g>',`<g data-worksheet-zones="true" fill="${ink}" font-size="${n(zoneFont)}">${zones.join('')}</g>`);
-   const block=[`<g data-title-block="kicad"><rect x="${left}" y="${top}" width="150" height="20" fill="white" ${stroke}/>`];
-   for(const y of [top+5,top+11,top+16])block.push(path({x:left,y},{x:right,y},stroke));
-   block.push(path({x:left+84,y:top},{x:left+84,y:top+5},stroke),path({x:left+95,y:top+11},{x:left+95,y:top+16},stroke));
-   for(const x of [left+25,left+50,left+110])block.push(path({x,y:top+16},{x,y:bottom},stroke));
-   const files=page.items.filter(item=>item.type==='view').map(item=>item.file),fileName=files.length?(files[0].split('/').at(-1)+(files.length>1?` (+${files.length-1})`:'')):'—';
-   block.push(`<g fill="${ink}" stroke="none">`,label(left+2,top+3.5,'Company: '+(doc.company||'—'),80,small),label(left+86,top+3.5,'File: '+fileName,62,small),label(left+2,top+9,'Title: '+(doc.title||'—'),146,titleSize,'font-weight="bold"'),label(left+2,top+14.5,'Sheet: '+(page.title||'—'),91,small),label(left+97,top+14.5,'Ref: '+doc.source.ref,51,small),label(left+2,top+18.8,'Size: '+doc.paper,21,small),label(left+27,top+18.8,'Units: '+doc.units,21,small),label(left+52,top+18.8,'Rev: '+(doc.revision||'—'),56,small),label(left+112,top+18.8,`Sheet ${pageIndex+1}/${doc.pages.length}`,36,small),'</g></g>');
-   const traceWidth=left-12,traceFont=Math.min(doc.fontSize*.8,1.8),trace=`<g data-source-trace="kicad" fill="${ink}">${label(10,top+3,'KiCad Online · KiCad-style worksheet',traceWidth,traceFont)}${label(10,top+8,doc.source.provider+' · '+doc.source.repository,traceWidth,traceFont)}${label(10,top+13,'Source ref: '+doc.source.ref,traceWidth,traceFont)}${label(10,top+18,hashes.length?`${hashes.length} SHA-256 fingerprints · Raster views / vector dimensions`:'Source fingerprints unavailable · Raster views / vector dimensions',traceWidth,traceFont)}</g>`;
-   return{frame:frame.join(''),footer:block.join('')+trace};
-  }
-
-  const footer=`<g fill="#263b49" stroke="none">${textNode(10,size.height-22,doc.title,`font-size="${doc.fontSize*1.35}" font-weight="bold"`)}${textNode(10,size.height-16,`${doc.company}${doc.company?' · ':''}${page.title}`)}${textNode(10,size.height-10,sourceLabel,`font-size="${doc.fontSize*.8}"`)}${textNode(size.width-10,size.height-22,`Rev ${doc.revision||'—'} · ${pageIndex+1}/${doc.pages.length}`,`text-anchor="end"`)}${textNode(size.width-10,size.height-16,`${doc.paper} · ${doc.units} · Raster views / vector dimensions`, `text-anchor="end" font-size="${doc.fontSize*.8}"`)}${textNode(size.width-10,size.height-10,hashes.length?`${hashes.length} source SHA-256 fingerprints retained`:'Source fingerprints unavailable',`text-anchor="end" font-size="${doc.fontSize*.8}"`)}</g>`;
-  const notes=[...new Set(warnings)];let warningText='';if(notes.length)warningText=textNode(10,doc.template==='kicad'?11:8,`Rendering notes (${notes.length}): ${notes[0].slice(0,130)}${notes.length>1?' · See source rendering notes':''}`,`fill="#965b00" font-size="${doc.template==='kicad'?Math.min(doc.fontSize*.8,2):doc.fontSize*.8}"`);
-  const worksheet=doc.template==='kicad'?kicadWorksheet():null,frame=worksheet?.frame||`<rect x="6" y="6" width="${size.width-12}" height="${size.height-12}" fill="none" stroke="${doc.accent}" stroke-width="${doc.lineWidth}"/><path d="M 6 ${size.height-28} H ${size.width-6}" stroke="${doc.accent}" stroke-width="${doc.lineWidth}"/>`;
-  const description=doc.template==='kicad'?'KiCad-style worksheet template; custom .kicad_wks files are not interpreted. Raster views / vector dimensions. '+notes.join(' | '):notes.join(' | ');
-  const result=`<svg xmlns="http://www.w3.org/2000/svg" width="${size.width}mm" height="${size.height}mm" viewBox="0 0 ${size.width} ${size.height}"><metadata>${metadata}</metadata><desc>${escape(description)}</desc><rect width="100%" height="100%" fill="white"/><g font-family="Arial, sans-serif" font-size="${doc.fontSize}" fill="#263b49">${frame}${chunks.join('')}${warningText}${worksheet?.footer||footer}</g></svg>`;
-  if(bytes(result)>MAX_SVG)fail('Rendered sheet exceeds 32 MiB.');return result;
- }
- const api={SCHEMA,MAX_BYTES,papers,create,validate,serialize,pageSize,viewTransform,autoDimensions,svg};root.KiCadDraftsmanModel=api;if(typeof module==='object'&&module.exports)module.exports=api;
-})(globalThis);
-
-;
-/* Source-bound workspace search. Repository text is always inert data. */
-((root)=>{
-  'use strict';
-  const Search=root.KiCadProjectSearch||(typeof require==='function'?require('./project-search.js'):null);
-  const Model=root.KiCadDesignModel||(typeof require==='function'?require('./design-model.js'):null);
-  const Diff=root.KiCadDesignDiff||(typeof require==='function'?require('./design-diff.js'):null);
-  const Draftsman=root.KiCadDraftsmanModel||(typeof require==='function'?require('./draftsman-model.js'):null);
-  const MiB=1024*1024;
-  const LIMITS=Object.freeze({drawings:128,drawingBytes:64*MiB,sourceBytes:96*MiB,
-    inventory:20000,reports:12,reportBytes:MiB,reportTotalBytes:4*MiB,drafts:32,draftKeys:256,draftBytes:4*MiB,draftTotalBytes:8*MiB,
-    jsonNodes:12000,records:50000,results:80,scopes:4,debounce:160});
-  const caches=new Map();let nextId=0;
-  const safePath=path=>typeof path==='string'&&path.length<=1000&&!path.startsWith('/')&&
-    !/^[A-Za-z]:/.test(path)&&!/[\\\x00-\x1f\x7f]/.test(path)&&path.split('/').every(p=>p&&p!=='.'&&p!=='..');
-  const drawing=path=>/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i.test(path);
-  const bytes=text=>new TextEncoder().encode(text).byteLength;
-  const text=(value,max=500)=>String(value??'').slice(0,max);
-  const normalizedScope=scope=>({repository:scope?.repository||'',ref:scope?.ref||'',provider:scope?.provider||'github',host:scope?.host||'https://github.com'});
-  const scopeKey=scope=>JSON.stringify(Object.values(normalizedScope(scope)));
-  const reportPath=path=>/\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||(/\.json$/i.test(path)&&/draftsman|simulat|spice|emerge|report|analysis|(?:^|[._/-])(?:erc|drc)(?:[._/-]|$)/i.test(path));
-  const viewFor=path=>/draftsman/i.test(path)?'draftsman':/\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||/simulat|spice|emerge/i.test(path)?'simulation':undefined;
-  function sameScope(source,scope){return source&&scopeKey(source)===scopeKey(scope);}
-  function scopedDrafts(storage,scope){
-    const drafts=[];let total=0;
-    const model=root.KiCadDraftsmanModel||Draftsman;
-    if(!storage||!model?.validate)return drafts;
-    const count=Math.min(Number(storage.length)||0,LIMITS.draftKeys);
-    for(let i=0;i<count&&drafts.length<LIMITS.drafts;i++){
-      try{
-        const key=storage.key(i);if(typeof key!=='string'||!key.startsWith('kivi:draftsman:')||key.length>2400)continue;
-        const identity=JSON.parse(key.slice('kivi:draftsman:'.length));
-        if(!Array.isArray(identity)||identity.length!==6||identity.some(v=>typeof v!=='string')||!safePath(identity[4])||!drawing(identity[4])||!/^[a-f0-9]{64}$/.test(identity[5]))continue;
-        const source={provider:identity[0],host:identity[1],repository:identity[2],ref:identity[3],file:identity[4]};
-        // Inspect the scoped key before reading a document from browser storage.
-        if(!sameScope(source,scope))continue;
-        const raw=storage.getItem(key);if(typeof raw!=='string'||raw.length>LIMITS.draftBytes)continue;
-        const size=bytes(raw);if(size>LIMITS.draftBytes||size+total>LIMITS.draftTotalBytes)continue;total+=size;
-        const document=model.validate(raw);if(!sameScope(document.source,scope))continue;
-        drafts.push({source,document,label:document.title||'Local Draftsman draft'});
-      }catch{/* Invalid or inaccessible storage records do not affect project search. */}
-    }
-    return drafts;
-  }
-  function warningsOf(value){return (Array.isArray(value?.warnings)?value.warnings:[]).slice(0,40).map(w=>text(w,600));}
-  function jsonFields(value,warnings){
-    const fields=[],stack=[['',value]];let visited=0;
-    while(stack.length&&visited++<LIMITS.jsonNodes){
-      const [key,item]=stack.pop();
-      if(item&&typeof item==='object'){
-        const entries=Object.entries(item);if(entries.length>LIMITS.jsonNodes)warnings.add('Large JSON collections are only partially indexed.');
-        for(let i=Math.min(entries.length,LIMITS.jsonNodes)-1;i>=0;i--)stack.push([text(key?key+'.'+entries[i][0]:entries[i][0],300),entries[i][1]]);
-      }else if(item!==undefined&&item!==null)fields.push([key||'value',text(item,4096)]);
-    }
-    if(stack.length)warnings.add('Saved JSON search reached its node budget; remaining values are omitted.');
-    return fields;
-  }
-  function buildRecords(input={},dependencies={}){
-    const search=dependencies.search||Search,model=dependencies.model||Model,warnings=new Set(warningsOf(input));
-    const records=[],objects=[];let sourceBytes=0;
-    const add=(result,properties={},object=null)=>{
-      if(records.length>=LIMITS.records){warnings.add('Workspace search reached its 50000-record budget.');return;}
-      const id='workspace:'+records.length;
-      const entry=object?{...object,id}:
-        {id,path:result.path,kind:result.kind,label:result.label,properties:{...properties,path:result.path}};
-      entry.workspaceResult=result;objects.push(entry);records.push(result);
-    };
-    const files=[],drawingPaths=new Set();
-    for(const file of (input.files||[]).slice(0,LIMITS.drawings)){
-      if(!safePath(file?.path)||!drawing(file.path)||typeof file.content!=='string')continue;
-      if(drawingPaths.has(file.path)){warnings.add(file.path+': duplicate drawing source omitted.');continue;}drawingPaths.add(file.path);
-      if(file.content.length>LIMITS.drawingBytes){warnings.add(file.path+': drawing exceeds 64 MiB and was omitted.');continue;}
-      const size=bytes(file.content);
-      if(size>LIMITS.drawingBytes){warnings.add(file.path+': drawing exceeds 64 MiB and was omitted.');continue;}
-      if(sourceBytes+size>LIMITS.sourceBytes){warnings.add('Drawing search reached its 96 MiB source budget.');break;}
-      sourceBytes+=size;files.push(file);
-    }
-    if((input.files||[]).length>LIMITS.drawings||input.totalDrawings>files.length)warnings.add(`Indexed ${files.length} of ${input.totalDrawings??input.files.length} drawings (maximum 128, 64 MiB each, 96 MiB total).`);
-    let sheets=[];const netTables=new Map();
-    for(const file of files.filter(f=>/\.(?:kicad_pcb|pcbdoc)$/i.test(f.path)&&/\(net\s+\d+\s+"/.test(f.content))){
-      try{
-        const ast=(dependencies.diff||Diff).parse(file.content),table=new Map();
-        for(const form of ast){if(Array.isArray(form)&&form[0]==='net'&&typeof form[2]?.quoted==='string')table.set(String(form[1]),form[2].quoted);}
-        netTables.set(file.path,table);
-      }catch{/* The design-model path reports malformed drawings below. */}
-    }
-    function addDesign(built){
-        sheets.push(...(built.sheets||[]));
-        for(const warning of warningsOf(built))warnings.add(warning);
-        for(const object of built.objects||[]){
-          const properties={...object.properties},savedNet=netTables.get(object.path)?.get(String(properties.Net));
-          if(savedNet!==undefined)properties.Net=savedNet;
-          if(['label','global_label','hierarchical_label'].includes(object.kind)&&typeof properties.Text==='string')properties.Net=properties.Text;
-          const result={kind:'object',id:object.id,path:object.path,label:text(object.label||object.reference||object.kind),
-            detail:text([object.kind,object.properties?.Value].filter(Boolean).join(' · ')),position:object.position,
-            uuid:object.uuid,reference:object.reference,objectKind:object.kind};
-          if(typeof properties.Net==='string'&&properties.Net)result.netName=properties.Net;
-          if(object.kind==='footprint'&&/\.(?:kicad_pcb|pcbdoc)$/i.test(object.path))result.canShow3D=true;
-          add(result,{}, {...object,properties});
-        }
-    }
-    if(files.length){
-      try{addDesign(model.buildProject(files));}
-      catch(error){
-        warnings.add('Some drawing content could not be indexed: '+text(error.message));
-        // A damaged sheet must not hide the valid drawings in the same project.
-        for(const file of files){try{addDesign(model.buildProject([file]));}catch(failure){warnings.add(file.path+': '+text(failure.message));}}
-      }
-    }
-    const inventory=Array.isArray(input.inventory)?input.inventory:[];
-    const seen=new Set();
-    for(const item of [...inventory.slice(0,LIMITS.inventory),...files,...(input.settings||[])]){
-      const path=typeof item==='string'?item:item?.path;if(!safePath(path)||seen.has(path))continue;seen.add(path);
-      add({kind:'file',path,label:path.split('/').at(-1),detail:path,view:viewFor(path)},{filename:path});
-    }
-    if(inventory.length>LIMITS.inventory)warnings.add('File-name search is limited to the first 20000 inventory entries.');
-    let reportBytes=0,reportCount=0;
-    for(const file of [...(input.settings||[]).slice(0,8),...(input.reports||[]).slice(0,LIMITS.reports)]){
-      if(!safePath(file?.path)||typeof file.content!=='string')continue;
-      if(file.content.length>LIMITS.reportBytes){warnings.add(file.path+': saved text exceeds 1 MiB and was omitted.');continue;}
-      const size=bytes(file.content);if(size>LIMITS.reportBytes||reportBytes+size>LIMITS.reportTotalBytes){warnings.add('Saved report text reached its 1 MiB per file / 4 MiB total budget.');continue;}
-      reportBytes+=size;reportCount++;
-      if(file.content.includes('\0')){warnings.add(file.path+': binary output is indexed by file name only.');continue;}
-      const base={kind:'report',path:file.path,label:file.path.split('/').at(-1),view:viewFor(file.path)};
-      if(/\.(json|kicad_pro|wbk)$/i.test(file.path)){
-        try{
-          let parsed=JSON.parse(file.content),record=base;
-          const draftsman=root.KiCadDraftsmanModel||Draftsman;
-          if(parsed?.schema==='pocket-kivi-draftsman/v1'){
-            try{
-              if(!draftsman?.validate)throw Error('Draftsman validation is unavailable.');
-              const document=draftsman.validate(parsed);
-              if(!sameScope(document.source,input.scope))throw Error('Document belongs to another source revision.');
-              const references=[...new Set([...(document.pages||[]).flatMap(page=>page.items.filter(item=>item.type==='view').map(item=>item.file)),...Object.keys(document.source.hashes||{})])].filter(path=>safePath(path)&&/\.(?:kicad_pcb|pcbdoc)$/i.test(path));
-              const sourceFile=references.length===1?references[0]:references.includes(input.scope?.file)?input.scope.file:undefined;
-              record={...base,kind:'draft',label:document.title||base.label,view:'draftsman',document,sourceFile};
-              parsed=Object.fromEntries(Object.entries(document).filter(([key])=>key!=='source'));
-            }catch(error){warnings.add(file.path+': '+text(error.message)+' Indexed as inert saved JSON.');}
-          }
-          for(const [key,value]of jsonFields(parsed,warnings))add({...record,detail:text(key+': '+value,240)},{[key]:value,content:key+' '+value});
-          continue;
-        }catch{warnings.add(file.path+': not valid saved JSON; bounded plain text was indexed.');}
-      }
-      // Overlap preserves phrases spanning a chunk boundary without loading HTML.
-      for(let at=0;at<file.content.length;at+=3968){const content=file.content.slice(at,at+4096);add({...base,detail:text(content,240)},{content});}
-    }
-    let draftBytes=0;
-    for(const draft of (input.drafts||[]).slice(0,LIMITS.drafts)){
-      if(!sameScope(draft?.source,input.scope)||!safePath(draft.source.file))continue;
-      let document=draft.document;
-      try{
-        if(typeof document==='string'){if(document.length>LIMITS.draftBytes||bytes(document)>LIMITS.draftBytes)throw Error();document=JSON.parse(document);}
-        if(!document||typeof document!=='object')continue;
-        const serialized=JSON.stringify(document),size=bytes(serialized);if(serialized.length>LIMITS.draftBytes||size>LIMITS.draftBytes||size+draftBytes>LIMITS.draftTotalBytes)throw Error();draftBytes+=size;
-        const content=Object.fromEntries(Object.entries(document).filter(([key])=>key!=='source'));
-        const fields=jsonFields(content,warnings),result={kind:'draft',path:draft.source.file,label:text(draft.label||'Local Draftsman draft'),detail:'Saved locally · '+draft.source.file,view:'draftsman',document};
-        // Never index the draft envelope/source; only its explicitly scoped document.
-        for(const [key,value]of fields)add({...result,detail:text(key+': '+value,240)},{[key]:value,content:key+' '+value});
-        if(!fields.length)add(result,{content:result.label});
-      }catch{warnings.add('An oversized or invalid local Draftsman draft was omitted.');}
-    }
-    if((input.drafts||[]).length>LIMITS.drafts)warnings.add('Only the first 32 supplied local drafts are indexed.');
-    const index=search.createIndex(objects,{sheets});for(const warning of index.warnings||[])warnings.add(warning);
-    warnings.add('Coverage: saved drawings, file names, project settings, bounded simulation/report text and supplied local Draftsman drafts. Binary/3D model contents and unsaved edits are not indexed.');
-    return {records,index,warnings:[...warnings],snapshotRef:input.snapshotRef,drawings:files.length,reportCount};
-  }
-  function toolResults(query){
-    const key=String(query||'').trim().toLowerCase().replace(/^>\s*/,'').replace(/[-_]+/g,' ').replace(/\s+/g,' ');
-    return ['sheet tree','sheet browser','sheet navigator','show sheet tree','open sheet tree','minimap','mini map','sheet map'].includes(key)?[{kind:'command',action:'sheet-tree',label:'Show sheet browser',detail:'Reopen the floating schematic sheet tree',path:''}]:[];
-  }
-  function searchRecords(index,query,options={}){
-    const result=(options.search||Search).search(index.index,query,{limit:LIMITS.results*4,preferredPath:options.preferredPath}),seen=new Set(),results=[];
-    for(const match of result.results){
-      const record=match.object.workspaceResult,key=JSON.stringify([record.kind,record.path,record.id||record.uuid||record.reference||record.label]);
-      if(seen.has(key))continue;
-      seen.add(key);
-      const snippets=[...new Set((match.snippets||[]).map(item=>item.text).filter(value=>value!==record.label))];
-      results.push({...record,query,detail:snippets.join(' · ').slice(0,240)||record.detail});
-      if(results.length===(options.limit||LIMITS.results))break;
-    }
-    return {...result,results,total:results.length,truncated:result.truncated||seen.size>=LIMITS.results,warnings:index.warnings};
-  }
-  async function read(request,type,extra){
-    const reply=await request(type,extra);
-    if(reply?.ok===false)throw Error(reply.error||'Project read failed.');
-    return reply?.ok===true?reply.result:reply;
-  }
-  async function loadReports(options,scope,inventory,snapshotRef){
-    const warnings=[];
-    const reports=[];let total=0,attempted=0;
-    for(const item of (inventory.files||[]).slice(0,LIMITS.inventory)){
-      const path=typeof item==='string'?item:item?.path;
-      if(!safePath(path)||!reportPath(path)&&!(options.project&&/\.(?:kicad_pro|pro|prjpcb)$/i.test(path)))continue;
-      if(attempted>=LIMITS.reports){warnings.push('Saved report content is limited to 12 eligible files.');break;}
-      if(Number.isFinite(item.size)&&(item.size>LIMITS.reportBytes||item.size+total>LIMITS.reportTotalBytes)){warnings.push(path+': report exceeds the saved-text byte budget.');continue;}
-      attempted++;
-      try{
-        const file=await read(options.request,'project-file',{...scope,ref:snapshotRef,file:path});
-        if(typeof file?.content!=='string')throw Error('Saved text unavailable.');
-        if(file.path&&file.path!==path)throw Error('Saved file path did not match.');
-        if(file.snapshotRef&&file.snapshotRef!==snapshotRef)throw Error('Saved file revision did not match the project snapshot.');
-        if(file.content.length>LIMITS.reportBytes)throw Error('Saved text exceeds 1 MiB.');
-        const size=bytes(file.content);if(size>LIMITS.reportBytes||size+total>LIMITS.reportTotalBytes)throw Error('Saved report text exceeds 1 MiB per file / 4 MiB total.');
-        total+=size;reports.push({path,content:file.content});
-      }catch(error){warnings.push(path+': '+text(error.message));}
-    }
-    return {reports,warnings};
-  }
-  const projectStem=path=>path.replace(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|prjpcb|schdoc|pcbdoc)$/i,'');
-  const folder=path=>path.split('/').slice(0,-1).join('/');
-  function relatedInventory(inventory,paths,anchors){
-    const supported=/\.(?:kicad_pro|pro|prjpcb|wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl|kicad_wks|kicad_dru|kicad_sym|kicad_mod|step|stp|wrl|glb|svg|png|bmp|jpe?g)$/i;
-    const entries=inventory.slice(0,LIMITS.inventory);
-    const valid=entries.filter(item=>safePath(item?.path));
-    const projectFile=/\.(?:kicad_pro|pro|prjpcb)$/i;
-    const stems=new Set(anchors.map(projectStem));
-    const ownDirectories=new Set(),otherProjects=new Map();
-    for(const {path}of valid){
-      if(!projectFile.test(path))continue;
-      const directory=folder(path),stem=projectStem(path);
-      if(stems.has(stem))ownDirectories.add(directory);
-      else{
-        if(!otherProjects.has(directory))otherProjects.set(directory,[]);
-        otherProjects.get(directory).push(stem);
-      }
-    }
-    const namedFor=(path,stem)=>['.','-','_'].some(separator=>path.startsWith(stem+separator));
-    return valid.filter(item=>{
-      const path=item.path;
-      if(paths.has(path))return true;
-      if(!supported.test(path))return false;
-      if(projectFile.test(path))return stems.has(projectStem(path));
-      const directory=folder(path);
-      const namedStem=[...stems].find(stem=>directory===folder(stem)&&namedFor(path,stem));
-      if(namedStem)return !otherProjects.get(directory)?.some(stem=>stem.length>namedStem.length&&namedFor(path,stem));
-      // Shared folders have no implicit ownership. A nested project ends its parent's scope.
-      const parts=path.split('/').slice(0,-1);
-      while(parts.length||ownDirectories.has('')){
-        const current=parts.join('/');
-        if(otherProjects.has(current))return false;
-        if(ownDirectories.has(current)){
-          if(current===directory)return true;
-          const relative=path.slice(current?current.length+1:0);
-          return /^(?:analysis|reports?|results?|simulations?|models?|fabrication|gerbers?|manufacturing)\//i.test(relative);
-        }
-        if(!parts.length)break;
-        parts.pop();
-      }
-      return false;
-    });
-  }
-  function scopedProject(options,build){
-    const {scope,project}=options,snapshotRef=scope.ref,entry=scope.file,anchor=projectStem(entry);
-    const inputs=new Map(),warnings=[];
-    const loadDrawing=path=>{
-      if(!inputs.has(path))inputs.set(path,Promise.resolve().then(()=>project.loadDrawing(path)).then(files=>{
-        if(!Array.isArray(files)||!files.some(file=>file.path===path))throw Error('Saved drawing unavailable: '+path);
-        const rootPath=!/\.(?:kicad_pcb|pcbdoc)$/i.test(path)?root.KiCadBrowserData?.rootSheetPath(files,path)||path:path;
-        return {path,rootPath,files};
-      }));
-      return inputs.get(path);
-    };
-    const primary=drawing(entry)?[entry]:/\.prjpcb$/i.test(entry)?[anchor+'.SchDoc',anchor+'.schdoc',anchor+'.PcbDoc',anchor+'.pcbdoc']:[anchor+(/\.pro$/i.test(entry)?'.sch':'.kicad_sch'),anchor+'.kicad_pcb'];
-    const first=Promise.any(primary.map(loadDrawing));
-    const paths=new Set(),anchors=new Set([entry]);
-    const buildDrawing=({rootPath,files})=>{
-      anchors.add(rootPath);
-      const fresh=files.filter(file=>safePath(file.path)&&drawing(file.path)&&!paths.has(file.path));
-      for(const file of fresh)paths.add(file.path);
-      return build({files:fresh,inventory:fresh.map(file=>({path:file.path})),scope,snapshotRef,warnings:fresh.map(file=>file.discoveryWarning).filter(Boolean)});
-    };
-    const merge=(a,b)=>({...a,records:[...a.records,...b.records].slice(0,LIMITS.records),index:{...a.index,entries:[...a.index.entries,...b.index.entries].slice(0,LIMITS.records)},
-      warnings:[...new Set([...a.warnings,...b.warnings])],drawings:a.drawings+b.drawings,reportCount:a.reportCount+b.reportCount});
-    const source={pending:true};
-    source.core=first.then(buildDrawing,()=>build({scope,snapshotRef,inventory:[{path:entry}],warnings:['Saved drawings are unavailable for this project.']}));
-    const drawings=first.then(async selected=>{
-      const stem=projectStem(selected.rootPath),altium=/\.(?:schdoc|pcbdoc)$/i.test(selected.path),other=/\.(?:kicad_pcb|pcbdoc)$/i.test(selected.path)?stem+(altium?'.SchDoc':'.kicad_sch'):stem+(altium?'.PcbDoc':'.kicad_pcb');
-      const requested=[...new Set([...primary,other,...(project.openDrawings||[])])].filter(path=>safePath(path)&&drawing(path)&&path!==selected.path);
-      const companions=await Promise.allSettled(requested.map(loadDrawing));
-      let indexed=await source.core;
-      for(const result of companions)if(result.status==='fulfilled')indexed=merge(indexed,await buildDrawing(result.value));
-      return indexed;
-    },()=>source.core);
-    source.stages=[drawings];
-    // Supplemental file discovery never holds up drawing results.
-    const listing=first.catch(()=>null).then(()=>project.loadInventory?.()).catch(error=>{
-      warnings.push('Related file listing unavailable: '+text(error.message));return null;
-    });
-    source.complete=Promise.all([drawings,listing]).then(async([indexed,inventory])=>{
-      if(inventory?.snapshotRef&&String(inventory.snapshotRef).toLowerCase()!==snapshotRef.toLowerCase()){
-        warnings.push('Related file listing revision did not match the open project.');inventory=null;
-      }
-      const entries=relatedInventory(inventory?.files||[],paths,[...anchors]).filter(item=>!paths.has(item.path));
-      const settings=entries.filter(item=>/\.(?:kicad_pro|pro|prjpcb)$/i.test(item.path));
-      const extra=await loadReports(options,scope,{files:[...settings,...entries.filter(item=>reportPath(item.path))]},snapshotRef);
-      return merge(indexed,await build({scope,snapshotRef,inventory:entries,reports:extra.reports,warnings:[...warnings,...extra.warnings]}));
-    }).finally(()=>{source.pending=false;});
-    for(const stage of [source.core,drawings])stage.catch(()=>{});
-    return source;
-  }
-  async function load(options){
-    const build=(source)=>root.KiCadLoading?.run&&!options.dependencies?
-      root.KiCadLoading.run('workspace-search',source,()=>buildRecords(source)):
-      Promise.resolve().then(()=>buildRecords(source,options.dependencies));
-    if(options.project)return scopedProject(options,build);
-    const scope={...options.scope},warnings=[];let saved={},inventory={};
-    const checkSnapshot=(value,expected)=>{if(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(expected||'')&&value?.snapshotRef&&String(value.snapshotRef).toLowerCase()!==expected.toLowerCase())throw Error('Project response revision did not match the requested immutable snapshot.');};
-    try{saved=await read(options.request,'project-search-files',scope);if(!Array.isArray(saved?.files))throw Error('Invalid project drawing response.');checkSnapshot(saved,scope.ref);}
-    catch(error){saved={};warnings.push('Drawing content unavailable: '+text(error.message));}
-    let snapshotRef=saved.snapshotRef||scope.ref;
-    try{inventory=Array.isArray(saved.inventory)?{files:saved.inventory,snapshotRef:saved.snapshotRef}:await read(options.request,'project-inventory',{...scope,ref:snapshotRef});if(!Array.isArray(inventory?.files))throw Error('Invalid project inventory.');checkSnapshot(inventory,snapshotRef);}
-    catch(error){inventory={};warnings.push('File inventory unavailable: '+text(error.message));}
-    if(!saved.files&&!inventory.files)throw Error(warnings.join(' '));
-    if(!saved.snapshotRef&&inventory.snapshotRef)snapshotRef=inventory.snapshotRef;
-    const input={...saved,inventory:inventory.files||[],scope,snapshotRef,
-      warnings:[...warnings,...warningsOf(saved),...warningsOf(inventory)]};
-    const core=build(input);
-    const source={core,pending:true};
-    source.complete=Promise.all([core,loadReports(options,scope,inventory,snapshotRef)]).then(async([indexed,extra])=>{
-      if(!extra.reports.length)return {...indexed,warnings:[...indexed.warnings,...extra.warnings]};
-      const supplemental=await build({...extra,scope,snapshotRef});
-      if(!indexed.index.entries.length)return {...supplemental,warnings:[...new Set([...indexed.warnings,...supplemental.warnings])]};
-      return {...indexed,index:{...indexed.index,entries:[...indexed.index.entries,...supplemental.index.entries]},
-        warnings:[...new Set([...indexed.warnings,...supplemental.warnings])],reportCount:supplemental.reportCount};
-    }).finally(()=>{source.pending=false;});
-    return source;
-  }
-  function createController(options){
-    let epoch=0,disposed=false;const cache=options.cache||caches;
-    const directory=String(options.scope?.file||'').split('/').slice(0,-1).join('/');
-    function ensure(){
-      const openDrawings=options.project?.openDrawings?.slice();
-      const key=JSON.stringify([scopeKey(options.scope),options.project?options.scope.file:directory,openDrawings]);
-      if(!cache.has(key)){
-        while(cache.size>=LIMITS.scopes)cache.delete(cache.keys().next().value);
-        const clear=()=>{if(cache.get(key)===promise)cache.delete(key);};
-        const promise=load(options.project?{...options,project:{...options.project,openDrawings}}:options).then(source=>{source.complete.catch(clear);return source;},error=>{clear();throw error;});
-        cache.set(key,promise);
-      }
-      return cache.get(key);
-    }
-    return {
-      preload(){return ensure().then(source=>source.core);},
-      setCompanion(path){
-        if(!options.project||options.project.openDrawings?.[0]===path)return;
-        options.project.openDrawings=path?[path]:[];
-        epoch++;
-        void this.preload().catch(()=>{});
-      },
-      async search(query,onPartial){
-        const ticket=++epoch;if(disposed||!query.trim())return null;const commands=toolResults(query);if(commands.length)return{results:commands,total:commands.length,truncated:false,warnings:[]};
-        const ranking={...options.dependencies,preferredPath:options.activePath?.()||options.scope?.file};
-        let indexed;
-        try{
-          const source=await ensure();
-          if(onPartial&&source.pending){
-            let preceding;
-            for(const stage of [source.core,...(source.stages||[])]){
-              const indexed=await stage;
-              if(disposed||ticket!==epoch)return null;
-              if(source.pending&&indexed!==preceding)onPartial(searchRecords(indexed,query,ranking));
-              preceding=indexed;
-            }
-          }
-          indexed=await source.complete;
-        }catch(error){if(disposed||ticket!==epoch)return null;throw error;}
-        if(disposed||ticket!==epoch)return null;
-        let index=indexed;
-        if(options.getDrafts){
-          // Drafts are re-read on each explicit query; the immutable source load is shared.
-          try{
-            const drafts=await options.getDrafts();if(disposed||ticket!==epoch)return null;
-            const allowed=options.project?new Set(indexed.records.filter(record=>record.kind==='file'&&drawing(record.path)).map(record=>record.path)):null;
-            const localDrafts=allowed?drafts?.filter(draft=>allowed.has(draft.source?.file)):drafts;
-            if(localDrafts?.length){const local=buildRecords({drafts:localDrafts,scope:options.scope},options.dependencies);index={...indexed,index:{...indexed.index,entries:[...indexed.index.entries,...local.index.entries]},warnings:[...new Set([...indexed.warnings,...local.warnings])]};}
-          }catch{index={...indexed,warnings:[...indexed.warnings,'Local Draftsman drafts could not be read.']};}
-        }
-        return searchRecords(index,query,ranking);
-      },
-      cancel(){epoch++;},destroy(){disposed=true;epoch++;}
-    };
-  }
-  function mount(options){
-    const document=options.document||root.document,holder=options.holder||options.host;
-    const make=(tag,value)=>{const node=document.createElement(tag);if(value!==undefined)node.textContent=value;return node;};
-    const host=make('div');host.className='workspace-project-search';
-    const input=make('input');input.type='search';input.placeholder='Search open KiCad project';input.autocomplete='off';input.maxLength=2048;
-    input.setAttribute('aria-label','Search open KiCad project');input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-expanded','false');
-    const popover=make('div');popover.className='workspace-project-search-popup';popover.hidden=true;
-    const status=make('p','Search saved objects, files and simulations. Ctrl+K to focus.');status.className='workspace-search-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-    const list=make('div');list.id='workspace-search-results-'+(++nextId);list.setAttribute('role','listbox');input.setAttribute('aria-controls',list.id);
-    const coverage=make('details'),warnings=make('p');
-    coverage.className='workspace-search-coverage';coverage.hidden=true;
-    warnings.className='workspace-search-warnings';coverage.append(make('summary','Search coverage'),warnings);
-    const syntax=make('details');syntax.className='workspace-search-coverage';
-    syntax.append(make('summary','Search syntax'),make('p',Search.queryHint));
-    popover.append(status,list,syntax,coverage);
-    if(root.KiCadUIIcons)host.append(root.KiCadUIIcons.icon('search'));
-    host.append(input,popover);holder.append(host);
-    const controller=createController(options);if(options.project)void controller.preload().catch(()=>{});let timer=null,epoch=0,rows=[],active=-1,disposed=false;
-    function reveal(){popover.hidden=false;input.setAttribute('aria-expanded','true');}
-    function dismiss(){clearTimeout(timer);epoch++;controller.cancel();popover.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');}
-    async function open(result){
-      dismiss();try{await options.open(result);}catch(error){if(disposed)return;status.textContent='Could not open result: '+text(error.message);reveal();}
-    }
-    function activate(index){
-      active=index;for(let i=0;i<rows.length;i++)rows[i].setAttribute('aria-selected',String(i===active));
-      if(rows[active]){input.setAttribute('aria-activedescendant',rows[active].id);rows[active].scrollIntoView?.({block:'nearest'});}
-    }
-    function render(result,pending=false){
-      const results=result.results.filter(item=>item.kind!=='draft'&&item.view!=='draftsman'&&!/\.kivi-draft\.json$/i.test(item.path||''));
-      const previous=rows[active]?.result;
-      const sameResult=item=>previous&&item.kind===previous.kind&&item.path===previous.path&&
-        (item.uuid||item.id||item.label)===(previous.uuid||previous.id||previous.label);
-      status.textContent=result.error||(
-        `${results.length} result${results.length===1?'':'s'}${pending?' · Indexing related files…':result.truncated?' · More matches available':''}`
-      );
-      warnings.textContent=pending?'':result.warnings.filter(w=>!w.startsWith('Coverage:')).join(' ');
-      coverage.hidden=!warnings.textContent;
-      list.replaceChildren();rows=[];active=-1;input.removeAttribute('aria-activedescendant');
-      for(const [i,item]of results.entries()){
-        const row=make('div');row.className='workspace-search-result';row.id=list.id+'-'+i;row.setAttribute('role','option');row.setAttribute('aria-selected','false');
-        const button=make('button');button.type='button';button.className='workspace-search-open';
-        const matched=item.detail&&item.detail!==item.label?make('small',item.detail):null;
-        const kind=item.objectKind||item.kind;
-        const category=kind.charAt(0).toUpperCase()+kind.slice(1).replaceAll('_',' ');
-        button.append(make('strong',item.label),make('small',item.path?category+' · '+item.path:item.detail));
-        if(item.path&&matched)button.append(matched);
-        button.addEventListener('click',()=>open(item));row.append(button);
-        if(item.canShow3D){const three=make('button','Show in 3D');three.type='button';three.className='workspace-search-3d';three.addEventListener('click',()=>open({...item,view:'3d'}));row.append(three);}
-        row.result=item;list.append(row);rows.push(row);
-      }
-      const selected=results.findIndex(sameResult);
-      if(selected>=0)activate(selected);
-    }
-    async function run(){
-      const query=input.value,ticket=++epoch;if(!query.trim()){dismiss();return;}
-      reveal();status.textContent='Searching saved project…';list.replaceChildren();rows=[];active=-1;
-      try{
-        const result=await controller.search(query,partial=>{if(partial.results.length&&!disposed&&ticket===epoch)render(partial,true);});
-        if(result&&!disposed&&ticket===epoch)render(result);
-      }catch(error){if(!disposed&&ticket===epoch){status.textContent='Search unavailable: '+text(error.message)+'. Type again to retry.';warnings.textContent='';coverage.hidden=true;}}
-    }
-    function onInput(){clearTimeout(timer);epoch++;controller.cancel();rows=[];active=-1;list.replaceChildren();input.removeAttribute('aria-activedescendant');if(!input.value.trim()){dismiss();return;}reveal();status.textContent='Searching saved project…';warnings.textContent='';coverage.hidden=true;timer=setTimeout(run,LIMITS.debounce);}
-    function onKey(event){
-      if(event.key==='Escape'){dismiss();return;}
-      if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();reveal();if(rows.length)activate((active+(event.key==='ArrowDown'?1:active<0?0:-1)+rows.length)%rows.length);return;}
-      if(event.key==='Enter'){event.preventDefault();clearTimeout(timer);const selected=rows[active<0?0:active];if(selected&&!popover.hidden)open(selected.result);else run();}
-    }
-    function onGlobalKey(event){if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&!event.altKey){event.preventDefault();input.focus();input.select?.();reveal();}}
-    function onOutside(event){if(!host.contains(event.target))dismiss();}
-    input.addEventListener('focus',()=>{if(!input.value.trim())reveal();});
-    input.addEventListener('input',onInput);input.addEventListener('keydown',onKey);document.addEventListener('keydown',onGlobalKey);document.addEventListener('pointerdown',onOutside,true);options.host?.addEventListener?.('kicad:outside-dismiss',dismiss);
-    return {input,popover,controller,dismiss,setCompanion(path){dismiss();controller.setCompanion(path);},destroy(){disposed=true;dismiss();controller.destroy();document.removeEventListener('keydown',onGlobalKey);document.removeEventListener('pointerdown',onOutside,true);options.host?.removeEventListener?.('kicad:outside-dismiss',dismiss);host.remove();}};
-  }
-  const api={LIMITS,safePath,toolResults,scopedDrafts,buildRecords,searchRecords,createController,mount};root.KiCadWorkspaceSearch=api;
-  if(typeof module==='object'&&module.exports)module.exports=api;
-})(typeof globalThis==='object'?globalThis:this);
-
-;
 /* Bundled parser worker: no repository requests, credentials or dynamic code. */
 'use strict';
 
+const loadedExtra=new Set();
+const ensureScripts=(...names)=>{const missing=names.filter(n=>!loadedExtra.has(n));if(missing.length){importScripts(...missing);for(const n of missing)loadedExtra.add(n);}};
 onmessage=event=>{
   try{
     const {job,payload}=event.data||{};let result;let transfers=[];
     if(job==='settings'){
+      ensureScripts('project-settings.js');
       postMessage({stage:'Reading saved board settings…'});
       result=KiCadProjectSettings.parse(payload.content,{file:payload.file});
     }else if(job==='workspace-search'){
+      ensureScripts('schematic-renderer.js','project-settings.js','project-search.js','draftsman-model.js','workspace-search.js');
       result=KiCadWorkspaceSearch.buildRecords(payload);
     }else if(job==='drawing'){
       const {files,rootFile,pcb,projectRootFile=rootFile}=payload;
+      if(!pcb)ensureScripts('schematic-renderer.js');
       const phased=pcb&&event.data.previewDrawing===true;
       postMessage({stage:phased?'Reading saved board…':'Indexing saved project objects…'});
       if(phased)KiCadDesignModel.validateProjectPaths(files);
@@ -4931,7 +3137,7 @@ onmessage=event=>{
       const file=files.find(f=>f.path===rootFile);
       if(!file)throw Error('The requested drawing is absent.');
       postMessage({stage:'Building drawing geometry…'});
-      const sheets=files.filter(f=>/\.(kicad_sch|sch|schdoc)$/i.test(f.path));
+      const sheets=files.filter(f=>/\.(kicad_sch|sch|schdoc|dsn|edf)$/i.test(f.path));
       const design=(pcb?KiCadPCBRenderer:KiCadSchematicRenderer).build(KiCadDesignDiff.preparedFile(snapshot,rootFile),rootFile,{packedZones:pcb,textVariables:file.textVariables,sheetNumber:sheets.findIndex(f=>f.path===rootFile)+1,sheetCount:sheets.length,sheetName:'/',...(globalThis.KiCadFileCompatibility?.textContext?.(files,rootFile,{rootFile,parse:(content,file)=>KiCadDesignDiff.preparedFile(snapshot,file.path)})||{})});
       if(design.packedZones)transfers=[...new Set(design.primitives.flatMap(primitive=>primitive.zoneCoordinates?[primitive.zoneCoordinates.buffer]:[]))];
       const rootAst=projectRootFile!==rootFile&&KiCadDesignDiff.preparedFile(snapshot,projectRootFile);
@@ -4945,11 +3151,16 @@ onmessage=event=>{
       postMessage({stage:'Resolving saved connectivity…'});
       const nets=KiCadNetModel.build(files,new Map([[rootFile,design]]),snapshot);
       result={model,rules:[...model._rules],nets};
-      if(phased){
-        // PCB connectivity uses primitive identities, including after geometry ownership has moved.
+      if(pcb&&nets?.nets?.length){
+        // PCB connectivity uses primitive indices for fast structured cloning.
         const indices=new Map(design.primitives.map((primitive,index)=>[primitive,index]));
         for(const net of nets.nets)net.primitives=net.primitives.map(primitive=>indices.get(primitive));
-      }else Object.assign(result,{design,projectFonts});
+      }
+      if(pcb&&!phased&&KiCadPCBRenderer.packPrimitivesForTransfer){
+        const packedBufs=KiCadPCBRenderer.packPrimitivesForTransfer(design);
+        if(packedBufs.length)transfers=transfers.concat(packedBufs);
+      }
+      if(!phased)Object.assign(result,{design,projectFonts});
     }else throw Error('Unknown preparation job.');
     postMessage({ok:true,result},transfers);
   }catch(error){postMessage({ok:false,error:error.message||'KiCad preparation failed.'});}

@@ -12,7 +12,7 @@
  const paletteLabs=Object.fromEntries(Object.entries(paletteStops).map(([name,stops])=>[name,labsFor(stops)]));
  function color(ratio,name='wayricad'){const labs=paletteLabs[checkedPalette(name)];if(!Number.isFinite(ratio))throw Error('Field colour ratio must be finite.');const q=clamp(ratio)*3,i=Math.min(2,Math.floor(q)),t=q-i,[L,a,b]=labs[i].map((v,k)=>v+(labs[i+1][k]-v)*t),l=(L+.3963377774*a+.2158037573*b)**3,m=(L-.1055613458*a-.0638541728*b)**3,s=(L-.0894841775*a-1.291485548*b)**3;return[gamma(4.0767416621*l-3.3077115913*m+.2309699292*s),gamma(-1.2684380046*l+2.6097574011*m-.3413193965*s),gamma(-.0041960863*l-.7034186147*m+1.707614701*s)];}
  const palettes=Object.fromEntries(paletteNames().map(name=>[name,Array.from({length:256},(_,i)=>color(i/255,name))]));
- function prepare(result,layer,metric,paletteName='wayricad'){
+ function prepare(result,layer,metric,paletteName='wayricad',{autoContrast=false}={}){
   const palette=palettes[checkedPalette(paletteName)];
   if(!['voltage','current','density','loss'].includes(metric))throw Error('Unknown field display metric.');
   const step=result.cellSizeMm;if(!Number.isFinite(step)||step<=0||!Array.isArray(result.nodes)||result.nodes.length>150000||result.edges.length>400000)throw Error('Field display exceeds its bounded sample budget.');
@@ -21,11 +21,25 @@
   for(const edge of result.edges){if(edge.kind!=='sheet'||!nodes.has(edge.a)||!nodes.has(edge.b))continue;links.add(pair(edge.a,edge.b));if(metric==='voltage')continue;const v=metric==='density'?Math.abs(edge.currentDensityAm2)/1e6:metric==='loss'?edge.lossW:Math.abs(edge.currentA);if(!Number.isFinite(v)||v<0)throw Error('Field display contains an invalid edge sample.');for(const i of [edge.a,edge.b]){const row=sums.get(i)||[0,0];row[0]+=v;row[1]++;sums.set(i,row);}}
   if(!nodes.size)throw Error('No solved copper samples on this layer.');if(metric!=='voltage')for(const [i,row]of sums)values.set(i,row[0]/row[1]);
   let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity,maximum=0;for(const [i,n]of nodes){minX=Math.min(minX,n.x-step/2);minY=Math.min(minY,n.y-step/2);maxX=Math.max(maxX,n.x+step/2);maxY=Math.max(maxY,n.y+step/2);maximum=Math.max(maximum,values.get(i)||0);}
+  let gammaExp=1;
+  if(autoContrast&&maximum>0&&values.size>=4){
+   const nz=[];for(const v of values.values())if(Number.isFinite(v)&&v>0)nz.push(v);
+   if(nz.length>=4){
+    nz.sort((a,b)=>a-b);
+    const p50=nz[Math.floor(nz.length*.5)],p90=nz[Math.floor(nz.length*.9)];
+    const r50=p50/maximum,r90=p90/maximum;
+    if(r50<.22||r90<.4){
+     const ref=r50>1e-4?r50:Math.max(1e-4,r90);
+     gammaExp=Math.max(.36,Math.min(1,Math.log(.42)/Math.log(Math.min(.42,ref))));
+    }
+   }
+  }
+  const colorRatio=v=>maximum?Math.pow(clamp(v/maximum),gammaExp):0;
   const first=nodes.values().next().value,originX=first.x-(first.gx+.5)*step,originY=first.y-(first.gy+.5)*step;
   // The texture filter is also clipped to exact solved-cell support. A copper
   // mask alone includes unsolved islands of the same net and is insufficient.
   const rows=new Map();for(const [i,n]of nodes){if(!values.has(i))continue;if(!Number.isSafeInteger(n.gx)||!Number.isSafeInteger(n.gy))throw Error('Invalid field grid coordinates.');if(!rows.has(n.gy))rows.set(n.gy,[]);rows.get(n.gy).push(n.gx);}
-  const support=[],edgeSupport=[];for(const [gy,xs]of [...rows].sort((a,b)=>a[0]-b[0])){xs.sort((a,b)=>a-b);let start=xs[0],end=start;const add=()=>{if(support.length>=MAX_SUPPORT_RUNS)throw Error('Solved-cell support exceeds its display budget.');const rx=originX+start*step,ry=originY+gy*step,rw=(end-start+1)*step;support.push({x:rx,y:ry,width:rw,height:step});const padL=unsolved.has(key(start-1,gy))?0:step*.65,padR=unsolved.has(key(end+1,gy))?0:step*.65;let padT=step*.65,padB=step*.65;for(let gx=start;gx<=end;gx++){if(unsolved.has(key(gx,gy-1)))padT=0;if(unsolved.has(key(gx,gy+1)))padB=0;}edgeSupport.push({x:rx-padL,y:ry-padT,width:rw+padL+padR,height:step+padT+padB});};for(let i=1;i<xs.length;i++){if(xs[i]<=end+1)end=Math.max(end,xs[i]);else{add();start=end=xs[i];}}add();}
+  const support=[],edgeSupport=[];for(const [gy,xs]of [...rows].sort((a,b)=>a[0]-b[0])){xs.sort((a,b)=>a-b);let start=xs[0],end=start;const add=()=>{if(support.length>=MAX_SUPPORT_RUNS)throw Error('Solved-cell support exceeds its display budget.');const rx=originX+start*step,ry=originY+gy*step,rw=(end-start+1)*step;support.push({x:rx,y:ry,width:rw,height:step});const padL=unsolved.has(key(start-1,gy))?0:step*1.15,padR=unsolved.has(key(end+1,gy))?0:step*1.15;let padT=step*1.15,padB=step*1.15;for(let gx=start;gx<=end;gx++){if(unsolved.has(key(gx,gy-1)))padT=0;if(unsolved.has(key(gx,gy+1)))padB=0;}edgeSupport.push({x:rx-padL,y:ry-padT,width:rw+padL+padR,height:step+padT+padB});};for(let i=1;i<xs.length;i++){if(xs[i]<=end+1)end=Math.max(end,xs[i]);else{add();start=end=xs[i];}}add();}
   if(!support.length)throw Error('No solved sheet samples for this field metric.');
   function sample(x,y){const ux=(x-originX)/step-.5,uy=(y-originY)/step-.5,gx=Math.floor(ux),gy=Math.floor(uy),fx=ux-gx,fy=uy-gy,ids=[grid.get(key(gx,gy)),grid.get(key(gx+1,gy)),grid.get(key(gx,gy+1)),grid.get(key(gx+1,gy+1))];
    if(ids.every(i=>values.has(i))&&[[0,1],[0,2],[1,3],[2,3]].every(([a,b])=>links.has(pair(ids[a],ids[b]))))return(1-fy)*((1-fx)*values.get(ids[0])+fx*values.get(ids[1]))+fy*((1-fx)*values.get(ids[2])+fx*values.get(ids[3]));
@@ -36,8 +50,8 @@
    return weighted/weight;
   }
   const wantedX=4*(maxX-minX)/step,wantedY=4*(maxY-minY)/step,scale=Math.min(1,1024/Math.max(wantedX,wantedY)),width=Math.max(8,Math.min(1024,Math.ceil(wantedX*scale))),height=Math.max(8,Math.min(1024,Math.ceil(wantedY*scale)));if(width*height>MAX_PIXELS)throw Error('Field texture pixel budget exceeded.');
-  const rgba=new Uint8ClampedArray(width*height*4);for(let py=0;py<height;py++)for(let px=0;px<width;px++){const v=sample(minX+(px+.5)/width*(maxX-minX),minY+(py+.5)/height*(maxY-minY));if(v===null)continue;const at=(py*width+px)*4,rgb=palette[Math.round(clamp(maximum?v/maximum:0)*255)];rgba[at]=rgb[0];rgba[at+1]=rgb[1];rgba[at+2]=rgb[2];rgba[at+3]=225;}
-  return{bounds:{minX,minY,maxX,maxY},support,edgeSupport,unsolved,step,originX,originY,width,height,rgba,maximum,sample,description:metric==='voltage'?'Interpolated solved voltage drop':'Interpolated mean incident |edge| '+({current:'current',density:'current density',loss:'loss'}[metric]||'value')};
+  const rgba=new Uint8ClampedArray(width*height*4);for(let py=0;py<height;py++)for(let px=0;px<width;px++){const v=sample(minX+(px+.5)/width*(maxX-minX),minY+(py+.5)/height*(maxY-minY));if(v===null)continue;const at=(py*width+px)*4,rgb=palette[Math.round(colorRatio(v)*255)];rgba[at]=rgb[0];rgba[at+1]=rgb[1];rgba[at+2]=rgb[2];rgba[at+3]=225;}
+  return{bounds:{minX,minY,maxX,maxY},support,edgeSupport,unsolved,step,originX,originY,width,height,rgba,maximum,gammaExp,colorRatio,sample,description:metric==='voltage'?'Interpolated solved voltage drop':'Interpolated mean incident |edge| '+({current:'current',density:'current density',loss:'loss'}[metric]||'value')};
  }
  function maskGeometry(primitives,net,layer,bounds){
   if(!Array.isArray(primitives)||primitives.length>250000)throw Error('Saved copper mask exceeds its primitive budget.');
@@ -58,7 +72,7 @@
   const w=field.width,h=field.height,data=new Uint8ClampedArray(field.rgba);
   const {minX,minY,maxX,maxY}=field.bounds,step=field.step,unsolved=field.unsolved;
   const pxPerCell=Math.max(w/(maxX-minX),h/(maxY-minY))*step;
-  const passes=Math.max(2,Math.min(6,Math.ceil(pxPerCell*.75)));
+  const passes=Math.max(4,Math.min(16,Math.ceil(pxPerCell*1.4)));
   const isUnsolved=(px,py)=>{if(!unsolved?.size)return false;const x=minX+(px+.5)/w*(maxX-minX),y=minY+(py+.5)/h*(maxY-minY);return unsolved.has(Math.floor((x-field.originX)/step)+':'+Math.floor((y-field.originY)/step));};
   let cur=data,next=new Uint8ClampedArray(data);
   for(let pass=0;pass<passes;pass++){
@@ -112,7 +126,18 @@
    if(item.shape==='line')return p.points.some((a,i)=>{if(!i)return false;spend();return distance(q,p.points[i-1],a)<=p.width/2;});
    let inside=false;for(let i=0,j=p.points.length-1;i<p.points.length;j=i++){spend();const a=p.points[i],b=p.points[j];if((a.y>q.y)!==(b.y>q.y)&&q.x<(b.x-a.x)*(q.y-a.y)/(b.y-a.y)+a.x)inside=!inside;}return inside;};
   const edgeTouches=(a,b,box)=>{let lo=0,hi=1,dx=b.x-a.x,dy=b.y-a.y;for(const [p,q]of [[-dx,a.x-box[0]],[dx,box[2]-a.x],[-dy,a.y-box[1]],[dy,box[3]-a.y]]){if(!p){if(q<0)return false;continue;}const t=q/p;if(p<0)lo=Math.max(lo,t);else hi=Math.min(hi,t);if(lo>hi)return false;}return true;};
-  return corners=>{
+  const pointOnCopper=q=>{
+   let inside=false;stamp++;
+   const b=bucket(q.x);
+   for(const index of bins[b]){if(seen[index]===stamp)continue;seen[index]=stamp;
+    spend();
+    const item=items[index];if(q.x<item.box[0]||q.x>item.box[2]||q.y<item.box[1]||q.y>item.box[3])continue;
+    if(item.hole&&contains(item,q))return false;
+    if(!item.hole&&!inside&&contains(item,q))inside=true;
+   }
+   return inside;
+  };
+  const guard=corners=>{
    const xs=corners.map(p=>p.x),ys=corners.map(p=>p.y),cell=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
    let covering=false;stamp++;
    for(let b=bucket(cell[0]);b<=bucket(cell[2]);b++)for(const index of bins[b]){if(seen[index]===stamp)continue;seen[index]=stamp;
@@ -124,21 +149,47 @@
    }
    return covering;
   };
+  guard.pointOnCopper=pointOnCopper;
+  return guard;
  }
- // Conservative display cells: all corners and edge midpoints must remain on
- // validated copper. Partial boundary cells are omitted, never painted over holes.
- function surface(result,layer,metric,contains,primitives,net,paletteName='wayricad'){
-  const field=prepare(result,layer,metric,paletteName),points=[],triangles=[],values=[],colors=[],half=result.cellSizeMm*.499;
+ // Conservative display cells by default; when clipBoundary is enabled, partial
+ // boundary cells are clipped onto the exact copper perimeter while respecting holes.
+ function surface(result,layer,metric,contains,primitives,net,paletteName='wayricad',{autoContrast=false,clipBoundary=false}={}){
+  const field=prepare(result,layer,metric,paletteName,{autoContrast}),points=[],triangles=[],values=[],colors=[],half=result.cellSizeMm*.499;
   const wholeCell=surfaceGuard(primitives,net,layer,field.bounds);
+  const onCopper=p=>contains(p)&&wholeCell.pointOnCopper(p);
   for(const n of result.nodes){if(n.layer!==layer||!Number.isFinite(n.voltageV))continue;
    const corners=[[-half,-half],[half,-half],[half,half],[-half,half]].map(([x,y])=>({x:n.x+x,y:n.y+y,layer}));
-   if(!corners.every(contains)||!corners.every((p,i)=>contains({x:(p.x+corners[(i+1)%4].x)/2,y:(p.y+corners[(i+1)%4].y)/2,layer}))||!wholeCell(corners))continue;
-   const samples=corners.map(p=>field.sample(p.x,p.y));if(samples.some(v=>v===null||!Number.isFinite(v)))continue;
-   const start=points.length;for(let i=0;i<4;i++){points.push([corners[i].x,corners[i].y,0]);values.push(samples[i]);colors.push(color(field.maximum?samples[i]/field.maximum:0,paletteName));}triangles.push([start,start+1,start+2],[start,start+2,start+3]);
+   const fullOk=corners.every(contains)&&corners.every((p,i)=>contains({x:(p.x+corners[(i+1)%4].x)/2,y:(p.y+corners[(i+1)%4].y)/2,layer}))&&wholeCell(corners);
+   if(fullOk){
+    const samples=corners.map(p=>field.sample(p.x,p.y));if(samples.some(v=>v===null||!Number.isFinite(v)))continue;
+    const start=points.length;for(let i=0;i<4;i++){points.push([corners[i].x,corners[i].y,0]);values.push(samples[i]);colors.push(color(field.colorRatio(samples[i]),paletteName));}triangles.push([start,start+1,start+2],[start,start+2,start+3]);
+   }else if(clipBoundary){
+    const center={x:n.x,y:n.y,layer};
+    if(!onCopper(center))continue;
+    const cVal=field.sample(center.x,center.y);if(cVal===null||!Number.isFinite(cVal))continue;
+    const clipped=corners.map(p=>{
+     if(onCopper(p))return p;
+     let lo=0,hi=1;
+     for(let k=0;k<5;k++){const mid=(lo+hi)*.5;if(onCopper({x:center.x+(p.x-center.x)*mid,y:center.y+(p.y-center.y)*mid,layer}))lo=mid;else hi=mid;}
+     return {x:center.x+(p.x-center.x)*lo,y:center.y+(p.y-center.y)*lo,layer};
+    });
+    const cIdx=points.length;points.push([center.x,center.y,0]);values.push(cVal);colors.push(color(field.colorRatio(cVal),paletteName));
+    const ringIdx=clipped.map(p=>{
+     const v=field.sample(p.x,p.y);const sv=v!==null&&Number.isFinite(v)?v:cVal;
+     const idx=points.length;points.push([p.x,p.y,0]);values.push(sv);colors.push(color(field.colorRatio(sv),paletteName));
+     return idx;
+    });
+    for(let i=0;i<4;i++){
+     const a=clipped[i],b=clipped[(i+1)%4];
+     const mid={x:(a.x+b.x)*.5,y:(a.y+b.y)*.5,layer},triC={x:(center.x+a.x+b.x)/3,y:(center.y+a.y+b.y)/3,layer};
+     if(onCopper(mid)&&onCopper(triC))triangles.push([cIdx,ringIdx[i],ringIdx[(i+1)%4]]);
+    }
+   }
    if(triangles.length>=200000)throw Error('3D field exceeds its display budget.');
   }
   if(!triangles.length)throw Error('No complete solved copper cells on this layer. Use Layout for boundary-clipped results.');
-  return{points,triangles,values,colors,range:[0,field.maximum],palette:paletteName,nodal:true,layer,zKnown:false,description:field.description,maximum:field.maximum};
+  return{points,triangles,values,colors,range:[0,field.maximum],palette:paletteName,nodal:true,layer,zKnown:false,description:field.description,maximum:field.maximum,gammaExp:field.gammaExp};
  }
  const API={color,paletteNames,prepare,maskGeometry,texture,surface,surfaceGuard};root.KiCadFastPIField=API;if(typeof module==='object'&&module.exports)module.exports=API;
 })(globalThis);

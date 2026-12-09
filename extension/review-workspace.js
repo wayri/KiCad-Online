@@ -1103,7 +1103,7 @@
     }
     categoryTabs.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();event.stopPropagation();const types=[...categoryButtons.keys()],at=types.indexOf(commentCategory),type=event.key==='Home'?types[0]:event.key==='End'?types.at(-1):types[(at+(event.key==='ArrowLeft'?-1:1)+types.length)%types.length];navigateComments({page:'catalog',category:type});categoryButtons.get(type).focus();});
     const commentTabs=make("div");commentTabs.className="comment-subtabs";commentTabs.setAttribute("role","tablist");commentTabs.setAttribute("aria-label","Comments");
-    const addTab=button("Add comment",()=>{showCommentTab("add");if(!editor)editComment();}),viewTab=button("View comments",()=>showCommentTab("view"));
+    const addTab=button("Add comment",()=>{showCommentTab("add");if(!editor)editComment(null,null,{forceNewThread:true});}),viewTab=button("View comments",()=>showCommentTab("view"));
     const addPane=make("section"),viewPane=make("section");addPane.id="addCommentPane";viewPane.id="viewCommentsPane";
     for(const [tab,id,pane]of [[addTab,"addCommentTab",addPane],[viewTab,"viewCommentsTab",viewPane]]){tab.id=id;tab.setAttribute("role","tab");tab.setAttribute("aria-controls",pane.id);pane.setAttribute("role","tabpanel");pane.setAttribute("aria-labelledby",id);commentTabs.append(tab);}
     const commentTools=make("div");commentTools.className="comment-tools";commentTools.append($("newComment"),$("pointComment"),$("areaComment"));
@@ -1487,7 +1487,7 @@
     let conversationItems=[],conversationHasMore=false,conversationTicket=0,conversationLoaded=false;
     const browseConversations=button('Refresh conversations',()=>{catalogMore.open=false;return loadConversations(false);}),moreConversations=button('Load more',()=>loadConversations(true));moreConversations.hidden=true;
     const catalogKind=make('select');catalogKind.id='commentConversationKind';catalogKind.setAttribute('aria-label','Conversation category');catalogKind.hidden=false;for(const [value,label]of (provider==='gitlab'?[['issue','Issues']]:[['all','All'],['issue','Issues'],['discussion','Discussions']])){const option=make('option',label);option.value=value;catalogKind.append(option);}catalogKind.value=provider==='gitlab'?'issue':'all';
-    const newConversation=button('+ New',()=>{catalogMore.open=false;commentNavigation.push({page:'compose',category:catalogKind.value});syncCommentNavigation();if(editor){inspector('comments','add');composeBox.focus();return;}editComment();const kind=catalogKind.value==='discussion'?'discussion':'issue';$('editorThreadType').value=kind;$('editorThreadType').onchange();if(!singleReviewIssue&&kind==='issue'){$('editorDestination').value='issue';editorDestinationChanged();}});newConversation.className='chat-new-conversation';newConversation.id='newConversation';newConversation.title='New issue / comment';newConversation.setAttribute('aria-label','New issue');
+    const newConversation=button('+ New',()=>{catalogMore.open=false;commentNavigation.push({page:'compose',category:catalogKind.value});syncCommentNavigation();if(editor){inspector('comments','add');composeBox.focus();return;}editComment(null,null,{forceNewThread:true});const kind=catalogKind.value==='discussion'?'discussion':'issue';$('editorThreadType').value=kind;$('editorThreadType').onchange();if(!singleReviewIssue&&kind==='issue'){$('editorDestination').value='issue';editorDestinationChanged();}});newConversation.className='chat-new-conversation';newConversation.id='newConversation';newConversation.title='New issue / comment';newConversation.setAttribute('aria-label','New issue');
     const catalogMore=make('details');catalogMore.className='chat-catalog-more';
     const catalogSummary=make('summary','⋯');catalogSummary.setAttribute('aria-label','Conversation list options');
     const catalogMenu=make('div');catalogMenu.className='chat-catalog-menu';
@@ -3350,7 +3350,8 @@
       localHighlightFit=Boolean(groups.length);syncHighlightFitAvailability(root.KiCadSheetOverview?.isOpen?.()?Boolean(highlightObjects.length||pinnedNets.size||selectedNet):undefined);
       if(nets.length)loadSavedTuningProfiles();
       if(traceImpedanceVisible())syncTraceImpedanceSelection();
-      root.KiCadWorkspaceChrome?.updateHighlights?.(document,{nets:(pcb?[...new Map([...pinnedNets.values(),...nets].map(net=>[net.id,net])).values()]:nets.length?nets:netHighlightSources()).map(net=>({id:net.id,name:netDisplayName(net),badges:netBadges(net)})),objectCount:parts.length+highlightObjects.filter(object=>object.path!==path).length+(terminals.length?1:0)+(selectedBus?.path===path&&!nets.length?1:0),canFit:!$('fitHighlights').disabled,fit:()=>$('fitHighlights').click(),clear:clearHighlights,dpOffer:differentialPair?{label:'Highlight DP',title:'Highlight '+differentialPair.map(netDisplayName).join(' and '),action:highlightDifferentialPair}:null,protocolOffer:protocolGroup?{label:`Highlight ${protocolGroup.label} (${protocolGroup.nets.length})`,title:`Highlight all ${protocolGroup.nets.length} nets of ${protocolGroup.name}: `+protocolGroup.nets.map(netDisplayName).slice(0,12).join(', ')+(protocolGroup.nets.length>12?'…':''),action:highlightProtocolGroup}:null});
+      if(fastSIVisible()&&pcb&&nets.length)scheduleFastSIFollow(nets[0].name);
+      root.KiCadWorkspaceChrome?.updateHighlights?.(document,{nets:(pcb?[...new Map([...pinnedNets.values(),...nets].map(net=>[net.id,net])).values()]:nets.length?nets:netHighlightSources()).map(net=>({id:net.id,name:netDisplayName(net),badges:netBadges(net)})),objectCount:parts.length+highlightObjects.filter(object=>object.path!==path).length+(terminals.length?1:0)+(selectedBus?.path===path&&!nets.length?1:0),canFit:!$('fitHighlights').disabled,fit:()=>$('fitHighlights').click(),clear:clearHighlights,dpOffer:differentialPair?{label:'Highlight DP',title:'Highlight '+differentialPair.map(netDisplayName).join(' and '),action:highlightDifferentialPair}:null,protocolOffer:protocolGroup?{label:`Highlight ${protocolGroup.label} (${protocolGroup.nets.length})`,title:`Highlight all ${protocolGroup.nets.length} nets of ${protocolGroup.name}: `+protocolGroup.nets.map(netDisplayName).slice(0,12).join(', ')+(protocolGroup.nets.length>12?'…':''),action:highlightProtocolGroup}:null,resultsOffer:activeResultsOffer()});
       const matching=pcb?pcbHighlightedSheetMatches():netSheetMatches();
       const signature=JSON.stringify([...matching].map(([file,nets])=>[file,nets.map(net=>[net.id,netDisplayName(net)])]));
       if(signature!==sheetHighlightSignature){
@@ -3407,7 +3408,9 @@
     }
     function emitHighlightGroup(){
       const items=new Map();for(const object of highlightObjects){const item=partSelection(object);if(item&&root.KiCadPairedReview?.validSelection(item))items.set(JSON.stringify(item),item);}
-      for(const net of highlightedNets()){const item=root.KiCadPairedReview.netSelection(net,objects,{instancePath:options.getSheetInstance?.(net.path)});if(root.KiCadPairedReview?.validSelection(item))items.set(JSON.stringify(item),item);}
+      const hNets=highlightedNets();
+      const skipConnected=hNets.length>1;
+      for(const net of hNets){const item=netSelectionFor(net,skipConnected);if(root.KiCadPairedReview?.validSelection(item))items.set(JSON.stringify(item),item);}
       const shared=root.KiCadPairedReview.groupSelection([...items.values()]);if(shared.omittedItems)notice(`${shared.omittedItems} selections exceed the shared selection budget.`);publishSelection(shared.selection);
     }
     function highlightSheet(path,sheetObject=null,multi=$('multiHighlight').checked){
@@ -3557,7 +3560,7 @@
       else{pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectedNet=net;selectedBus=null;}
       followedNet=null;selected=null;nativePick=null;connectionCursor=-1;activeConnection=null;
       if(selectedNet&&move)focusNet(selectedNet,false);
-      updateHighlights();$('selectionStatus').textContent=selectedNet?`${netDisplayName(selectedNet)} · ${selectedNet.kind==='pcb'?'PCB net':'sheet network'}`:'Net highlight cleared';properties();renderNets();renderObjects();if(!powerPane.hidden)renderPowerTree();if(selectedNet){if(inspect)inspector('properties');if(!multi)publishSelection(root.KiCadPairedReview.netSelection(selectedNet,objects,{instancePath:options.getSheetInstance?.(selectedNet.path)}));}if(multi)emitHighlightGroup();showSimulation(selectedNet);
+      updateHighlights();$('selectionStatus').textContent=selectedNet?`${netDisplayName(selectedNet)} · ${selectedNet.kind==='pcb'?'PCB net':'sheet network'}`:'Net highlight cleared';properties();renderNets();renderObjects();if(!powerPane.hidden)renderPowerTree();if(selectedNet){if(inspect)inspector('properties');if(!multi)publishSelection(netSelectionFor(selectedNet));}if(multi)emitHighlightGroup();showSimulation(selectedNet);
     }
     let netColorsEnabled=false,netColorCache=null,netColorTicket=0,netColorDisposed=false,netColorSnapshot=ref;
     const netColorKey=JSON.stringify(['net-class-colors',provider,host,repository,rootFile]);
@@ -3640,12 +3643,23 @@
       if(scene)draw();
       else if(move&&pcb&&object.kind==='footprint')getCanvas()?.draw();
     }
+    function netSelectionFor(net,skipConnected=false){
+      if(!net||!root.KiCadPairedReview?.netSelection)return null;
+      const connectedNets=!skipConnected&&net.kind==='schematic'?overviewConnectivity([net])?.matches?.map(m=>m.net).filter(Boolean):undefined;
+      return root.KiCadPairedReview.netSelection(net,objects,{instancePath:options.getSheetInstance?.(net.path),connectedNets});
+    }
+    let incomingWindowSelectionDepth=0;
     function publishSelection(selection){
-      if(!crossSelectionDepth)netQuickView?.relinkFromMain?.(selection);
+      if(incomingWindowSelectionDepth)return;
+      netQuickView?.relinkFromMain?.(selection);
       options.onSelection?.(selection);
     }
     function applyWindowSelection(selection){
-      const incoming=!crossSelectionDepth,result=withCrossSelection(()=>applyWindowSelectionState(selection));
+      const incoming=!crossSelectionDepth;
+      incomingWindowSelectionDepth++;
+      let result;
+      try{result=withCrossSelection(()=>applyWindowSelectionState(selection));}
+      finally{incomingWindowSelectionDepth--;}
       if(result&&incoming)netQuickView?.relinkFromMain?.(selection);
       return result;
     }
@@ -3809,7 +3823,7 @@
       updateHighlights();properties();renderObjects();renderNets();showSimulation(selectedNet);
       $('selectionStatus').textContent=selectedNet?netDisplayName(selectedNet)+' · sheet network':'Select a part to inspect its properties.';
       if(selectedNet&&netId)focusNet(selectedNet);
-      if(nets.length===1)publishSelection(root.KiCadPairedReview.netSelection(selectedNet,objects,{instancePath:options.getSheetInstance?.(path)}));
+      if(nets.length===1)publishSelection(netSelectionFor(selectedNet));
       else if(nets.length)emitHighlightGroup();
       else publishSelection({kind:'group',items:[]});
       return true;
@@ -4146,10 +4160,25 @@
       commentStatus("Comment and marker deleted from GitHub.");
       return true;
     }
-    function editComment(note = null, at = null) {
+    function editComment(note = null, at = null, { forceNewThread = false } = {}) {
       if(!commentingEnabled||options.bomCompanion||reviewPanesHidden())return;
       const draftLocation=!note&&at&&editor&&!$('commentEditor').hidden;
-      const conversation=!note&&loadedThread?{kind:loadedThread.kind,number:loadedThread.number}:null;
+      // When already inside an ongoing issue/discussion thread in the sidebar, keep
+      // UI comments (context menu, + Comment, point/area) in the active thread instead
+      // of jumping to a new thread — unless the user explicitly requested a new issue
+      // or already has the standalone composer open.
+      if(!note&&!forceNewThread&&!draftLocation&&loadedThread&&typeof chatPanel?.attachAnchor==='function'){
+        try{
+          const targetAnchor=at||anchor();
+          if(chatPanel.attachAnchor(targetAnchor)){
+            inspector("comments","view");
+            threadMessages.hidden=false;
+            draw();
+            return;
+          }
+        }catch{ /* Fall back to the standalone composer if anchor validation fails. */ }
+      }
+      const conversation=!note&&!forceNewThread&&loadedThread?{kind:loadedThread.kind,number:loadedThread.number}:null;
       const destinationBefore=draftLocation?{value:$('editorDestination').value,number:$('editorThreadNumber').value,category:$('editorCategory').value}:null;
       if(draftLocation)note={...editor,text:$('commentText').value,severity:$('commentSeverity').value,state:$('commentState').value,anchor:at};
       if(!draftLocation)editorSharedUpdatedAt=sharedNotes.find(item=>item.id===note?.id)?.updatedAt??null;
@@ -4748,15 +4777,56 @@
       hoveredExclusion=uuid;
       drawHoveredExclusion($('reviewOverlay'),populationOverlays(objects,model,variant,currentFile()||rootFile),canvas);
     }
-    function setTraceResistance(route,path){
-      if(!route&&!resistanceView&&!resistanceScene)return;
-      if(resistanceScene){resistanceScene.setTraceResistanceOverlay?.([]);resistanceScene=null;}
-      resistanceView=null;
-      if(route&&path===currentFile()){
-        const surfaces=root.KiCadTraceImpedance.resistanceSurfaces(route);
-        if(surfaces.length||route.zonePolygons?.length)resistanceView={path,route,surfaces,groups:null};
-      }
+    function clearResultsOverlay(){
+      clearTimeout(fastSIFollowTimer);fastSIFollowTimer=0;
+      scene?.setPulsingNet?.(null);
+      traceImpedanceView?.clearResults?.();
+      fastSIView?.clearOverlay?.();
+      setTraceResistance(null,currentFile(),true);
+      scene?.setAnalysisOverlay?.(null);
+      fastPISession?.clearOverlay?.();
+      updateHighlights();
       draw();
+    }
+    function activeResultsOffer(){
+      if(resistanceView&&resistanceView.path===currentFile()){
+        const netLabel=resistanceView.route?.net||'Trace';
+        const modeLabel=resistanceView.route?.siMode?'Fast SI':resistanceView.route?.dropCurrentA?'Drop heat map':'Resistance overlay';
+        return {
+          chip:resistanceView.route?.siMode?`Fast SI · ${netLabel}`:`${modeLabel} · ${netLabel}`,
+          label:'Clear results',
+          title:'Clear displayed analysis results overlay',
+          action:clearResultsOverlay
+        };
+      }
+      if(fastPISession?.hasOverlay?.()){
+        return {
+          chip:'Fast PI results',
+          label:'Clear results',
+          title:'Clear displayed Fast PI analysis overlay',
+          action:clearResultsOverlay
+        };
+      }
+      return null;
+    }
+    let settingTraceResistance=false;
+    function setTraceResistance(route,path,skipHighlightRefresh=false){
+      if(!route&&!resistanceView&&!resistanceScene)return;
+      if(settingTraceResistance)return;
+      settingTraceResistance=true;
+      try{
+        const hadResults=Boolean(resistanceView);
+        if(resistanceScene){resistanceScene.setTraceResistanceOverlay?.([]);resistanceScene=null;}
+        resistanceView=null;
+        if(route&&path===currentFile()){
+          const surfaces=root.KiCadTraceImpedance.resistanceSurfaces(route);
+          if(surfaces.length||route.zonePolygons?.length)resistanceView={path,route,surfaces,groups:null};
+        }
+        if(!skipHighlightRefresh&&hadResults!==Boolean(resistanceView))updateHighlights();
+        draw();
+      }finally{
+        settingTraceResistance=false;
+      }
     }
     function drawTraceResistance(overlay,canvas){
       if(!resistanceView||resistanceView.path!==currentFile()){
@@ -4767,7 +4837,8 @@
         if(resistanceScene!==scene){
           resistanceScene?.setTraceResistanceOverlay?.([]);
           resistanceScene=scene;
-          scene.setTraceResistanceOverlay?.(resistanceView.surfaces);
+          scene.setTraceResistanceOverlay?.(resistanceView.surfaces,resistanceView.route);
+          sync3DTraceDropHandles(scene,resistanceView.route);
         }
         return;
       }
@@ -4775,7 +4846,10 @@
       if(!resistanceView.groups){
         const route=resistanceView.route;
         const totalR=route?.resistanceOhm||1;
-        const palette=[[30,74,196],[25,190,198],[142,216,112],[250,196,58],[227,42,46]];
+        const fieldMode=route?.fieldMode||(Number.isFinite(route?.dropCurrentA)&&route.dropCurrentA>0?'drop':'resistance');
+        const dropCurrentA=Number.isFinite(route?.dropCurrentA)&&route.dropCurrentA>0?route.dropCurrentA:1;
+        const copperMmByLayer=new Map((route?.sections||[]).map(s=>[s.layer,Number.isFinite(s.copperThicknessMm)&&s.copperThicknessMm>0?s.copperThicknessMm:0.035]));
+        const palette=[[22,52,168],[26,128,224],[22,198,202],[112,222,118],[246,214,68],[244,128,42],[216,36,48]];
         const colorAt=f=>{
           const c=Math.max(0,Math.min(1,f)),pos=c*(palette.length-1),idx=Math.min(palette.length-2,Math.floor(pos)),t=pos-idx;
           return 'rgb('+palette[idx].map((v,i)=>Math.round(v+t*(palette[idx+1][i]-v))).join(',')+')';
@@ -4787,30 +4861,117 @@
         };
         // Smooth vector-exact zone gradients clipped to saved zone polygons.
         let gradIdx=0;
-        for(const zp of route?.zonePolygons||[]){
-          if(!zp.points?.length)continue;
-          const group=getGroup(zp.layer);
-          const gid='res-zone-grad-'+(++gradIdx);
-          const defs=svg('defs',{});
-          const lg=svg('linearGradient',{id:gid,gradientUnits:'userSpaceOnUse',x1:zp.start[0],y1:zp.start[1],x2:zp.end[0],y2:zp.end[1]});
-          const f0=zp.cumulativeStartOhm/totalR,f1=zp.cumulativeEndOhm/totalR;
-          for(let s=0;s<=4;s++){
-            const frac=s/4;
-            lg.append(svg('stop',{offset:(frac*100)+'%', 'stop-color':colorAt(f0+(f1-f0)*frac)}));
+        // Fast SI Noise & Crosstalk soft feathered glow around aggressor traces & zones
+        for(const h of route?.siNoiseHalos||[]){
+          if(!h.start||!h.end||!h.layer)continue;
+          const group=getGroup(h.layer);
+          const sev=Math.max(0.16,Math.min(1,h.severity||0.35));
+          const colOuter=colorAt(Math.max(0.08,sev*0.35));
+          const colMid=colorAt(Math.min(1,sev*0.68));
+          const colInner=colorAt(Math.min(1,sev));
+          const r=Math.max(h.widthMm*1.4,Math.min(1.6,h.haloRadiusMm||0.75));
+          for(const [wMul,op,col] of [[2.0,0.055,colOuter],[1.4,0.095,colOuter],[0.9,0.15,colMid],[0.45,0.22,colInner]]){
+            group.append(svg('line',{
+              x1:h.start[0],y1:h.start[1],x2:h.end[0],y2:h.end[1],
+              stroke:col,'stroke-width':h.widthMm+r*wMul,'stroke-linecap':'round','stroke-opacity':op
+            }));
           }
-          defs.append(lg);group.append(defs);
-          const d='M'+zp.points.map(p=>p[0]+' '+p[1]).join('L')+'Z';
-          group.append(svg('path',{d,fill:`url(#${gid})`,'fill-opacity':'.58'}));
         }
-        // Smooth round-capped trace segments across all layers (zero clipped corners).
+        // High-definition 2D harmonic zone field textures clipped to exact vector zone polygons
+        let renderedHarmonicZones=false;
+        const zoneFieldEntries=(resistanceView.surfaces||[]).flatMap(s=>Array.isArray(s.zoneFields)?s.zoneFields:[]);
+        if(zoneFieldEntries.length&&typeof document!=='undefined'){
+          for(const zf of zoneFieldEntries){
+            if(!zf.points?.length||!zf.rgba||!(zf.width>0&&zf.height>0))continue;
+            try{
+              const c2d=document.createElement('canvas');
+              c2d.width=zf.width;c2d.height=zf.height;
+              const ctx2d=c2d.getContext?.('2d');
+              if(!ctx2d||!c2d.toDataURL)continue;
+              const imgData=ctx2d.createImageData(zf.width,zf.height);
+              imgData.data.set(zf.rgba);
+              ctx2d.putImageData(imgData,0,0);
+              const href=c2d.toDataURL('image/png');
+              const group=getGroup(zf.layer);
+              const cid='res-zone-clip-'+(++gradIdx);
+              const defs=svg('defs',{});
+              const cp=svg('clipPath',{id:cid,clipPathUnits:'userSpaceOnUse'});
+              const d='M'+zf.points.map(p=>p[0]+' '+p[1]).join('L')+'Z';
+              cp.append(svg('path',{d}));
+              defs.append(cp);group.append(defs);
+              const b=zf.bounds;
+              group.append(svg('image',{
+                href,x:b.minX,y:b.minY,width:b.maxX-b.minX,height:b.maxY-b.minY,
+                'clip-path':`url(#${cid})`,preserveAspectRatio:'none',
+                opacity:route?.siMode?'.36':'.86'
+              }));
+              renderedHarmonicZones=true;
+            }catch{}
+          }
+        }
+        if(!renderedHarmonicZones){
+          for(const zp of route?.zonePolygons||[]){
+            if(!zp.points?.length)continue;
+            const group=getGroup(zp.layer);
+            const gid='res-zone-grad-'+(++gradIdx);
+            const defs=svg('defs',{});
+            const lg=svg('linearGradient',{id:gid,gradientUnits:'userSpaceOnUse',x1:zp.start[0],y1:zp.start[1],x2:zp.end[0],y2:zp.end[1]});
+            const f0=zp.cumulativeStartOhm/totalR,f1=zp.cumulativeEndOhm/totalR;
+            for(let s=0;s<=6;s++){
+              const frac=s/6;
+              lg.append(svg('stop',{offset:(frac*100)+'%', 'stop-color':colorAt(f0+(f1-f0)*frac)}));
+            }
+            defs.append(lg);group.append(defs);
+            const d='M'+zp.points.map(p=>p[0]+' '+p[1]).join('L')+'Z';
+            group.append(svg('path',{d,fill:`url(#${gid})`,'fill-opacity':route?.siMode?'.32':'.72'}));
+          }
+        }
+        // Smooth round-capped trace segments across all layers (coalesced to <= ~160 SVG nodes).
+        let maxTraceJ=0;
+        if(fieldMode==='current-density'||fieldMode==='power-loss'){
+          for(const step of route?.resistanceProfile||[]){
+            if(step.isZone)continue;
+            const tMm=copperMmByLayer.get(step.layer)||0.035;
+            const m=fieldMode==='current-density'
+              ?dropCurrentA/Math.max(1e-6,(step.widthMm||0.2)*tMm)
+              :dropCurrentA*dropCurrentA*(step.stepResistanceOhm/Math.max(1e-4,Math.hypot(step.end[0]-step.start[0],step.end[1]-step.start[1])))*1000;
+            if(m>maxTraceJ)maxTraceJ=m;
+          }
+          if(!(maxTraceJ>0))maxTraceJ=1;
+        }
+        const svgRuns=[];
         for(const step of route?.resistanceProfile||[]){
           if(step.isZone)continue;
           const [x,y]=step.start,[X,Y]=step.end;
           if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(X)||!Number.isFinite(Y))continue;
+          const dx=X-x,dy=Y-y,len=Math.hypot(dx,dy);
+          if(!(len>1e-6))continue;
+          const ux=dx/len,uy=dy/len,w=step.widthMm||0.25;
           const startOhm=Number.isFinite(step.cumulativeStartOhm)?step.cumulativeStartOhm:Math.max(0,step.cumulativeOhm-step.stepResistanceOhm);
-          const midOhm=(startOhm+step.cumulativeOhm)*0.5;
-          getGroup(step.layer).append(svg('line',{
-            x1:x,y1:y,x2:X,y2:Y,stroke:colorAt(midOhm/totalR),'stroke-width':step.widthMm||0.25,
+          const endOhm=step.cumulativeOhm;
+          const tMm=copperMmByLayer.get(step.layer)||0.035;
+          const metricFrac=fieldMode==='current-density'
+            ?(dropCurrentA/Math.max(1e-6,w*tMm))/maxTraceJ
+            :fieldMode==='power-loss'
+              ?(dropCurrentA*dropCurrentA*(step.stepResistanceOhm/len)*1000)/maxTraceJ
+              :((startOhm+endOhm)*0.5)/totalR;
+          const prev=svgRuns.length?svgRuns[svgRuns.length-1]:null;
+          if(prev&&prev.layer===step.layer&&Math.abs(prev.w-w)<1e-6&&
+             prev.isAggressor===(step.siMeta?.kind==='aggressor')&&
+             Math.abs(prev.X-x)<1e-4&&Math.abs(prev.Y-y)<1e-4&&
+             (prev.ux*ux+prev.uy*uy)>0.9999&&
+             Math.abs(metricFrac-prev.metricFrac)<0.008){
+            prev.X=X;prev.Y=Y;prev.endOhm=endOhm;
+          }else{
+            svgRuns.push({layer:step.layer,x,y,X,Y,ux,uy,w,startOhm,endOhm,metricFrac,isAggressor:step.siMeta?.kind==='aggressor'});
+          }
+        }
+        for(const run of svgRuns){
+          const isAgg=route?.siMode&&run.isAggressor;
+          getGroup(run.layer).append(svg('line',{
+            x1:run.x,y1:run.y,x2:run.X,y2:run.Y,
+            stroke:isAgg?'#67e8f9':colorAt(run.metricFrac),
+            'stroke-width':isAgg?Math.max(run.w*0.85,0.16):run.w,
             'stroke-linecap':'round','stroke-linejoin':'round'
           }));
         }
@@ -4826,6 +4987,79 @@
             if(drillR>0&&drillR<r)g.append(svg('circle',{cx:vx,cy:vy,r:drillR,fill:'#141820'}));
           }
         }
+        // Crisp tiny current-direction arrows on zones & traces when Current Density is selected
+        for(const surf of resistanceView.surfaces||[]){
+          const arrows=Array.isArray(surf.currentArrows)?surf.currentArrows:[];
+          if(!arrows.length||!surf.layer)continue;
+          const g=getGroup(surf.layer);
+          const dParts=[];
+          for(const a of arrows){
+            const s=Math.max(0.22,a.sizeMm||0.45)*(0.82+0.34*(a.strength||0.5));
+            const ux=a.ux,uy=a.uy,nx=-uy,ny=ux;
+            const tx=a.x+ux*s*0.58,ty=a.y+uy*s*0.58;
+            const lx=a.x-ux*s*0.46+nx*s*0.34,ly=a.y-uy*s*0.46+ny*s*0.34;
+            const mx=a.x-ux*s*0.22,my=a.y-uy*s*0.22;
+            const rx=a.x-ux*s*0.46-nx*s*0.34,ry=a.y-uy*s*0.46-ny*s*0.34;
+            dParts.push(`M ${tx.toFixed(3)} ${ty.toFixed(3)} L ${lx.toFixed(3)} ${ly.toFixed(3)} L ${mx.toFixed(3)} ${my.toFixed(3)} L ${rx.toFixed(3)} ${ry.toFixed(3)} Z`);
+          }
+          if(dParts.length){
+            g.append(svg('path',{
+              d:dParts.join(' '),fill:'#f8fafc',stroke:'rgba(9,16,28,0.82)',
+              'stroke-width':'0.09','paint-order':'stroke',opacity:'0.95'
+            }));
+          }
+        }
+        // Fast SI Biot-Savart & Ampère magnetic flux rings (traces, zones, and vias) + E-field lines
+        for(const ring of route?.siMagneticRings||[]){
+          if(ring.kind==='via-ring'){
+            const [vx,vy]=ring.at||[];
+            if(!Number.isFinite(vx)||!Number.isFinite(vy))continue;
+            const g=getGroup(ring.fromLayer||'F.Cu');
+            const sev=Math.max(0.22,Math.min(1,ring.severity||0.55));
+            (ring.radii||[]).forEach((rawRad,idx)=>{
+              const rad=Math.max(0.14,Math.min(0.95,rawRad));
+              const f=Math.max(0.15,sev*(1-idx*0.26));
+              g.append(svg('circle',{
+                cx:vx,cy:vy,r:rad,fill:'none',stroke:colorAt(f),
+                'stroke-width':Math.max(0.035,0.085-idx*0.02),
+                'stroke-dasharray':idx===0?'none':'0.18 0.12',
+                'stroke-opacity':((0.72-idx*0.22)*(0.6+0.4*sev)).toFixed(2)
+              }));
+            });
+          }else if(ring.kind==='trace-ring'||ring.kind==='zone-ring'){
+            const [cx,cy]=ring.at||[],[nx,ny]=ring.normal||[0,1],[ux,uy]=ring.tangent||[1,0];
+            if(!Number.isFinite(cx)||!Number.isFinite(cy))continue;
+            const g=getGroup(ring.layer||'F.Cu');
+            const effW=Math.max(0.10,Math.min(0.85,ring.widthMm||0.25));
+            const halfW=effW*0.5;
+            const hBase=Math.max(0.10,Math.min(0.36,ring.heightMm||0.16));
+            const sev=Math.max(0.2,Math.min(1,ring.severity||0.58));
+            (ring.shells||[0.5,0.95]).forEach((s,idx)=>{
+              const rx=Math.min(1.15,halfW+hBase*s*1.15);
+              const ry=Math.max(0.08,Math.min(0.32,rx*0.30));
+              const f=Math.max(0.12,Math.min(1,sev*(1-idx*0.24)));
+              const ax=cx-nx*rx,ay=cy-ny*rx,bx=cx+nx*rx,by=cy+ny*rx;
+              const c1x=cx+ux*ry,c1y=cy+uy*ry,c2x=cx-ux*ry,c2y=cy-uy*ry;
+              const d=`M ${ax.toFixed(3)} ${ay.toFixed(3)} Q ${c1x.toFixed(3)} ${c1y.toFixed(3)} ${bx.toFixed(3)} ${by.toFixed(3)} Q ${c2x.toFixed(3)} ${c2y.toFixed(3)} ${ax.toFixed(3)} ${ay.toFixed(3)}`;
+              g.append(svg('path',{
+                d,fill:'none',stroke:colorAt(f),
+                'stroke-width':Math.max(0.035,0.085-idx*0.02),
+                'stroke-opacity':((0.76-idx*0.22)*(0.6+0.4*sev)).toFixed(2)
+              }));
+            });
+          }
+        }
+        for(const el of route?.siElectricLines||[]){
+          if(!el.start||!el.end)continue;
+          const g=getGroup(el.layer||'F.Cu');
+          const sev=Math.max(0.2,Math.min(1,el.severity||0.5));
+          g.append(svg('line',{
+            x1:el.start[0],y1:el.start[1],x2:el.end[0],y2:el.end[1],
+            stroke:colorAt(Math.min(1,0.45+sev*0.55)),
+            'stroke-width':'0.045','stroke-dasharray':'0.12 0.08',
+            'stroke-opacity':(0.45+0.4*sev).toFixed(2)
+          }));
+        }
         resistanceView.groups=[...layerGroups.entries()];
       }
       const origin=screen({x:0,y:0}),x=screen({x:1,y:0}),y=screen({x:0,y:1});
@@ -4838,6 +5072,165 @@
         group.setAttribute('opacity',focused?'0.94':'0.55');
         group.setAttribute('transform',transform);overlay.append(group);
       }
+      // 2 draggable Source (S) & Sink (L) balls color-coded per net, clamped to net copper.
+      const {startPt,endPt}=resolveTraceDropEndpoints(resistanceView.route);
+      if(startPt&&endPt&&traceImpedanceSource?.ast&&root.KiCadTraceImpedance?.clampPointToNet){
+        const netColor=root.KiCadSheetHierarchyLinks?.netColor?.(resistanceView.route.net,true)||'#38bdf8';
+        const handleLayer=svg('g',{class:'trace-drop-handles'});
+        const makeBall=(which,pt,coreColor,tagText)=>{
+          const sc=screen({x:pt.x,y:pt.y});
+          if(!sc)return;
+          const isActive=active2DDropDrag?.which===which;
+          const g=svg('g',{class:'trace-drop-handle','data-handle':which,style:`cursor:${isActive?'grabbing':'grab'};pointer-events:all`});
+          // Generous transparent hit target (r=18) so grabbing is effortless at any zoom.
+          g.append(
+            svg('circle',{cx:sc.x,cy:sc.y,r:18,fill:'transparent','pointer-events':'all'}),
+            svg('circle',{cx:sc.x,cy:sc.y,r:isActive?11.5:9.5,fill:netColor,'fill-opacity':isActive?'0.38':'0.26',stroke:netColor,'stroke-width':isActive?'2.4':'2'}),
+            svg('circle',{cx:sc.x,cy:sc.y,r:isActive?6.2:5.4,fill:coreColor,stroke:'#0b1220','stroke-width':'1.4'}),
+            Object.assign(svg('text',{x:sc.x,y:sc.y+3,'text-anchor':'middle',fill:'#0b1220','font-size':'8.5','font-weight':'700','pointer-events':'none'}),{textContent:tagText})
+          );
+          g.addEventListener('pointerdown',ev=>{
+            if(ev.button!==0)return;
+            ev.stopPropagation();ev.preventDefault();
+            start2DDropDrag(which,pt.layer,ev.pointerId);
+          });
+          handleLayer.append(g);
+        };
+        makeBall('start',startPt,'#22c55e','S');
+        makeBall('end',endPt,'#f97316','L');
+        // Live readout pill near the sink handle when endpoints were dragged
+        if(resistanceView.route._dragged){
+          const scEnd=screen({x:endPt.x,y:endPt.y});
+          if(scEnd){
+            const rOhm=resistanceView.route.resistanceOhm||0;
+            const rText=rOhm<1?(rOhm*1e3).toFixed(2)+' mΩ':rOhm.toFixed(3)+' Ω';
+            const amps=resistanceView.route.dropCurrentA;
+            const label=amps?`${rText} · ${(rOhm*amps*1e3).toFixed(2)} mV @ ${amps} A`:rText;
+            const pill=svg('g',{transform:`translate(${scEnd.x+14},${scEnd.y-10})`,'pointer-events':'none'});
+            const tw=Math.max(72,label.length*6.2+14);
+            pill.append(
+              svg('rect',{x:0,y:-11,width:tw,height:18,rx:5,fill:'rgba(11,18,32,0.92)',stroke:netColor,'stroke-width':'1'}),
+              Object.assign(svg('text',{x:7,y:1.5,fill:'#f8fafc','font-size':'10.5','font-weight':'600'}),{textContent:label})
+            );
+            handleLayer.append(pill);
+          }
+        }
+        overlay.append(handleLayer);
+      }
+    }
+    const getOverlayEl=()=>document.getElementById('reviewOverlay')||document.querySelector('#drawingHost svg');
+    const safeRun=(label,fn,fallback)=>{
+      if(root.KiCadStartupHealth?.guard)return root.KiCadStartupHealth.guard(label,fn,fallback);
+      try{return fn();}catch(err){try{console.warn('[KiCad Online]',label,err);}catch{}return fallback;}
+    };
+    let active2DDropDrag=null;
+    function start2DDropDrag(which,layer,pointerId){
+      stop2DDropDrag(false);
+      const prevCursor=document.body.style.cursor;
+      document.body.style.cursor='grabbing';
+      const state={which,layer,pointerId,pendingPt:null,rafId:0,prevCursor,onMove:null,onUp:null};
+      const flush=(force)=>{
+        state.rafId=0;
+        const pt=state.pendingPt;
+        if(!pt)return;
+        state.pendingPt=null;
+        safeRun('2D endpoint drag',()=>dragTraceDropHandle(state.which,pt,force));
+      };
+      state.onMove=mv=>{
+        if(mv.pointerId!==state.pointerId)return;
+        mv.stopPropagation();mv.preventDefault();
+        safeRun('2D endpoint drag',()=>{
+          const activeCanvas=getCanvas?.();
+          const cam=activeCanvas?.viewport?.camera;
+          const rect=activeCanvas?.canvas?.getBoundingClientRect?.()||getOverlayEl()?.getBoundingClientRect?.();
+          if(!cam?.screen_to_world||!rect)return;
+          const wpt=cam.screen_to_world({x:mv.clientX-rect.left,y:mv.clientY-rect.top});
+          if(!wpt||!Number.isFinite(wpt.x)||!Number.isFinite(wpt.y))return;
+          state.pendingPt={x:wpt.x,y:wpt.y,layer:state.layer};
+          if(!state.rafId)state.rafId=requestAnimationFrame(()=>flush(false));
+        });
+      };
+      state.onUp=up=>{
+        if(up.pointerId!==state.pointerId)return;
+        up.stopPropagation();
+        stop2DDropDrag(true);
+      };
+      active2DDropDrag=state;
+      window.addEventListener('pointermove',state.onMove,true);
+      window.addEventListener('pointerup',state.onUp,true);
+      window.addEventListener('pointercancel',state.onUp,true);
+      safeRun('2D endpoint drag draw',()=>draw());
+    }
+    function stop2DDropDrag(flushPending){
+      const state=active2DDropDrag;
+      if(!state)return;
+      active2DDropDrag=null;
+      if(state.rafId)cancelAnimationFrame(state.rafId);
+      window.removeEventListener('pointermove',state.onMove,true);
+      window.removeEventListener('pointerup',state.onUp,true);
+      window.removeEventListener('pointercancel',state.onUp,true);
+      document.body.style.cursor=state.prevCursor||'';
+      if(flushPending&&state.pendingPt)safeRun('2D endpoint drag',()=>dragTraceDropHandle(state.which,state.pendingPt,true));
+      else if(!scene)safeRun('2D endpoint drag draw',()=>draw());
+    }
+    function resolveTraceDropEndpoints(route){
+      if(!route)return {startPt:null,endPt:null};
+      if(route.startPoint&&route.endPoint)return {startPt:route.startPoint,endPt:route.endPoint};
+      const steps=route.resistanceProfile||[];
+      if(steps.length){
+        const first=steps[0],last=steps[steps.length-1];
+        return {
+          startPt:{x:first.start[0],y:first.start[1],layer:first.layer},
+          endPt:{x:last.end[0],y:last.end[1],layer:last.layer}
+        };
+      }
+      const zps=route.zonePolygons||[];
+      if(zps.length){
+        const first=zps[0],last=zps[zps.length-1];
+        return {
+          startPt:{x:first.start[0],y:first.start[1],layer:first.layer},
+          endPt:{x:last.end[0],y:last.end[1],layer:last.layer}
+        };
+      }
+      return {startPt:null,endPt:null};
+    }
+    let dropDragThrottle=0;
+    function dragTraceDropHandle(which,rawWorldPt,force=false){
+      if(!resistanceView?.route||!traceImpedanceSource?.ast)return;
+      const now=performance.now();
+      if(!force&&now-dropDragThrottle<16)return;
+      dropDragThrottle=now;
+      const ti=root.KiCadTraceImpedance;
+      if(!ti?.clampPointToNet||!ti?.routeResistanceBetween)return;
+      const route=resistanceView.route;
+      const {startPt,endPt}=resolveTraceDropEndpoints(route);
+      if(!startPt||!endPt)return;
+      const clamped=ti.clampPointToNet(traceImpedanceSource.ast,route.net,rawWorldPt);
+      if(!clamped)return;
+      const nextStart=which==='start'?clamped:startPt;
+      const nextEnd=which==='end'?clamped:endPt;
+      if(Math.hypot(nextEnd.x-nextStart.x,nextEnd.y-nextStart.y)<0.05&&nextStart.layer===nextEnd.layer)return;
+      const updated=ti.routeResistanceBetween(traceImpedanceSource.ast,route.net,nextStart,nextEnd,{
+        dropCurrentA:route.dropCurrentA,fieldMode:route.fieldMode,elevationPlot3D:route.elevationPlot3D
+      });
+      if(!updated)return;
+      updated._dragged=true;
+      resistanceView.route=updated;
+      resistanceView.surfaces=ti.resistanceSurfaces(updated);
+      resistanceView.groups=null;
+      if(scene){
+        scene.setTraceResistanceOverlay?.(resistanceView.surfaces,updated);
+        sync3DTraceDropHandles(scene,updated);
+      }else{
+        draw();
+      }
+    }
+    function sync3DTraceDropHandles(targetScene,route){
+      if(!targetScene?.setTraceDropHandles)return;
+      const {startPt,endPt}=resolveTraceDropEndpoints(route);
+      if(!startPt||!endPt){targetScene.setTraceDropHandles(null,null);return;}
+      const netColor=root.KiCadSheetHierarchyLinks?.netColor?.(route.net,true)||'#38bdf8';
+      targetScene.setTraceDropHandles(startPt,endPt,netColor,(which,pt,force)=>dragTraceDropHandle(which,pt,force));
     }
     function traceImpedanceVisible(){
       return Boolean(traceImpedanceView&&traceImpedancePane&&!traceImpedancePane.hidden&&rightDockApi?.isOpen());
@@ -4950,14 +5343,70 @@
         }
         const {name,tracks,highlighted,key}=traceSelection(path,traceImpedanceSource,primitive,pickedNet);
         const source=traceImpedanceSource;
+        let pulsingNetNames=null,pulsingNetRaf=0,pulsingNetGroup=null;
+        function stop2DPulse(){
+          if(pulsingNetRaf){cancelAnimationFrame(pulsingNetRaf);pulsingNetRaf=0;}
+          if(pulsingNetGroup){pulsingNetGroup.remove();pulsingNetGroup=null;}
+        }
+        function setPulsingNet(netOrList){
+          safeRun('2D net hover highlight',()=>{
+            const names=Array.isArray(netOrList)?netOrList.filter(Boolean):(netOrList?[netOrList]:[]);
+            pulsingNetNames=names.length?names:null;
+            scene?.setPulsingNet?.(pulsingNetNames);
+            stop2DPulse();
+            if(!pulsingNetNames||scene)return;
+            const targetOverlay=getOverlayEl();
+            const canvas=getCanvas?.();
+            if(!targetOverlay||!canvas)return;
+            const matchingNets=(netModel?.nets||[]).filter(n=>n.path===path&&pulsingNetNames.includes(n.name));
+            if(!matchingNets.length)return;
+            const origin=screen({x:0,y:0}),sx=screen({x:1,y:0}),sy=screen({x:0,y:1});
+            if(!origin||!sx||!sy)return;
+            const tf='matrix('+[sx.x-origin.x,sx.y-origin.y,sy.x-origin.x,sy.y-origin.y,origin.x,origin.y].join(' ')+')';
+            const g=svg('g',{class:'kicad-net-pulse-overlay',transform:tf,'pointer-events':'none'});
+            const colorFn=root.KiCadSheetHierarchyLinks?.netColor;
+            for(const net of matchingNets){
+              const col=colorFn?colorFn(net.name,true):'#facc15';
+              for(const p of net.primitives||[]){
+                if(p.hole||p.frame)continue;
+                if(p.kind==='track'&&p.points?.length>=2){
+                  const d='M'+p.points.map(q=>q.x+' '+q.y).join('L');
+                  g.append(svg('path',{d,fill:'none',stroke:col,'stroke-width':Math.max(0.25,(p.width||0.25)*1.5),'stroke-linecap':'round','stroke-linejoin':'round'}));
+                }else if((p.kind==='pad'||p.kind==='via')&&Number.isFinite(p.x)&&Number.isFinite(p.y)){
+                  g.append(svg('circle',{cx:p.x,cy:p.y,r:Math.max(0.3,(p.r||p.width/2||0.4)*1.3),fill:col}));
+                }else if(p.kind==='zone'&&p.points?.length>=3){
+                  const d='M'+p.points.map(q=>q.x+' '+q.y).join('L')+'Z';
+                  g.append(svg('path',{d,fill:col,'fill-opacity':'0.55',stroke:col,'stroke-width':'0.18'}));
+                }
+              }
+            }
+            if(!g.childNodes.length)return;
+            targetOverlay.append(g);
+            pulsingNetGroup=g;
+            const tick=now=>{
+              if(!pulsingNetGroup||!pulsingNetNames){stop2DPulse();return;}
+              const pulse=0.18+0.68*(0.5+0.5*Math.sin(now*0.005));
+              pulsingNetGroup.setAttribute('opacity',pulse.toFixed(3));
+              pulsingNetRaf=requestAnimationFrame(tick);
+            };
+            pulsingNetRaf=requestAnimationFrame(tick);
+          });
+        }
         const next=panel.open(document,{
           onResistanceProfile:route=>setTraceResistance(route,path),
+          onHoverNet:setPulsingNet,
           onFastPI:async payload=>{
             if(!fastPISession?.runTrace||path!==currentFile())throw Error('Open the source board to run Fast DC drop.');
             setTraceResistance(null,path);
             if(rightDockApi)rightDockApi.activate('power');
             else openFastPI();
             return fastPISession.runTrace({...payload,file:path,fileContent:source.content});
+          },
+          onFastSI:netName=>{
+            setTraceResistance(null,path);
+            if(rightDockApi)rightDockApi.activate('si');
+            else openFastSI();
+            if(netName)fastSIView?.followNet?.(netName);
           },
           ast:traceImpedanceSource.ast,routeIndex:traceImpedanceSource.routeIndex,file:path,netName:name,tracks,highlighted,
           host:rightDockApi?traceImpedancePane:null,onPickMode:rightDockApi?tracePickMode:undefined,
@@ -5323,7 +5772,7 @@
                 if(badges>=12)break;
                 const proto=guessProto(net.name);
                 if(!proto)continue;
-                const partner=findDifferentialPartner?.(net)?.name||null;
+                const partner=pairForNet(net)?.name||null;
                 const key=net.name+'|'+(partner||'')+'|'+proto;
                 let term=cache.get(key);
                 if(!term){term=root.KiCadTraceImpedance.detectTerminations(termAst,net.name,partner,proto);cache.set(key,term);}
@@ -5486,36 +5935,185 @@
       })().finally(()=>{boardSidesPromise=null;});
       return boardSidesPromise;
     }
+    function placeBoardSideBadge(partRect,obstacles,wireSegs,viewport,size=15){
+      const pad=4,half=size/2,w=viewport.width,h=viewport.height;
+      if(partRect.r<0||partRect.l>w||partRect.b<0||partRect.t>h)return null;
+      const minCx=pad+half,maxCx=Math.max(minCx,w-pad-half);
+      const minCy=pad+half,maxCy=Math.max(minCy,h-pad-half);
+      const clampX=x=>Math.max(minCx,Math.min(maxCx,x));
+      const clampY=y=>Math.max(minCy,Math.min(maxCy,y));
+      // Visible slice of the component (keeps badge anchored to even a tiny visible corner).
+      const vl=Math.max(pad,Math.min(w-pad,partRect.l)),vr=Math.max(pad,Math.min(w-pad,partRect.r));
+      const vt=Math.max(pad,Math.min(h-pad,partRect.t)),vb=Math.max(pad,Math.min(h-pad,partRect.b));
+      const vmx=(vl+vr)*0.5,vmy=(vt+vb)*0.5;
+      const overlapArea=(al,at,ar,ab,bl,bt,br,bb)=>{
+        const ox=Math.min(ar,br)-Math.max(al,bl);
+        if(ox<=0)return 0;
+        const oy=Math.min(ab,bb)-Math.max(at,bt);
+        return oy>0?ox*oy:0;
+      };
+      // Exact segment-vs-expanded-AABB test so badges never sit on wires, leads, or buses.
+      const segHitsBox=(ax,ay,bx,by,l,t,r,b)=>{
+        if(Math.max(ax,bx)<l||Math.min(ax,bx)>r||Math.max(ay,by)<t||Math.min(ay,by)>b)return false;
+        let t0=0,t1=1;
+        const dx=bx-ax,dy=by-ay;
+        const clip=(p,q)=>{
+          if(Math.abs(p)<1e-9)return q>=0;
+          const u=q/p;
+          if(p<0){if(u>t1)return false;if(u>t0)t0=u;}
+          else{if(u<t0)return false;if(u<t1)t1=u;}
+          return true;
+        };
+        return clip(-dx,ax-l)&&clip(dx,r-ax)&&clip(-dy,ay-t)&&clip(dy,b-ay);
+      };
+      const distToVis=(cx,cy)=>{
+        const dx=cx<vl?vl-cx:cx>vr?cx-vr:0;
+        const dy=cy<vt?vt-cy:cy>vb?cy-vb:0;
+        return Math.hypot(dx,dy);
+      };
+      const candidates=[];
+      for(const gap of [4,10,18,28,40,56]){
+        const d=half+gap;
+        const q1x=vl+(vr-vl)*0.25,q3x=vl+(vr-vl)*0.75;
+        const q1y=vt+(vb-vt)*0.25,q3y=vt+(vb-vt)*0.75;
+        const pts=[
+          [vr+d,vt-d],[vl-d,vt-d],[vr+d,vb+d],[vl-d,vb+d],
+          [vr+d,vt+half],[vr+d,q1y],[vr+d,vmy],[vr+d,q3y],[vr+d,vb-half],
+          [vl-d,vt+half],[vl-d,q1y],[vl-d,vmy],[vl-d,q3y],[vl-d,vb-half],
+          [vr-half,vt-d],[q3x,vt-d],[vmx,vt-d],[q1x,vt-d],[vl+half,vt-d],
+          [vr-half,vb+d],[q3x,vb+d],[vmx,vb+d],[q1x,vb+d],[vl+half,vb+d]
+        ];
+        for(const [rx,ry] of pts)candidates.push([clampX(rx),clampY(ry)]);
+      }
+      const reach=size+68;
+      const localObs=[];
+      for(let i=0;i<obstacles.length;i++){
+        const o=obstacles[i];
+        if(o.r<vl-reach||o.l>vr+reach||o.b<vt-reach||o.t>vb+reach)continue;
+        localObs.push(o);
+      }
+      const localSegs=[];
+      for(let i=0;i<wireSegs.length;i++){
+        const s=wireSegs[i];
+        if(s.maxX<vl-reach||s.minX>vr+reach||s.maxY<vt-reach||s.minY>vb+reach)continue;
+        localSegs.push(s);
+      }
+      let best=null,bestScore=Infinity;
+      for(let i=0;i<candidates.length;i++){
+        const [cx,cy]=candidates[i];
+        const l=cx-half,t=cy-half,r=cx+half,b=cy+half;
+        let penalty=0;
+        const selfOv=overlapArea(l-2,t-2,r+2,b+2,partRect.l,partRect.t,partRect.r,partRect.b);
+        if(selfOv>0)penalty+=2e6+selfOv*2000;
+        for(let j=0;j<localObs.length;j++){
+          const o=localObs[j];
+          const ov=overlapArea(l,t,r,b,o.l,o.t,o.r,o.b);
+          if(ov>0)penalty+=(o.kind==='text'?4e5:o.kind==='body'?5e5:3e5)+ov*800;
+        }
+        for(let j=0;j<localSegs.length;j++){
+          const s=localSegs[j];
+          if(segHitsBox(s.ax,s.ay,s.bx,s.by,l-3,t-3,r+3,b+3))penalty+=3e5;
+        }
+        const dist=distToVis(cx,cy);
+        const score=penalty+dist*10;
+        if(score<bestScore){
+          bestScore=score;best={cx,cy,l,t,r,b,dist,vl,vt,vr,vb};
+          if(penalty===0&&dist<=half+6)break;
+        }
+      }
+      return best;
+    }
     function drawSchematicBoardSideBadges(overlay,path,canvas){
       if(!boardPartSides||(boardPartSides.byRef.size===0&&boardPartSides.byUuid.size===0))return;
       const host=$('drawingHost'),width=host?.clientWidth||0,height=host?.clientHeight||0;
       if(!width||!height||!canvas?.viewport?.camera)return;
+      const ownedBounds=root.KiCadOwnedCanvas?.bounds;
       const dark=Boolean(canvas.dark),size=15,half=size/2;
       const layer=svg('g',{class:'schematic-board-side-badges','pointer-events':'none'});
       const sheetParts=objects.filter(o=>o.path===path&&o.kind==='symbol'&&o.reference&&!o.reference.startsWith('#'));
       const prims=canvas.design?.primitives||canvas.primitives||[];
-      const boxByUuid=new Map();
+      const bodyByUuid=new Map(),fullByUuid=new Map(),bodyByRef=new Map(),obstacles=[],wireSegs=[];
+      const primBox=p=>{
+        if(p.bbox&&Number.isFinite(p.bbox.x))return p.bbox;
+        if(p.bounds&&Number.isFinite(p.bounds.x))return p.bounds;
+        if(ownedBounds)return ownedBounds([p]);
+        return null;
+      };
+      const toScreenRect=(b,padPx=0)=>{
+        if(!b||!Number.isFinite(b.x)||!Number.isFinite(b.y))return null;
+        const p1=screen({x:b.x,y:b.y}),p2=screen({x:b.x+(b.w||0),y:b.y+(b.h||0)});
+        if(!p1||!p2)return null;
+        return {l:Math.min(p1.x,p2.x)-padPx,t:Math.min(p1.y,p2.y)-padPx,r:Math.max(p1.x,p2.x)+padPx,b:Math.max(p1.y,p2.y)+padPx};
+      };
+      const mergeRect=(map,key,sr)=>{
+        if(!key)return;
+        const cur=map.get(key);
+        if(!cur)map.set(key,{l:sr.l,t:sr.t,r:sr.r,b:sr.b});
+        else{cur.l=Math.min(cur.l,sr.l);cur.t=Math.min(cur.t,sr.t);cur.r=Math.max(cur.r,sr.r);cur.b=Math.max(cur.b,sr.b);}
+      };
       for(const p of prims){
-        const uid=p.ownerUuid||p.uuid;if(!uid||p.frame||p.hidden)continue;
-        const b=p.bbox||p.bounds;
-        if(!b||!Number.isFinite(b.x)||!Number.isFinite(b.y))continue;
-        const cur=boxByUuid.get(uid);
-        const x1=b.x,y1=b.y,x2=b.x+(b.w||0),y2=b.y+(b.h||0);
-        if(!cur)boxByUuid.set(uid,{x1,y1,x2,y2});
-        else{cur.x1=Math.min(cur.x1,x1);cur.y1=Math.min(cur.y1,y1);cur.x2=Math.max(cur.x2,x2);cur.y2=Math.max(cur.y2,y2);}
+        if(p.frame||p.hidden)continue;
+        const isText=p.type==='text'||p.kind==='label'||p.kind==='global_label'||p.kind==='hierarchical_label';
+        const isWire=p.kind==='wire'||p.kind==='bus'||p.kind==='bus_entry'||p.kind==='pin'||(p.type==='polyline'&&!p.fill&&!p.ownerUuid);
+        if(isWire&&Array.isArray(p.points)&&p.points.length>=2){
+          for(let k=0;k+1<p.points.length;k++){
+            const a=screen(p.points[k]),b=screen(p.points[k+1]);
+            if(!a||!b)continue;
+            const minX=Math.min(a.x,b.x),maxX=Math.max(a.x,b.x),minY=Math.min(a.y,b.y),maxY=Math.max(a.y,b.y);
+            if(maxX<-80||minX>width+80||maxY<-80||minY>height+80)continue;
+            wireSegs.push({ax:a.x,ay:a.y,bx:b.x,by:b.y,minX,maxX,minY,maxY});
+          }
+        }
+        const b=primBox(p);
+        if(!b)continue;
+        const sr=toScreenRect(b,isText?3:1);
+        if(!sr)continue;
+        const uid=p.ownerUuid||p.uuid;
+        if(uid){
+          const leaf=uid.includes('/')?uid.slice(uid.lastIndexOf('/')+1):uid;
+          mergeRect(fullByUuid,uid,sr);
+          if(leaf!==uid)mergeRect(fullByUuid,leaf,sr);
+          if(!isText){
+            mergeRect(bodyByUuid,uid,sr);
+            if(leaf!==uid)mergeRect(bodyByUuid,leaf,sr);
+          }
+        }
+        if(p.reference&&!isText)mergeRect(bodyByRef,p.reference,sr);
+        if(sr.r<-80||sr.l>width+80||sr.b<-80||sr.t>height+80)continue;
+        if(isText){
+          obstacles.push({...sr,kind:'text'});
+        }else if(!isWire&&p.kind!=='sheet'){
+          if(!p.ownerUuid)obstacles.push({...sr,kind:'body'});
+        }
       }
+      for(const rect of bodyByUuid.values()){
+        if(rect.r>=-80&&rect.l<=width+80&&rect.b>=-80&&rect.t<=height+80)obstacles.push({...rect,kind:'body'});
+      }
+      const viewport={width,height};
       let count=0;
       for(const part of sheetParts){
         const side=(part.uuid&&boardPartSides.byUuid.get(part.uuid))||boardPartSides.byRef.get(part.reference);
         if(!side)continue;
-        const box=part.uuid?boxByUuid.get(part.uuid):null;
-        const anchorPt=box?screen({x:box.x2,y:box.y1}):part.position?screen(part.position):null;
-        if(!anchorPt||anchorPt.x<-30||anchorPt.y<-30||anchorPt.x>width+30||anchorPt.y>height+30)continue;
-        const cx=anchorPt.x+4,cy=anchorPt.y-4;
+        const leaf=part.uuid&&part.uuid.includes('/')?part.uuid.slice(part.uuid.lastIndexOf('/')+1):part.uuid;
+        let partRect=(part.uuid&&(bodyByUuid.get(part.uuid)||bodyByUuid.get(leaf)||fullByUuid.get(part.uuid)||fullByUuid.get(leaf)))||bodyByRef.get(part.reference)||null;
+        if(!partRect&&part.position){
+          const sp=screen(part.position);
+          if(sp)partRect={l:sp.x-8,t:sp.y-8,r:sp.x+8,b:sp.y+8};
+        }
+        if(!partRect)continue;
+        const placed=placeBoardSideBadge(partRect,obstacles,wireSegs,viewport,size);
+        if(!placed)continue;
+        const {cx,cy}=placed;
+        obstacles.push({l:placed.l-2,t:placed.t-2,r:placed.r+2,b:placed.b+2,kind:'badge'});
         const isTop=side==='T';
         const stroke=isTop?(dark?'#ff6b6b':'#d92626'):(dark?'#4dabf7':'#1971c2');
         const fill=isTop?(dark?'rgba(255,107,107,0.18)':'rgba(217,38,38,0.12)'):(dark?'rgba(77,171,247,0.18)':'rgba(25,113,194,0.12)');
         const g=svg('g',{class:'board-side-badge','data-board-side':side,'data-ref':part.reference});
+        if(placed.dist>half+14){
+          const nx=Math.max(placed.vl,Math.min(placed.vr,cx));
+          const ny=Math.max(placed.vt,Math.min(placed.vb,cy));
+          g.append(svg('line',{x1:cx,y1:cy,x2:nx,y2:ny,stroke,'stroke-width':1,'stroke-opacity':0.45,'stroke-dasharray':'2 2'}));
+        }
         g.append(
           svg('rect',{x:cx-half,y:cy-half,width:size,height:size,rx:2,fill,stroke,'stroke-width':1.4}),
           Object.assign(svg('text',{x:cx,y:cy+3.5,'text-anchor':'middle',fill:stroke,'font-size':10,'font-weight':700,'font-family':'system-ui, sans-serif'}),{textContent:side})
@@ -6748,6 +7346,91 @@
       $('frameControls').append(traceButton);
       resizeCleanups.push(()=>{traceImpedanceView?.dispose();traceImpedancePane.remove();traceImpedanceSource=null;});
     }
+    let fastSIView=null,fastSIHost=null,fastSIFollowTimer=0;
+    function fastSIVisible(){
+      return Boolean(fastSIView&&fastSIHost&&fastSIHost.isConnected&&!fastSIHost.hidden&&!fastSIHost.closest?.('[hidden]')&&rightDockApi?.isOpen?.());
+    }
+    function scheduleFastSIFollow(netName){
+      clearTimeout(fastSIFollowTimer);
+      fastSIFollowTimer=setTimeout(()=>{
+        fastSIFollowTimer=0;
+        if(fastSIVisible()&&netName)fastSIView.followNet(netName);
+      },180);
+    }
+    function closeFastSI(){clearTimeout(fastSIFollowTimer);fastSIFollowTimer=0;fastSIView?.dispose?.();fastSIView=null;fastSIHost=null;}
+    function openFastSI(host){
+      try{
+        const path=currentFile(),file=files.find(entry=>entry.path===path);
+        if(!pcb||!file)throw Error('Fast SI & Crosstalk needs a PCB layout or 3D board.');
+        if(!root.KiCadFastSIPanel||!root.KiCadFastSI)throw Error('Fast SI & Crosstalk is unavailable in this viewer.');
+        if(host)fastSIHost=host;
+        if(traceImpedanceSource?.path!==path||traceImpedanceSource.content!==file.content){
+          const ast=root.KiCadDesignDiff.parse(file.content,{compactCopper:true});
+          const design=getCanvas()?.design;
+          const routeIndex=root.KiCadTraceImpedance?.createRouteIndex?.(ast,design?.path===path?design:undefined);
+          traceImpedanceSource={path,content:file.content,ast,trackNames:new Map(),routeIndex};
+        }
+        const initialNet=highlightedNets()[0]?.name||selectedNet?.name||'';
+        if(fastSIView){
+          if(initialNet)fastSIView.followNet(initialNet);
+          return;
+        }
+        let siPulseRaf=0,siPulseGroup=null;
+        function stopSIPulse(){if(siPulseRaf){cancelAnimationFrame(siPulseRaf);siPulseRaf=0;}if(siPulseGroup){siPulseGroup.remove();siPulseGroup=null;}}
+        function pulseSINet(netName){
+          safeRun('Fast SI hover highlight',()=>{
+            scene?.setPulsingNet?.(netName||null);
+            stopSIPulse();
+            if(!netName||scene)return;
+            const targetOverlay=getOverlayEl();
+            const canvas=getCanvas?.();
+            if(!targetOverlay||!canvas)return;
+            const matching=(netModel?.nets||[]).filter(n=>n.path===path&&n.name===netName);
+            if(!matching.length)return;
+            const origin=screen({x:0,y:0}),sx=screen({x:1,y:0}),sy=screen({x:0,y:1});
+            if(!origin||!sx||!sy)return;
+            const tf='matrix('+[sx.x-origin.x,sx.y-origin.y,sy.x-origin.x,sy.y-origin.y,origin.x,origin.y].join(' ')+')';
+            const g=svg('g',{class:'kicad-net-pulse-overlay',transform:tf,'pointer-events':'none'});
+            const col=root.KiCadSheetHierarchyLinks?.netColor?.(netName,true)||'#ff7b7b';
+            for(const net of matching){
+              for(const p of net.primitives||[]){
+                if(p.hole||p.frame)continue;
+                if(p.kind==='track'&&p.points?.length>=2){
+                  g.append(svg('path',{d:'M'+p.points.map(q=>q.x+' '+q.y).join('L'),fill:'none',stroke:col,'stroke-width':Math.max(0.32,(p.width||0.25)*1.7),'stroke-linecap':'round','stroke-linejoin':'round'}));
+                }else if((p.kind==='pad'||p.kind==='via')&&Number.isFinite(p.x)&&Number.isFinite(p.y)){
+                  g.append(svg('circle',{cx:p.x,cy:p.y,r:Math.max(0.35,(p.r||0.4)*1.35),fill:col}));
+                }else if(p.kind==='zone'&&p.points?.length>=3){
+                  g.append(svg('path',{d:'M'+p.points.map(q=>q.x+' '+q.y).join('L')+'Z',fill:col,'fill-opacity':'0.55',stroke:col,'stroke-width':'0.2'}));
+                }
+              }
+            }
+            if(!g.childNodes.length)return;
+            targetOverlay.append(g);
+            siPulseGroup=g;
+            const tick=now=>{
+              if(!siPulseGroup){stopSIPulse();return;}
+              siPulseGroup.setAttribute('opacity',(0.2+0.72*(0.5+0.5*Math.sin(now*0.006))).toFixed(3));
+              siPulseRaf=requestAnimationFrame(tick);
+            };
+            siPulseRaf=requestAnimationFrame(tick);
+          });
+        }
+        fastSIView=root.KiCadFastSIPanel.open(document,{
+          host,
+          ast:traceImpedanceSource.ast,
+          initialNet,
+          onOverlay:route=>setTraceResistance(route,path),
+          onClearOverlay:()=>{stopSIPulse();scene?.setPulsingNet?.(null);setTraceResistance(null,path);},
+          onHoverNet:pulseSINet,
+          onFocusHotspot:({x,y,layer,net})=>{
+            if(!Number.isFinite(x)||!Number.isFinite(y))return;
+            if(net)pulseSINet(net);
+            if(scene)scene.focusPosition({x,y},{bounds:{w:12,h:12},layer});
+            else focus({x,y});
+          }
+        });
+      }catch(error){if(host)host.replaceChildren(make('p',error.message));else notice(error.message);}
+    }
     function openFastPI(host){
       try{
         if(!fastPISession)throw Error('Fast DC drop needs a PCB layout.');
@@ -7065,6 +7748,8 @@
       hasSheets:()=>effectiveSheetHierarchy().sheets.length>0,
       openFastPI,
       closeFastPI:()=>fastPISession?.close(),
+      openFastSI,
+      closeFastSI,
       isFastPIPicking:()=>fastPISession?.isPicking(),
       cancelTracePick:()=>traceImpedanceView?.cancelPick(),
       setRightDock(api){
@@ -7282,7 +7967,7 @@
       hoverBomPart,
       comment3D(record){let object=resolveObject(objects,rootFile,record);const pinNumber=record?.pinNumber??(record?.type==='Pad'?record.name:null);if(object&&pinNumber!=null){const position=object.position;if(object.parentId)object=objects.find(o=>o.id===object.parentId&&o.path===rootFile);if(object)editComment(null,anchor(position,{...object,kind:'pad',reference:object.reference+'.'+pinNumber,uuid:record.uuid||object.uuid}));return;}if(object){editComment(null,anchor(object.position,object));return;}const net=savedNetFor3D(netModel.nets,rootFile,record);if(net){editComment(null,KiCadReviewComments.normalizeAnchor({...anchor(null,{path:rootFile,kind:'drawing'}),kind:'net',netName:net.name}));return;}notice("This 3D object has no unambiguous saved anchor; switch to 2D to place a comment.");},
       setScene(next){if(next)annotateOverlay?.setActive?.(false);traceImpedanceView?.cancelPick();attach?.hideMagnifier?.();scene=next;fastPISession?.viewportChanged?.();applyObjectVisibility();if(simulationNet)showSimulation(simulationNet);scene?.setSelectionMode?.($('selectionMode').value||'all');$("measureButton").setAttribute("aria-pressed","false");$("highlightControls").hidden=Boolean(scene&&!scene.setSelection);$("highlightDnp").disabled=Boolean(scene);$("measureButton").disabled=Boolean(scene&&!scene.setMeasurementMode);for(const id of ["navLayers","pointComment","areaComment","drawCommentArea"])$(id).disabled=Boolean(scene);$("navNets").disabled=Boolean(scene&&!scene.setSelection);if(scene&&!["parts","files","bom"].includes(navigatorTab))navigate("parts",!$("designNavigator").hidden);if(scene){setCommentMode(null);measureMode=false;measurePoints=[];getCanvas()?.canvas.classList?.toggle("ruler-mode",false);measurePreview=rulerSnap=boardMeasure=null;$("rulerControls").hidden=true;$("measureButton").setAttribute("aria-pressed","false");$("measurementStatus").textContent="";scene.setPopulation(objects.filter((item)=>item.kind==="footprint").map((item)=>({reference:item.reference,populated:item.populated})));}rightDockApi?.syncVisibility?.();updateHighlights();draw();},
-      dispose(){closeProjectAnalytics?.();closeProjectAnalytics=null;pinFunctionsDialog?.remove();variableDialog?.remove();variableButton?.remove();variableResolvers.clear();navigationHelp?.dispose();fastPISession?.dispose();traceImpedanceView?.dispose();resistanceScene?.setTraceResistanceOverlay?.([]);resistanceView=resistanceScene=null;draftsmanSession?.dispose();reviewStatesDisposed=true;reviewThreadStates.clear();commentFocus?.dispose();commentDelta?.dispose();deltaSourceCache.clear();projectFilesDisposed=true;objectVisibilityDisposed=true;root.removeEventListener?.('kicad-review:analysis-net-focus',analysisNetFocus);simulationTicket++;simulationView?.dispose();chatPanel?.dispose();conversationTicket++;if(root.KiCadChatDraft===chatDraftFacade){if(previousChatDraft)root.KiCadChatDraft=previousChatDraft;else delete root.KiCadChatDraft;}root.removeEventListener?.('pointerdown',outsideTouchPicker,true);dismissTouchPicker();netColorDisposed=true;netColorTicket++;threadTicket++;releasePastePreview();pasteGeneration++;mentionDisposed=true;mentionGeneration++;clearTimeout(mentionTimer);loadId++;remoteLoad++;netBuilder?.clear();reviewToolsObserver?.disconnect();sidebarObserver?.disconnect();root.removeEventListener?.('resize',layoutSidebars);root.removeEventListener?.('resize',ruleResize);ruleWindowObserver?.disconnect();for(const cleanup of resizeCleanups)cleanup();root.removeEventListener?.('keydown',reviewKeydown);narrowPanels.removeEventListener?.("change",keepDrawingVisible);navigation?.dispose();attach?.dispose();}}
+      dispose(){closeFastSI();closeProjectAnalytics?.();closeProjectAnalytics=null;pinFunctionsDialog?.remove();variableDialog?.remove();variableButton?.remove();variableResolvers.clear();navigationHelp?.dispose();fastPISession?.dispose();traceImpedanceView?.dispose();resistanceScene?.setTraceResistanceOverlay?.([]);resistanceView=resistanceScene=null;draftsmanSession?.dispose();reviewStatesDisposed=true;reviewThreadStates.clear();commentFocus?.dispose();commentDelta?.dispose();deltaSourceCache.clear();projectFilesDisposed=true;objectVisibilityDisposed=true;root.removeEventListener?.('kicad-review:analysis-net-focus',analysisNetFocus);simulationTicket++;simulationView?.dispose();chatPanel?.dispose();conversationTicket++;if(root.KiCadChatDraft===chatDraftFacade){if(previousChatDraft)root.KiCadChatDraft=previousChatDraft;else delete root.KiCadChatDraft;}root.removeEventListener?.('pointerdown',outsideTouchPicker,true);dismissTouchPicker();netColorDisposed=true;netColorTicket++;threadTicket++;releasePastePreview();pasteGeneration++;mentionDisposed=true;mentionGeneration++;clearTimeout(mentionTimer);loadId++;remoteLoad++;netBuilder?.clear();reviewToolsObserver?.disconnect();sidebarObserver?.disconnect();root.removeEventListener?.('resize',layoutSidebars);root.removeEventListener?.('resize',ruleResize);ruleWindowObserver?.disconnect();for(const cleanup of resizeCleanups)cleanup();root.removeEventListener?.('keydown',reviewKeydown);narrowPanels.removeEventListener?.("change",keepDrawingVisible);navigation?.dispose();attach?.dispose();}}
   }
   function measurementCandidates(canvas,at,pixels=8,constrain=false){
     const radius=Math.max(4,Math.min(32,pixels))/Math.max(.001,canvas.viewport.camera.zoom),all=canvas.design?.primitives||canvas.primitives||[];

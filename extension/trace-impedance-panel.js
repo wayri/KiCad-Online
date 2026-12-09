@@ -54,7 +54,7 @@
 
   function open(document, {
     ast, file, host, netName, pairName, tracks = [], highlighted = [], routeIndex,
-    findPartner, tuningProfile, onPickMode, onFastPI, onResistanceProfile
+    findPartner, tuningProfile, onPickMode, onFastPI, onFastSI, onResistanceProfile, onHoverNet
   }) {
     const engine = root.KiCadTraceImpedance;
     const nets = engine.listNets(ast);
@@ -64,6 +64,20 @@
     const surface = document.createElement(host ? "section" : "dialog");
     surface.className = "trace-impedance-report" + (host ? "" : " trace-impedance-dialog");
     surface.setAttribute("aria-label", "Trace impedance, resistance & delay");
+
+    const applyCardNetColor = (card, primaryNet, secondaryNet = null) => {
+      const colorFn = root.KiCadSheetHierarchyLinks?.netColor;
+      const darkColor = colorFn && primaryNet ? colorFn(primaryNet, true) : null;
+      if (darkColor && card.style?.setProperty) {
+        card.setAttribute("data-net-color", "true");
+        card.style.setProperty("--card-net-color", darkColor);
+      }
+      if (onHoverNet && primaryNet) {
+        const target = secondaryNet ? [primaryNet, secondaryNet] : primaryNet;
+        card.onmouseenter = () => onHoverNet(target);
+        card.onmouseleave = () => onHoverNet(null);
+      }
+    };
 
     const make = (tag, text) => {
       const node = document.createElement(tag);
@@ -444,11 +458,40 @@
       return values.every(Number.isFinite) ? {range, inRange: true} : null;
     }
     let activeResistance = null;
+    let resistanceOverlayActive = false;
+    let traceElevation3D = false;
+    function emitResistanceProfile(route) {
+      resistanceOverlayActive = Boolean(route);
+      onResistanceProfile?.(route);
+    }
     function clearResistanceProfile() {
-      if (!activeResistance) return;
-      activeResistance(false);
-      activeResistance = null;
-      onResistanceProfile(null);
+      if (!activeResistance && !resistanceOverlayActive) return;
+      if (activeResistance) {
+        activeResistance(false);
+        activeResistance = null;
+      }
+      if (resistanceOverlayActive) {
+        resistanceOverlayActive = false;
+        onResistanceProfile?.(null);
+      }
+    }
+    function buildElevation3DToggle(path, dropCurrentA = null) {
+      if (!onResistanceProfile || !path.resistanceProfile?.length) return null;
+      const row = make("label");
+      row.className = "trace-elevation-3d-toggle";
+      row.style && (row.style.cssText = "display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;cursor:pointer;user-select:none");
+      const input = make("input");
+      input.type = "checkbox";
+      input.checked = traceElevation3D;
+      input.setAttribute("aria-label", "3D Z-height plot on trace");
+      input.onchange = () => {
+        traceElevation3D = Boolean(input.checked);
+        emitResistanceProfile({...path, ...(dropCurrentA ? {dropCurrentA} : {}), elevationPlot3D: traceElevation3D});
+      };
+      const text = make("span", "3D Z-height plot on trace (cursor snaps to trace)");
+      row.title = "Extrude resistance/drop as a 2D vertical plot along the trace in 3D view with trace-snapping cursor readout";
+      row.append(input, text);
+      return row;
     }
     function buildHeatmapStrip(path, dropCurrentA = null) {
       const steps = path.resistanceProfile || [];
@@ -494,25 +537,92 @@
         (path.viaCount ? " (all layers & vias)" : " (all layers)"));
       const heatmap = buildHeatmapStrip(path);
       if (heatmap) heatmap.hidden = true;
+      const piBox = make("div");
+      piBox.className = "trace-pi-inplace";
+      piBox.hidden = true;
+      let fieldMode = "resistance";
+      let inplaceCurrentA = 1;
+      const modeSelect = make("select");
+      modeSelect.setAttribute("aria-label", "Overlay field parameter");
+      for (const [val, txt] of [
+        ["resistance", "Resistance (Ω / mΩ)"],
+        ["drop", "Voltage drop (mV)"],
+        ["current-density", "Current density (A/mm²)"],
+        ["power-loss", "Power loss (mW/mm)"]
+      ]) {
+        const opt = make("option", txt);
+        opt.value = val;
+        modeSelect.append(opt);
+      }
+      const curInput = make("input");
+      curInput.type = "number"; curInput.min = "0.001"; curInput.step = "any";
+      curInput.value = String(inplaceCurrentA);
+      curInput.setAttribute("aria-label", "In-place analysis current (A)");
+      const kpiStrip = make("div");
+      kpiStrip.className = "trace-pi-inplace-kpis";
+      const updateInplaceKpis = () => {
+        const amps = Number(curInput.value);
+        if (amps > 0 && Number.isFinite(amps)) inplaceCurrentA = amps;
+        const dropMv = inplaceCurrentA * path.resistanceOhm * 1000;
+        const lossMw = inplaceCurrentA * inplaceCurrentA * path.resistanceOhm * 1000;
+        const minW = path.analytics?.minWidthMm || path.sections?.[0]?.widthMm || 0.2;
+        const tMm = path.sections?.[0]?.copperThicknessMm || 0.035;
+        const peakJ = inplaceCurrentA / Math.max(1e-6, minW * tMm);
+        kpiStrip.textContent = `Drop: ${format(dropMv, "mV")} · Loss: ${format(lossMw, "mW")} · Peak J: ${format(peakJ, "A/mm²")}`;
+      };
+      const pushInplace = (explicitElevation = false) => {
+        updateInplaceKpis();
+        const isDefault = fieldMode === "resistance" && !traceElevation3D && !explicitElevation;
+        emitResistanceProfile(isDefault ? path : {...path, fieldMode, dropCurrentA: inplaceCurrentA, elevationPlot3D: traceElevation3D});
+      };
+      modeSelect.onchange = () => { fieldMode = modeSelect.value; pushInplace(); };
+      curInput.onchange = pushInplace;
+      const controlsRow = make("div");
+      controlsRow.className = "trace-pi-inplace-row";
+      controlsRow.append(field("Overlay parameter", modeSelect), field("Current (A)", curInput));
+      piBox.append(controlsRow, kpiStrip);
+      const hasAreaOrMulti = (path.tracks || 0) > 1 || Boolean(path.zonePolygons?.length);
+      if (onFastPI && hasAreaOrMulti) {
+        const fullPiBtn = make("button", path.zonePolygons?.length ? "Expand Full Net Fast PI (2D/3D Plane)" : "Expand Full Net Fast PI");
+        fullPiBtn.type = "button";
+        fullPiBtn.className = "trace-pi-inplace-btn";
+        fullPiBtn.onclick = async () => {
+          fullPiBtn.disabled = true;
+          try { await onFastPI({route: path, currentA: inplaceCurrentA, assumptions: {}}); }
+          finally { fullPiBtn.disabled = false; }
+        };
+        piBox.append(fullPiBtn);
+      }
+      const elevToggle = buildElevation3DToggle(path);
+      if (elevToggle) {
+        const cb = elevToggle.children?.[0];
+        if (cb) cb.onchange = () => { traceElevation3D = Boolean(cb.checked); pushInplace(true); };
+        elevToggle.hidden = true;
+      }
       const setPressed = pressed => {
         legend.hidden = !pressed;
         if (heatmap) heatmap.hidden = !pressed;
+        piBox.hidden = !pressed;
+        if (elevToggle) elevToggle.hidden = !pressed;
         button.setAttribute("aria-pressed", String(pressed));
+        if (pressed) updateInplaceKpis();
       };
       const button = action(label, () => {
         if (!result) return;
         const wasActive = activeResistance === setPressed;
-        clearResistanceProfile();
-        if (wasActive) return;
+        if (wasActive) { clearResistanceProfile(); return; }
+        if (activeResistance) { activeResistance(false); activeResistance = null; }
         activeResistance = setPressed;
         setPressed(true);
-        onResistanceProfile(path);
+        emitResistanceProfile(fieldMode === "resistance" && !traceElevation3D ? path : {...path, fieldMode, dropCurrentA: inplaceCurrentA, elevationPlot3D: traceElevation3D});
       });
       button.title = "Toggle route resistance overlay";
       button.setAttribute("aria-label", label + " · toggle route resistance overlay for " + path.net);
       setPressed(false);
       group.append(button, legend);
       if (heatmap) group.append(heatmap);
+      group.append(piBox);
+      if (elevToggle) group.append(elevToggle);
       return group;
     }
     const plotSettings = new Map();
@@ -635,7 +745,7 @@
         inlineRow.append(field("Current (A)", inlineCurrentInput));
         dropAnalysisBox.append(header, summary, inlineRow);
         if (onResistanceProfile && path.resistanceProfile?.length) {
-          onResistanceProfile({...path, dropCurrentA: amps});
+          emitResistanceProfile({...path, dropCurrentA: amps, elevationPlot3D: traceElevation3D});
         }
         const steps = path.resistanceProfile || [];
         if (steps.length) {
@@ -676,6 +786,8 @@
           dropAnalysisBox.append(svg);
           const strip = buildHeatmapStrip(path, amps);
           if (strip) dropAnalysisBox.append(strip);
+          const elevToggle = buildElevation3DToggle(path, amps);
+          if (elevToggle) dropAnalysisBox.append(elevToggle);
         }
       }
       const origSliderOnInput = slider.oninput;
@@ -725,6 +837,7 @@
     }
     function renderRoute(path, preset, showDrop, assumptions) {
       const card = make("section");card.className = "trace-impedance-result";
+      applyCardNetColor(card, path.net);
       const impedance = new Set(path.sections.map(section => section.impedanceOhm));
       const scopeLabel = path.routeSelection === "recommended" ? "Recommended pad-to-pad route"
         : path.routeSelection === "picked" ? "Selected pad-to-pad route"
@@ -735,11 +848,31 @@
         path.viaCount ? path.viaCount + (path.viaCount === 1 ? " via" : " vias") : null,
         path.analytics?.zoneCount ? path.analytics.zoneCount + (path.analytics.zoneCount === 1 ? " zone" : " zones") + " (" + format(path.analytics.zoneAreaMm2, "mm²") + ")" : null
       ].filter(Boolean).join(" · "));
-      card.append(make("h3", path.net), scopeNote);
+      if (onFastSI && path.net) {
+        const headRow = make("div");
+        headRow.className = "trace-impedance-card-head";
+        const siBtn = action("SI & Crosstalk", () => onFastSI(path.net));
+        siBtn.className = "trace-impedance-si-btn";
+        siBtn.title = "Open Fast SI & Crosstalk for " + path.net;
+        headRow.append(make("h3", path.net), siBtn);
+        card.append(headRow, scopeNote);
+      } else {
+        card.append(make("h3", path.net), scopeNote);
+      }
+      const validImpedances = path.sections.map(section => section.impedanceOhm).filter(v => Number.isFinite(v) && v > 0);
+      const uniqueImpedances = new Set(validImpedances.map(v => v.toFixed(1)));
+      const headlineZ0 = Number.isFinite(path.effectiveImpedanceOhm) && path.effectiveImpedanceOhm > 0
+        ? path.effectiveImpedanceOhm
+        : validImpedances[0] ?? null;
+      const z0Text = headlineZ0 == null ? "—"
+        : uniqueImpedances.size > 1 && Number.isFinite(path.minImpedanceOhm) && Number.isFinite(path.maxImpedanceOhm) && (path.maxImpedanceOhm - path.minImpedanceOhm) > 0.5
+          ? `${format(headlineZ0, "Ω")} (${path.minImpedanceOhm.toFixed(1)}–${path.maxImpedanceOhm.toFixed(1)})`
+          : format(headlineZ0, "Ω");
+      const z0Status = headlineZ0 != null ? evaluate(preset?.z0, headlineZ0) : null;
       card.append(metrics([
         [path.simpleRoute ? "Route length" : "Total trace length", format(path.lengthMm, "mm")], ["Delay", format(path.delayPs, "ps")],
         ["DC route resistance", resistanceToggle(path)],
-        ["Z₀", impedance.size > 1 ? "By section" : format(path.sections[0]?.impedanceOhm, "Ω"), evaluate(preset?.z0, ...impedance)],
+        ["Z₀", z0Text, z0Status],
         ...(path.bottleneckCurrentA10C != null ? [["Max current (ΔT 10 °C)", format(path.bottleneckCurrentA10C, "A")]] : []),
         ...(path.totalInductanceNh != null ? [["Loop L / C", format(path.totalInductanceNh, "nH") + " / " + format(path.totalCapacitancePf, "pF")]] : []),
         ...(result.frequencyHz ? [["Phase lag", format(path.phaseDeg, "°")], ...(path.totalLossDb != null ? [["Insertion loss", format(path.totalLossDb, "dB")]] : [])] : [])
@@ -778,10 +911,15 @@
         details.append(make("summary", "Via barrels · " + vias.length));
         for (const via of vias.slice(0, 50)) {
           const row = make("section");
-          row.append(make("strong", via.fromLayer + " → " + via.toLayer), metrics([
+          const stitchSuffix = via.stitchCount > 1 ? ` · ${via.stitchCount}× stitch` : "";
+          row.append(make("strong", via.fromLayer + " → " + via.toLayer + stitchSuffix), metrics([
             ["Drill", format(via.drillMm, "mm")],
             ["Assumed plating", format(via.platingMm == null ? null : via.platingMm * 1000, "µm")],
-            ["Barrel length", format(via.lengthMm, "mm")], ["DC resistance", formatResistance(via.resistanceOhm)]
+            ["Barrel length", format(via.lengthMm, "mm")], ["DC resistance", formatResistance(via.resistanceOhm)],
+            ...(via.impedanceOhm != null ? [["Via Z₀", format(via.impedanceOhm, "Ω")]] : []),
+            ...(via.inductanceNh != null && via.capacitancePf != null ? [["Via L / C", format(via.inductanceNh, "nH") + " / " + format(via.capacitancePf, "pF")]] : []),
+            ...(via.acResistanceOhm != null ? [["AC resistance", formatResistance(via.acResistanceOhm)]] : []),
+            ...(via.stubMm > 0.05 ? [["Stub (fλ/4)", format(via.stubMm, "mm") + (via.stubResonanceGhz != null ? " · " + format(via.stubResonanceGhz, "GHz") : "")]] : [])
           ]));
           if (via.spanSource) row.append(make("small", "Barrel span from " + via.spanSource));
           details.append(row);
@@ -804,9 +942,12 @@
         if (row.geometry) {
           const g = row.geometry;
           section.append(make("small", [
-            g.topology === "microstrip" ? "Microstrip" : "Symmetric stripline",
+            g.topology === "microstrip" ? "Microstrip" : g.topology === "asymmetric-stripline" ? "Asymmetric stripline" : "Symmetric stripline",
             "Reference " + g.referenceLayers.join(" and "),
-            (g.topology === "microstrip" ? "Dielectric height " : "Plane separation ") + format(g.heightMm, "mm") + " (" + g.heightSource + ")",
+            (g.topology === "microstrip" ? "Dielectric height " : "Plane separation ") + format(g.heightMm, "mm") +
+              (g.topology === "asymmetric-stripline" && g.upperHeightMm != null && g.lowerHeightMm != null
+                ? ` (${format(g.upperHeightMm, "mm")} / ${format(g.lowerHeightMm, "mm")})` : "") +
+              " (" + g.heightSource + ")",
             "εr " + g.er + " (" + g.erSource + ")"
           ].join(" · ")));
         }
@@ -923,6 +1064,7 @@
               : low === high ? low : low.replace(" Ω", "") + "–" + high;
             const card = make("section");
             card.className = "trace-impedance-result";
+            applyCardNetColor(card, analysis.primary.net, analysis.secondary?.net);
             card.append(make("h3", (detected(analysis) ? "Differential pair" : "Manual pair comparison") +
               " · " + analysis.primary.net + " / " + analysis.secondary.net), metrics([
               [pair.differentialOhm === null && values.length ? "Zdiff by section" : "Zdiff", impedance,
@@ -1046,7 +1188,7 @@
     }
     for (const inputs of Object.values(manualInputs)) for (const input of inputs) input.oninput = setManualBounds;
     setPartner(pairName);refreshScope();applyProfileReferences();refreshProtocol();
-    function dispose() {cancelPick();clearResistanceProfile();disposed = true;clearTimeout(timer);surface.remove();}
+    function dispose() {cancelPick();clearResistanceProfile();onHoverNet?.(null);disposed = true;clearTimeout(timer);surface.remove();}
     if (host) host.replaceChildren(surface);
     else {
       surface.addEventListener("close", dispose, {once: true});
@@ -1055,6 +1197,7 @@
     run();
     return {
       dispose,
+      clearResults: clearResistanceProfile,
       isPicking: () => Boolean(pickTarget),
       pickPad,
       cancelPick,

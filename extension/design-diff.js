@@ -37,6 +37,8 @@
   }
 
   const spaceCode=code=>code===32||(code>=9&&code<=13)||(code>127&&/\s/.test(String.fromCharCode(code)));
+  const LEXICAL_TAGS=new Set(["uuid","tstamp","tedit","path","lib_id","host","generator","generator_version"]);
+  const LEXICAL_FIRST_ARG=new Set(["module","footprint","symbol","gr_text","pad"]);
   const METADATA_FIELDS=new Set(["version","generator","generator_version","uuid","paper","title_block","property","sheet","symbol","footprint","module","sheet_instances","legacy_source","legacy_diagnostic"]);
   const BOM_FIELDS=new Set([...METADATA_FIELDS,"lib_symbols","variants"]);
   const BOM_RECORDS=new Set(["symbol","sheet","footprint","module"]);
@@ -44,26 +46,52 @@
   // Scan common saved contours directly into bounded numeric batches. Let the
   // ordinary parser handle unfamiliar forms without dropping their fields.
   function readPackedFill(source, start, point, remaining) {
+    const len = source.length;
     let i = start, count = 0, batch;
     const batches = [], batchSize = 4096;
-    while (i < source.length) {
-      const ch = source[i];
-      if (spaceCode(source.charCodeAt(i))) { i++; continue; }
-      if (ch === ';') { const end = source.indexOf('\n', i); i = end < 0 ? source.length : end + 1; continue; }
-      if (ch === ')') {
+    while (i < len) {
+      let code = source.charCodeAt(i);
+      if (code === 32 || (code >= 9 && code <= 13) || (code > 127 && spaceCode(code))) { i++; continue; }
+      if (code === 59) { const end = source.indexOf('\n', i); i = end < 0 ? len : end + 1; continue; }
+      if (code === 41) {
         if (count < 3) return null;
         const points = new Float64Array(count * 2);
-        for (const [index, values] of batches.entries()) {
-          const offset = index * batchSize * 2;
-          points.set(values.subarray(0, points.length - offset), offset);
+        for (let bi = 0; bi < batches.length; bi++) {
+          const offset = bi * batchSize * 2;
+          points.set(batches[bi].subarray(0, points.length - offset), offset);
         }
         return {points, end:i + 1, count};
       }
-      point.lastIndex = i;
-      const match = point.exec(source);
-      if (!match) return null;
-      const x = Number(match[1]), y = Number(match[2]);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("Invalid numeric KiCad value.");
+      let x, y, nextI = -1;
+      // Fast zero-RegExp path for standard `(xy <num> <num>)` vertices.
+      if (code === 40 && i + 5 < len && source.charCodeAt(i + 1) === 120 && source.charCodeAt(i + 2) === 121) {
+        let j = i + 3;
+        let c = source.charCodeAt(j);
+        if (c === 32 || (c >= 9 && c <= 13)) {
+          while (j < len && ((c = source.charCodeAt(j)) === 32 || (c >= 9 && c <= 13))) j++;
+          const x0 = j;
+          while (j < len && (c = source.charCodeAt(j)) !== 32 && c !== 41 && !(c >= 9 && c <= 13)) j++;
+          const x1 = j;
+          while (j < len && ((c = source.charCodeAt(j)) === 32 || (c >= 9 && c <= 13))) j++;
+          const y0 = j;
+          while (j < len && (c = source.charCodeAt(j)) !== 32 && c !== 41 && !(c >= 9 && c <= 13)) j++;
+          const y1 = j;
+          while (j < len && ((c = source.charCodeAt(j)) === 32 || (c >= 9 && c <= 13))) j++;
+          if (j < len && source.charCodeAt(j) === 41 && x1 > x0 && y1 > y0) {
+            const xs = source.slice(x0, x1), ys = source.slice(y0, y1);
+            x = Number(xs); y = Number(ys);
+            if (Number.isFinite(x) && Number.isFinite(y)) nextI = j + 1;
+          }
+        }
+      }
+      if (nextI < 0) {
+        point.lastIndex = i;
+        const match = point.exec(source);
+        if (!match) return null;
+        x = Number(match[1]); y = Number(match[2]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("Invalid numeric KiCad value.");
+        nextI = point.lastIndex;
+      }
       if (count >= remaining) throw new Error("KiCad board exceeds the saved copper limit of 8 million vertices.");
       const offset = count % batchSize;
       if (!offset) {
@@ -78,7 +106,7 @@
       batch[offset * 2] = x;
       batch[offset * 2 + 1] = y;
       count++;
-      i = point.lastIndex;
+      i = nextI;
     }
     return null;
   }
@@ -123,14 +151,15 @@
     const append = (item) => {
       if(skippedDepth)return;
       if (++nodes > nodeLimit) throw new Error("KiCad file has too many S-expression nodes.");
-      (stack.at(-1) || roots).push(item);
+      (stack.length ? stack[stack.length - 1] : roots).push(item);
     };
-    while (i < source.length) {
-      const ch = source[i];
-      if (spaceCode(source.charCodeAt(i))) { i++; continue; }
-      if((ch==="<"||ch===">")&&/^(?:<{7,}|>{7,})(?:\s|$)/.test(source.slice(i,i+120)))throw new Error("Unresolved Git merge conflict at line "+(source.slice(0,i).split("\n").length)+". Resolve the conflict in a separate copy before viewing.");
-      if (ch === ";") { while (i < source.length && source[i] !== "\n") i++; continue; }
-      if (ch === "(") {
+    const len = source.length;
+    while (i < len) {
+      const code = source.charCodeAt(i);
+      if (code === 32 || (code >= 9 && code <= 13) || (code > 127 && spaceCode(code))) { i++; continue; }
+      if((code===60||code===62)&&/^(?:<{7,}|>{7,})(?:\s|$)/.test(source.slice(i,i+120)))throw new Error("Unresolved Git merge conflict at line "+(source.slice(0,i).split("\n").length)+". Resolve the conflict in a separate copy before viewing.");
+      if (code === 59) { const nl = source.indexOf("\n", i); i = nl < 0 ? len : nl + 1; continue; }
+      if (code === 40) {
         if (stack.length >= MAX_DEPTH) throw new Error("KiCad S-expression is too deep.");
         if (isSavedZoneFill()) {
           pointsHeader.lastIndex = i;
@@ -145,7 +174,7 @@
             }
           }
         }
-        if (!skippedDepth && !options.metadataOnly && stack.length && source.startsWith('(xy', i)) {
+        if (!skippedDepth && !options.metadataOnly && stack.length && i + 2 < len && source.charCodeAt(i + 1) === 120 && source.charCodeAt(i + 2) === 121) {
           coordinate.lastIndex = i;
           const match = coordinate.exec(source);
           if (match) {
@@ -159,14 +188,14 @@
         }
         if((options.metadataOnly||options.forBom)&&!skippedDepth){let allowed=null;
           if(stack.length===1)allowed=options.forBom?BOM_FIELDS:METADATA_FIELDS;
-          else if(options.metadataOnly&&stack.length===2&&['symbol','footprint','module'].includes(stack.at(-1)?.[0]))allowed=METADATA_OBJECT_FIELDS;
-          else if(options.metadataOnly&&stack.at(-1)?.[0]==='property')allowed=new Set();
-          if(allowed){let start=i+1;while(start<source.length&&spaceCode(source.charCodeAt(start)))start++;let end=start;while(end<source.length&&!spaceCode(source.charCodeAt(end))&&!['(',')',';'].includes(source[end]))end++;if(!allowed.has(source.slice(start,end)))skippedDepth=stack.length+1;}
+          else if(options.metadataOnly&&stack.length===2&&['symbol','footprint','module'].includes(stack[stack.length-1]?.[0]))allowed=METADATA_OBJECT_FIELDS;
+          else if(options.metadataOnly&&stack[stack.length-1]?.[0]==='property')allowed=new Set();
+          if(allowed){let start=i+1;while(start<len&&spaceCode(source.charCodeAt(start)))start++;let end=start;while(end<len&&!spaceCode(source.charCodeAt(end))&&source.charCodeAt(end)!==40&&source.charCodeAt(end)!==41&&source.charCodeAt(end)!==59)end++;if(!allowed.has(source.slice(start,end)))skippedDepth=stack.length+1;}
         }
         const node = [];
         append(node); stack.push(node); i++; continue;
       }
-      if (ch === ")") {
+      if (code === 41) {
         if (!stack.length) throw new Error("Unexpected closing parenthesis in KiCad file.");
         const node=stack.pop();
         if(node[0]==='pts'&&isSavedZoneFill()) {
@@ -178,22 +207,22 @@
         // identical; replace only a completed child, never a live stack frame.
         if(!skippedDepth&&node.length>0&&node.length<=4){
           const compact=node.length===1?[node[0]]:node.length===2?[node[0],node[1]]:node.length===3?[node[0],node[1],node[2]]:[node[0],node[1],node[2],node[3]];
-          const parent=stack.at(-1)||roots;parent[parent.length-1]=compact;
+          const parent=stack.length?stack[stack.length-1]:roots;parent[parent.length-1]=compact;
         }
         if(skippedDepth&&stack.length<skippedDepth)skippedDepth=0; i++; continue;
       }
       if (!stack.length) throw new Error("Expected a KiCad S-expression.");
-      if (ch === '"') {
+      if (code === 34) {
         let segments=null, chunkStart=++i, closed=false, text='';
-        while(i<source.length){
-          const next=source[i++];
-          if(next==='"'){
+        while(i<len){
+          const next=source.charCodeAt(i++);
+          if(next===34){
             closed=true;
             if(!skippedDepth){const tail=source.slice(chunkStart,i-1);if(segments){segments.push(tail);text=segments.join('');}else text=tail;}
             break;
           }
-          if(next==='\\'){
-            if(i>=source.length)throw new Error("Unterminated KiCad escape sequence.");
+          if(next===92){
+            if(i>=len)throw new Error("Unterminated KiCad escape sequence.");
             const escaped=source[i++];
             if(!skippedDepth){
               segments??=[];segments.push(source.slice(chunkStart,i-2));
@@ -206,22 +235,26 @@
         append(skippedDepth?null:{quoted:text});continue;
       }
       const start = i;
-      while (i < source.length) { const code=source.charCodeAt(i);if(code===40||code===41||code===59||code===34||spaceCode(code))break;i++; }
+      while (i < len) { const c=source.charCodeAt(i);if(c===32||c===40||c===41||c===59||c===34||(c>=9&&c<=13)||(c>127&&spaceCode(c)))break;i++; }
       if (start === i) throw new Error("Unexpected KiCad source character.");
       if(skippedDepth){append(null);continue;}
       const token = source.slice(start, i);
-      // Legacy hexadecimal timestamps and unquoted names may look like
-      // decimal exponents (e.g. 59E99999). Keep identity fields lexical.
-      const parent = stack[stack.length - 1], tag = parent?.[0];
-      const lexical = ["uuid", "tstamp", "tedit", "path", "lib_id", "host", "generator", "generator_version"].includes(tag) ||
-        (["module", "footprint", "symbol"].includes(tag) && parent.length === 1) ||
-        (tag === "net" && parent.length === 2) || (tag === "fp_text" && parent.length === 2) ||
-        (tag === "gr_text" && parent.length === 1) || (tag === "pad" && parent.length === 1);
-      if (NUMBER.test(token) && !lexical) {
-        const number = Number(token);
-        if (!Number.isFinite(number)) throw new Error("Invalid numeric KiCad value.");
-        append(number);
-      } else append(token==='xy'?'xy':token);
+      const c0 = token.charCodeAt(0);
+      if ((c0 >= 48 && c0 <= 57) || c0 === 45 || c0 === 43 || c0 === 46) {
+        // Legacy hexadecimal timestamps and unquoted names may look like
+        // decimal exponents (e.g. 59E99999). Keep identity fields lexical.
+        const parent = stack[stack.length - 1], tag = parent?.[0];
+        const lexical = LEXICAL_TAGS.has(tag) ||
+          (parent.length === 1 && LEXICAL_FIRST_ARG.has(tag)) ||
+          (parent.length === 2 && (tag === "net" || tag === "fp_text"));
+        if (!lexical && NUMBER.test(token)) {
+          const number = Number(token);
+          if (!Number.isFinite(number)) throw new Error("Invalid numeric KiCad value.");
+          append(number);
+          continue;
+        }
+      }
+      append(token==='xy'?'xy':token);
     }
     if (stack.length || roots.length !== 1 || !Array.isArray(roots[0])) {
       throw new Error("Incomplete KiCad S-expression.");

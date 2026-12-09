@@ -2,15 +2,15 @@
 ((root) => {
   "use strict";
   const repositoryPattern = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/;
-  const filePattern = /(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc))$/i;
+  const filePattern = /(?:\.kicad_(?:sch|pcb)|\.(?:sch|brd|schdoc|pcbdoc|dsn|edf|alg|mcm))$/i;
   const PROJECT_MAX_BYTES = 512 * 1024 * 1024;
   const PROJECT_MAX_FILES = 128, PARENT_MAX_CANDIDATES = 128, READ_CONCURRENCY = 4;
   const PREVIEW_BYTE_LIMIT = 512 * 1024;
   const ANALYSIS_INVENTORY_LIMIT = 1000;
   const analysisName = /(?:^|[/_. -])(?:sim(?:ulation)?s?|spice|ngspice|ltspice|waveforms?|transient|spectr(?:um|al)|analysis|emerge|egres|results?)(?=$|[/_. -])/i;
   function analysisPathRank(path) {
-    if (/\.(?:kicad_(?:sch|pcb|pro)|sch|brd|pro|schdoc|pcbdoc|prjpcb)$/i.test(path)) return 0;
-    if (/\.(?:wbk|raw|qraw|fft|prn|asc|qsch|cir|net|sp|spi|spice|ckt|scs|plt|egres|s[1-9][0-9]?p)$/i.test(path)) return 1;
+    if (/\.(?:kicad_(?:sch|pcb|pro)|sch|brd|pro|schdoc|pcbdoc|prjpcb|dsn|edf|alg|mcm|opj)$/i.test(path)) return 0;
+    if (/\.(?:wbk|raw|qraw|fft|prn|csd|dat|out|sim|prb|mod|sub|asc|qsch|cir|net|sp|spi|spice|ckt|scs|plt|egres|s[1-9][0-9]?p)$/i.test(path)) return 1;
     if (/\.(?:csv|tsv)$/i.test(path)) return 2;
     if (/\.(?:json|txt|html?)$/i.test(path) && analysisName.test(path)) return 2;
     return Infinity;
@@ -24,7 +24,7 @@
       Number(directory(b.path) === sourceDirectory) - Number(directory(a.path) === sourceDirectory) ||
       analysisPathRank(a.path) - analysisPathRank(b.path) || a.path.localeCompare(b.path));
   }
-  const fileByteLimit = (path) => /\.(wbk|raw|qraw|fft|prn|asc|qsch|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|json|html?|txt|egres|s[1-9][0-9]?p)$/i.test(path) ? 64 * 1024 * 1024 : (/\.(?:kicad_(?:pcb|sch)|schdoc|pcbdoc)$/i.test(path) ? 256 : 8) * 1024 * 1024;
+  const fileByteLimit = (path) => /\.(wbk|raw|qraw|fft|prn|csd|dat|out|sim|prb|mod|sub|asc|qsch|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|json|html?|txt|egres|s[1-9][0-9]?p)$/i.test(path) ? 64 * 1024 * 1024 : (/\.(?:kicad_(?:pcb|sch)|schdoc|pcbdoc|dsn|edf|alg|mcm|brd)$/i.test(path) ? 256 : 8) * 1024 * 1024;
 
   function validRepository(value, provider = "github") {
     return typeof value === 'string' && value.length <= 500 && repositoryPattern.test(value) &&
@@ -42,7 +42,7 @@
 
   const validPath = path => safePath(path) && filePattern.test(path);
   function matchingDrawingPath(paths, source) {
-    const stem = path => path.replace(/\.(?:kicad_(?:sch|pcb|pro)|sch|brd|pro|schdoc|pcbdoc|prjpcb)$/i, '');
+    const stem = path => path.replace(/\.(?:kicad_(?:sch|pcb|pro)|sch|brd|pro|schdoc|pcbdoc|prjpcb|dsn|edf|alg|mcm|opj)$/i, '');
     const target = stem(source);
     const matches = paths.filter(path => validPath(path) && stem(path).toLowerCase() === target.toLowerCase());
     const exact = matches.filter(path => stem(path) === target);
@@ -66,14 +66,14 @@
     if(x&&x.length<=32&&/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(x)&&Number.isFinite(Number(x)))options.probeX=x;
     return options;
   }
-  const validSimulationProbePath = path => safePath(path) && /\.(?:csv|tsv|raw|qraw|fft|prn|txt|json)$/i.test(path);
+  const validSimulationProbePath = path => safePath(path) && /\.(?:csv|tsv|raw|qraw|fft|prn|csd|dat|out|txt|json)$/i.test(path);
 
   function simulationProbeRequest(message, workspaceRef) {
     if(!message||typeof message.path!=='string'||message.path.length>1024||!validSimulationProbePath(message.path))return null;
     const snapshot=message.snapshot||workspaceRef,commit=/^[a-f0-9]{40}$/i;
     if(!validRef(snapshot)||snapshot!==workspaceRef&&(commit.test(workspaceRef)||!commit.test(snapshot)))return null;
     const file=message.file;
-    if(file!==null&&file!==undefined&&(!validPath(file)||file.length>1024||!/\.(?:kicad_sch|sch|schdoc)$/i.test(file)))return null;
+    if(file!==null&&file!==undefined&&(!validPath(file)||file.length>1024||!/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(file)))return null;
     const options=new URLSearchParams();
     for(const key of ['probePlot','probeSweep','probeX'])if(typeof message.probe?.[key]==='string')options.set(key,message.probe[key]);
     const focusNet=message.focusNet;
@@ -81,7 +81,7 @@
     return {path:message.path,snapshot,file:file||null,probe:simulationProbeOptions(options),focusNet:focusNet||null};
   }
 
-  const schematicPattern = /(?:\.kicad_sch|\.sch|\.schdoc)$/i;
+  const schematicPattern = /(?:\.kicad_sch|\.sch|\.schdoc|\.dsn|\.edf)$/i;
   function normalizeSheetRef(name) {
     if (typeof name !== "string" || !name || /[\x00-\x1f\x7f:]/.test(name)) return null;
     if (name.startsWith("/") || name.startsWith("\\")) return null;

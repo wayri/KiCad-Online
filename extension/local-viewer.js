@@ -4,8 +4,8 @@
 const PAGES=new Set(['pcb-viewer.html','schematic-viewer.html','revision-viewer.html','project-viewer.html','pdf-viewer.html','gerber-viewer.html','bom-viewer.html','calculator-viewer.html','analysis-viewer.html']);
 let active=null,parallel=false,epoch=0,busy=false,lastSelection=null,currentMode='schematic',pendingMode=null,simulationReturnMode=null;
 const storage=localStorage,folderState=new Map();let focused=false;
-const isSchPath=p=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(p||'');
-const isPcbPath=p=>/\.(?:kicad_pcb|pcbdoc)$/i.test(p||'');
+const isSchPath=p=>/(?:\.kicad_sch|\.sch|\.schdoc|\.dsn|\.edf)$/i.test(p||'');
+const isPcbPath=p=>/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(p||'');
 
 // Sync light / dark theme & UI scale across host header and child viewer iframes
 let hostTheme={uiTheme:'dark',drawingTheme:'dark',uiScale:'1'},hasSavedHostTheme=false;
@@ -35,7 +35,7 @@ function focusWorkspace(value){focused=Boolean(value)&&Boolean(active);document.
 const status=(text,error=false)=>{$('localStatus').textContent=text;$('localStatus').title=text;$('localStatus').classList.toggle('error',error);};
 KiCadLocalLayout.install($('localPanes'),$('paneDivider'),storage);
 function assetURL(name){if(typeof name!=='string'||name.startsWith('/')||name.split('/').some(p=>!p||p==='.'||p==='..')||/[\\:?#\x00-\x1f]/.test(name))throw Error('Invalid bundled asset.');return new URL(name,base).href;}
-function pageFor(file){if(/\.(?:kicad_pcb|pcbdoc)$/i.test(file))return'pcb-viewer.html';if(/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(file))return'schematic-viewer.html';if(/\.pdf$/i.test(file))return'pdf-viewer.html';if(KiCadLocalProject.fabricationFile(file))return'gerber-viewer.html';if(/(?:\.kicad_pro|\.pro|\.prjpcb)$/i.test(file))return'project-viewer.html';return'analysis-viewer.html';}
+function pageFor(file){if(/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(file))return'pcb-viewer.html';if(/(?:\.kicad_sch|\.sch|\.schdoc|\.dsn|\.edf)$/i.test(file))return'schematic-viewer.html';if(/\.pdf$/i.test(file))return'pdf-viewer.html';if(KiCadLocalProject.fabricationFile(file))return'gerber-viewer.html';if(/(?:\.kicad_pro|\.pro|\.prjpcb|\.opj)$/i.test(file))return'project-viewer.html';return'analysis-viewer.html';}
 function url(page,file,extra={}){
  if(!active||!PAGES.has(page))throw Error('Open a project before opening this view.');
  if(file&&!active.paths.has(file))throw Error('File is not in the imported project.');
@@ -75,8 +75,8 @@ function updateHeaderState(activeFile){
  document.body.classList?.add?.('has-active-project');
  const rawName=active.project.name&&active.project.name!=='Local project'
   ?active.project.name
-  :(activeFile||[...active.paths][0]||'Project').split('/').at(-1).replace(/\.(?:kicad_(?:pcb|sch|pro)|prjpcb|schdoc|pcbdoc|pro|sch)$/i,'');
- const cleanName=String(rawName||'Project').replace(/\s*\(Experimental\s*[·-]\s*Altium\)\s*/i,'').trim()||'Project';
+  :(activeFile||[...active.paths][0]||'Project').split('/').at(-1).replace(/\.(?:kicad_(?:pcb|sch|pro)|prjpcb|schdoc|pcbdoc|opj|dsn|edf|alg|mcm|brd|pro|sch)$/i,'');
+ const cleanName=String(rawName||'Project').replace(/\s*\(Experimental\s*[·-]\s*(?:Altium|OrCAD(?:\s*\/\s*Allegro)?)\)\s*/i,'').trim()||'Project';
  if(projEl){
   projEl.textContent=cleanName;
   const baseFile=(activeFile||'').split('/').at(-1)||'';
@@ -348,6 +348,23 @@ window.addEventListener('message',e=>{if(e.origin!==location.origin)return;const
  if(parallel&&m?.type==='kicad-review:comments-changed')(e.source===primary?secondary:primary).postMessage({type:'kicad-review:command',command:'refresh-comments'},location.origin);
 });
 const handoffToken=new URLSearchParams(location.search).get('handoff');
+if($('openCloudUrl'))$('openCloudUrl').onclick=async()=>{
+ const raw=prompt('Paste a public Google Drive, Dropbox, GitHub raw/blob, or HTTPS file/ZIP URL (KiCad, Altium, OrCAD/Allegro, PSpice):');
+ if(!raw||!raw.trim())return;
+ void operation(async()=>{
+  const cloud=globalThis.KiCadCloudImport;
+  if(!cloud)throw Error('Cloud URL importer is unavailable. Reload the extension.');
+  status('Downloading from cloud link…');
+  const {entries,stripFolder}=await cloud.fetchCloudEntries(raw.trim(),{
+   requestPermission:async origins=>{
+    if(typeof chrome?.permissions?.request==='function'){
+     try{await chrome.permissions.request({origins});}catch{}
+    }
+   }
+  });
+  return KiCadLocalImport.readFiles(entries,{stripFolder});
+ });
+};
 if(handoffToken){
  $('welcome').hidden=true;
  try{history.replaceState?.(null,'',location.pathname);}catch{}

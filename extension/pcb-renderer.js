@@ -5,10 +5,38 @@
   const Worksheet=root.KiCadWorksheet||(typeof module==="object"&&module.exports?require("./worksheet.js"):null);
   const MAX_PRIMITIVES = root.KiCadDesignDiff?.MAX_RENDER_PRIMITIVES || (typeof require==='function'?require('./design-diff.js').MAX_RENDER_PRIMITIVES:1500000);
   const value = (item) => item && typeof item === "object" && !Array.isArray(item) ? item.quoted : item;
-  const kind = (node) => Array.isArray(node) ? String(value(node[0])) : "";
-  const children = (node, name) => Array.isArray(node) ? node.filter((part) => Array.isArray(part) && kind(part) === name) : [];
-  const child = (node, name) => Array.isArray(node) ? node.find(part => Array.isArray(part) && kind(part) === name) : undefined;
-  const field = (node, name) => value(child(node, name)?.[1]);
+  const kind = (node) => {
+    if (!Array.isArray(node)) return "";
+    const head = node[0];
+    return typeof head === "string" ? head : String(value(head));
+  };
+  const children = (node, name) => {
+    if (!Array.isArray(node)) return [];
+    const out = [];
+    for (let i = 1; i < node.length; i++) {
+      const part = node[i];
+      if (Array.isArray(part)) {
+        const head = part[0];
+        if ((typeof head === "string" ? head : String(value(head))) === name) out.push(part);
+      }
+    }
+    return out;
+  };
+  const child = (node, name) => {
+    if (!Array.isArray(node)) return undefined;
+    for (let i = 1; i < node.length; i++) {
+      const part = node[i];
+      if (Array.isArray(part)) {
+        const head = part[0];
+        if ((typeof head === "string" ? head : String(value(head))) === name) return part;
+      }
+    }
+    return undefined;
+  };
+  const field = (node, name) => {
+    const entry = child(node, name);
+    return entry ? value(entry[1]) : undefined;
+  };
   const num = (item, fallback = 0) => { const result = Number(value(item)); return Number.isFinite(result) ? result : fallback; };
   const point = (node, name) => {
     const entry = child(node, name);
@@ -49,8 +77,143 @@
     for(let i=0;i<points.length;i++)points[i]={x:coordinates[i*2],y:coordinates[i*2+1]};
     return points;
   }
+  function packPrimitivesForTransfer(design) {
+    if (!design || !Array.isArray(design.primitives) || design.primitives.length < 2000 || design._packedPrims) return [];
+    const prims = design.primitives;
+    const n = prims.length;
+    const strList = [''];
+    const strMap = new Map([['', 0]]);
+    const intern = s => {
+      if (!s) return 0;
+      let id = strMap.get(s);
+      if (id === undefined) { id = strList.length; strMap.set(s, id); strList.push(s); }
+      return id;
+    };
+    // Tag 1 = 2-pt line (x0,y0,x1,y1,width); Tag 2 = simple circle (x,y,r,width,0)
+    const lineIdx = [], circIdx = [], rest = [], restIdx = [];
+    for (let i = 0; i < n; i++) {
+      const p = prims[i];
+      if (!p || p.frame || p.hidden || p.lineStyle || p.fillColor || p.sourceColor || p.pinOne || p.connectPoint || p.padCenter || p.opacity !== undefined) {
+        rest.push(p); restIdx.push(i); continue;
+      }
+      if (p.type === 'line' && !p.fill && !p.hole && Array.isArray(p.points) && p.points.length === 2 &&
+          Number.isFinite(p.points[0]?.x) && Number.isFinite(p.points[0]?.y) &&
+          Number.isFinite(p.points[1]?.x) && Number.isFinite(p.points[1]?.y)) {
+        lineIdx.push(i);
+      } else if (p.type === 'circle' && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.r)) {
+        circIdx.push(i);
+      } else {
+        rest.push(p); restIdx.push(i);
+      }
+    }
+    const lc = lineIdx.length, cc = circIdx.length;
+    if (lc + cc < 1000) return [];
+    const lineF = new Float32Array(lc * 5);
+    const lineI = new Int32Array(lc * 11);
+    for (let k = 0; k < lc; k++) {
+      const orig = lineIdx[k], p = prims[orig];
+      const fo = k * 5, io = k * 11;
+      lineF[fo] = p.points[0].x; lineF[fo + 1] = p.points[0].y;
+      lineF[fo + 2] = p.points[1].x; lineF[fo + 3] = p.points[1].y;
+      lineF[fo + 4] = p.width || 0.15;
+      lineI[io] = orig;
+      lineI[io + 1] = intern(p.layer);
+      lineI[io + 2] = intern(p.color);
+      lineI[io + 3] = intern(p.kind);
+      lineI[io + 4] = intern(p.uuid);
+      lineI[io + 5] = intern(p.ownerUuid);
+      lineI[io + 6] = intern(p.reference);
+      lineI[io + 7] = intern(p.netName);
+      lineI[io + 8] = intern(p.objectCategory);
+      lineI[io + 9] = intern(p.footprintMounting);
+      lineI[io + 10] = (p.stroke === false ? 1 : 0) | (Number.isInteger(p.netCode) ? ((p.netCode + 1) << 2) : 0);
+    }
+    const circF = new Float32Array(cc * 4);
+    const circI = new Int32Array(cc * 11);
+    for (let k = 0; k < cc; k++) {
+      const orig = circIdx[k], p = prims[orig];
+      const fo = k * 4, io = k * 11;
+      circF[fo] = p.x; circF[fo + 1] = p.y; circF[fo + 2] = p.r; circF[fo + 3] = p.width || 0;
+      circI[io] = orig;
+      circI[io + 1] = intern(p.layer);
+      circI[io + 2] = intern(p.color);
+      circI[io + 3] = intern(p.kind);
+      circI[io + 4] = intern(p.uuid);
+      circI[io + 5] = intern(p.ownerUuid);
+      circI[io + 6] = intern(p.reference);
+      circI[io + 7] = intern(p.netName);
+      circI[io + 8] = intern(p.objectCategory);
+      circI[io + 9] = intern(p.footprintMounting);
+      const bits = (p.fill ? 1 : 0) | (p.hole ? 2 : 0) | (p.stroke === false ? 4 : 0);
+      circI[io + 10] = bits | (Number.isInteger(p.netCode) ? ((p.netCode + 1) << 4) : 0);
+    }
+    const restI = new Int32Array(restIdx);
+    design._packedPrims = { total: n, strings: strList, lineF, lineI, circF, circI, restI };
+    design.primitives = rest;
+    return [lineF.buffer, lineI.buffer, circF.buffer, circI.buffer, restI.buffer];
+  }
+  function unpackPrimitivesFromTransfer(design) {
+    const pk = design?._packedPrims;
+    if (!pk) return;
+    const { total, strings, lineF, lineI, circF, circI, restI } = pk;
+    const rest = design.primitives;
+    const out = new Array(total);
+    for (let k = 0; k < rest.length; k++) out[restI[k]] = rest[k];
+    const lc = lineF.length / 5;
+    for (let k = 0; k < lc; k++) {
+      const fo = k * 5, io = k * 11;
+      const flags = lineI[io + 10];
+      const p = {
+        type: 'line',
+        points: [{ x: lineF[fo], y: lineF[fo + 1] }, { x: lineF[fo + 2], y: lineF[fo + 3] }],
+        width: lineF[fo + 4],
+        layer: strings[lineI[io + 1]] || undefined,
+        color: strings[lineI[io + 2]] || undefined,
+        kind: strings[lineI[io + 3]] || undefined
+      };
+      if (lineI[io + 4]) p.uuid = strings[lineI[io + 4]];
+      if (lineI[io + 5]) p.ownerUuid = strings[lineI[io + 5]];
+      if (lineI[io + 6]) p.reference = strings[lineI[io + 6]];
+      if (lineI[io + 7]) p.netName = strings[lineI[io + 7]];
+      if (lineI[io + 8]) p.objectCategory = strings[lineI[io + 8]];
+      if (lineI[io + 9]) p.footprintMounting = strings[lineI[io + 9]];
+      if (flags & 1) p.stroke = false;
+      const nc = flags >> 2;
+      if (nc > 0) p.netCode = nc - 1;
+      out[lineI[io]] = p;
+    }
+    const cc = circF.length / 4;
+    for (let k = 0; k < cc; k++) {
+      const fo = k * 4, io = k * 11;
+      const flags = circI[io + 10];
+      const p = {
+        type: 'circle',
+        x: circF[fo], y: circF[fo + 1], r: circF[fo + 2],
+        layer: strings[circI[io + 1]] || undefined,
+        color: strings[circI[io + 2]] || undefined,
+        kind: strings[circI[io + 3]] || undefined
+      };
+      if (circF[fo + 3]) p.width = circF[fo + 3];
+      if (flags & 1) p.fill = true;
+      if (flags & 2) p.hole = true;
+      if (flags & 4) p.stroke = false;
+      if (circI[io + 4]) p.uuid = strings[circI[io + 4]];
+      if (circI[io + 5]) p.ownerUuid = strings[circI[io + 5]];
+      if (circI[io + 6]) p.reference = strings[circI[io + 6]];
+      if (circI[io + 7]) p.netName = strings[circI[io + 7]];
+      if (circI[io + 8]) p.objectCategory = strings[circI[io + 8]];
+      if (circI[io + 9]) p.footprintMounting = strings[circI[io + 9]];
+      const nc = flags >> 4;
+      if (nc > 0) p.netCode = nc - 1;
+      out[circI[io]] = p;
+    }
+    design.primitives = out;
+    delete design._packedPrims;
+  }
   function hydrateZonePoints(design) {
-    if(!design?.packedZones||design.releaseZonePoints)return design;
+    if(!design)return design;
+    if(design._packedPrims)unpackPrimitivesFromTransfer(design);
+    if(!design.packedZones||design.releaseZonePoints)return design;
     let cache=new WeakMap();
     for(const primitive of design.primitives)if(primitive.zoneCoordinates){
       Object.defineProperty(primitive,'points',{enumerable:true,get(){
@@ -481,6 +644,6 @@
     return { primitives, page, warnings, compatibility, unsupportedCoverageEdges, embeddedFonts:Compatibility?.embeddedFonts?.(ast), layers:layerNames.length ? layerNames : [...new Set(primitives.map((item) => item.layer))], path,
       ...(options.packedZones&&primitives.some(primitive=>primitive.zoneCoordinates)?{packedZones:true}:{}) };
   }
-  root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, footprintMounting, pinOneColor, hydrateZonePoints, viaCopperLayers };
+  root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, footprintMounting, pinOneColor, hydrateZonePoints, packPrimitivesForTransfer, viaCopperLayers };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadPCBRenderer;
 })(typeof globalThis === "object" ? globalThis : this);

@@ -186,10 +186,11 @@
   if(!value||typeof value!=='object'||!['part','net','pin','object'].includes(value.kind))return false;
   if(!bounded(value.path,1000)||!/^.+\.(?:kicad_(?:sch|pcb)|sch|brd|schdoc|pcbdoc)$/i.test(value.path)||value.path.startsWith('/')||value.path.split('/').some(p=>!p||p==='.'||p==='..'||/[\\:]/.test(p)))return false;
   if(value.kind==='object')return Object.keys(value).every(k=>['kind','path','uuid'].includes(k))&&bounded(value.uuid,200);
-  const keys=value.kind==='pin'?['kind','reference','path','uuid','ownerUuid','symbolUuid','pinNumber','tstampPath','rootUuid','unitPaths']:value.kind==='part'?['kind','reference','path','uuid','symbolUuid','tstampPath','rootUuid','unitPaths']:['kind','netName','qualifiedNetName','path','terminals'];if(Object.keys(value).some(k=>!keys.includes(k)))return false;
+  const keys=value.kind==='pin'?['kind','reference','path','uuid','ownerUuid','symbolUuid','pinNumber','tstampPath','rootUuid','unitPaths']:value.kind==='part'?['kind','reference','path','uuid','symbolUuid','tstampPath','rootUuid','unitPaths']:['kind','netName','qualifiedNetName','aliases','path','terminals'];if(Object.keys(value).some(k=>!keys.includes(k)))return false;
   if(value.rootUuid!==undefined&&(typeof value.rootUuid!=='string'||value.rootUuid.length<1||value.rootUuid.length>200||/[\\/:\x00-\x1f\x7f]/.test(value.rootUuid)))return false;
   if(value.tstampPath!==undefined&&(!nativePath(value.tstampPath)||value.symbolUuid&&value.tstampPath.split('/').at(-1)!==value.symbolUuid||/\.(?:kicad_sch|sch|schdoc)$/i.test(value.path)&&value.kind==='part'&&value.uuid&&value.tstampPath.split('/').at(-1)!==value.uuid))return false;
   if(value.kind==='net')return bounded(value.netName,500)&&(value.qualifiedNetName===undefined||bounded(value.qualifiedNetName,500))&&
+   (value.aliases===undefined||(Array.isArray(value.aliases)&&value.aliases.length>0&&value.aliases.length<=16&&value.aliases.every(a=>bounded(a,500))))&&
    (value.terminals===undefined||validTerminals(value.terminals,value.path));
   if(value.kind==='pin'&&(!bounded(value.pinNumber,200)||(value.ownerUuid!==undefined&&!bounded(value.ownerUuid,200))))return false;
   if(value.unitPaths!==undefined&&!validUnitPaths(value.unitPaths,value))return false;
@@ -378,6 +379,7 @@
   const repeated=schematic&&reusedSheet(net.path,objects);
   for(const member of net.members){
    if(member?.kind!==(schematic?'pin':'pad')||!member.reference)continue;
+   if(schematic&&/^#(?:PWR|FLG)/i.test(member.reference))continue;
    const pinNumber=String((schematic?member.pin:member.pad)??'');
    if(!bounded(pinNumber,200))continue;
    const parent=parents.get(key(member.reference,member.uuid));
@@ -396,10 +398,42 @@
  function netSelection(net,objects,context={}){
   if(!net)return null;
   const qualified=qualifiedNetName(net,objects);
-  const selection={kind:'net',path:net.path,netName:net.name,...(qualified?{qualifiedNetName:qualified}:{})};
+  const aliasSet=new Set();
+  const addAlias=name=>{
+   if(!bounded(name,500)||name.startsWith('Unnamed network (')||name===net.name||name===qualified)return;
+   if(aliasSet.size<16)aliasSet.add(name);
+  };
+  if(Array.isArray(net.globalNames))for(const g of net.globalNames)addAlias(g);
+  if(Array.isArray(net.names))for(const nm of net.names)addAlias(nm);
+  const connected=Array.isArray(context.connectedNets)?context.connectedNets:[];
+  for(const cn of connected){
+   if(!cn||cn===net)continue;
+   const cq=qualifiedNetName(cn,objects);
+   if(cq)addAlias(cq);
+   if(Array.isArray(cn.globalNames))for(const g of cn.globalNames)addAlias(g);
+   addAlias(cn.name);
+   if(Array.isArray(cn.names))for(const nm of cn.names)addAlias(nm);
+  }
+  const aliases=[...aliasSet];
+  const selection={kind:'net',path:net.path,netName:net.name,...(qualified?{qualifiedNetName:qualified}:{}),...(aliases.length?{aliases}:{})};
   if(!validSelection(selection))return null;
-  const terminals=sourceTerminals(net,objects,context);
+  let terminals=sourceTerminals(net,objects,context);
+  if(!terminals.length&&connected.length){
+   const merged=new Map();
+   for(const cn of connected){
+    if(!cn||cn===net)continue;
+    for(const t of sourceTerminals(cn,objects,{})){
+     merged.set(JSON.stringify(t),t);
+     if(merged.size>=MAX_TERMINALS)break;
+    }
+    if(merged.size>=MAX_TERMINALS)break;
+   }
+   terminals=[...merged.values()];
+  }
   return validTerminals(terminals,net.path)?{...selection,terminals}:selection;
+ }
+ function normalizeOverbar(name){
+  return typeof name==='string'?name.replace(/~\{([^}]+)\}/g,'~$1'):'';
  }
  function relatedNet(nets,objects,selection,currentPath){
   if(!validSelection(selection)||selection.kind!=='net')return {error:'Invalid cross-highlight network.'};
@@ -414,6 +448,44 @@
     const slashAlt=selection.netName.startsWith('/')?selection.netName.slice(1):'/'+selection.netName;
     const alt=nameMap.get(slashAlt)||[];
     if(alt.length===1)qualified=alt;
+   }
+   if(!qualified.length&&!exact.length&&Array.isArray(selection.aliases)&&selection.aliases.length){
+    const aliasHits=new Set();
+    for(const alias of selection.aliases){
+     for(const hit of nameMap.get(alias)||[])aliasHits.add(hit);
+     const alt=alias.startsWith('/')?alias.slice(1):'/'+alias;
+     for(const hit of nameMap.get(alt)||[])aliasHits.add(hit);
+    }
+    if(aliasHits.size===1)qualified=[...aliasHits];
+   }
+   if(!qualified.length&&!exact.length){
+    const candidates=[selection.qualifiedNetName,selection.netName,...(selection.aliases||[])].filter(n=>typeof n==='string'&&n&&!n.startsWith('Unnamed network ('));
+    // Overbar (~{RST} vs ~RST) & case-insensitive exact match (only when unique)
+    const normSet=new Set();
+    for(const c of candidates){
+     const stripped=c.replace(/^\/+/,'');
+     normSet.add(normalizeOverbar(c).toLowerCase());
+     normSet.add(normalizeOverbar(stripped).toLowerCase());
+    }
+    const ciHits=targets.filter(n=>{
+     const nm=normalizeOverbar(n.name||'').toLowerCase();
+     return normSet.has(nm)||normSet.has(nm.replace(/^\/+/,''));
+    });
+    if(ciHits.length===1)qualified=ciHits;
+    // Unique hierarchical suffix match (/Sheet/Label) when qualifiedNetName was unavailable or differed
+    if(!qualified.length){
+     const suffixHits=new Set();
+     for(const c of candidates){
+      const bare=normalizeOverbar(c.replace(/^\/+/,'')).toLowerCase();
+      if(!bare||bare.includes('/'))continue;
+      const needle='/'+bare;
+      for(const n of targets){
+       const nm=normalizeOverbar(n.name||'').toLowerCase();
+       if(nm.endsWith(needle))suffixHits.add(n);
+      }
+     }
+     if(suffixHits.size===1)qualified=[...suffixHits];
+    }
    }
   }else if(selection.netName?.startsWith('/')){
    const names=n=>[n.name,...(Array.isArray(n.names)?n.names:[])];

@@ -84,7 +84,7 @@
   let view=highlightBars.get(holder);
   if(!view){
    const make=(tag,text)=>{const node=doc.createElement(tag);if(text)node.textContent=text;return node;};
-   const bar=make('section'),label=make('strong'),chips=make('div'),dp=make('button','Highlight DP'),proto=make('button','Highlight protocol'),commentBtn=make('button','+ Comment'),fit=make('button','Fit highlights'),clear=make('button','Clear highlights');
+   const bar=make('section'),label=make('strong'),chips=make('div'),dp=make('button','Highlight DP'),proto=make('button','Highlight protocol'),clearResults=make('button','Clear results'),commentBtn=make('button','+ Comment'),fit=make('button','Fit highlights'),clear=make('button','Clear highlights');
    const multiControl=doc.getElementById('multiHighlight');
    const multi=make('button','Multi-highlight');
    const syncMulti=()=>{
@@ -97,6 +97,7 @@
    multiControl?.addEventListener('change',syncMulti);
    dp.className='workspace-highlight-dp';dp.hidden=true;
    proto.className='workspace-highlight-dp workspace-highlight-protocol';proto.hidden=true;
+   clearResults.className='workspace-highlight-dp workspace-highlight-clear-results';clearResults.hidden=true;
    commentBtn.className='workspace-highlight-comment';
    bar.className='workspace-highlight-bar';bar.setAttribute('aria-label','Current highlights');chips.className='workspace-highlight-chips';
    for(const [node,icon,caption]of [[multi,'multi-highlight','Multi-highlight'],[commentBtn,'comment-add','Add comment'],[fit,'fit','Fit highlights'],[clear,'close','Clear highlights']]){
@@ -104,7 +105,7 @@
     node.setAttribute('data-icon',icon);
     node.setAttribute('aria-label',caption);
    }
-   for(const node of [dp,proto,multi,commentBtn,fit,clear])node.type='button';
+   for(const node of [dp,proto,clearResults,multi,commentBtn,fit,clear])node.type='button';
    syncMulti();
    commentBtn.title='Add review comment on highlighted selection';fit.title='Fit highlighted geometry';clear.title='Clear all highlights';
    commentBtn.onclick=()=>{
@@ -112,26 +113,27 @@
     trigger?.click();
    };
    const actions=make('div');actions.className='workspace-highlight-actions';
-   actions.append(dp,proto,multi,commentBtn,fit,clear);
+   actions.append(dp,proto,clearResults,multi,commentBtn,fit,clear);
    bar.append(label,chips,actions);
    const slot=doc.getElementById('highlightBarSlot')||doc.getElementById('frameControls')||holder;
    slot.append(bar);
    root.KiCadUIIcons?.decorate?.(bar);
-   view={bar,label,chips,dp,proto,multi,fit,clear,syncMulti,dispose:()=>multiControl?.removeEventListener('change',syncMulti),signature:null};
+   view={bar,label,chips,dp,proto,clearResults,multi,fit,clear,syncMulti,dispose:()=>multiControl?.removeEventListener('change',syncMulti),signature:null};
    highlightBars.set(holder,view);
   }else{
    const slot=doc.getElementById('highlightBarSlot');
    if(slot&&view.bar.parentNode!==slot)slot.append(view.bar);
   }
-  const nets=state.nets||[],count=state.objectCount||0;
-  view.bar.hidden=!(nets.length||count);
-  view.label.textContent=nets.length>1?nets.length+' nets':'Highlights';
+  const nets=state.nets||[],count=state.objectCount||0,results=state.resultsOffer||null;
+  view.bar.hidden=!(nets.length||count||results);
+  view.label.textContent=nets.length>1?nets.length+' nets':(nets.length||count)?'Highlights':'Results';
   view.syncMulti();
-  const signature=JSON.stringify([nets.map(n=>[n.id,n.name,n.badges]),count]);
+  const signature=JSON.stringify([nets.map(n=>[n.id,n.name,n.badges]),count,results?.chip||null]);
   if(signature!==view.signature){
    view.signature=signature;view.chips.replaceChildren();
    for(const net of nets){const chip=doc.createElement('span');chip.className='workspace-highlight-chip';chip.textContent=net.name;chip.title=[net.name,...(net.badges||[]).map(badge=>badge.title)].join('\n');for(const badge of net.badges||[]){const marker=doc.createElement('span');marker.className='net-popup-badge net-popup-badge-'+badge.kind;marker.textContent=badge.label;marker.setAttribute('aria-label',badge.title);chip.append(marker);}const palette=root.KiCadSheetHierarchyLinks?.netColor;if(palette){chip.style?.setProperty('--highlight-chip-dark',palette(net.name,true));chip.style?.setProperty('--highlight-chip-light',palette(net.name,false));}view.chips.append(chip);}
    if(count){const chip=doc.createElement('span');chip.className='workspace-highlight-chip';chip.textContent=count+' object'+(count===1?'':'s');view.chips.append(chip);}
+   if(results?.chip){const chip=doc.createElement('span');chip.className='workspace-highlight-chip workspace-highlight-chip-result';chip.textContent=results.chip;chip.title=results.title||'Active analysis results overlay';view.chips.append(chip);}
   }
   if(state.dpOffer){
    view.dp.hidden=false;view.dp.textContent=state.dpOffer.label||'Highlight DP';view.dp.title=state.dpOffer.title||'Highlight differential pair';view.dp.onclick=state.dpOffer.action;
@@ -143,7 +145,12 @@
   }else{
    view.proto.hidden=true;view.proto.onclick=null;
   }
-  view.fit.disabled=!state.canFit;view.fit.onclick=state.fit;view.clear.onclick=state.clear;
+  if(results){
+   view.clearResults.hidden=false;view.clearResults.textContent=results.label||'Clear results';view.clearResults.title=results.title||'Clear displayed analysis results';view.clearResults.onclick=results.action;
+  }else{
+   view.clearResults.hidden=true;view.clearResults.onclick=null;
+  }
+  view.fit.disabled=!state.canFit;view.fit.onclick=state.fit;view.clear.onclick=nets.length||count?state.clear:(results?.action||state.clear);
   view.onUpdate?.();
   return view;
  }
@@ -494,6 +501,12 @@
    openFastPILayout.setAttribute('data-icon','board');
    openFastPILayout.onclick=()=>doc.getElementById('viewOppositeDrawing')?.click();
    fastPILayoutNotice.append(create('p','hint','Fast DC drop uses saved PCB copper. Open the Layout to pick source and load contacts.'),openFastPILayout);
+   const fastSIContainer=create('section','right-dock-section');fastSIContainer.id='fastSIContainer';fastSIContainer.hidden=true;
+   const fastSILayoutNotice=create('section','right-dock-section fast-pi-layout-notice');fastSILayoutNotice.id='fastSILayoutNotice';fastSILayoutNotice.hidden=true;
+   const openFastSILayout=create('button','','Open Layout');openFastSILayout.type='button';
+   openFastSILayout.setAttribute('data-icon','board');
+   openFastSILayout.onclick=()=>doc.getElementById('viewOppositeDrawing')?.click();
+   fastSILayoutNotice.append(create('p','hint','Fast SI & Crosstalk uses saved PCB copper. Open the Layout or 3D view to inspect coupled traces and hotspots.'),openFastSILayout);
    // Move Explorer sub-panes into Right Side Panel
    const explorerDefs=[
     ['parts','Parts','parts','partsPane'],
@@ -555,7 +568,7 @@
     [['inspect','Inspect','inspect'],['explorer','Explorer','explorer'],['layers','Layers','layers']],
     [['impedance','Trace impedance','calculator']],
     [['comments','Comments','comment']],
-    [['power','Fast DC drop','power']]
+    [['power','Fast DC drop','power'],['si','Fast SI & Crosstalk','fast-si']]
    ];
    const tabButtons=new Map();
    let activeTab='inspect';
@@ -569,6 +582,7 @@
     if(restrictedReviewTab(tab))return;
     if(tab==='layers'&&!boardMode())tab='inspect';
     const showFastPI=tab==='power'&&boardMode();
+    const showFastSI=tab==='si'&&boardMode();
     if(!tabButtons.has(tab))tab='inspect';
     activeTab=tab;
     panelState.right.pinLabel=tab==='comments'?'Comments':null;
@@ -601,6 +615,11 @@
     openFastPILayout.hidden=!doc.getElementById('viewOppositeDrawing');
     if(showFastPI&&panelShown('right'))activeController?.openFastPI?.(fastPIContainer);
     else activeController?.closeFastPI?.();
+    fastSIContainer.hidden=!showFastSI;
+    fastSILayoutNotice.hidden=tab!=='si'||showFastSI;
+    openFastSILayout.hidden=!doc.getElementById('viewOppositeDrawing');
+    if(showFastSI&&panelShown('right'))activeController?.openFastSI?.(fastSIContainer);
+    else activeController?.closeFastSI?.();
     if(tab==='comments'&&panelShown('right'))panelState.right.resumeComments();
     else activeController?.deactivateComments?.();
    };
@@ -634,8 +653,8 @@
     dockTabs.append(group);
    }
 
-   panelState.right.pauseFastPI=()=>activeController?.closeFastPI?.();
-   panelState.right.resumeFastPI=()=>{if(activeTab==='power'&&boardMode())activeController?.openFastPI?.(fastPIContainer);};
+   panelState.right.pauseFastPI=()=>{activeController?.closeFastPI?.();activeController?.closeFastSI?.();};
+   panelState.right.resumeFastPI=()=>{if(activeTab==='power'&&boardMode())activeController?.openFastPI?.(fastPIContainer);if(activeTab==='si'&&boardMode())activeController?.openFastSI?.(fastSIContainer);};
    panelState.right.activeButton=()=>tabButtons.get(activeTab);
    panelState.right.syncTabs=()=>{
     for(const [id,btn]of tabButtons){
@@ -650,10 +669,18 @@
    const firstInspectorChild=panelState.right.controls.nextSibling;
    const railActions=create('div','workspace-panel-rail-actions');
    rightRail.append(dockTabs,railActions);
+   const existingErrorBadge=doc.getElementById?.('viewerErrorBadge');
+   if(existingErrorBadge){
+    railActions.append(existingErrorBadge);
+    Object.assign(existingErrorBadge.style,{position:'static',right:'',bottom:'',zIndex:'',marginTop:'2px'});
+    const existingErrorPanel=doc.getElementById?.('viewerStartupError');
+    if(existingErrorPanel)existingErrorPanel.style.right='52px';
+   }
    highlightPlacementCleanup=mountHighlightSlot(doc,host);
    inspectorEl.insertBefore(rulerDockSlot,firstInspectorChild);
-   inspectorEl.append(explorerContainer,layersContainer,fastPIContainer,fastPILayoutNotice);
+   inspectorEl.append(explorerContainer,layersContainer,fastPIContainer,fastPILayoutNotice,fastSIContainer,fastSILayoutNotice);
    host.KiCadUIIcons?.decorate?.(fastPILayoutNotice);
+   host.KiCadUIIcons?.decorate?.(fastSILayoutNotice);
 
    // Fixed-slot Top Net Names quick toggle synced with #showNetNames (disabled on Schematic so Row 2 never shifts)
    const netNamesCheck=doc.getElementById('showNetNames');
@@ -762,6 +789,7 @@
       if(powerTree.parentNode!==parent)move(powerTree,parent);
      }
      if(activeTab==='power'&&fastPIContainer.hidden===pcbNow)activate('power',undefined,{reveal:false});
+     if(activeTab==='si'&&fastSIContainer.hidden===pcbNow)activate('si',undefined,{reveal:false});
      if(!pcbNow&&currentSubtab==='power')activateSubtab('parts');
      panelState.right.syncTabs();
     }
@@ -844,7 +872,14 @@
       markerToggle?.classList.add('icon-only');
       move(markerToggle,commentGroup);
       const annotateBtn=doc.getElementById('annotateButton');
-      if(annotateBtn)move(annotateBtn,commentGroup);
+      if(annotateBtn){
+       if(!annotateBtn.getAttribute('data-icon'))annotateBtn.setAttribute('data-icon','annotate');
+       annotateBtn.classList?.add?.('icon-only');
+       if(!annotateBtn.title)annotateBtn.title='Annotate drawing';
+       annotateBtn.setAttribute('aria-label',annotateBtn.title);
+       root.KiCadUIIcons?.decorate?.(annotateBtn);
+       move(annotateBtn,commentGroup);
+      }
      }
 
      // The viewport bar presents the differential-pair and protocol actions in the unified workspace.
@@ -853,11 +888,25 @@
      const protoBtn=doc.getElementById('highlightProtocolGroup');
      if(protoBtn&&protoBtn.parentNode!==rail)move(protoBtn,rail);
 
-     // Sheet overview and variables follow the inspection tools.
+     // Keep top ribbon compact: all context controls rendered as crisp icons in contextGroup.
+     const compactTopIcons=[
+      ['allSheetPagesButton','all-sheets','All sheets'],
+      ['schematicVariablesButton','variables','Schematic variables'],
+      ['boardSideToggle','board-side','Toggle board side (Top / Bottom)'],
+      ['selectAreaButton','select-area','Area select'],
+      ['copySchematicButton','copy-schematic','Copy schematic region'],
+      ['ratsnestToggle','ratsnest','Toggle ratsnest']
+     ];
      if(contextGroup){
-      for(const id of ['allSheetPagesButton','schematicVariablesButton','boardSideToggle','selectAreaButton','copySchematicButton','ratsnestToggle']){
+      for(const [id,iconName,fallbackLabel] of compactTopIcons){
        const ctrl=doc.getElementById(id);
-       if(ctrl)move(ctrl,contextGroup);
+       if(!ctrl)continue;
+       if(!ctrl.getAttribute('data-icon'))ctrl.setAttribute('data-icon',iconName);
+       ctrl.classList?.add?.('icon-only');
+       if(!ctrl.title)ctrl.title=ctrl.textContent?.trim()||fallbackLabel;
+       ctrl.setAttribute('aria-label',ctrl.getAttribute('aria-label')||ctrl.title);
+       root.KiCadUIIcons?.decorate?.(ctrl);
+       move(ctrl,contextGroup);
       }
      }
 

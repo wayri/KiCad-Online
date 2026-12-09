@@ -80,10 +80,10 @@ test('focus marker projects host pixels, keeps source text literal and reproject
   assert.equal(h.chip.children[0].children[0].textContent, '<img onerror=alert(1)>');
   assert.equal(h.ring.style.pointerEvents, 'none');
   assert.equal(h.chip.style.pointerEvents, 'auto');
-  assert.equal(h.chip.style.width, '380px'); assert.equal(h.chip.style.height, '440px');
+  assert.equal(h.chip.style.width, '460px'); assert.equal(h.chip.style.height, '524px');
   assert.equal(h.chip.style.left, '58px');
   h.setPixel({x: 760, y: 610}); assert.equal(h.controller.refresh(), true);
-  assert.equal(h.chip.style.left, '362px'); assert.equal(h.chip.style.top, '192px');
+  assert.equal(h.chip.style.left, '282px'); assert.equal(h.chip.style.top, '108px');
   h.controller.setVisibility(true, true); assert.equal(h.ring.hidden, true); assert.equal(h.overlay.hidden, false);
   h.controller.setVisibility(true, false);
   h.setPixel({x: 100, y: 120}); h.win.fire('resize');
@@ -100,9 +100,9 @@ test('narrow popup gives the thread space while keeping the controls in the view
  h.setPixel({x:320,y:380});
  assert.equal(h.controller.show({position:{x:1,y:2}},'Review trace'),true);
  assert.equal(h.chip.style.width,'324px');
- assert.equal(h.chip.style.height,'244px');
+ assert.equal(h.chip.style.height,'304px');
  assert.equal(h.chip.style.left,'8px');
- assert.ok(parseInt(h.chip.style.top,10)+244<=392);
+ assert.ok(parseInt(h.chip.style.top,10)+304<=392);
  assert.equal(h.chip.attributes['aria-labelledby'],'drawingCommentTitle');
  assert.equal(h.chip.children[0].children[1].attributes['aria-label'],'Open in sidebar');
 });

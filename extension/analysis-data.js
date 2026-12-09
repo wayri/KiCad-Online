@@ -3,10 +3,10 @@
  'use strict';
  const MAX_BYTES=64*1024*1024,MAX_ROWS=200000,MAX_FIELDS=4000,MAX_CELLS=4000000;
  const emerge=root.KiCadAnalysisEMerge||(typeof require==='function'?require('./analysis-emerge.js'):null);
- const waveformPath=path=>/\.(raw|qraw|fft|prn|csv|tsv)$/i.test(path);
- const spiceSourcePath=path=>/\.(asc|qsch|cir|net|sp|spi|spice|ckt|scs|plt)$/i.test(path);
+ const waveformPath=path=>/\.(raw|qraw|fft|prn|csd|dat|out|csv|tsv)$/i.test(path);
+ const spiceSourcePath=path=>/\.(asc|qsch|cir|net|sp|spi|spice|ckt|scs|plt|sim|prb|mod|sub)$/i.test(path);
  const rawPath=path=>/\.(raw|qraw|fft)$/i.test(path);
- const simulationExtensions='.wbk,.raw,.qraw,.fft,.prn,.csv,.tsv,.txt,.asc,.qsch,.cir,.net,.sp,.spi,.spice,.ckt,.scs,.plt';
+ const simulationExtensions='.wbk,.raw,.qraw,.fft,.prn,.csd,.dat,.out,.csv,.tsv,.txt,.asc,.qsch,.cir,.net,.sp,.spi,.spice,.ckt,.scs,.plt,.sim,.prb,.mod,.sub';
  const candidate=path=>emerge?.candidate(path)||waveformPath(path)||spiceSourcePath(path)||/\.(wbk|html?|json|txt)$/i.test(path);
  const familyLabels={kicad:'KiCad / SPICE simulation',spice:'SPICE files and results',wayricad:'wayriCAD analysis',emerge:'EMerge results',other:'Other / unclassified exports'};
  // Classification is a presentation hint, never proof of producer or source identity.
@@ -18,7 +18,7 @@
    const producer=['schema','generator','tool'].map(key=>typeof source[key]==='string'?source[key].slice(0,512):'').join(' ');
    if(/(?:wayricad|quick[_. -]?(?:pi|si|therm)|mechanical[_. -]?check)/i.test(producer)||source.quick_therm||source.thermal_network||source.mesh?.triangles&&Array.isArray(source.result?.potential_V))return 'wayricad';
   }
-  if(report?.spice||spiceSourcePath(path)||/\.(qraw|fft|prn)$/i.test(path))return 'spice';
+  if(report?.spice||spiceSourcePath(path)||/\.(qraw|fft|prn|csd|dat|out)$/i.test(path))return 'spice';
   if(/\.(wbk|raw)$/i.test(path))return 'kicad';
   if(/\.pocket-kivi\.json$/i.test(path))return 'wayricad';
   if(/(?:^|[/_. -])(?:wayricad|quick[_. -]?(?:pi|si|therm)|mechanical[_. -]?check)(?:[/_. -]|$)/i.test(path))return 'wayricad';
@@ -379,20 +379,157 @@
   if(plot)for(const trace of plot.series)trace.signal=signalMetadata(trace.name);
   return {kind:'SPICE print table',spice:true,tables:[table],plots:plot?[plot]:[],fields:[],warnings:[]};
  }
+ function pspiceCsdf(text,path){
+  const lines=text.replace(/\r/g,'').split('\n');
+  let mode='',title=path.split('/').at(-1),xLabel='Sweep',analysis='PSpice CSDF',complex=false;
+  const fields=[],warnings=[],nodeNames=[];
+  const xs=[],seriesVals=[];
+  let curIdx=-1;
+  const parseHeaderKV=str=>{
+   const re=/([A-Z0-9_]+)\s*=\s*(?:'([^']*)'|"([^"]*)"|(\S+))/gi;
+   let m;
+   while((m=re.exec(str))){
+    const k=m[1].toUpperCase(),v=(m[2]??m[3]??m[4]??'').trim();
+    if(fields.length<MAX_FIELDS)fields.push({path:k,value:v});
+    if(k==='TITLE'&&v)title=v;
+    else if(k==='ANALYSIS'&&v){analysis=v;if(/AC/i.test(v))complex=true;}
+    else if(k==='SWEEPVAR'&&v)xLabel=v;
+    else if(k==='COMPLEX'&&/YES|1|TRUE/i.test(v))complex=true;
+   }
+  };
+  for(const rawLine of lines){
+   const line=rawLine.trim();
+   if(!line)continue;
+   if(line.startsWith('#H')){mode='H';parseHeaderKV(line.slice(2));continue;}
+   if(line.startsWith('#N')){
+    mode='N';
+    const re=/'([^']+)'|"([^"]+)"|(\S+)/g;let m;
+    while((m=re.exec(line.slice(2)))){const nm=(m[1]??m[2]??m[3]??'').trim();if(nm)nodeNames.push(nm);}
+    continue;
+   }
+   if(line.startsWith('#C')){
+    mode='C';
+    const parts=line.slice(2).trim().split(/\s+/);
+    const xVal=numeric(parts[0]);
+    if(xVal!==null&&xs.length<MAX_ROWS){
+     xs.push(xVal);curIdx=xs.length-1;
+     if(seriesVals.length<nodeNames.length){
+      while(seriesVals.length<nodeNames.length)seriesVals.push([]);
+     }
+    }
+    continue;
+   }
+   if(line.startsWith('#;')){mode='';continue;}
+   if(mode==='H'){parseHeaderKV(line);continue;}
+   if(mode==='N'){
+    const re=/'([^']+)'|"([^"]+)"|(\S+)/g;let m;
+    while((m=re.exec(line))){const nm=(m[1]??m[2]??m[3]??'').trim();if(nm)nodeNames.push(nm);}
+    continue;
+   }
+   if(mode==='C'&&curIdx>=0){
+    const tokens=line.split(/\s+/);
+    for(const tok of tokens){
+     const colon=tok.lastIndexOf(':');
+     if(colon<=0)continue;
+     const idxHex=tok.slice(colon+1),valPart=tok.slice(0,colon);
+     const sigIdx=parseInt(idxHex,16)-1;
+     if(!Number.isInteger(sigIdx)||sigIdx<0||sigIdx>=256)continue;
+     while(seriesVals.length<=sigIdx)seriesVals.push([]);
+     const comma=valPart.indexOf(',');
+     if(comma>=0){
+      complex=true;
+      const reV=numeric(valPart.slice(0,comma)),imV=numeric(valPart.slice(comma+1));
+      seriesVals[sigIdx][curIdx]=reV!==null&&imV!==null?Math.hypot(reV,imV):NaN;
+     }else{
+      const v=numeric(valPart);
+      seriesVals[sigIdx][curIdx]=v===null?NaN:v;
+     }
+    }
+   }
+  }
+  if(!xs.length||!nodeNames.length)throw Error('Expected PSpice CSDF (#H/#N/#C) ASCII waveform data. In OrCAD PSpice, enable "Save data in CSDF format" in Simulation Settings -> Data Collection.');
+  const count=Math.min(nodeNames.length,seriesVals.length,64);
+  const columns=[xLabel,...nodeNames.slice(0,count).map(n=>complex?`|${n}|`:n)];
+  const rows=xs.map((x,r)=>[x,...Array.from({length:count},(_,c)=>seriesVals[c]?.[r]??NaN)]);
+  const table={title:`PSpice ${analysis}`,columns,rows};
+  const series=Array.from({length:count},(_,c)=>({
+   name:columns[c+1],
+   signal:signalMetadata(nodeNames[c]),
+   points:xs.map((x,r)=>({x,y:seriesVals[c]?.[r]??NaN}))
+  }));
+  return {kind:'PSpice CSDF waveform',spice:true,fields,tables:[table],plots:[{title,xLabel,series}],warnings};
+ }
+ function pspiceOut(text,path){
+  const lines=text.replace(/\r/g,'').split('\n');
+  const fields=[],tables=[],plots=[],warnings=[];
+  let title=path.split('/').at(-1);
+  // Extract Small Signal Bias Solution / Operating Point node voltages
+  const opRows=[];
+  let inBias=false,inTable=false,tCols=[],tRows=[],tTitle='';
+  const flushTable=()=>{
+   if(tCols.length>=2&&tRows.length){
+    const tbl={title:tTitle||'PSpice analysis table',columns:tCols,rows:tRows};
+    tables.push(tbl);
+    const p=tablePlot(tbl,64);
+    if(p){for(const s of p.series)s.signal=signalMetadata(s.name);plots.push(p);}
+   }
+   inTable=false;tCols=[];tRows=[];tTitle='';
+  };
+  for(let i=0;i<lines.length;i++){
+   const rawLine=lines[i],line=rawLine.trim();
+   if(i<5&&line&&!/^\*{3,}|^-{3,}/.test(line)&&title===path.split('/').at(-1))title=line;
+   if(/SMALL SIGNAL BIAS SOLUTION|OPERATING POINT INFORMATION/i.test(line)){flushTable();inBias=true;continue;}
+   if(/^(?:TRANSIENT|DC TRANSFER|AC)\s+ANALYSIS/i.test(line)){flushTable();inBias=false;tTitle=line;continue;}
+   if(/^\*{4,}|^JOB CONCLUDED|^TOTAL JOB TIME/i.test(line)){flushTable();inBias=false;continue;}
+   if(inBias){
+    if(/^NODE\s+VOLTAGE/i.test(line))continue;
+    const pairs=[...line.matchAll(/\(\s*([^)]+?)\s*\)\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/g)];
+    if(pairs.length){for(const m of pairs)opRows.push([m[1].trim(),Number(m[2])]);}
+    else if(opRows.length&&!line)inBias=false;
+    continue;
+   }
+   // Detect tabular print header: TIME V(OUT) I(R1) or FREQ VM(OUT) VP(OUT)
+   if(!inTable&&/^(?:TIME|FREQ(?:UENCY)?|V[_-]?[A-Z0-9]+|I[_-]?[A-Z0-9]+)\s+[A-Z]/i.test(line)){
+    const cols=line.split(/\s+/).filter(Boolean);
+    if(cols.length>=2&&cols.length<=64&&cols.slice(1).every(c=>/^[A-Z0-9_().,/*+-]+$/i.test(c))){
+     inTable=true;tCols=cols;tRows=[];continue;
+    }
+   }
+   if(inTable){
+    if(!line)continue;
+    const nums=line.split(/\s+/).map(numeric);
+    if(nums.length===tCols.length&&nums.every(v=>v!==null)&&tRows.length<MAX_ROWS){tRows.push(nums);continue;}
+    if(tRows.length){flushTable();}
+    else{inTable=false;tCols=[];}
+   }
+   // Capture .MEASURE results & key PSpice summary lines
+   const meas=line.match(/^([A-Za-z_][A-Za-z0-9_.-]{1,48})\s*=\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:\s*[A-Za-z%/°]+)?)\s*$/);
+   if(meas&&fields.length<MAX_FIELDS)fields.push({path:`Measure · ${meas[1]}`,value:meas[2]});
+  }
+  flushTable();
+  if(opRows.length)tables.unshift({title:'PSpice operating point (bias solution)',columns:['Node','Voltage (V)'],rows:opRows});
+  if(!tables.length&&!fields.length)fields.push({path:'PSpice output',value:text.slice(0,256000)});
+  return {kind:'PSpice simulation output',spice:true,fields,tables,plots,warnings};
+ }
  function spiceSource(text,path){
-  const schematic=/\.asc$/i.test(path),settings=/\.plt$/i.test(path);
-  const qspice=/\.qsch$/i.test(path);
+  const schematic=/\.asc$/i.test(path),settings=/\.(plt|prb)$/i.test(path);
+  const qspice=/\.qsch$/i.test(path),psim=/\.sim$/i.test(path),model=/\.(mod|sub)$/i.test(path);
   if(qspice&&!/^(?:ÿØÿÛ)?«schematic\b/.test(text.trimStart()))throw Error('Expected a QSPICE .qsch schematic.');
   if(schematic&&!/^Version[ \t]+\d+[ \t]*\r?$/im.test(text))throw Error('Expected an LTspice .asc schematic.');
   const fields=[];
   for(const line of nonemptyLines(text)){
+   if(psim){
+    const kv=line.match(/^([A-Za-z0-9_ .-]{2,48})\s*=\s*(.+)$/);
+    if(kv&&fields.length<MAX_FIELDS){fields.push({path:kv[1].trim(),value:kv[2].trim().slice(0,4096)});continue;}
+   }
    const directive=schematic?/^TEXT\s+\S+\s+\S+\s+\S+\s+\S+\s+!(.+)$/i.exec(line)?.[1]:line;
-   if(directive&&/^\.(tran|ac|dc|op|step|noise|tf|four|meas(?:ure)?|param|inc(?:lude)?|lib|options?)\b/i.test(directive)){
+   if(directive&&/^\.(tran|ac|dc|op|step|noise|tf|four|meas(?:ure)?|param|inc(?:lude)?|lib|options?|probe|subckt|model)\b/i.test(directive)){
     if(fields.length>=MAX_FIELDS)break;
     fields.push({path:'Directive',value:directive.slice(0,8192)});
    }
   }
-  return {kind:schematic?'LTspice schematic source':qspice?'QSPICE schematic source':settings?'LTspice plot settings':'SPICE netlist',
+  const kind=schematic?'LTspice schematic source':qspice?'QSPICE schematic source':psim?'PSpice simulation profile':model?'PSpice model / subcircuit library':/\.prb$/i.test(path)?'PSpice Probe display settings':settings?'LTspice plot settings':'SPICE / PSpice netlist';
+  return {kind,
    spice:true,fields,tables:[],plots:[],warnings:[settings?'Saved plot settings contain no samples.': 'Source is displayed as text. Run the circuit in your simulator, then open its saved result here.']};
  }
  function uncomment(text){let output='',quoted=false,escaped=false;for(let i=0;i<text.length;i++){const c=text[i];if(quoted){output+=c;if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')quoted=false;continue;}if(c==='"'){quoted=true;output+=c;}else if(c==='/'&&text[i+1]==='/'){while(i<text.length&&text[i]!=='\n')i++;output+='\n';}else if(c==='/'&&text[i+1]==='*'){const end=text.indexOf('*/',i+2);if(end<0)throw Error('Incomplete workbook comment.');i=end+1;output+=' ';}else output+=c;}return output;}
@@ -462,6 +599,8 @@
   if(/\.(csv|tsv)$/i.test(path))result=csv(content,path);
   else if(rawPath(path))result=raw(content,path);
   else if(/\.prn$/i.test(path))result=printTable(content,path);
+  else if(/\.(csd|dat)$/i.test(path))result=pspiceCsdf(content,path);
+  else if(/\.out$/i.test(path))result=pspiceOut(content,path);
   else if(spiceSourcePath(path))result=spiceSource(content,path);
   else if(/\.txt$/i.test(path)&&/^(?:time|frequency|freq\.|v-sweep)\t[^\r\n]+/i.test(content))result={...csv(content,path),spice:true};
   else if(/\.(json|wbk)$/i.test(path)){try{const saved=/\.wbk$/i.test(path)?workbook(content):JSON.parse(content);if(/\.json$/i.test(path)&&emerge?.recognizes(saved))return emerge.parse(path,saved);result=json(saved,path);}catch(e){if(e instanceof SyntaxError)throw Error('Unsupported or incomplete JSON workbook/report.');throw e;}}

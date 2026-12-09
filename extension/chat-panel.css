@@ -484,7 +484,7 @@ body #commentsSidebar>.comment-navigation .comment-transport-pill[data-transport
 .comment-focus-body .chat-header .chat-state-badge{white-space:nowrap}
 .comment-focus-body .chat-header-detail .chat-sync-status::before{margin-right:5px}
 .comment-focus-body :is(.chat-header-detail,.chat-time,.chat-edited,.chat-date-divider,.chat-keyboard-hint){color:var(--focus-muted)}
-.comment-focus-body .chat-messages{flex:1;min-height:0;max-height:none;padding:3px 4px 4px 0;scrollbar-color:var(--focus-line) transparent}
+.comment-focus-body .chat-messages{flex:1 1 auto;min-height:clamp(160px,42%,300px);max-height:none;padding:4px 4px 6px 0;scrollbar-color:var(--focus-line) transparent}
 .comment-focus-body .chat-date-divider{margin:5px 0 3px}
 .comment-focus-body .chat-root-message{
   padding:6px;margin-bottom:4px;border-color:var(--line);border-inline-start-color:var(--accent);
@@ -492,7 +492,7 @@ body #commentsSidebar>.comment-navigation .comment-transport-pill[data-transport
 }
 .comment-focus-body .chat-composer{
   position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
-  flex:none;gap:4px 6px;margin:4px 0 0;padding:6px;max-height:58%;
+  flex:none;gap:4px 6px;margin:4px 0 0;padding:6px;max-height:44%;
   background:var(--raised);border-color:var(--focus-line);
 }
 .comment-focus-body .chat-composer:focus-within{border-color:var(--accent)}
@@ -526,7 +526,7 @@ body #commentsSidebar>.comment-navigation .comment-transport-pill[data-transport
   padding:2px 20px 2px 5px;color:var(--text);border-color:var(--focus-line);
 }
 .comment-focus-body .chat-panel .chat-composer textarea{
-  min-height:3em;background:var(--surface);color:var(--text);border:1px solid var(--focus-line);padding:5px 7px;
+  min-height:2.4em;background:var(--surface);color:var(--text);border:1px solid var(--focus-line);padding:5px 7px;
 }
 .comment-focus-body .chat-composer textarea::placeholder{color:var(--focus-muted);opacity:1}
 .comment-focus-body .chat-compose-actions .comment-send-control{--send-height:var(--focus-control-height)}

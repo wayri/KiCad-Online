@@ -45,9 +45,10 @@
   if(selected){link.className+=' current-project';link.setAttribute('aria-current','true');}
   link.href=KiCadProjectLaunch.viewerURL(info,file,getURL);
   const altium=/\.(?:prjpcb|schdoc|pcbdoc)$/i.test(file);
-  const badge=document.createElement('span');badge.className='project-type-badge'+(altium?' experimental-badge':'');
-  badge.textContent=selected?'Current project':altium?'Experimental · Altium':/\.kicad_pro$/i.test(file)?'KiCad project':/\.pro$/i.test(file)?'Legacy project':'Drawing';
-  const name=document.createElement('h2');name.textContent=file.split('/').at(-1).replace(/\.(?:kicad_pro|pro|prjpcb)$/i,'');
+  const orcad=/\.(?:opj|dsn|edf|alg|mcm)$/i.test(file);
+  const badge=document.createElement('span');badge.className='project-type-badge'+(altium||orcad?' experimental-badge':'');
+  badge.textContent=selected?'Current project':altium?'Experimental · Altium':orcad?'Experimental · OrCAD / Allegro':/\.kicad_pro$/i.test(file)?'KiCad project':/\.pro$/i.test(file)?'Legacy project':'Drawing';
+  const name=document.createElement('h2');name.textContent=file.split('/').at(-1).replace(/\.(?:kicad_pro|pro|prjpcb|opj)$/i,'');
   const folder=document.createElement('p');folder.className='project-folder';folder.textContent=file.includes('/')?file.slice(0,file.lastIndexOf('/')):'Repository root';
   link.append(badge);link.append(name);link.append(folder);
   return link;
@@ -109,8 +110,8 @@
    // Successful fallback details belong in DevTools, outside Chrome's extension Errors list.
    if(warnings)console.debug('KiCad Online project discovery:',warnings);
    for(const file of result.projects)KiCadProjectLaunch.viewerURL(info,file,p=>chrome.runtime.getURL(p));
-   const files=result.projects.filter(file=>/\.(?:kicad_pro|pro|prjpcb)$/i.test(file));
-   const standalone=result.projects.filter(file=>!/\.(?:kicad_pro|pro|prjpcb)$/i.test(file)),directories=result.folders||[];
+   const files=result.projects.filter(file=>/\.(?:kicad_pro|pro|prjpcb|opj)$/i.test(file));
+   const standalone=result.projects.filter(file=>!/\.(?:kicad_pro|pro|prjpcb|opj)$/i.test(file)),directories=result.folders||[];
    for(const directory of directories)KiCadProjectLaunch.folderURL(info,directory,getURL);
    const count=result.fabricationCount??0;
    if(!Number.isInteger(count)||count<0||count>1000)throw Error('Invalid fabrication discovery response.');

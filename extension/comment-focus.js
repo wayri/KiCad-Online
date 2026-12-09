@@ -111,9 +111,9 @@ const KiCadCommentFocus = (() => {
       ring.hidden = overlay.hidden || covered;
       if (overlay.hidden) return false;
       ring.style.left = pixel.x + 'px'; ring.style.top = pixel.y + 'px';
-      const edge = 8, gap = 18, cardWidth = Math.min(380, (width || 396) - 2 * edge);
+      const edge = 8, gap = 18, cardWidth = Math.min(460, (width || 476) - 2 * edge);
       const narrow = width > 0 && width < 450;
-      const cardHeight = Math.max(0, Math.min(440, narrow ? Math.floor(height * .61) : height - 2 * edge));
+      const cardHeight = Math.max(0, Math.min(640, narrow ? Math.floor(height * .76) : Math.floor(height * .82), height - 2 * edge));
       const right = width - pixel.x, left = pixel.x, below = height - pixel.y;
       const preferredX = narrow ? pixel.x - cardWidth / 2
         : right >= cardWidth + gap || right >= left ? pixel.x + gap : pixel.x - gap - cardWidth;

@@ -19,26 +19,31 @@ export function createSelectionAppearance(THREE, objects) {
     material.customProgramCacheKey=()=>source.customProgramCacheKey();
     state.owned.push(material);return material;
   }
-  function dimMaterial(source,state,shared=null,cap=.24){
+  function dimMaterial(source,state,shared=null,cap=.18){
     if(shared?.has(source))return shared.get(source);
     const material=cloneMaterial(source,shared?sharedState:state);material.transparent=true;
     material.userData.selectionOpacityCap=cap;
     material.opacity=Math.min(Number.isFinite(source.opacity)?source.opacity:1,cap);
     material.depthWrite=false;
-    // Desaturate the final shaded output, including maps and instance colors.
-    // Keep saved materials untouched so clearing selection restores them exactly.
+    // Suppress glossy specular/clearcoat/metallic reflections in X-ray & dimmed context
+    // so selected nets and Fast PI / Fast SI results stand out with crisp contrast.
+    if('roughness' in material)material.roughness=Math.max(Number.isFinite(material.roughness)?material.roughness:0.5,0.94);
+    if('metalness' in material)material.metalness=Math.min(Number.isFinite(material.metalness)?material.metalness:0,0.03);
+    if('clearcoat' in material)material.clearcoat=0;
+    if('envMapIntensity' in material)material.envMapIntensity=0.06;
+    if('emissiveIntensity' in material)material.emissiveIntensity=0;
     const sourceCompile=source.onBeforeCompile;
     material.onBeforeCompile=function(shader,renderer){
       sourceCompile?.call(this,shader,renderer);
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
-        'outgoingLight = vec3(dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)));\n#include <opaque_fragment>');
+        'float ctxLuma = min(dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)) * 0.36, 0.24);\noutgoingLight = vec3(ctxLuma);\n#include <opaque_fragment>');
     };
-    material.customProgramCacheKey=()=>source.customProgramCacheKey()+'|kicad-gray-context-v1';
+    material.customProgramCacheKey=()=>source.customProgramCacheKey()+'|kicad-matte-gray-context-v2';
     shared?.set(source,material);
     return material;
   }
   function ghostMaterials(state,share){
-    if(!state.ghost)state.ghost=list(state.material).map(source=>dimMaterial(source,state,share?sharedGhost:null,.14));
+    if(!state.ghost)state.ghost=list(state.material).map(source=>dimMaterial(source,state,share?sharedGhost:null,.12));
     return Array.isArray(state.material)?state.ghost:state.ghost[0];
   }
   function partContextMaterial(source){
@@ -57,8 +62,9 @@ export function createSelectionAppearance(THREE, objects) {
   function contextInstanceMaterial(source,state,partFocus){
     const material=cloneMaterial(source,state);
     if(!partFocus){material.transparent=true;material.depthWrite=false;}
-    const mode=displayMode,context=partFocus?partAttenuation():`outgoingLight = vec3(dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)));
-  diffuseColor.a *= 0.24;`;
+    const mode=displayMode,context=partFocus?partAttenuation():`float ctxLuma = min(dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)) * 0.36, 0.24);
+  outgoingLight = vec3(ctxLuma);
+  diffuseColor.a *= 0.16;`;
     material.onBeforeCompile=function(shader,renderer){
       source.onBeforeCompile?.call(this,shader,renderer);
       // Use an owned instance-color buffer for the flag, leaving the shared

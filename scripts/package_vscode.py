@@ -29,7 +29,7 @@ ASSETS += ('chunked-replies.js','mention-users.js','repository-explorer.js','rep
 ASSETS += ('engineering-launcher.js', 'review-handoff.js', 'local-runtime.js')
 ASSETS += ('net-quick-view.js',)
 ASSETS += ('window-link.js','detached-view.js')
-ASSETS += ('fast-pi.js','fast-pi-worker.js','fast-pi-worker-vscode.js','fast-pi-field.js','fast-pi-workspace.js','fast-pi-workspace.css','trace-impedance.js','trace-impedance-panel.js')
+ASSETS += ('fast-pi.js','fast-pi-worker.js','fast-pi-worker-vscode.js','fast-pi-field.js','fast-pi-workspace.js','fast-pi-workspace.css','fast-si.js','fast-si-panel.js','trace-impedance.js','trace-impedance-panel.js')
 ASSETS += ('product-version.js', 'product-info.js')
 BUILD_INPUTS = ('github-review-api.js', 'gitlab-review-api.js', 'step-decoder.js', 'step-worker.js', 'vendor/occt/occt-import-js.js')
 ASSETS += ('history-timeline.js', 'history-timeline.css', 'local-runtime.js', 'local-project.js', 'unified-comparison.js', 'comparison-viewer.html', 'comparison-viewer.js', 'comparison-viewer.css', 'comparison-worker.js', 'variant-manager.js', 'bom-import.js', 'bom-browser.js', 'bom-browser.css', 'bom-viewer.html', 'bom-viewer.js','bom-workspace.js', 'bom-field-table.js', 'bom-viewer.css', 'calculator-tools.js', 'calculator-viewer.html', 'calculator-viewer.js', 'calculator-viewer.css', 'analysis-spatial.js', 'analysis-overlay.js', 'analysis-bom-link.js')
@@ -39,7 +39,7 @@ ASSETS += ('draftsman-model.js','draftsman-mechanical.js','draftsman-snap.js','d
 ASSETS += ('overview-routing.js','comment-focus.js','comment-change-delta.js','annotate-overlay.js','annotate-overlay.css')
 ASSETS += ('startup-health.js','revision-actions.js','revision-fork.js','analysis-simulation.js','analysis-simulation.css')
 ASSETS += ('section-pages.js','section-pages.css','board-setup-ui.js','board-setup-ui.css','mobile-sidebar.js','mobile-sidebar.css','testpoint-tools.css','sheet-hierarchy-links.js','responsive-controls.js','phone-polish.css')
-ASSETS += ('power-tree.js','altium-importer.js')
+ASSETS += ('power-tree.js','altium-importer.js','orcad-allegro-importer.js','cloud-import.js')
 HOST_FILES = ('git-history-tree.js', 'remote-collaboration.js', 'conflict-host.js', 'package.json', 'extension.js', 'webview-bridge.js', 'README.md', 'GUIDE.md', 'icon.png', 'LICENSE.txt')
 README_IMAGES = ('images/schematic-review.jpg', 'images/pcb-inspection.jpg',
                  'images/assembly-bom.jpg', 'images/visual-merge-conflict.jpg',

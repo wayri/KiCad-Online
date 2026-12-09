@@ -69,11 +69,14 @@
             if(value?.drawing&&onDrawing&&!drawing){drawing=value.drawing;onDrawing(drawing);return;}
             if(!value?.ok){finish(new Error(value?.error||'KiCad preparation failed.'));return;}
             const result=value.result;
-            if(drawing){
-              const primitives=drawing.design.primitives;
-              for(const net of result.nets.nets)net.primitives=net.primitives.map(index=>primitives[index]);
-              Object.assign(result,drawing);
+            const targetDesign=drawing?.design||result?.design;
+            if(targetDesign?.primitives&&result?.nets?.nets?.length){
+              const primitives=targetDesign.primitives;
+              for(const net of result.nets.nets){
+                if(net.primitives?.length&&typeof net.primitives[0]==='number')net.primitives=net.primitives.map(index=>primitives[index]);
+              }
             }
+            if(drawing)Object.assign(result,drawing);
             finish(null,result);
           }catch(error){finish(error);}
         };

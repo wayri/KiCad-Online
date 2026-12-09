@@ -1,0 +1,436 @@
+/* Docked Fast SI & Crosstalk side panel: auto-solved from selection with full manual override,
+ * multi-mode 2D/3D overlays (Crosstalk, NEXT, FEXT, E/H Field, Hotspots, TDR), and hotspot zoom. */
+((root) => {
+  "use strict";
+
+  function open(doc, {
+    host,
+    ast,
+    initialNet = "",
+    onOverlay,
+    onFocusHotspot,
+    onHoverNet,
+    onClearOverlay
+  } = {}) {
+    const engine = root.KiCadFastSI || (typeof require === "function" ? require("./fast-si.js") : null);
+    const ti = root.KiCadTraceImpedance || (typeof require === "function" ? require("./trace-impedance.js") : null);
+    if (!engine) throw new Error("Fast SI engine is unavailable.");
+
+    const make = (tag, text, cls) => {
+      const el = doc.createElement(tag);
+      if (text) el.textContent = text;
+      if (cls) el.className = cls;
+      return el;
+    };
+    const fmt = (n, unit, digits = 2) => (Number.isFinite(n) ? `${Number(n.toFixed(digits))} ${unit}` : "—");
+
+    const surface = make("section", "", "fast-si-panel");
+    surface.setAttribute("aria-label", "Fast SI & Crosstalk");
+
+    const allNets = (ti?.listNets ? ti.listNets(ast) : [])
+      .filter(n => n?.name && !/^(?:GND|AGND|DGND|PGND|VSS|VCC|VDD|\+\d|\-\d)/i.test(n.name));
+
+    let currentNet = initialNet || allNets[0]?.name || "";
+    let currentViewMode = "crosstalk";
+    let elevation3D = false;
+    let lastResult = null;
+    let disposed = false;
+    let manualOverrides = {};
+
+    // Top bar: Edit inputs toggle + View Mode selector
+    const topBar = make("div", "", "fast-si-topbar");
+    const editBtn = make("button", "Edit inputs", "fast-si-edit-btn");
+    editBtn.type = "button";
+    editBtn.setAttribute("aria-expanded", "false");
+    const badge = make("span", "2D MoM + MTL", "fast-si-badge");
+    topBar.append(editBtn, badge);
+
+    // Collapsible manual setup drawer (auto-populated from net preset)
+    const setupBox = make("form", "", "fast-si-setup");
+    setupBox.hidden = true;
+
+    const netSelect = make("select");
+    netSelect.setAttribute("aria-label", "Aggressor net");
+    const ensureNetOption = (name) => {
+      if (!name) return;
+      if (![...netSelect.options].some(o => o.value === name)) {
+        const opt = make("option", name);
+        opt.value = name;
+        netSelect.append(opt);
+      }
+    };
+    for (const n of allNets) ensureNetOption(n.name);
+    if (currentNet) ensureNetOption(currentNet);
+    netSelect.value = currentNet;
+
+    const numInput = (val, step, min, aria) => {
+      const inp = make("input");
+      inp.type = "number"; inp.step = step; inp.min = min; inp.value = String(val);
+      inp.setAttribute("aria-label", aria);
+      return inp;
+    };
+    const preset0 = engine.inferSignalPreset(currentNet);
+    const riseInput = numInput(preset0.riseTimePs, "10", "5", "Rise time (ps)");
+    const swingInput = numInput(preset0.swingV, "0.1", "0.1", "Voltage swing (V)");
+    const freqInput = numInput(preset0.freqGHz, "0.1", "0.001", "Frequency (GHz)");
+    const targetZInput = numInput(preset0.targetZ0, "1", "10", "Target Z0 (Ohm)");
+    const loadInput = numInput(preset0.targetZ0, "1", "10", "Load termination (Ohm)");
+    const radiusInput = numInput(1.5, "0.1", "0.2", "Neighbor search radius (mm)");
+    const broadsideCheck = make("input");
+    broadsideCheck.type = "checkbox"; broadsideCheck.checked = true;
+
+    const field = (labelText, control) => {
+      const l = make("label");
+      l.append(make("span", labelText), control);
+      return l;
+    };
+    const grid2 = make("div", "", "fast-si-setup-grid");
+    grid2.append(
+      field("Rise time (ps)", riseInput),
+      field("Swing (V)", swingInput),
+      field("Frequency (GHz)", freqInput),
+      field("Target Z₀ (Ω)", targetZInput),
+      field("Termination (Ω)", loadInput),
+      field("Search radius (mm)", radiusInput)
+    );
+    const broadsideRow = make("label", "", "fast-si-check-row");
+    broadsideRow.append(broadsideCheck, make("span", "Include broadside adjacent layers"));
+
+    const runBtn = make("button", "Run Fast SI", "fast-si-run-btn");
+    runBtn.type = "submit";
+    const autoBtn = make("button", "Reset to Auto", "fast-si-reset-btn");
+    autoBtn.type = "button";
+    const setupActions = make("div", "", "fast-si-setup-actions");
+    setupActions.append(runBtn, autoBtn);
+
+    setupBox.append(field("Aggressor net", netSelect), grid2, broadsideRow, setupActions);
+
+    editBtn.onclick = () => {
+      const openNow = setupBox.hidden;
+      setupBox.hidden = !openNow;
+      editBtn.setAttribute("aria-expanded", String(openNow));
+    };
+
+    // View mode & 3D plot controls
+    const viewBar = make("div", "", "fast-si-viewbar");
+    const modeSelect = make("select");
+    modeSelect.setAttribute("aria-label", "Fast SI overlay mode");
+    for (const [val, txt] of [
+      ["crosstalk", "Crosstalk & Noise Halo (mV)"],
+      ["field", "Magnetic H-Rings & E-Field (2D/3D)"],
+      ["next", "NEXT (Near-End mV)"],
+      ["fext", "FEXT (Far-End mV)"],
+      ["hotspots", "Hotspots & 3W/5H Violations"],
+      ["tdr", "TDR Impedance Mismatch (Ω)"]
+    ]) {
+      const opt = make("option", txt);
+      opt.value = val;
+      modeSelect.append(opt);
+    }
+    const elevCheck = make("input");
+    elevCheck.type = "checkbox"; elevCheck.checked = elevation3D;
+    const elevRow = make("label", "", "fast-si-check-row");
+    elevRow.append(elevCheck, make("span", "3D Z-height plot & E/H field contours (cursor snaps)"));
+    viewBar.append(field("Overlay view", modeSelect), elevRow);
+
+    const status = make("p", "", "fast-si-status");
+    const output = make("div", "", "fast-si-output");
+
+    function applyPresetToInputs(netName) {
+      const p = engine.inferSignalPreset(netName);
+      riseInput.value = String(p.riseTimePs);
+      swingInput.value = String(p.swingV);
+      freqInput.value = String(p.freqGHz);
+      targetZInput.value = String(p.targetZ0);
+      loadInput.value = String(p.targetZ0);
+      manualOverrides = {};
+    }
+
+    function pushOverlay() {
+      if (!lastResult || !onOverlay) return;
+      const route = engine.buildOverlayRoute(lastResult, currentViewMode, elevation3D);
+      onOverlay(route, lastResult);
+    }
+
+    function renderResult(res) {
+      output.replaceChildren();
+      const s = res.summary;
+      const head = make("div", "", "fast-si-head");
+      head.append(
+        make("strong", res.net),
+        make("small", `${res.preset.label} · tr=${res.inputs.riseTimePs} ps · ${res.inputs.swingV} V · ${res.inputs.freqGHz} GHz`)
+      );
+
+      // Legend gradient bar
+      const legend = make("div", "", "fast-si-legend");
+      const bar = make("div", "", "fast-si-legend-bar");
+      const scaleText = make("small",
+        currentViewMode === "tdr"
+          ? `0 Ω → ${fmt(Math.max(Math.abs(s.zMaxOhm - res.inputs.targetZ0), Math.abs(s.zMinOhm - res.inputs.targetZ0)), "Ω")} ΔZ₀`
+          : `0 mV → ${fmt(s.peakTotalMv, "mV")} (${fmt(Math.max(s.peakNextPct, s.peakFextPct), "%", 1)} swing)`
+      );
+      legend.append(bar, scaleText);
+
+      // KPI grid (2-column sleek tiles)
+      const kpis = make("dl", "", "trace-impedance-metrics fast-si-kpis");
+      const addKpi = (label, val, cls = "") => {
+        const tile = make("div");
+        const dt = make("dt", label);
+        const dd = make("dd", val, cls);
+        tile.append(dt, dd);
+        kpis.append(tile);
+      };
+      const nextBad = s.peakNextPct >= 5;
+      const fextBad = s.peakFextPct >= 5;
+      addKpi("Peak NEXT", `${fmt(s.peakNextMv, "mV", 1)} (${fmt(s.peakNextDb, "dB", 1)})`, nextBad ? "trace-impedance-outside" : "trace-impedance-within");
+      addKpi("Peak FEXT", `${fmt(s.peakFextMv, "mV", 1)} (${fmt(s.peakFextDb, "dB", 1)})`, fextBad ? "trace-impedance-outside" : "trace-impedance-within");
+      addKpi("Avg Z₀ (TDR)", `${fmt(s.avgZ0Ohm, "Ω", 1)} (${s.zMinOhm.toFixed(0)}–${s.zMaxOhm.toFixed(0)})`);
+      addKpi("Loss S₂₁ / S₁₁", `${fmt(s.s21Db, "dB", 2)} / ${fmt(s.s11Db, "dB", 1)}`);
+      addKpi("Victims / Windows", `${s.victimCount} nets · ${s.windowCount} segs`);
+      addKpi("3W / 5H Spacing", s.rule3WViolations === 0 ? "3W Pass" : `${s.rule3WViolations} × 3W flags`, s.rule3WViolations === 0 ? "trace-impedance-within" : "trace-impedance-outside");
+      if (s.planeVoidCount > 0 || s.viaCrosstalkCount > 0 || s.shieldedCount > 0) {
+        const flags = [
+          s.planeVoidCount > 0 ? `${s.planeVoidCount} plane void${s.planeVoidCount === 1 ? "" : "s"}` : null,
+          s.viaCrosstalkCount > 0 ? `${s.viaCrosstalkCount} via pair${s.viaCrosstalkCount === 1 ? "" : "s"}` : null,
+          s.shieldedCount > 0 ? `${s.shieldedCount} guarded` : null
+        ].filter(Boolean).join(" · ");
+        addKpi("Return & Shielding", flags, s.planeVoidCount > 0 ? "trace-impedance-outside" : "trace-impedance-within");
+      }
+
+      output.append(head, legend, kpis);
+
+      // Interactive 2D Cross-Section & Time-Domain NEXT/FEXT Waveform Inspector
+      const inspectorBox = make("div", "", "fast-si-inspector");
+      inspectorBox.hidden = true;
+      const svgEl = (tag, attrs = {}) => {
+        const node = doc.createElementNS ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : make(tag);
+        for (const [k, val] of Object.entries(attrs)) node.setAttribute(k, String(val));
+        return node;
+      };
+      function renderVictimInspector(victim) {
+        inspectorBox.replaceChildren();
+        const win = victim?.peakWindow;
+        if (!win) { inspectorBox.hidden = true; return; }
+        inspectorBox.hidden = false;
+        const hdr = make("div", "", "fast-si-inspector-head");
+        hdr.append(
+          make("strong", `${res.net} → ${victim.net}`),
+          make("small", [
+            win.topology || "microstrip",
+            win.shielded ? "GND guard" : null,
+            win.planeVoid ? "⚠ Ref plane void" : null,
+            win.viaPair ? "Via barrel" : null
+          ].filter(Boolean).join(" · "))
+        );
+        inspectorBox.append(hdr);
+
+        // 1. 2D Cross-Section Field SVG
+        const cw = 260, ch = 84;
+        const xsec = svgEl("svg", { viewBox: `0 0 ${cw} ${ch}`, class: "fast-si-svg", role: "img", "aria-label": "2D coupled cross-section" });
+        const isStrip = win.topology === "symmetric-stripline" || win.topology === "asymmetric-stripline";
+        // Reference plane(s)
+        xsec.append(svgEl("rect", { x: 10, y: 68, width: 240, height: 6, rx: 1.5, fill: win.planeVoid ? "#7f1d1d" : "#475569" }));
+        if (isStrip) xsec.append(svgEl("rect", { x: 10, y: 8, width: 240, height: 6, rx: 1.5, fill: "#475569" }));
+        // Dielectric body
+        xsec.append(svgEl("rect", { x: 10, y: isStrip ? 14 : 42, width: 240, height: isStrip ? 54 : 26, fill: "rgba(56,189,248,0.08)" }));
+        // Aggressor & Victim copper rectangles
+        const aggX = 56, vicX = 166, traceW = 38, traceY = isStrip ? 38 : 34;
+        // E/H coupling field arcs
+        for (let k = 0; k < 3; k++) {
+          const arcY = traceY - 6 - k * 8;
+          xsec.append(svgEl("path", {
+            d: `M ${aggX + traceW * 0.5} ${traceY} Q 130 ${arcY} ${vicX + traceW * 0.5} ${traceY}`,
+            fill: "none", stroke: k === 0 ? "#f97316" : "#38bdf8", "stroke-width": 1.3 - k * 0.25, "stroke-opacity": 0.8 - k * 0.2, "stroke-dasharray": k ? "3 2" : "none"
+          }));
+        }
+        if (win.shielded) {
+          xsec.append(svgEl("rect", { x: 121, y: traceY, width: 18, height: 8, rx: 1.5, fill: "#22c55e" }));
+          const gl = svgEl("text", { x: 130, y: traceY + 20, "text-anchor": "middle", fill: "#4ade80", "font-size": 8 });
+          gl.textContent = "GND";
+          xsec.append(gl);
+        }
+        xsec.append(
+          svgEl("rect", { x: aggX, y: traceY, width: traceW, height: 8, rx: 1.5, fill: "#f59e0b" }),
+          svgEl("rect", { x: vicX, y: traceY, width: traceW, height: 8, rx: 1.5, fill: "#ef4444" })
+        );
+        const l1 = svgEl("text", { x: aggX + traceW / 2, y: traceY + 20, "text-anchor": "middle", fill: "#fcd34d", "font-size": 8.5 });
+        l1.textContent = `Agg ${(win.aggWidthMm || 0.2).toFixed(2)}mm`;
+        const l2 = svgEl("text", { x: vicX + traceW / 2, y: traceY + 20, "text-anchor": "middle", fill: "#fca5a5", "font-size": 8.5 });
+        l2.textContent = `Vic ${(win.vicWidthMm || 0.2).toFixed(2)}mm`;
+        const lg = svgEl("text", { x: 130, y: 63, "text-anchor": "middle", fill: "#94a3b8", "font-size": 8 });
+        lg.textContent = `gap ${(win.edgeGapMm || 0).toFixed(3)} mm · h ${(win.hRefMm || 0.18).toFixed(2)} mm`;
+        xsec.append(l1, l2, lg);
+        inspectorBox.append(xsec);
+
+        // 2. Time-Domain NEXT / FEXT Waveform SVG
+        const wf = engine.computeCrosstalkWaveform?.(win, res.inputs, 64);
+        if (wf && wf.tPs.length) {
+          const ww = 260, wh = 72, pL = 30, pR = 8, pT = 10, pB = 16;
+          const pw = ww - pL - pR, ph = wh - pT - pB;
+          const peakAbs = Math.max(1, wf.peakNextMv, wf.peakFextMv);
+          const midY = pT + ph * 0.55;
+          const wfSvg = svgEl("svg", { viewBox: `0 0 ${ww} ${wh}`, class: "fast-si-svg", role: "img", "aria-label": "Time-domain NEXT and FEXT waveform" });
+          wfSvg.append(svgEl("line", { x1: pL, y1: midY, x2: ww - pR, y2: midY, stroke: "#334155", "stroke-width": 1 }));
+          const polyFor = (arr) => arr.map((val, i) => {
+            const x = pL + (i / (arr.length - 1)) * pw;
+            const y = midY - (val / peakAbs) * (ph * 0.45);
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+          }).join(" ");
+          wfSvg.append(
+            svgEl("polyline", { points: polyFor(wf.nextMv), fill: "none", stroke: "#f97316", "stroke-width": 1.7 }),
+            svgEl("polyline", { points: polyFor(wf.fextMv), fill: "none", stroke: "#38bdf8", "stroke-width": 1.4, "stroke-dasharray": "3 2" })
+          );
+          const cap = svgEl("text", { x: pL, y: wh - 3, fill: "#94a3b8", "font-size": 8 });
+          cap.textContent = `0 → ${wf.tMaxPs.toFixed(0)} ps · NEXT (orange) / FEXT (cyan)`;
+          const yLab = svgEl("text", { x: 2, y: pT + 7, fill: "#cbd5e1", "font-size": 8 });
+          yLab.textContent = `${peakAbs.toFixed(0)}mV`;
+          wfSvg.append(cap, yLab);
+          inspectorBox.append(wfSvg);
+        }
+      }
+
+      // Terminations note if detected
+      if (res.terminations?.label) {
+        const termEl = make("div", `${res.terminations.status === "unterminated" ? "⚠" : "✓"} ${res.terminations.label}`, "fast-si-term");
+        output.append(termEl);
+      }
+
+      // Affected neighbors & hotspots list (scrollable, color-coded, hover-blinks, click-focuses)
+      const listSection = make("div", "", "fast-si-victims");
+      listSection.append(make("h4", `Affected Neighbor Traces (${res.victims.length})`));
+      if (!res.victims.length) {
+        listSection.append(make("p", `No coupled neighbor traces found within ${res.inputs.searchRadiusMm.toFixed(2)} mm.`, "hint"));
+      } else {
+        const listWrap = make("div", "", "fast-si-victims-list");
+        const colorFn = root.KiCadSheetHierarchyLinks?.netColor;
+        let activeRow = null;
+        for (const v of res.victims.slice(0, 24)) {
+          const row = make("button", "", "fast-si-victim-row");
+          row.type = "button";
+          const vColor = colorFn ? colorFn(v.net, true) : (v.totalMv >= res.inputs.swingV * 50 ? "#ef4444" : "#38bdf8");
+          if (row.style?.setProperty) row.style.setProperty("--victim-color", vColor);
+          const topLine = make("div", "", "fast-si-victim-top");
+          const isHot = v.totalMv >= res.inputs.swingV * 50;
+          const nameEl = make("strong", v.net);
+          nameEl.title = v.net;
+          topLine.append(
+            nameEl,
+            make("span", `${fmt(v.totalMv, "mV", 1)} (${v.nextDb > v.fextDb ? fmt(v.nextDb, "dB", 1) : fmt(v.fextDb, "dB", 1)})`, isHot ? "fast-si-score fast-si-hot" : "fast-si-score")
+          );
+          const subLine = make("small",
+            `NEXT ${fmt(v.nextMv, "mV", 1)} · FEXT ${fmt(v.fextMv, "mV", 1)} · gap ${fmt(v.minGapMm, "mm", 3)} · len ${fmt(v.totalOverlapMm, "mm", 1)} · ${v.pass3W ? "3W OK" : "3W!"}`
+          );
+          row.append(topLine, subLine);
+          row.title = `Click to focus peak coupling hotspot with ${v.net}`;
+          row.onmouseenter = () => onHoverNet?.(v.net);
+          row.onmouseleave = () => onHoverNet?.(null);
+          row.onclick = () => {
+            if (activeRow && activeRow !== row) activeRow.classList?.remove?.("is-active");
+            activeRow = row;
+            row.classList?.add?.("is-active");
+            onHoverNet?.(v.net);
+            renderVictimInspector(v);
+            if (v.hotspot && onFocusHotspot) {
+              onFocusHotspot({ x: v.hotspot[0], y: v.hotspot[1], layer: v.layer, net: v.net });
+            }
+          };
+          listWrap.append(row);
+        }
+        listSection.append(listWrap);
+        if (res.victims[0]) renderVictimInspector(res.victims[0]);
+      }
+      output.append(inspectorBox, listSection);
+    }
+
+    function run() {
+      if (disposed) return;
+      if (!currentNet) {
+        status.textContent = "Select any routed trace or net on the PCB to run automatic Fast SI & Crosstalk simulation.";
+        output.replaceChildren();
+        return;
+      }
+      try {
+        status.textContent = "";
+        const opts = {
+          net: currentNet,
+          includeBroadside: Boolean(broadsideCheck.checked),
+          ...manualOverrides
+        };
+        lastResult = engine.analyze(ast, opts);
+        renderResult(lastResult);
+        pushOverlay();
+      } catch (err) {
+        lastResult = null;
+        status.textContent = err?.message || "Fast SI analysis could not run for this net.";
+        output.replaceChildren();
+        onClearOverlay?.();
+      }
+    }
+
+    setupBox.onsubmit = (e) => {
+      e.preventDefault();
+      currentNet = netSelect.value;
+      manualOverrides = {
+        riseTimePs: Number(riseInput.value),
+        swingV: Number(swingInput.value),
+        freqGHz: Number(freqInput.value),
+        targetZ0: Number(targetZInput.value),
+        loadOhm: Number(loadInput.value),
+        searchRadiusMm: Number(radiusInput.value)
+      };
+      run();
+    };
+    autoBtn.onclick = () => {
+      currentNet = netSelect.value;
+      applyPresetToInputs(currentNet);
+      run();
+    };
+    netSelect.onchange = () => {
+      currentNet = netSelect.value;
+      applyPresetToInputs(currentNet);
+      run();
+    };
+    modeSelect.onchange = () => {
+      currentViewMode = modeSelect.value;
+      if (lastResult) renderResult(lastResult);
+      pushOverlay();
+    };
+    elevCheck.onchange = () => {
+      elevation3D = Boolean(elevCheck.checked);
+      pushOverlay();
+    };
+
+    surface.append(topBar, setupBox, viewBar, status, output);
+    if (host) host.replaceChildren(surface);
+
+    run();
+
+    return {
+      followNet(netName) {
+        if (disposed || !netName || netName === currentNet) return;
+        ensureNetOption(netName);
+        netSelect.value = netName;
+        currentNet = netName;
+        applyPresetToInputs(netName);
+        run();
+      },
+      getResult: () => lastResult,
+      clearOverlay() {
+        lastResult = null;
+        output.replaceChildren();
+        status.textContent = "Results cleared. Select a net or click Run Fast SI to analyze.";
+        onHoverNet?.(null);
+        onClearOverlay?.();
+      },
+      dispose() {
+        disposed = true;
+        onHoverNet?.(null);
+        onClearOverlay?.();
+        surface.remove();
+      }
+    };
+  }
+
+  root.KiCadFastSIPanel = { open };
+  if (typeof module === "object" && module.exports) module.exports = root.KiCadFastSIPanel;
+})(globalThis);

@@ -3,8 +3,10 @@
 'use strict';
 const local=root.KiCadLocalProject||(typeof require==='function'?require('./local-project.js'):null);
 const getAltium=()=>root.KiCadAltiumImporter||(typeof require==='function'?require('./altium-importer.js'):null);
+const getOrCad=()=>root.KiCadOrCadAllegroImporter||(typeof require==='function'?require('./orcad-allegro-importer.js'):null);
 const getEagle=()=>root.KiCadEagleImport||(typeof require==='function'?require('./eagle-import.js'):null);
-const MAX=96*1024*1024,COUNT=2000;
+const getCloud=()=>root.KiCadCloudImport||(typeof require==='function'?require('./cloud-import.js'):null);
+const MAX=512*1024*1024,COUNT=5000;
 const gitMetadata=path=>typeof path==='string'&&/(?:^|\/)\.git(?:\/|$)/i.test(path);
 async function readFiles(entries,{stripFolder=false}={}){
  if(!Array.isArray(entries))throw Error('Choose 1–2000 files.');
@@ -17,34 +19,66 @@ async function readFiles(entries,{stripFolder=false}={}){
  }
  if(!items.length)throw Error('Choose 1–2000 files.');
  if(stripFolder&&items.every(i=>typeof i.path==='string'&&i.path.includes('/')&&i.path.split('/')[0]===items[0].path.split('/')[0]))items=items.map(i=>({...i,path:i.path.split('/').slice(1).join('/')}));
- const altium=getAltium(),eagle=getEagle(),selectedPaths=new Set(items.map(item=>item.path));
+ const altium=getAltium(),orcad=getOrCad(),eagle=getEagle(),selectedPaths=new Set(items.map(item=>item.path));
  let eagleSchematics=0,unsupportedBoards=0;
  const files=[],assets=[],inventory=[],seen=new Set();let total=0,ignored=0,projectName='Local project';
  for(const {file,path}of items){
   if(!local.pathOK(path))throw Error('Invalid local path: '+String(path).slice(0,100));
   if(seen.has(path))throw Error('Duplicate selected path: '+path);seen.add(path);
   const entry={path,type:'blob'};inventory.push(entry);
-  const isBoard=Boolean(eagle&&/\.brd$/i.test(path));
+  const isZip=/\.zip$/i.test(path);
+  if(isZip){
+   const cloud=getCloud();
+   if(cloud&&file.size<=MAX){
+    const zbuf=await file.arrayBuffer();
+    const zu8=new Uint8Array(zbuf);
+    if(cloud.isZipBytes(zu8)){
+     const extracted=await cloud.extractZipEntries(zu8);
+     for(const ex of extracted){if(items.length<COUNT)items.push(ex);}
+     continue;
+    }
+   }
+   ignored++;continue;
+  }
+  const isBrd=/\.brd$/i.test(path);
+  const isBoard=Boolean((eagle||orcad)&&isBrd);
   const isAltium=Boolean(altium?.isAltiumPath?.(path));
+  const isOrCad=Boolean(orcad?.isOrCadAllegroPath?.(path));
   const binaryAnalysis=local.binaryAnalysisFile(path);
+  const isOptionalAsset=/\.(step|stp|wrl|vrml|glb|pdf)$/i.test(path);
   // Keep every selected filename in the tree without reading unsupported bytes.
-  if(!isBoard&&!isAltium&&!binaryAnalysis&&!local.textFile(path)&&! /\.(step|stp|wrl|vrml|glb|pdf)$/i.test(path)){ignored++;continue;}
-  const perFileLimit=isBoard?16*1024*1024:isAltium?(altium.isAltiumBoard(path)?64*1024*1024:16*1024*1024):(local.textFile(path)?local.textFileByteLimit(path):32*1024*1024);
-  if(!Number.isSafeInteger(file.size)||file.size<0||file.size>perFileLimit||(total+=file.size)>MAX)throw Error('Local imports allow 64 MiB per PCB, 8 MiB per schematic/library, 32 MiB per other file and 96 MiB per project.');
+  if(!isBoard&&!isAltium&&!isOrCad&&!binaryAnalysis&&!local.textFile(path)&&!isOptionalAsset){ignored++;continue;}
+  const perFileLimit=isBoard?256*1024*1024:isAltium?(altium.isAltiumBoard(path)?256*1024*1024:64*1024*1024):isOrCad?(orcad.isAllegroBoardPath(path)?256*1024*1024:64*1024*1024):(local.textFile(path)?local.textFileByteLimit(path):128*1024*1024);
+  if(!Number.isSafeInteger(file.size)||file.size<0)throw Error('Invalid file size: '+path);
+  if(file.size>perFileLimit||total+file.size>MAX){
+   // Never abort an entire KiCad/Altium/Allegro folder because of a giant optional STEP/PDF asset.
+   if(isOptionalAsset){ignored++;continue;}
+   throw Error('Local imports allow 256 MiB per PCB, 64 MiB per schematic/library, 128 MiB per other file and 512 MiB per project.');
+  }
+  total+=file.size;
   const buffer=await file.arrayBuffer();if(buffer.byteLength!==file.size)throw Error('File changed while importing: '+path);
   const bytes=new Uint8Array(buffer);
   if(isBoard){
-   const source=new TextDecoder().decode(bytes);
-   if(!eagle.isXmlDrawing(source)){unsupportedBoards++;ignored++;continue;}
-   let xml;try{xml=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('Save the EAGLE board as UTF-8 XML before importing it.');}
-   const converted=eagle.convertBoard(xml,path);
-   if(selectedPaths.has(converted.path))throw Error('EAGLE preview path conflicts with a selected file: '+converted.path);
-   entry.path=converted.path;
-   files.push(converted);
+   if(orcad?.isAllegroBoard?.(path,bytes)){
+    const converted=orcad.convertAllegroBoard(bytes,path,{preservePaths:true});
+    files.push({path:converted.path,content:converted.content});
+   }else{
+    const source=new TextDecoder().decode(bytes);
+    if(!eagle?.isXmlDrawing(source)){unsupportedBoards++;ignored++;continue;}
+    let xml;try{xml=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('Save the EAGLE board as UTF-8 XML before importing it.');}
+    const converted=eagle.convertBoard(xml,path);
+    if(selectedPaths.has(converted.path))throw Error('EAGLE preview path conflicts with a selected file: '+converted.path);
+    entry.path=converted.path;
+    files.push(converted);
+   }
   }else if(isAltium){
    if(altium.isAltiumSchematic(path)){const converted=altium.convertSchDoc(bytes,path,{preservePaths:true});files.push({path:converted.path,content:converted.content});}
    else if(altium.isAltiumBoard(path)){const converted=altium.convertPcbDoc(bytes,path,{preservePaths:true});files.push({path:converted.path,content:converted.content});}
    else{const content=new TextDecoder('utf-8').decode(bytes);const parsed=altium.parsePrjPcb(content,path);if(parsed?.name&&projectName==='Local project')projectName=parsed.name+' (Experimental · Altium)';files.push({path,content});}
+  }else if(isOrCad){
+   if(orcad.isOrCadSchematic(path)){const converted=orcad.convertDsn(bytes,path,{preservePaths:true});files.push({path:converted.path,content:converted.content});}
+   else if(orcad.isAllegroBoardPath(path)){const converted=orcad.convertAllegroBoard(bytes,path,{preservePaths:true});files.push({path:converted.path,content:converted.content});}
+   else{const content=new TextDecoder('utf-8').decode(bytes);const parsed=orcad.parseOpj(content,path);if(parsed?.name&&projectName==='Local project')projectName=parsed.name+' (Experimental · OrCAD)';files.push({path,content});}
   }else if(!binaryAnalysis&&local.textFile(path)){
    let content;try{content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('Source is not UTF-8 text: '+path);}
    if(/\.sch$/i.test(path)&&eagle?.isXmlDrawing(content)){eagleSchematics++;ignored++;continue;}
@@ -52,6 +86,7 @@ async function readFiles(entries,{stripFolder=false}={}){
   }else {let text='';for(let i=0;i<bytes.length;i+=32768)text+=String.fromCharCode(...bytes.subarray(i,i+32768));assets.push({path,base64:root.btoa(text)});}
  }
  if(projectName==='Local project'&&files.some(f=>/\.(?:prjpcb|schdoc|pcbdoc)$/i.test(f.path)))projectName='Altium project (Experimental)';
+ if(projectName==='Local project'&&files.some(f=>/\.(?:opj|dsn|edf|alg|mcm)$/i.test(f.path)))projectName='OrCAD / Allegro project (Experimental)';
  if(!files.length&&!assets.length){
   if(eagleSchematics)throw Error('EAGLE schematic preview is unavailable. Import the XML board or open a KiCad conversion of the schematic.');
   if(unsupportedBoards)throw Error('Choose an EAGLE 6 or later XML board (.brd).');

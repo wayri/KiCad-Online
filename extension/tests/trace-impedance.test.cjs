@@ -86,13 +86,16 @@ test("major and minor routed arcs use the saved middle point", () => {
 test("missing stackup, reference layers or dielectric evidence preserves only geometry", () => {
   const route = track("a", 3, "F.Cu", .32, "0 0", "10 0");
   for (const [stackup, referenceLayers] of [["", outer], [stack, {}],
-    [stack, { "F.Cu": ["B.Cu"] }], [stack.replace("(epsilon_r 4.2)", ""), outer],
-    [stack.replace("(thickness 0.18) (epsilon_r 4.2)", "(thickness .09) (epsilon_r 4.2) (add_sublayer) (thickness .09) (epsilon_r 3.8)"), outer]]) {
+    [stack, { "F.Cu": ["B.Cu"] }], [stack.replace("(epsilon_r 4.2)", ""), outer]]) {
     const { primary } = analyze(board(route, stackup), { net: 3, referenceLayers });
     assert.equal(primary.lengthMm, 10);
     assert.equal(primary.delayPs, null);
     assert.equal(primary.sections[0].impedanceOhm, null);
   }
+  const mixedEr = stack.replace("(thickness 0.18) (epsilon_r 4.2)", "(thickness .09) (epsilon_r 4.2) (add_sublayer) (thickness .09) (epsilon_r 3.8)");
+  const mixedRes = analyze(board(route, mixedEr), { net: 3, referenceLayers: outer }).primary.sections[0];
+  close(mixedRes.geometry.er, 0.18 / (0.09 / 4.2 + 0.09 / 3.8), 1e-6);
+  assert.ok(mixedRes.impedanceOhm > 52 && mixedRes.impedanceOhm < 55);
   const composite = stack.replace("(thickness 0.18)", "(thickness .09) (epsilon_r 4.2) (add_sublayer) (thickness .09)");
   close(analyze(board(route, composite), { net: 3, referenceLayers: outer }).primary.sections[0].impedanceOhm, 52.03423575997775);
   const missingWidth = analyze(board(route.replace("(width 0.32)", "")), { net: 3, referenceLayers: outer });
@@ -127,7 +130,8 @@ test("UUID selection limits measured copper, derives parallel pair gap and retai
   close(result.primary.sections[0].impedanceOhm, 41.55824635493882);
   close(result.pair.gapMm, .23);
   assert.equal(result.pair.gapSource, "selected parallel segments");
-  close(result.pair.differentialOhm, 91.06581397777629);
+  close(result.pair.differentialOhm, 73.67317485502737);
+  assert.ok(result.pair.differentialOhm < 2 * result.primary.sections[0].impedanceOhm);
   close(result.pair.phaseSkewDeg, 0);
   assert.throws(() => analyze(ast, { net: 3, trackIds: ["b"] }), /UUID is unavailable/);
 });
@@ -167,7 +171,7 @@ test("outer pair reports skew and uses the coupled microstrip approximation", ()
 test("standalone script exposes the same browser-safe API", () => {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync(require.resolve("../trace-impedance.js"), "utf8"), context);
-  assert.deepEqual(Object.keys(context.KiCadTraceImpedance), ["analyze", "listNets", "readStackup", "createRouteIndex", "resistanceSurfaces", "sampleResistanceAt", "differentialPair", "skinDepthMm", "ipc2221Ampacity", "detectTerminations", "parseResistanceOhm"]);
+  assert.deepEqual(Object.keys(context.KiCadTraceImpedance), ["analyze", "listNets", "readStackup", "createRouteIndex", "resistanceSurfaces", "sampleResistanceAt", "clampPointToNet", "routeResistanceBetween", "differentialPair", "skinDepthMm", "ipc2221Ampacity", "detectTerminations", "parseResistanceOhm"]);
 });
 
 test("two-layer defaults use saved thickness and require a chosen reference for signal estimates", () => {

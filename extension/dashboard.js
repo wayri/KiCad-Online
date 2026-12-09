@@ -44,11 +44,13 @@
   }
   function sourceKind(url){
    if(sourcePicker.value&&sourcePicker.value!=='auto')return sourcePicker.value;
-   return url?.hostname==='drive.google.com'?'drive':url?.hostname==='bitbucket.org'?'bitbucket':'repository';
+   const h=url?.hostname?.toLowerCase()||'';
+   if(h==='drive.google.com'||h==='drive.usercontent.google.com'||h==='docs.google.com'||h==='dropbox.com'||h==='www.dropbox.com')return 'drive';
+   return h==='bitbucket.org'?'bitbucket':'repository';
   }
   function syncSource(link){
    const drive=Boolean(networkEnabled&&link&&sourceKind(link)==='drive');
-   $('driveSettings').hidden=!drive;
+   $('driveSettings').hidden=true; // Direct API-free Google Drive import is default
    sourcePicker.disabled=!networkEnabled;
    driveKeyInput.disabled=!drive;
    if(!drive)driveKeyInput.value='';
@@ -264,16 +266,45 @@
     status('Project workspace opened in a new tab.');
     return;
    }
-   const adapter=kind==='drive'?globalThis.KiCadDriveSnapshot:globalThis.KiCadGitSnapshot;
+   if(kind==='drive'){
+    const driveKey=driveKeyInput.value.trim();
+    if(driveKey&&/^[A-Za-z0-9_-]{20,128}$/.test(driveKey)){
+     const adapter=globalThis.KiCadDriveSnapshot;
+     const source=adapter?.parse(rawUrl,kind);
+     if(!source)throw Error('Enter a public Google Drive file or folder link.');
+     driveKeyInput.value='';
+     const granted=await chrome.permissions?.request?.({origins:[source.origin+'/*']});
+     if(!granted)throw Error('Allow read access to Google Drive to import this project.');
+     await importAndOpenLocal(async()=>{
+      const reply=await KiCadChunkedReplies.send(chrome.runtime,{type:'dashboard-import-snapshot',sourceKind:kind,url:rawUrl,driveKey});
+      if(!reply?.ok)throw Error(reply?.error||'Could not import the project.');
+      return reply.result;
+     },'Importing a read-only Google Drive snapshot…');
+     return;
+    }
+    // Direct API-key-free Google Drive import (public shared files, ZIPs, and folders)
+    const cloud=globalThis.KiCadCloudImport;
+    if(!cloud)throw Error('Direct Google Drive importer is unavailable. Reload the extension.');
+    await importAndOpenLocal(async()=>{
+     const {entries,stripFolder}=await cloud.fetchCloudEntries(rawUrl,{
+      requestPermission:async origins=>{
+       if(typeof chrome?.permissions?.request==='function'){
+        const ok=await chrome.permissions.request({origins});
+        if(!ok)throw Error('Allow read access to Google Drive to open this shared link.');
+       }
+      }
+     });
+     return KiCadLocalImport.readFiles(entries,{stripFolder});
+    },'Downloading directly from Google Drive (no API key required)…');
+    return;
+   }
+   const adapter=globalThis.KiCadGitSnapshot;
    const source=adapter?.parse(rawUrl,kind);
    if(!source)throw Error('Enter a public project link for the chosen source.');
-   const driveKey=kind==='drive'?driveKeyInput.value.trim():undefined;
-   if(kind==='drive'&&!/^[A-Za-z0-9_-]{20,128}$/.test(driveKey)){driveKeyInput.focus();throw Error('Enter a Google Drive API key.');}
-   driveKeyInput.value='';
    const granted=await chrome.permissions?.request?.({origins:[source.origin+'/*']});
    if(!granted)throw Error('Allow read access to the source host to import this project.');
    await importAndOpenLocal(async()=>{
-    const reply=await KiCadChunkedReplies.send(chrome.runtime,{type:'dashboard-import-snapshot',sourceKind:kind,url:rawUrl,...(driveKey?{driveKey}:{})});
+    const reply=await KiCadChunkedReplies.send(chrome.runtime,{type:'dashboard-import-snapshot',sourceKind:kind,url:rawUrl});
     if(!reply?.ok)throw Error(reply?.error||'Could not import the project.');
     return reply.result;
    },'Importing a read-only project snapshot…');

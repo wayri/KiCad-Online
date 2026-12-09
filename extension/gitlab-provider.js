@@ -87,6 +87,13 @@
       if(!altium)throw Error('Experimental Altium importer is unavailable; reload the extension.');
       return (/\.pcbdoc$/i.test(path)?altium.convertPcbDoc(result.bytes,path,{preservePaths:true}):altium.convertSchDoc(result.bytes,path,{preservePaths:true})).content;
     }
+    if(/\.(?:dsn|edf|alg|mcm|brd)$/i.test(path)){
+      const orcad=root.KiCadOrCadAllegroImporter||(typeof require==='function'?require('./orcad-allegro-importer.js'):null);
+      if(orcad){
+        if(orcad.isOrCadSchematic(path))return orcad.convertDsn(result.bytes,path,{preservePaths:true}).content;
+        if(orcad.isAllegroBoard(path,result.bytes))return orcad.convertAllegroBoard(result.bytes,path,{preservePaths:true}).content;
+      }
+    }
     return new TextDecoder().decode(result.bytes);
   }
   async function resolve(repository,ref,path){scope(repository,ref,path);const {value}=await json(`${endpoint(repository)}/commits/${encodeURIComponent(ref)}`);if(!SHA.test(value?.id)||SHA.test(ref)&&value.id.toLowerCase()!==ref.toLowerCase())throw new Error('GitLab did not resolve the requested immutable revision.');return {repository,ref,sha:value.id.toLowerCase()};}
@@ -101,7 +108,7 @@
     if(more)warnings.push('GitLab tree discovery stopped at '+pageLimit*100+' entries; the project listing may be incomplete.');
     return {entries,warnings,truncated:more};
   }
-  async function directory(repository,ref,path,includeBoards=false){const result=await tree(repository,ref,path,false);if(result.warnings.length)throw new Error(result.warnings[0]);return result.entries.filter(item=>(includeBoards?/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i:/\.(?:kicad_sch|sch|schdoc)$/i).test(item.path)&&item.path.split('/').slice(0,-1).join('/')===path).map(item=>item.path);}
+  async function directory(repository,ref,path,includeBoards=false){const result=await tree(repository,ref,path,false);if(result.warnings.length)throw new Error(result.warnings[0]);return result.entries.filter(item=>(includeBoards?/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc|dsn|edf|alg|mcm|brd)$/i:/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i).test(item.path)&&item.path.split('/').slice(0,-1).join('/')===path).map(item=>item.path);}
   async function schematics(repository,ref){
     if(!validRepository(repository)||!SHA.test(ref||''))throw new Error('A pinned GitLab commit is required for schematic discovery.');
     const listing=await tree(repository,ref);if(listing.warnings.length)throw new Error(listing.warnings[0]);

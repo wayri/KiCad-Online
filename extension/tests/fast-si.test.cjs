@@ -1,0 +1,142 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { parse } = require('../design-diff.js');
+const fastSI = require('../fast-si.js');
+
+test('2D MoM cross-section solver satisfies physical coupling, impedance, and stripline FEXT invariants', () => {
+  const tight = fastSI.solveCrossSectionMoM({
+    w1Mm: 0.15, w2Mm: 0.15, gapMm: 0.15, heightMm: 0.12, copperMm: 0.035, er: 4.2, topology: 'microstrip'
+  });
+  const loose = fastSI.solveCrossSectionMoM({
+    w1Mm: 0.15, w2Mm: 0.15, gapMm: 0.60, heightMm: 0.12, copperMm: 0.035, er: 4.2, topology: 'microstrip'
+  });
+  assert.ok(tight && loose);
+  assert.ok(tight.zOddOhm < tight.z0Ohm && tight.z0Ohm < tight.zEvenOhm);
+  assert.ok(tight.zDiffOhm < 2 * tight.z0Ohm);
+  assert.ok(tight.kb > loose.kb, 'Tighter gap must increase NEXT coupling Kb');
+  assert.ok(tight.zDiffOhm < loose.zDiffOhm, 'Tighter gap must reduce differential impedance');
+  assert.ok(Math.abs(tight.kf) > 0.001, 'Inhomogeneous microstrip must exhibit non-zero FEXT');
+
+  const stripline = fastSI.solveCrossSectionMoM({
+    w1Mm: 0.15, w2Mm: 0.15, gapMm: 0.15, heightMm: 0.355, upperHeightMm: 0.16, lowerHeightMm: 0.16,
+    copperMm: 0.035, er: 4.2, topology: 'symmetric-stripline'
+  });
+  assert.ok(stripline);
+  assert.ok(stripline.zOddOhm < stripline.z0Ohm && stripline.z0Ohm < stripline.zEvenOhm);
+  assert.ok(Math.abs(stripline.kf) < 1e-6, 'Homogeneous stripline must have near-zero FEXT');
+});
+
+test('Fast SI scans coupled neighbors, ranks victims by NEXT/FEXT, checks 3W, and builds 2D/3D/field overlays', () => {
+  const pcb = parse(`(kicad_pcb (general (thickness 1.6))
+    (layers (0 "F.Cu" signal) (1 "In1.Cu" power) (31 "B.Cu" signal))
+    (setup (stackup
+      (layer "F.Mask" (type "Top Solder Mask") (thickness 0.02) (epsilon_r 3.8))
+      (layer "F.Cu" (type "copper") (thickness 0.035))
+      (layer "dielectric 1" (type "prepreg") (thickness 0.12) (epsilon_r 4.2))
+      (layer "In1.Cu" (type "copper") (thickness 0.035))
+      (layer "dielectric 2" (type "core") (thickness 1.2) (epsilon_r 4.2))
+      (layer "B.Cu" (type "copper") (thickness 0.035))
+    ))
+    (net 1 "PCIE0_TX0_P") (net 2 "SPI_CLK") (net 3 "UART_RX") (net 4 "FAR_SIG")
+    (segment (start 0 0) (end 40 0) (width 0.15) (layer "F.Cu") (net 1) (uuid "a1"))
+    (segment (start 2 0.30) (end 38 0.30) (width 0.15) (layer "F.Cu") (net 2) (uuid "v1"))
+    (segment (start 5 -0.75) (end 30 -0.75) (width 0.15) (layer "F.Cu") (net 3) (uuid "v2"))
+    (segment (start 0 10.0) (end 40 10.0) (width 0.15) (layer "F.Cu") (net 4) (uuid "v3"))
+  )`);
+
+  const res = fastSI.analyze(pcb, { net: 'PCIE0_TX0_P' });
+  assert.equal(res.preset.id, 'pcie');
+  assert.equal(res.victims.length, 2);
+  assert.equal(res.victims[0].net, 'SPI_CLK');
+  assert.equal(res.victims[1].net, 'UART_RX');
+  assert.ok(res.victims[0].totalMv > res.victims[1].totalMv);
+  assert.equal(res.victims[0].pass3W, false);
+  assert.equal(res.victims[1].pass3W, true);
+  assert.ok(res.summary.s21Db < 0 && res.summary.s11Db < 0);
+
+  const fieldRoute = fastSI.buildOverlayRoute(res, 'field', true);
+  assert.equal(fieldRoute.siMode, 'field');
+  assert.equal(fieldRoute.elevationPlot3D, true);
+  assert.ok(fieldRoute.zonePolygons.length >= 2, 'Field view must emit E/H gap polygons');
+  assert.ok(fieldRoute.resistanceProfile.some(s => s.siMeta?.victimNet === 'SPI_CLK'));
+
+  const tdrRoute = fastSI.buildOverlayRoute(res, 'tdr', false);
+  assert.equal(tdrRoute.siMode, 'tdr');
+  assert.ok(tdrRoute.resistanceProfile.length >= 1);
+});
+
+test("0.60.8 Fast SI guard-trace shielding, via-to-via crosstalk, plane void detection, and time-domain waveforms", () => {
+  const { parse } = require("../design-diff.js");
+  const fastSI = require("../fast-si.js");
+
+  // 1. 3-conductor MoM: grounded guard trace between aggressor & victim reduces Kb/NEXT
+  const unshielded = fastSI.solveCrossSectionMoM({ w1Mm: 0.2, w2Mm: 0.2, gapMm: 0.8, heightMm: 0.18, er: 4.2, topology: "microstrip" });
+  const shielded = fastSI.solveCrossSectionMoM({ w1Mm: 0.2, w2Mm: 0.2, gapMm: 0.8, heightMm: 0.18, er: 4.2, topology: "microstrip", shieldWidthMm: 0.2 });
+  assert.ok(shielded.kb < unshielded.kb * 0.75, "grounded guard trace must attenuate NEXT coupling factor Kb");
+
+  // 2. Full board analysis with guard trace, adjacent signal via pair, and waveform synthesis
+  const pcb = `(kicad_pcb
+    (general (thickness 1.6))
+    (layers (0 "F.Cu" signal) (1 "In1.Cu" power) (31 "B.Cu" signal))
+    (setup (stackup
+      (layer "F.Cu" (type "copper") (thickness 0.035))
+      (layer "dielectric 1" (type "prepreg") (thickness 0.18) (epsilon_r 4.2))
+      (layer "In1.Cu" (type "copper") (thickness 0.035))
+      (layer "dielectric 2" (type "core") (thickness 1.31) (epsilon_r 4.2))
+      (layer "B.Cu" (type "copper") (thickness 0.035))
+    ))
+    (net 1 "CLK_OUT") (net 2 "DATA_VIC") (net 3 "GND") (net 4 "VIA_VIC")
+    (segment (start 0 0) (end 20 0) (width 0.2) (layer "F.Cu") (net 1))
+    (segment (start 0 0.5) (end 20 0.5) (width 0.2) (layer "F.Cu") (net 3))
+    (segment (start 0 1.0) (end 20 1.0) (width 0.2) (layer "F.Cu") (net 2))
+    (via (at 20 0) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))
+    (via (at 20 0.8) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 4))
+    (zone (net 3) (net_name "GND") (layer "In1.Cu")
+      (filled_polygon (layer "In1.Cu") (pts (xy -2 -2) (xy 5 -2) (xy 5 4) (xy -2 4)))
+    )
+  )`;
+  const res = fastSI.analyze(parse(pcb), { net: "CLK_OUT", searchRadiusMm: 1.5 });
+  assert.ok(res.summary.shieldedCount >= 1, "GND guard trace between CLK_OUT and DATA_VIC must be detected");
+  assert.ok(res.summary.planeVoidCount >= 1, "missing In1.Cu reference pour under midpoint (x=10) must flag planeVoid");
+  assert.ok(res.summary.viaCrosstalkCount >= 1, "adjacent signal via pair must be detected in viaCrosstalk");
+  const wf = fastSI.computeCrosstalkWaveform(res.windows[0], res.inputs, 48);
+  assert.equal(wf.tPs.length, 48);
+  assert.ok(Math.max(...wf.nextMv) > 0, "NEXT time-domain waveform must have positive pulse");
+});
+
+test("0.60.8 Fast PI multi-sink loads, per-via current ranking, and hot-copper thermal coupling", () => {
+  const { parse } = require("../design-diff.js");
+  const fastPI = require("../fast-pi.js");
+  const pcb = `(kicad_pcb
+    (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+    (net 1 "VCC")
+    (segment (start 0 0) (end 10 0) (width 1.0) (layer "F.Cu") (net 1))
+    (via (at 5 0) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))
+    (segment (start 5 0) (end 10 0) (width 1.0) (layer "B.Cu") (net 1))
+  )`;
+  const ast = parse(pcb);
+  const layers = [{ name: "F.Cu", zMm: 0, thicknessMm: 0.035 }, { name: "B.Cu", zMm: 1.6, thicknessMm: 0.035 }];
+  const cold = fastPI.solveAdaptive(ast, {
+    net: 1, layers, conductivitySm: 58e6, sourceVoltageV: 5.0, viaPlatingMm: 0.025,
+    source: { x: 0.2, y: 0, layer: "F.Cu" },
+    sinks: [
+      { x: 9.8, y: 0, layer: "F.Cu", currentA: 1.5, label: "Load Top" },
+      { x: 9.8, y: 0, layer: "B.Cu", currentA: 1.0, label: "Load Bot" }
+    ]
+  });
+  assert.equal(cold.sinkResults.length, 2);
+  assert.ok(Math.abs(cold.currentA - 2.5) < 1e-9, "total current must equal sum of multi-sink currents");
+  assert.ok(cold.viaSummary.length === 1 && Math.abs(cold.viaSummary[0].absCurrentA - 1.0) < 0.05, "via must carry Load Bot current (~1 A)");
+
+  const hot = fastPI.solveAdaptive(ast, {
+    net: 1, layers, conductivitySm: 58e6, sourceVoltageV: 5.0, viaPlatingMm: 0.025, thermalCoupling: true,
+    source: { x: 0.2, y: 0, layer: "F.Cu" },
+    sinks: [
+      { x: 9.8, y: 0, layer: "F.Cu", currentA: 1.5, label: "Load Top" },
+      { x: 9.8, y: 0, layer: "B.Cu", currentA: 1.0, label: "Load Bot" }
+    ]
+  });
+  assert.equal(hot.thermalCoupled, true);
+  assert.ok(hot.peakTempC > 25, "hot-copper feedback must raise peak copper temperature above ambient");
+  assert.ok(hot.dropV > cold.dropV, "hot-copper resistivity increase must raise voltage drop");
+});

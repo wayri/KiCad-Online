@@ -67,6 +67,34 @@
   if(fatal){hasStartupFailure=true;dismissed=false;}
   render();
  }
+ function reportError(kind,error){
+  if(error?.name==='AbortError')return;
+  const frame=sourceFrame(error);
+  const label=typeof kind==='string'&&kind.trim()?kind.trim():'Runtime error';
+  report(label,frame.file,frame.line,error?.name||'Error',frame.column);
+  try{root.console?.warn?.('[KiCad Online]',label,error);}catch{}
+ }
+ function guard(kind,fn,fallback=undefined){
+  try{
+   const result=fn();
+   if(result&&typeof result.then==='function'){
+    return result.catch(err=>{reportError(kind,err);return fallback;});
+   }
+   return result;
+  }catch(err){
+   reportError(kind,err);
+   return fallback;
+  }
+ }
+ function safe(kind,fn,fallback=undefined){
+  if(typeof fn!=='function')return ()=>fallback;
+  return function(...args){return guard(kind,()=>fn.apply(this,args),fallback);};
+ }
+ function clearErrors(){
+  records.length=0;seen.clear();hasStartupFailure=false;dismissed=true;
+  if(panel)panel.hidden=true;
+  if(errorBadge){errorBadge.hidden=true;errorBadge.style.display='none';}
+ }
  function diagnostics(){let version='development';try{version=root.chrome?.runtime?.getManifest?.().version||root.KiCadVSCodeContext?.version||version;}catch{}
   return ['KiCad Online diagnostics','Version: '+version,...records.map(r=>r.kind+': '+r.file+(r.line?':'+r.line+(r.column?':'+r.column:''):'')+' ('+r.name+')')].join('\n');
  }
@@ -83,22 +111,30 @@
    detailGroup.append(summary,details);
    const reload=d.createElement('button');reload.id='viewerErrorReload';reload.type='button';reload.textContent='Reload viewer';reload.onclick=()=>root.location.reload();
    const copy=d.createElement('button');copy.type='button';copy.textContent='Copy diagnostics';copy.onclick=async()=>{try{await root.navigator.clipboard.writeText(diagnostics());copy.textContent='Copied';}catch{detailGroup.open=true;}};
+   const clearBtn=d.createElement('button');clearBtn.id='viewerErrorClear';clearBtn.type='button';clearBtn.textContent='Clear';clearBtn.onclick=()=>clearErrors();
    const close=d.createElement('button');close.type='button';close.onclick=()=>{dismissed=true;render();errorBadge.focus?.();};
-   errorBadge=d.createElement('button');errorBadge.id='viewerErrorBadge';errorBadge.type='button';errorBadge.textContent='Viewer errors';errorBadge.setAttribute('aria-controls',panel.id);
-   Object.assign(errorBadge.style,{position:'fixed',right:'8px',bottom:'8px',zIndex:'2147483647'});
+   errorBadge=d.createElement('button');errorBadge.id='viewerErrorBadge';errorBadge.type='button';errorBadge.textContent='⚠';errorBadge.title='Viewer errors — click to view diagnostics';errorBadge.setAttribute('aria-label','Viewer errors');errorBadge.setAttribute('aria-controls',panel.id);
+   Object.assign(errorBadge.style,{position:'fixed',right:'8px',bottom:'8px',zIndex:'2147483647',width:'32px',height:'32px',minWidth:'32px',minHeight:'32px',padding:'0',display:'inline-flex',alignItems:'center',justifyContent:'center',fontSize:'14px',lineHeight:'1',cursor:'pointer'});
    errorBadge.onclick=()=>{dismissed=false;render();close.focus?.();};
-   for(const button of [reload,copy,close,errorBadge])Object.assign(button.style,{minHeight:'30px',border:'1px solid var(--line,#6d747a)',borderRadius:'6px',color:'inherit',background:'var(--raised,#282e34)'});
-   close.style.color='#f08ba1';copy.style.marginRight='8px';
-   panel.append(alertHeading(d,title,close,'Dismiss viewer error'),help,copy,reload,detailGroup);d.body.append(panel,errorBadge);
+   for(const button of [reload,copy,clearBtn,close])Object.assign(button.style,{minHeight:'30px',border:'1px solid var(--line,#6d747a)',borderRadius:'6px',color:'inherit',background:'var(--raised,#282e34)'});
+   Object.assign(errorBadge.style,{border:'1px solid var(--danger,#d9534f)',borderRadius:'7px',color:'#ff8a8a',background:'var(--raised,#282e34)'});
+   close.style.color='#f08ba1';copy.style.marginRight='8px';clearBtn.style.marginRight='8px';
+   panel.append(alertHeading(d,title,close,'Dismiss viewer error'),help,copy,clearBtn,reload,detailGroup);d.body.append(panel,errorBadge);
   }
-  panel.hidden=dismissed;errorBadge.hidden=!dismissed;errorBadge.setAttribute('aria-expanded',String(!dismissed));
+  const railSlot=d.querySelector?.('.workspace-panel-rail-right .workspace-rail-actions')||d.querySelector?.('.workspace-panel-rail-right');
+  if(railSlot){
+   if(errorBadge.parentNode!==railSlot)railSlot.append(errorBadge);
+   Object.assign(errorBadge.style,{position:'static',right:'',bottom:'',zIndex:'',marginTop:'2px'});
+   panel.style.right='52px';
+  }
+  panel.hidden=dismissed;errorBadge.hidden=!dismissed;errorBadge.style.display=dismissed?'inline-flex':'none';errorBadge.setAttribute('aria-expanded',String(!dismissed));
   panel.querySelector('#viewerErrorTitle').textContent=hasStartupFailure?'Viewer script could not load':'Viewer operation failed';
   panel.querySelector('#viewerErrorHelp').textContent=hasStartupFailure?'Reload the viewer. If this persists, check extension site access or share the diagnostics.':'You can continue reviewing. Copy the diagnostics if the problem returns.';
   panel.querySelector('#viewerErrorReload').hidden=!hasStartupFailure;
   panel.querySelector('#viewerStartupDetails').textContent=diagnostics();
   if(hasStartupFailure)for(const loader of d.querySelectorAll('.loading-surface')){try{loader.hidePopover?.();}catch{}loader.hidden=true;}
  }
- const api={report,diagnostics,filename,showAccessIssue,clearAccessIssue};root.KiCadStartupHealth=api;
+ const api={report,reportError,guard,safe,clearErrors,diagnostics,filename,showAccessIssue,clearAccessIssue};root.KiCadStartupHealth=api;
  if(typeof module==='object'&&module.exports)module.exports=api;
  if(!root.document)return;
  root.addEventListener('error',event=>{

@@ -55,7 +55,7 @@
   const fields='id,name,mimeType,size,resourceKey,sha256Checksum';
   let pages=0,total=0,visited=0;
   const entries=[],names=new Set(),items=new Set();
-  const supported=path=>local.textFile(path)||/\.(step|stp|wrl|vrml|glb|pdf)$/i.test(path);
+  const supported=path=>local.textFile(path)||local.binaryAnalysisFile(path)||/\.(step|stp|wrl|vrml|glb|pdf|brd|alg|mcm|dsn|edf|opj)$/i.test(path);
   async function bytes(path,params,item,limit){
    const url=new URL(api+path);url.search=new URLSearchParams(params);
    const headers={'X-Goog-Api-Key':key};

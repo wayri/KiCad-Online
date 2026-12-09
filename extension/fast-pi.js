@@ -113,16 +113,21 @@ function solveBoard(ast,options){
  return solveMesh(prepareBoard(ast,options),step);
 }
 function prepareBoard(ast,options){
- const {layers,source,sink}=options||{};if(!Array.isArray(ast)||tag(ast)!=='kicad_pcb')fail('A parsed KiCad PCB is required');if(!Array.isArray(layers)||!layers.length||layers.length>64)fail('Explicit ordered copper stackup required');
- const sigma=positive(options.conductivitySm,'conductivity (S/m)'),current=positive(options.currentA,'sink current (A)'),voltage=options.sourceVoltageV;if(!Number.isFinite(voltage))fail('Explicit source voltage required');const net=options.net;if(net===undefined||net===null||net==='')fail('Explicit net ID required');
+ const {layers,source,sink,sinks}=options||{};if(!Array.isArray(ast)||tag(ast)!=='kicad_pcb')fail('A parsed KiCad PCB is required');if(!Array.isArray(layers)||!layers.length||layers.length>64)fail('Explicit ordered copper stackup required');
+ const multiSinks=Array.isArray(sinks)&&sinks.length?sinks:null;
+ const sigma=positive(options.conductivitySm,'conductivity (S/m)');
+ const current=multiSinks?multiSinks.reduce((sum,item)=>sum+positive(item?.currentA,'sink current (A)'),0):positive(options.currentA,'sink current (A)');
+ const voltage=options.sourceVoltageV;if(!Number.isFinite(voltage))fail('Explicit source voltage required');const net=options.net;if(net===undefined||net===null||net==='')fail('Explicit net ID required');
  const seen=new Set();for(let i=0;i<layers.length;i++){const l=layers[i];if(typeof l.name!=='string'||seen.has(l.name)||!Number.isFinite(l.zMm))fail('Unique copper layer names and finite elevations required');positive(l.thicknessMm,'copper thickness');if(i&&l.zMm<=layers[i-1].zMm)fail('Copper elevations must strictly increase');seen.add(l.name);}
  const g=geometry(ast,net,layers);
  const copperAt=(p,layer)=>g.shapes.some(s=>s.layer===layer&&p.x>=s.box[0]&&p.x<=s.box[2]&&p.y>=s.box[1]&&p.y<=s.box[3]&&s.test(p))&&!g.holes.some(h=>h.layer===layer&&holeContains(h,p));
  const viaAt=p=>g.vias.find(v=>v.span.includes(p.layer)&&Math.hypot(v.p.x-p.x,v.p.y-p.y)<=v.r);
- for(const p of [source,sink]){if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.y)||!seen.has(p.layer))fail('Source and sink need board coordinates and an explicit layer');if(!copperAt(p,p.layer)&&!viaAt(p))fail('Pick source and load on the selected net copper, pad or plated via.');}
+ const sinkList=multiSinks?multiSinks.map((item,idx)=>({x:item.x,y:item.y,layer:item.layer,currentA:item.currentA,label:item.label||('Load '+(idx+1))})):[{...sink,currentA:current,label:sink?.label||'Load'}];
+ for(const p of [source,...sinkList]){if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.y)||!seen.has(p.layer))fail('Source and sink need board coordinates and an explicit layer');if(!copperAt(p,p.layer)&&!viaAt(p))fail('Pick source and load on the selected net copper, pad or plated via.');}
  const plating=g.vias.length?positive(options.viaPlatingMm,'via plating thickness (mm)'):0;
  if(g.vias.some(v=>v.drill/2+plating>=v.r))fail('Via plating must fit inside the saved annulus');
- return {g,copperAt,viaAt,layers,source,sink,sigma,current,voltage,plating};
+ const thermalCoupling=Boolean(options.thermalCoupling),ambientTempC=Number.isFinite(options.ambientTempC)?options.ambientTempC:25;
+ return {g,copperAt,viaAt,layers,source,sink:sinkList[0],sinkList,sigma,current,voltage,plating,thermalCoupling,ambientTempC};
 }
 function meshGrid(g,step){
  const [left,top,right,bottom]=g.box,minX=Math.floor(left/step)*step,minY=Math.floor(top/step)*step,nx=Math.ceil((right-minX)/step),ny=Math.ceil((bottom-minY)/step);
@@ -131,12 +136,12 @@ function meshGrid(g,step){
  return {minX,minY,nx,ny};
 }
 function solveMesh(prepared,step){
- const {g,copperAt,viaAt,layers,source,sink,sigma,current,voltage,plating}=prepared;
+ const {g,copperAt,viaAt,layers,source,sinkList,sigma,current,voltage,plating,thermalCoupling,ambientTempC}=prepared;
  const {minX,minY,nx,ny}=meshGrid(g,step);
  const nodes=[],index=new Map(),key=(l,x,y)=>l+':'+x+':'+y;
  for(let l=0;l<layers.length;l++){const shape=g.shapes.filter(s=>s.layer===layers[l].name);if(!shape.length)continue;const holes=g.holes.filter(h=>h.layer===layers[l].name);for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){const p={x:minX+(x+.5)*step,y:minY+(y+.5)*step};if(shape.some(s=>p.x>=s.box[0]&&p.x<=s.box[2]&&p.y>=s.box[1]&&p.y<=s.box[3]&&s.test(p))&&!holes.some(h=>holeContains(h,p))){index.set(key(l,x,y),nodes.length);nodes.push({...p,layer:layers[l].name,l,gx:x,gy:y});}}}
  if(nodes.length<2)meshError('resolution','Copper is unresolved at this cell size');
- const edges=[];for(let i=0;i<nodes.length;i++){const n=nodes[i],conductance=sigma*layers[n.l].thicknessMm*.001;for(const [dx,dy]of [[1,0],[0,1]]){const j=index.get(key(n.l,n.gx+dx,n.gy+dy));if(j!==undefined&&[.25,.5,.75].every(t=>copperAt({x:n.x+dx*step*t,y:n.y+dy*step*t},n.layer)))edges.push({a:i,b:j,g:conductance,areaM2:step*layers[n.l].thicknessMm*1e-6,kind:'sheet'});}}
+ const edges=[];for(let i=0;i<nodes.length;i++){const n=nodes[i],conductance=sigma*layers[n.l].thicknessMm*.001;for(const [dx,dy]of [[1,0],[0,1]]){const j=index.get(key(n.l,n.gx+dx,n.gy+dy));if(j!==undefined&&[.25,.5,.75].every(t=>copperAt({x:n.x+dx*step*t,y:n.y+dy*step*t},n.layer)))edges.push({a:i,b:j,g:conductance,baseG:conductance,areaM2:step*layers[n.l].thicknessMm*1e-6,kind:'sheet'});}}
  let searchCells=0;
  function nearest(p,layer,maxDistance,label){
   const l=layers.findIndex(item=>item.name===layer);
@@ -152,25 +157,72 @@ function solveMesh(prepared,step){
   if(d>maxDistance)meshError('resolution',label+' is unresolved at '+p.x.toFixed(4)+', '+p.y.toFixed(4)+' mm on '+layer+' at this mesh size');
   return id;
  }
- for(const via of g.vias){const ids=via.span.map(l=>nearest(via.p,l,via.drill/2+step*1.5,'Via'));for(let k=1;k<ids.length;k++){const a=ids[k-1],b=ids[k],length=Math.abs(layers[nodes[b].l].zMm-layers[nodes[a].l].zMm)*.001,area=Math.PI*((via.drill/2+plating)**2-(via.drill/2)**2)*1e-6;edges.push({a,b,g:sigma*area/length,areaM2:area,kind:'via'});}}
+ for(let vi=0;vi<g.vias.length;vi++){const via=g.vias[vi],ids=via.span.map(l=>nearest(via.p,l,via.drill/2+step*1.5,'Via'));for(let k=1;k<ids.length;k++){const a=ids[k-1],b=ids[k],length=Math.abs(layers[nodes[b].l].zMm-layers[nodes[a].l].zMm)*.001,area=Math.PI*((via.drill/2+plating)**2-(via.drill/2)**2)*1e-6,gVia=sigma*area/length;edges.push({a,b,g:gVia,baseG:gVia,areaM2:area,kind:'via',viaIndex:vi});}}
  const terminal=(p,label)=>{const via=viaAt(p);return nearest(p,p.layer,via?Math.max(step,via.drill/2+step*1.5):step,label);};
- const s=terminal(source,'Source contact'),t=terminal(sink,'Load contact');if(s===t)meshError('resolution','Terminals resolve to the same cell');
- const adjacency=nodes.map(()=>[]);for(const e of edges){adjacency[e.a].push(e.b);adjacency[e.b].push(e.a);}const connected=new Set([s]),queue=[s];for(let k=0;k<queue.length;k++)for(const j of adjacency[queue[k]])if(!connected.has(j)){connected.add(j);queue.push(j);}if(!connected.has(t))meshError('resolution','Source and sink are disconnected at this mesh resolution');
+ const s=terminal(source,'Source contact');
+ const sinkIndices=sinkList.map((sk,idx)=>terminal(sk,sk.label||('Load contact '+(idx+1))));
+ const t=sinkIndices[0];
+ if(sinkIndices.some(ti=>ti===s))meshError('resolution','Terminals resolve to the same cell');
+ const adjacency=nodes.map(()=>[]);for(const e of edges){adjacency[e.a].push(e.b);adjacency[e.b].push(e.a);}const connected=new Set([s]),queue=[s];for(let k=0;k<queue.length;k++)for(const j of adjacency[queue[k]])if(!connected.has(j)){connected.add(j);queue.push(j);}if(sinkIndices.some(ti=>!connected.has(ti)))meshError('resolution','Source and sink are disconnected at this mesh resolution');
  for(const e of edges)if(!Number.isFinite(e.g)||e.g<=0||!Number.isFinite(e.areaM2)||e.areaM2<=0)fail('Conductance is outside finite numerical range');if(!Number.isFinite(current*current)||current*current===0)fail('Current is outside numerical range');
- const active=queue.filter(i=>i!==s),remap=new Map(active.map((n,i)=>[n,i])),n=active.length,diagonal=new Float64Array(n),rhs=new Float64Array(n),links=[];rhs[remap.get(t)]=-current;
- for(const e of edges)if(connected.has(e.a)&&connected.has(e.b)){const a=remap.get(e.a),b=remap.get(e.b);if(a!==undefined)diagonal[a]+=e.g;if(b!==undefined)diagonal[b]+=e.g;if(a!==undefined&&b!==undefined)links.push({a,b,g:e.g});}
- const multiply=(v,out)=>{for(let i=0;i<n;i++)out[i]=v[i]*diagonal[i];for(const e of links){out[e.a]-=e.g*v[e.b];out[e.b]-=e.g*v[e.a];}};
- const dot=(a,b)=>{let sum=0;for(let i=0;i<n;i++)sum+=a[i]*b[i];return sum;};
- const x=new Float64Array(n),ap=new Float64Array(n),r=rhs.slice(),z=Float64Array.from(r,(v,i)=>v/diagonal[i]),p=z.slice();
- let rz=dot(r,z),iterations=0,residual=Math.sqrt(dot(r,r));
- const iterationLimit=Math.min(4000,Math.floor(50000000/Math.max(1,n+links.length)));
- for(;iterations<iterationLimit&&residual>current*1e-8;iterations++){multiply(p,ap);const den=dot(p,ap);if(!(den>0))fail('Solver matrix breakdown');const alpha=rz/den;for(let i=0;i<n;i++){x[i]+=alpha*p[i];r[i]-=alpha*ap[i];z[i]=r[i]/diagonal[i];}const next=dot(r,z),beta=next/rz;for(let i=0;i<n;i++)p[i]=z[i]+beta*p[i];rz=next;residual=Math.sqrt(dot(r,r));}
- // Recompute the physical residual instead of trusting the recursive CG norm.
- multiply(x,ap);residual=Math.sqrt(ap.reduce((sum,v,i)=>sum+(v-rhs[i])**2,0));
- if(!Number.isFinite(residual))fail('DC solver returned a non-finite residual; no result accepted');
- if(residual>current*1e-8)meshError('budget','DC solver did not converge within its work budget; no result accepted',step*1.5);
- const offsets=nodes.map((node,i)=>connected.has(i)?(i===s?0:x[remap.get(i)]):null);const solved=nodes.map((node,i)=>({...node,voltageV:connected.has(i)?voltage+offsets[i]:null}));let loss=0;const flows=edges.filter(e=>connected.has(e.a)&&connected.has(e.b)).map(e=>{const drop=offsets[e.a]-offsets[e.b],I=drop*e.g,P=drop*I;loss+=P;return {...e,currentA:I,currentDensityAm2:I/e.areaM2,lossW:P};});const drop=-offsets[t];if(!Number.isFinite(drop)||!Number.isFinite(loss)||solved.some(n=>n.voltageV!==null&&!Number.isFinite(n.voltageV))||flows.some(e=>![e.currentA,e.currentDensityAm2,e.lossW].every(Number.isFinite))||Math.abs(loss-drop*current)>Math.max(loss,Math.abs(drop*current))*1e-6)fail('Result failed finite-value or power-conservation checks; no result accepted');
- return {experimental:true,method:'fixed-temperature 2.5D finite-volume DC',nodes:solved,edges:flows,sourceIndex:s,sinkIndex:t,voltageV:solved[t].voltageV,dropV:drop,resistanceOhm:drop/current,currentA:current,lossW:loss,residualA:residual,iterations,cellSizeMm:step,unconnectedCells:nodes.length-connected.size,warnings:['Screening approximation: extrema depend on the mesh. Cell-center sampling can miss narrow gaps, thin traces and thermal-relief spokes. Verify critical results with the full PI workflow.','Single-net voltage is relative to the supplied ideal source; return-network impedance is not included.','Via barrels use lumped resistance attached to one nearby mesh cell; pad spreading is mesh dependent.','No AC, temperature feedback, dielectric, or physical qualification is provided.']};
+ const active=queue.filter(i=>i!==s),remap=new Map(active.map((n,i)=>[n,i])),n=active.length,rhs=new Float64Array(n);
+ for(let k=0;k<sinkList.length;k++)rhs[remap.get(sinkIndices[k])]-=sinkList[k].currentA;
+ const runCG=()=>{
+  const diagonal=new Float64Array(n),links=[];
+  for(const e of edges)if(connected.has(e.a)&&connected.has(e.b)){const a=remap.get(e.a),b=remap.get(e.b);if(a!==undefined)diagonal[a]+=e.g;if(b!==undefined)diagonal[b]+=e.g;if(a!==undefined&&b!==undefined)links.push({a,b,g:e.g});}
+  const multiply=(v,out)=>{for(let i=0;i<n;i++)out[i]=v[i]*diagonal[i];for(const e of links){out[e.a]-=e.g*v[e.b];out[e.b]-=e.g*v[e.a];}};
+  const dot=(a,b)=>{let sum=0;for(let i=0;i<n;i++)sum+=a[i]*b[i];return sum;};
+  const x=new Float64Array(n),ap=new Float64Array(n),r=rhs.slice(),z=Float64Array.from(r,(v,i)=>v/diagonal[i]),p=z.slice();
+  let rz=dot(r,z),iterations=0,residual=Math.sqrt(dot(r,r));
+  const iterationLimit=Math.min(4000,Math.floor(50000000/Math.max(1,n+links.length)));
+  for(;iterations<iterationLimit&&residual>current*1e-8;iterations++){multiply(p,ap);const den=dot(p,ap);if(!(den>0))fail('Solver matrix breakdown');const alpha=rz/den;for(let i=0;i<n;i++){x[i]+=alpha*p[i];r[i]-=alpha*ap[i];z[i]=r[i]/diagonal[i];}const next=dot(r,z),beta=next/rz;for(let i=0;i<n;i++)p[i]=z[i]+beta*p[i];rz=next;residual=Math.sqrt(dot(r,r));}
+  multiply(x,ap);residual=Math.sqrt(ap.reduce((sum,v,i)=>sum+(v-rhs[i])**2,0));
+  if(!Number.isFinite(residual))fail('DC solver returned a non-finite residual; no result accepted');
+  if(residual>current*1e-8)meshError('budget','DC solver did not converge within its work budget; no result accepted',step*1.5);
+  return {x,iterations,residual};
+ };
+ let cg=runCG(),peakTempC=ambientTempC;
+ if(thermalCoupling){
+  // 2-step hot-copper Picard iteration: rho(T) = rho_0 * (1 + alpha_Cu * dT)
+  const alphaCu=0.00393,cellAreaM2=Math.max(1e-8,step*step*1e-6),hConv=22; // W/(m^2*K) effective two-sided PCB cooling
+  for(let pass=0;pass<2;pass++){
+   const off=nodes.map((_,i)=>connected.has(i)?(i===s?0:cg.x[remap.get(i)]):0);
+   peakTempC=ambientTempC;
+   for(const e of edges){
+    if(!connected.has(e.a)||!connected.has(e.b))continue;
+    const drop=off[e.a]-off[e.b],P=drop*drop*e.g;
+    const dT=Math.min(125,P/(hConv*(e.kind==='via'?e.areaM2*8:cellAreaM2*2)));
+    const tempC=ambientTempC+dT;
+    if(tempC>peakTempC)peakTempC=tempC;
+    e.g=e.baseG/(1+alphaCu*Math.max(0,tempC-20));
+   }
+   cg=runCG();
+  }
+ }
+ const {x,iterations,residual}=cg;
+ const offsets=nodes.map((node,i)=>connected.has(i)?(i===s?0:x[remap.get(i)]):null);const solved=nodes.map((node,i)=>({...node,voltageV:connected.has(i)?voltage+offsets[i]:null}));let loss=0;const flows=edges.filter(e=>connected.has(e.a)&&connected.has(e.b)).map(e=>{const drop=offsets[e.a]-offsets[e.b],I=drop*e.g,P=drop*I;loss+=P;return {...e,currentA:I,currentDensityAm2:I/e.areaM2,lossW:P};});
+ const sinkResults=sinkList.map((sk,k)=>{const si=sinkIndices[k],dV=-offsets[si];return {label:sk.label,x:sk.x,y:sk.y,layer:sk.layer,currentA:sk.currentA,voltageV:solved[si].voltageV,dropV:dV};});
+ const totalDeliveredPowerLoss=sinkResults.reduce((sum,sr)=>sum+sr.dropV*sr.currentA,0);
+ const drop=Math.max(...sinkResults.map(sr=>sr.dropV));
+ if(!Number.isFinite(drop)||!Number.isFinite(loss)||solved.some(n=>n.voltageV!==null&&!Number.isFinite(n.voltageV))||flows.some(e=>![e.currentA,e.currentDensityAm2,e.lossW].every(Number.isFinite))||Math.abs(loss-totalDeliveredPowerLoss)>Math.max(loss,Math.abs(totalDeliveredPowerLoss))*1e-6)fail('Result failed finite-value or power-conservation checks; no result accepted');
+ // Aggregate per-via current, density, and IPC-2152 10 C limit utilization
+ const viaAgg=new Map();
+ for(const e of flows){
+  if(e.kind!=='via'||e.viaIndex===undefined)continue;
+  const v=g.vias[e.viaIndex];if(!v)continue;
+  const cur=viaAgg.get(e.viaIndex)||{x:v.p.x,y:v.p.y,drillMm:v.drill,span:v.span,currentA:0,currentDensityAm2:0,lossW:0,areaMm2:e.areaM2*1e6};
+  if(Math.abs(e.currentA)>Math.abs(cur.currentA)){cur.currentA=e.currentA;cur.currentDensityAm2=e.currentDensityAm2;}
+  cur.lossW+=e.lossW;
+  viaAgg.set(e.viaIndex,cur);
+ }
+ const viaSummary=[...viaAgg.values()].map(v=>{
+  const areaMils2=v.areaMm2*1550.0031;
+  const ipc2152LimitA=0.048*Math.pow(10,0.44)*Math.pow(Math.max(0.1,areaMils2),0.725);
+  const absI=Math.abs(v.currentA);
+  const tempRiseC=10*Math.pow(absI/Math.max(1e-6,ipc2152LimitA),2);
+  return {...v,absCurrentA:absI,ipc2152LimitA,utilizationPct:(absI/Math.max(1e-6,ipc2152LimitA))*100,tempRiseC};
+ }).sort((a,b)=>b.absCurrentA-a.absCurrentA);
+ return {experimental:true,method:thermalCoupling?'thermally-coupled 2.5D finite-volume DC':'fixed-temperature 2.5D finite-volume DC',nodes:solved,edges:flows,sourceIndex:s,sinkIndex:t,sinkResults,viaSummary,thermalCoupled:thermalCoupling,peakTempC,voltageV:solved[t].voltageV,dropV:drop,resistanceOhm:drop/current,currentA:current,lossW:loss,residualA:residual,iterations,cellSizeMm:step,unconnectedCells:nodes.length-connected.size,warnings:['Screening approximation: extrema depend on the mesh. Cell-center sampling can miss narrow gaps, thin traces and thermal-relief spokes. Verify critical results with the full PI workflow.','Single-net voltage is relative to the supplied ideal source; return-network impedance is not included.','Via barrels use lumped resistance attached to one nearby mesh cell; pad spreading is mesh dependent.',thermalCoupling?'Hot-copper resistivity feedback uses approximate convective cooling (22 W/m²·K); verify critical thermals with full 3D thermal FEA.':'No AC, temperature feedback, dielectric, or physical qualification is provided.']};
 }
 // A passive fixed-temperature network is linear. One unit-current solve supplies
 // its Thevenin resistance and the complete field; no nonlinear mesh solves are

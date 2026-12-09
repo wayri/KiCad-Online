@@ -370,7 +370,7 @@ test('workspace-chrome mounts standalone Row 1 top bar, keeps Row 2 slots fixed 
     ['rightTab-inspect','rightTab-explorer','rightTab-layers'],
     ['rightTab-impedance'],
     ['rightTab-comments'],
-    ['rightTab-power']
+    ['rightTab-power','rightTab-si']
   ]);
   const powerTab=elements.get('rightTab-power');
   let focusedTab;

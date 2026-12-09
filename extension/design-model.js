@@ -120,10 +120,13 @@
   }
   function ownProps(source) { return Object.fromEntries(Object.entries(source || {})); }
   function frozenTree(node) {
-    if (node && typeof node === "object" && Object.isFrozen(node)) return node;
-    if (Array.isArray(node)) node.forEach(frozenTree);
-    else if (node && typeof node === "object") Object.values(node).forEach(frozenTree);
-    return node && typeof node === "object" ? Object.freeze(node) : node;
+    if (!node || typeof node !== "object" || Object.isFrozen(node)) return node;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) frozenTree(node[i]);
+    } else {
+      for (const k in node) if (Object.prototype.hasOwnProperty.call(node, k)) frozenTree(node[k]);
+    }
+    return Object.freeze(node);
   }
   function snapshotTree(form, total) {
     let nodes = 0, chars = 0, truncated = false;
@@ -193,7 +196,19 @@
     return frozenTree({ rootUuid: safeText(rootUuid) ? rootUuid : null,
       path: safeText(path, 2000) ? path : null, instances, complete });
   }
-  function savedSettings(item, definitions, total, libraryCache) {
+  const OMITTED_SAVED = Object.freeze({
+    format: "kicad-sexpr",
+    tree: Object.freeze({ omitted: 1 }),
+    properties: Object.freeze([]),
+    propertyCount: 0,
+    truncated: true
+  });
+  const FAST_OMIT_KINDS = new Set(["segment", "arc", "via", "gr_line", "gr_arc", "gr_circle", "gr_rect", "gr_poly", "gr_curve", "gr_text"]);
+  function savedSettings(item, definitions, total, libraryCache, denseBoard = false) {
+    if (denseBoard && FAST_OMIT_KINDS.has(item.kind)) return OMITTED_SAVED;
+    if ((total.nodes >= MAX_SAVED_PROJECT_NODES || total.chars >= MAX_SAVED_PROJECT_CHARS) && !PARTS.has(item.kind) && item.kind !== "sheet") {
+      return OMITTED_SAVED;
+    }
     const source = snapshotTree(item.form, total);
     const properties = sourceProperties(item.form, source.tree);
     const propertyCount = children(item.form, "property").length;
@@ -458,6 +473,7 @@
     Object.defineProperty(model, "_rules", { value: rules });
     declareNativeVariants(model, nativeNames);
     const savedBudget = { nodes: 0, chars: 0 }, libraryCache = new Map();
+    const denseBoard = raw.length > 1500;
     for (const item of raw) {
       const number = (ids.get(item.key) || 0) + 1;
       ids.set(item.key, number);
@@ -485,7 +501,7 @@
       }
       const record = { id, path: item.path, kind: item.kind, label: item.label,
         uuid: item.metadata.uuid, position: item.metadata.position, properties: props,
-        saved: savedSettings(item, definitionsByPath.get(item.path), savedBudget, libraryCache),
+        saved: savedSettings(item, definitionsByPath.get(item.path), savedBudget, libraryCache, denseBoard),
         reference: part ? props.Reference || null : parent?.reference || null,
         parentId: parent?.id || null,
         ...(sheetTarget ? { sheetTarget } : {}),

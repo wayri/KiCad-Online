@@ -129,7 +129,7 @@
   if(projectHeading){projectHeading.textContent=projectName;const initialBase=String(entryFile||'').split('/').at(-1)||'';if(initialBase&&projectHeading.dataset)projectHeading.dataset.activeFile=initialBase;projectHeading.title=projectName+' · '+(request.repository||'');syncAltiumBadge(entryFile);}
   function workspaceTitle(mode){const labels={project:'Project',schematic:'Schematic',layout:'Layout','3d':'3D',bom:'BoM',simulation:'Simulation',draftsman:'PrintView',split:'Split view'};document.title=projectName+' · '+(labels[mode]||'Review')+' — KiCad Online';}
 
-  const isDrawing=path=>data.validPath(path),isBoard=path=>/\.(?:kicad_pcb|pcbdoc)$/i.test(path||'');
+  const isDrawing=path=>data.validPath(path),isBoard=path=>/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(path||'');
   const validEntry=path=>isDrawing(path)||Boolean(globalThis.KiCadGitHub?.filePath(path));
   let activeWorkspace=isDrawing(entryFile)?(isBoard(entryFile)?'layout':'schematic'):'project',inventoryPromise=null,tabEpoch=0,pickerMounted=false,revisionPicker=null,chooserMode='split',latestHierarchy=null,latestHierarchySide=null;
   let workspaceHelpers=null;const tabs=new Map();let bomBrowser=null,bomReturnWorkspace=null,bomModelPromise=null,bomMode='schematic',bomSelection=null,bomAssembly=null,bomAssemblyEpoch=0;

@@ -36,6 +36,17 @@
           const bytes=root.atob?Uint8Array.from(root.atob(asset.base64),c=>c.charCodeAt(0)):new Uint8Array(Buffer.from(asset.base64,'base64'));
           return (/\.pcbdoc$/i.test(path)?altium.convertPcbDoc(bytes,path,{preservePaths:true}):altium.convertSchDoc(bytes,path,{preservePaths:true})).content;
         }
+        if(/\.(?:dsn|edf|alg|mcm|brd)$/i.test(path)){
+          const orcad=root.KiCadOrCadAllegroImporter||(typeof require==='function'?require('./orcad-allegro-importer.js'):null);
+          if(orcad){
+            const asset=await buffer.asset(repository,sha,path,Math.min(limit,32*1024*1024),signal);
+            if(!asset)return null;
+            const bytes=root.atob?Uint8Array.from(root.atob(asset.base64),c=>c.charCodeAt(0)):new Uint8Array(Buffer.from(asset.base64,'base64'));
+            if(orcad.isOrCadSchematic(path))return orcad.convertDsn(bytes,path,{preservePaths:true}).content;
+            if(orcad.isAllegroBoard(path,bytes))return orcad.convertAllegroBoard(bytes,path,{preservePaths:true}).content;
+            return new TextDecoder('utf-8').decode(bytes);
+          }
+        }
         return buffer.file(repository,sha,path,limit,signal);
       };
       if(type==='rule-report'){
@@ -48,7 +59,7 @@
         if(message.previewOnly===true){
           // Raw asset reads stay within the requested transfer limit. The
           // website text fallback may download a larger JSON blob envelope.
-          if(/\.(?:schdoc|pcbdoc)$/i.test(file))throw Error('Converted Altium drawings do not support a bounded text preview.');
+          if(/\.(?:schdoc|pcbdoc|dsn|edf|alg|mcm)$/i.test(file))throw Error('Converted Altium/OrCAD drawings do not support a bounded text preview.');
           const limit=data.PREVIEW_BYTE_LIMIT,asset=await buffer.asset(repository,sha,file,limit,signal);
           if(!asset)throw Error('Bounded project preview is unavailable at this commit.');
           const bytes=root.atob?Uint8Array.from(root.atob(asset.base64),c=>c.charCodeAt(0)):new Uint8Array(Buffer.from(asset.base64,'base64'));
