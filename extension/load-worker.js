@@ -30,7 +30,13 @@ onmessage=event=>{
       const rootAst=projectRootFile!==rootFile&&KiCadDesignDiff.preparedFile(snapshot,projectRootFile);
       const projectFonts=rootAst?KiCadFileCompatibility.embeddedFonts(rootAst):design.embeddedFonts;
       if(phased){
-        postMessage({drawing:{design,projectFonts}},transfers);
+        if(KiCadPCBRenderer.packPrimitivesForTransfer){
+          const previewDesign={...design,primitives:design.primitives};
+          const packedBufs=KiCadPCBRenderer.packPrimitivesForTransfer(previewDesign);
+          postMessage({drawing:{design:previewDesign,projectFonts}},transfers.concat(packedBufs));
+        }else{
+          postMessage({drawing:{design,projectFonts}},transfers);
+        }
         transfers=[];
         postMessage({stage:'Indexing saved project objects…'});
         model=KiCadDesignModel.buildProject(files,null,snapshot,{forConnectivity:true});

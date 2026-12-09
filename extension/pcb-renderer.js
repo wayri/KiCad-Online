@@ -163,49 +163,47 @@
     for (let k = 0; k < lc; k++) {
       const fo = k * 5, io = k * 11;
       const flags = lineI[io + 10];
-      const p = {
+      const nc = flags >> 2;
+      out[lineI[io]] = {
         type: 'line',
         points: [{ x: lineF[fo], y: lineF[fo + 1] }, { x: lineF[fo + 2], y: lineF[fo + 3] }],
         width: lineF[fo + 4],
         layer: strings[lineI[io + 1]] || undefined,
         color: strings[lineI[io + 2]] || undefined,
-        kind: strings[lineI[io + 3]] || undefined
+        kind: strings[lineI[io + 3]] || undefined,
+        uuid: strings[lineI[io + 4]] || undefined,
+        ownerUuid: strings[lineI[io + 5]] || undefined,
+        reference: strings[lineI[io + 6]] || undefined,
+        netName: strings[lineI[io + 7]] || undefined,
+        objectCategory: strings[lineI[io + 8]] || undefined,
+        footprintMounting: strings[lineI[io + 9]] || undefined,
+        stroke: (flags & 1) ? false : undefined,
+        netCode: nc > 0 ? nc - 1 : undefined
       };
-      if (lineI[io + 4]) p.uuid = strings[lineI[io + 4]];
-      if (lineI[io + 5]) p.ownerUuid = strings[lineI[io + 5]];
-      if (lineI[io + 6]) p.reference = strings[lineI[io + 6]];
-      if (lineI[io + 7]) p.netName = strings[lineI[io + 7]];
-      if (lineI[io + 8]) p.objectCategory = strings[lineI[io + 8]];
-      if (lineI[io + 9]) p.footprintMounting = strings[lineI[io + 9]];
-      if (flags & 1) p.stroke = false;
-      const nc = flags >> 2;
-      if (nc > 0) p.netCode = nc - 1;
-      out[lineI[io]] = p;
     }
     const cc = circF.length / 4;
     for (let k = 0; k < cc; k++) {
       const fo = k * 4, io = k * 11;
       const flags = circI[io + 10];
-      const p = {
+      const nc = flags >> 4;
+      out[circI[io]] = {
         type: 'circle',
         x: circF[fo], y: circF[fo + 1], r: circF[fo + 2],
+        width: circF[fo + 3] || undefined,
         layer: strings[circI[io + 1]] || undefined,
         color: strings[circI[io + 2]] || undefined,
-        kind: strings[circI[io + 3]] || undefined
+        kind: strings[circI[io + 3]] || undefined,
+        uuid: strings[circI[io + 4]] || undefined,
+        ownerUuid: strings[circI[io + 5]] || undefined,
+        reference: strings[circI[io + 6]] || undefined,
+        netName: strings[circI[io + 7]] || undefined,
+        objectCategory: strings[circI[io + 8]] || undefined,
+        footprintMounting: strings[circI[io + 9]] || undefined,
+        fill: (flags & 1) ? true : undefined,
+        hole: (flags & 2) ? true : undefined,
+        stroke: (flags & 4) ? false : undefined,
+        netCode: nc > 0 ? nc - 1 : undefined
       };
-      if (circF[fo + 3]) p.width = circF[fo + 3];
-      if (flags & 1) p.fill = true;
-      if (flags & 2) p.hole = true;
-      if (flags & 4) p.stroke = false;
-      if (circI[io + 4]) p.uuid = strings[circI[io + 4]];
-      if (circI[io + 5]) p.ownerUuid = strings[circI[io + 5]];
-      if (circI[io + 6]) p.reference = strings[circI[io + 6]];
-      if (circI[io + 7]) p.netName = strings[circI[io + 7]];
-      if (circI[io + 8]) p.objectCategory = strings[circI[io + 8]];
-      if (circI[io + 9]) p.footprintMounting = strings[circI[io + 9]];
-      const nc = flags >> 4;
-      if (nc > 0) p.netCode = nc - 1;
-      out[circI[io]] = p;
     }
     design.primitives = out;
     delete design._packedPrims;
