@@ -45,11 +45,11 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
 | **Android & Safari** | [GitHub Releases (`v0.68.20`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.20) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
 
-## Key & Cutting-Edge Capabilities
+## Key Capabilities
 
-[![KiCad Online v0.68.20 Capabilities Architecture](docs/images/0.68.20/capabilities-0.68.20-overview.svg)](docs/images/0.68.20/capabilities-0.68.20-overview.svg)
+[![KiCad Online v0.68.20 Capabilities Overview](docs/images/0.68.20/capabilities-0.68.20-overview.svg)](docs/images/0.68.20/capabilities-0.68.20-overview.svg)
 
-- **#1 Large-Board WebGL2 Speed & Memory:** Monomorphic typed-array worker streaming loads the 42 MiB / 205k-primitive Berkeley Lab Marble PCB in **2,547 ms** (#1 across 5 viewers) with **5.7 ms** median wheel latency and **240.1 MiB** JS heap (2.8×–3.9× lower than all peers).
+- **WebGL2 Large-Board Rendering & Memory Efficiency:** Monomorphic typed-array worker streaming loads the 42 MiB / 205k-primitive Berkeley Lab Marble PCB in **2,547 ms** with **5.7 ms** median wheel-to-frame latency and **240.1 MiB** sampled JS heap in Chrome 159.
 - **GitHub, GitLab, Direct Google Drive & Offline Local Viewing:** Open projects directly from public, private, or SAML SSO GitHub & GitLab repositories (using your signed-in browser session), directly from **Google Drive** without API setup, or from local folders and ZIP archives — parsed 100% locally in-browser.
 - **Experimental OrCAD / Allegro & PSpice Support:** Native browser parsing of OrCAD Capture `.DSN` schematics (real embedded `Cache` vector symbols, pins, globals, and off-page connectors across all sheets), Allegro `.BRD` layouts with schematic-to-board cross-probing, and PSpice simulation files.
 - **Fast DC Drop (Experimental Screening):** Harmonic voltage-drop and current-density heatmaps across traces and copper zones with directional current-flow arrows, live draggable source/sink contacts, sculpted 3D topographic mountain terrain with hill-shading and Marching-Squares iso-contours, and live 2D/3D zone & peak hover probing.
@@ -73,18 +73,18 @@ Measured on Chrome 159 (`1280×760`, DPR 1, ANGLE D3D11, Intel Arc 140T WebGL2) 
 
 | Board | Viewer | Viewport Ready | Wheel Median | Wheel p95 | Final Draw | JS Heap |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **Marble (42 MiB)** | **KiCad Online 0.68.20** | **2,547 ms (#1)** | **5.7 ms (#1)** | 11.9 ms | 6 ms | **240.1 MiB (#1)** |
+| **Marble (42 MiB)** | **KiCad Online 0.68.20** | **2,547 ms** | **5.7 ms** | 11.9 ms | 6 ms | **240.1 MiB** |
 | **Marble (42 MiB)** | KiCAD Prism | 2,701 ms | 9.2 ms | 51.3 ms | 15 ms | 682.1 MiB |
 | **Marble (42 MiB)** | KiCad WebView (baseline) | 2,910 ms | 6.8 ms | 13.1 ms | 93 ms | 700.3 MiB |
 | **Marble (42 MiB)** | HuaQiu / ECAD Viewer | 7,987 ms | 5.9 ms | **9.9 ms** | **4 ms** | 928.5 MiB |
 | **Marble (42 MiB)** | KiCanvas | 9,370 ms | 7.2 ms | 19.4 ms | 5 ms | 840.4 MiB |
-| **KERO (0.69 MiB)** | **KiCad Online 0.68.20** | 136 ms | **5.4 ms (#1)** | **11.5 ms (#1)** | 8 ms | **4.3 MiB (#1)** |
+| **KERO (0.69 MiB)** | **KiCad Online 0.68.20** | 136 ms | **5.4 ms** | **11.5 ms** | 8 ms | **4.3 MiB** |
 | **KERO (0.69 MiB)** | HuaQiu / ECAD Viewer | **85 ms** | 6.8 ms | 14.1 ms | 10 ms | 26.6 MiB |
 | **KERO (0.69 MiB)** | KiCad WebView (baseline) | 110 ms | 9.3 ms | 15.2 ms | 109 ms | 10.3 MiB |
 | **KERO (0.69 MiB)** | KiCanvas | 160 ms | 5.9 ms | 15.5 ms | **5 ms** | 11.0 MiB |
 | **KERO (0.69 MiB)** | KiCAD Prism | 161 ms | 8.4 ms | 57.0 ms | **5 ms** | 24.6 MiB |
 
-See the full [benchmark report](docs/BENCHMARKS.md) for the complete 5-viewer Chrome 159 numbers plus the historical 90-trial 6-board portfolio and selected-net 3D results. KiRI and ECAD Forge are listed for workflow comparison and have no timings in this run.
+Bold values indicate the lowest observed figure per metric on each board. See the full [benchmark report](docs/BENCHMARKS.md) for measurement scope, the historical 90-trial 6-board portfolio, and selected-net 3D results. KiRI and ECAD Forge are listed for workflow comparison and have no timings in this run.
 
 ## Feature comparison
 
