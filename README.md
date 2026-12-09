@@ -5,12 +5,12 @@
 <h1 align="center">KiCad Online</h1>
 
 <p align="center">
-  Inspect KiCad schematics, PCB layouts, 3D boards, Gerbers, Bills of Materials, and PrintView mechanical drawing sheets directly in your browser, VS Code, or Android — no KiCad installation or rendering server required.
+  Inspect KiCad schematics, PCB layouts, 3D boards, Gerbers, Bills of Materials, PrintView mechanical drawings, and experimental OrCAD/Allegro &amp; PSpice projects directly in your browser, VS Code, or Android — no desktop CAD installation or rendering server required.
 </p>
 
 <p align="center">
   <a href="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0"><img alt="Release v0.30.0" src="https://img.shields.io/badge/version-0.30.0-2a7b68"></a>
+  <a href="https://github.com/wayri/KiCad-Online/releases/tag/v0.68.20"><img alt="Release v0.68.20" src="https://img.shields.io/badge/version-0.68.20-2a7b68"></a>
   <a href="docs/DOWNLOAD-STATS.md"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=downloads&color=2ea44f"></a>
   <a href="LICENSE"><img alt="License: MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue"></a>
 </p>
@@ -34,24 +34,25 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 - [KiCad WebView](https://github.com/wayri/kicad-webview) provides a JavaScript SDK and standalone HTML export for publishing interactive designs on a website.
 - The [KiCad viewer guide](https://wayri.github.io/kicad-viewer/) explains both workflows.
 
-## Install (`v0.30.0`)
+## Install (`v0.68.20`)
 
 | Platform | Install | Notes |
 | --- | --- | --- |
-| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP](https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0) also available |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.20`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.20) also available |
 | **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
-| **Android & Safari** | [GitHub Releases (`v0.30.0`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+| **Android & Safari** | [GitHub Releases (`v0.68.20`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.20) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
 
-## Key Capabilities
+## Key & Cutting-Edge Capabilities
 
-- **GitHub, GitLab & Local Offline Viewing:** Open projects directly from repository pages (using your signed-in browser session), local folders, or ZIP archives — parsed locally in-browser.
-- **Hardware-accelerated 2D rendering** with WebGL2, a light or dark workspace, and adjustable UI scaling.
-- **Universal Search, Buses & Group Highlighting:** Search across components, pins, nets, values, `${VAR}` text variables (`var:`), and properties (`prop:`). Expand KiCad bus notations (`DATA[0..7]`, `SPI{MOSI MISO SCK CS}`) and highlight entire buses, subsheets, or groups in one click.
-- **Cross-probing, 3D and layer control:** Follow linked selections between schematic and PCB, focus or isolate layers, inspect STEP/VRML-linked 3D boards, and measure distances in 2D and 3D.
-- **Design Review, Scoped Change Deltas & Visual Git Diffs:** Pin point/area comments with coordinates and revision metadata, inspect **Highlight change** before/after deltas on resolved comments, browse/reply to GitHub & GitLab Issues/Discussions, compare revisions, and resolve Git conflicts visually in VS Code.
-- **BoM, Gerbers & Saved Analysis:** Grouped BoM tables with variant/DNP tracking and CSV export, Gerber/Excellon viewer, saved ERC/DRC/EMerge/simulation viewers, and experimental Fast PI DC screening.
-- **PrintView Mechanical Drawing Sheets:** Compose multi-sheet engineering drawings (`A4`/`A3`/`Letter`, Modern or KiCad title block) with orthographic mechanical 3D views (copper hidden), automatic `Edge.Cuts` & geometry-snapped dimensions, callout notes, auto-paginated BoM tables, direct browser print (`Ctrl+P`), and PDF/SVG/JSON/Git-branch export.
+- **#1 Large-Board WebGL2 Speed & Memory:** Monomorphic typed-array worker streaming loads the 42 MiB / 205k-primitive Berkeley Lab Marble PCB in **2,547 ms** (#1 across 5 viewers) with **5.7 ms** median wheel latency and **240.1 MiB** JS heap (2.8×–3.9× lower than all peers).
+- **GitHub, GitLab, Direct Google Drive & Offline Local Viewing:** Open projects directly from public, private, or SAML SSO GitHub & GitLab repositories (using your signed-in browser session), directly from **Google Drive** without API setup, or from local folders and ZIP archives — parsed 100% locally in-browser.
+- **Experimental OrCAD / Allegro & PSpice Support:** Native browser parsing of OrCAD Capture `.DSN` schematics (real embedded `Cache` vector symbols, pins, globals, and off-page connectors across all sheets), Allegro `.BRD` layouts with schematic-to-board cross-probing, and PSpice simulation files.
+- **Fast DC Drop (Experimental Screening):** Harmonic voltage-drop and current-density heatmaps across traces and copper zones with directional current-flow arrows, live draggable source/sink contacts, sculpted 3D topographic mountain terrain with hill-shading and Marching-Squares iso-contours, and live 2D/3D zone & peak hover probing.
+- **Fast Interference Check & Impedance (Experimental Screening):** Continuous Gaussian-falloff 3D crosstalk halos, seam-free 2D overlays, clear aggressor vs. victim separation, parameter-driven 3D victim curtains (`NEXT`, `FEXT`, `Total`, `TDR Z₀`), and coated-microstrip / stripline single-ended & differential-pair impedance screening.
+- **Interactive 3D, X-Ray, Precision Ruler & Annotate Studio:** Symmetric orthographic 3D frustum clipping, calibrated X-ray dimming for high-contrast net/result inspection, STEP/VRML 3D models, back-side pad picking, 2D/3D measurement ruler with center snapping for holes, vias, pads, and arcs, and world-coordinate **Annotate** markup.
+- **Universal Search, Cross-Probing & Polished Workspace:** Search parts, pins, nets, values, `${VAR}` text variables (`var:`), properties (`prop:`), and KiCad buses (`DATA[0..7]`, `SPI{MOSI MISO SCK CS}`). Non-compressing top ribbon with hover-marquee filenames, collapsible context-aware bottom status bar, block-diagram minimap, and detached multi-window views.
+- **Design Review, BoM, Gerbers & PrintView:** Pin coordinate-bound comments to GitHub & GitLab Issues/Discussions with **Highlight change** deltas, grouped BoM tables with variant/DNP markers, Gerber/Excellon viewer, saved ERC/DRC/EMerge/simulation workbooks with A/B cursors, and multi-sheet **PrintView** mechanical drawing sheets (`A4`/`A3`/`Letter`, PDF/SVG/JSON/Git-branch export).
 
 ## Use Cases
 
@@ -60,13 +61,24 @@ Use **KiCad Online** to open a saved `.kicad_sch` schematic, `.kicad_pcb` board,
 - **Bus & Subsheet Tracing on Dense Boards:** Search `DATA[0..7]`, `SPI{MOSI MISO SCK CS}`, `${VAR}` variables, or component properties and highlight entire buses or groups in one click.
 - **Assembly, Manufacturing & PrintView Packages:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, and export revision-pinned PrintView mechanical drawing packages (PDF/SVG/JSON) without modifying source CAD files.
 
-## Layout performance benchmarks
+## Layout performance benchmarks (`v0.68.20` Chrome 159)
 
-KiCad Online 0.50.4, KiCad WebView, KiCanvas, HuaQiu ECAD Viewer and KiCAD Prism ran on the same six saved PCBs in hardware-accelerated Chrome. The matrix highlights the lowest median per board and metric, with observed min–max ranges. The report also shows the separate Online-only runs for context.
+Measured on Chrome 159 (`1280×760`, DPR 1, ANGLE D3D11, Intel Arc 140T WebGL2) across five browser PCB viewers on the pinned public **Berkeley Lab Marble** (42.02 MiB, ~205k primitives, cold trial 0) and **KERO Encoder** (0.69 MiB, warm trial 1 / cold heap trial 0) fixtures:
 
-[![0.50.4 Layout benchmark matrix grouped by PCB](docs/images/0.50.4/layout-benchmark-matrix.svg)](docs/BENCHMARKS.md#layout-benchmark-matrix)
+| Board | Viewer | Viewport Ready | Wheel Median | Wheel p95 | Final Draw | JS Heap |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| **Marble (42 MiB)** | **KiCad Online 0.68.20** | **2,547 ms (#1)** | **5.7 ms (#1)** | 11.9 ms | 6 ms | **240.1 MiB (#1)** |
+| **Marble (42 MiB)** | KiCAD Prism | 2,701 ms | 9.2 ms | 51.3 ms | 15 ms | 682.1 MiB |
+| **Marble (42 MiB)** | KiCad WebView (baseline) | 2,910 ms | 6.8 ms | 13.1 ms | 93 ms | 700.3 MiB |
+| **Marble (42 MiB)** | HuaQiu / ECAD Viewer | 7,987 ms | 5.9 ms | **9.9 ms** | **4 ms** | 928.5 MiB |
+| **Marble (42 MiB)** | KiCanvas | 9,370 ms | 7.2 ms | 19.4 ms | 5 ms | 840.4 MiB |
+| **KERO (0.69 MiB)** | **KiCad Online 0.68.20** | 136 ms | **5.4 ms (#1)** | **11.5 ms (#1)** | 8 ms | **4.3 MiB (#1)** |
+| **KERO (0.69 MiB)** | HuaQiu / ECAD Viewer | **85 ms** | 6.8 ms | 14.1 ms | 10 ms | 26.6 MiB |
+| **KERO (0.69 MiB)** | KiCad WebView (baseline) | 110 ms | 9.3 ms | 15.2 ms | 109 ms | 10.3 MiB |
+| **KERO (0.69 MiB)** | KiCanvas | 160 ms | 5.9 ms | 15.5 ms | **5 ms** | 11.0 MiB |
+| **KERO (0.69 MiB)** | KiCAD Prism | 161 ms | 8.4 ms | 57.0 ms | **5 ms** | 24.6 MiB |
 
-The [benchmark report](docs/BENCHMARKS.md) includes all 90 trials and separate selected-net 3D results. KiRI and ECAD Forge are listed for workflow comparison and have no timings in this run.
+See the full [benchmark report](docs/BENCHMARKS.md) for the complete 5-viewer Chrome 159 numbers plus the historical 90-trial 6-board portfolio and selected-net 3D results. KiRI and ECAD Forge are listed for workflow comparison and have no timings in this run.
 
 ## Feature comparison
 

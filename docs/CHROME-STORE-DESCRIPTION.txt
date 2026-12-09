@@ -1,26 +1,27 @@
 KiCad Online
 
-Inspect KiCad schematics, PCB layouts, 3D boards, Gerbers, and Bills of Materials directly in your browser — on GitHub, GitLab, or locally, with no KiCad installation required.
+Inspect KiCad schematics, PCB layouts, 3D boards, Gerbers, Bills of Materials, and experimental OrCAD/Allegro & PSpice projects directly in your browser — on GitHub, GitLab, Google Drive, or locally, with no desktop CAD installation or rendering server required.
 
-KEY FEATURES
-• Instant GitHub, GitLab & Local Viewing: Open any KiCad project directly from a repository page, local folder, or ZIP archive with client-side parsing and full offline support.
-• Smooth 60 FPS Pan & Zoom: High-frame-rate canvas rendering built for dense multi-layer PCBs and multi-sheet hierarchical schematics.
-• Universal Search, Buses & Group Highlighting: Search across parts, pins, nets, buses, values, text variables (var:), and properties (prop:). Expand KiCad bus notations (DATA[0..7], SPI{MOSI MISO SCK CS}) and highlight entire buses, subsheets, or component groups in one click.
-• Cross-Probing & Layer Inspection: Linked schematic-to-PCB cross-probing, layer focus and isolation, upright copper net labels, 2D/3D measurement tools, and detached multi-window views.
-• Visual Design Review & Comments: Pin point or area comments with drawing path, revision, and coordinate metadata. Browse and reply to GitHub and GitLab Issues and Discussions directly from the drawing.
-• BoM, Assembly, Gerbers & 3D: Grouped BoM tables with variant/DNP filtering and CSV export, Gerber and drill inspection, saved ERC/DRC and simulation viewer, and experimental Fast PI DC screening.
-• PrintView Drawing Sheets: Build multi-sheet mechanical/assembly drawings (Modern or KiCad title block) with copper-hidden orthographic views, auto/snapped dimensions, notes, paginated BoM tables, direct Print (Ctrl+P), and PDF/SVG/JSON export.
+KEY CAPABILITIES
+• #1 Large-Board Speed & Memory (Chrome 159 Benchmark): Instanced WebGL2 + monomorphic typed-array worker streaming loads the 42 MiB / 205k-primitive Berkeley Lab Marble PCB in 2,547 ms (#1 vs. Prism, KiCad WebView, HuaQiu, and KiCanvas), with 5.7 ms median wheel-to-frame latency and 240.1 MiB JS heap (2.8×–3.9× lower than all peers).
+• Multi-Host & Direct Cloud Access: Open KiCad projects directly from public, private, or SAML SSO GitHub & GitLab repositories (using your signed-in browser session — no API token needed), directly from Google Drive without API setup, or from local folders and ZIP archives with full offline support.
+• Experimental OrCAD / Allegro & PSpice Support: Native in-browser parsing of OrCAD Capture .DSN schematics (real embedded Cache vector symbols, pins, globals, and off-page connectors across all sheets), Allegro .BRD board layouts with schematic-to-board cross-probing, and PSpice simulation files.
+• Fast DC Drop (Experimental Screening): Harmonic voltage-drop and current-density heatmaps across traces and copper zones with directional current-flow arrows, live draggable source/sink contacts, sculpted 3D topographic mountain terrain with hill-shading and Marching-Squares iso-contours, and live 2D/3D zone & peak hover probing.
+• Fast Interference Check & Impedance (Experimental Screening): Continuous Gaussian-falloff 3D crosstalk halos, seam-free 2D overlays, clear aggressor vs. victim separation, parameter-driven 3D victim curtains (NEXT, FEXT, Total, TDR Z0), and coated-microstrip / stripline single-ended & differential-pair impedance screening.
+• Interactive 3D Board, X-Ray & Precision Ruler: Smooth 3D orbit/pan/zoom with symmetric orthographic frustum clipping, calibrated X-ray dimming for high-contrast net/result inspection, STEP/VRML 3D model support, back-side pad picking, 2D/3D measurement ruler with center snapping for holes, vias, pads, and arcs, and world-coordinate Annotate studio.
+• Universal Search, Cross-Probing & Polished Workspace: Search parts, pins, nets, buses (DATA[0..7], SPI{MOSI MISO SCK CS}), text variables (var:), and properties (prop:). Linked schematic-to-PCB-to-3D cross-probing, block-diagram minimap, non-compressing top ribbon with hover-marquee filenames, collapsible context-aware bottom status bar, and detached multi-window views.
+• Visual Design Review, BoM, Gerbers & PrintView: Pin coordinate-anchored point/area comments to GitHub & GitLab Issues/Discussions with Highlight Change deltas, grouped BoM tables with variant/DNP markers and CSV export, Gerber/Excellon inspection, Simulation workbooks with A/B cursors, saved ERC/DRC/EMerge viewers, and multi-sheet PrintView mechanical drawing sheets (PDF/SVG/JSON).
 
 WHAT'S NEW IN 0.68.20
-• #1 Large-Board Speed & Memory (Chrome 159 Benchmark): Ready in 2,547 ms on the 42 MiB / 205k-primitive Berkeley Lab Marble PCB (beating Prism, KiCad WebView, HuaQiu, and KiCanvas), 5.7 ms median wheel-to-frame latency, and 240.1 MiB JS heap (2.8x–3.9x smaller than all peers).
-• OrCAD / Allegro & PSpice Support (Experimental): Native browser parsing of OrCAD Capture .DSN schematics (real embedded Cache vector symbols, pins, globals, and off-page connectors across all sheets), Allegro .BRD layouts with schematic-to-board cross-probing, and PSpice simulation data — locally or directly from Google Drive and GitHub without API setup.
-• Fast DC Drop & Fast Interference Check: Smooth harmonic voltage-drop and current-density heatmaps with directional flow arrows across copper zones, sculpted 3D topographic terrain with Marching-Squares contours and live hover probing, continuous Gaussian-falloff 3D crosstalk halos, and parameter-driven 3D victim curtains (NEXT, FEXT, Total, TDR Z0).
-• Polished Workspace & Precision Ruler: Non-compressing top ribbon with seamless hover-marquee for long filenames, collapsible context-aware bottom status bar (live hover probe, selected part/net), and 2D/3D ruler center snapping for holes, vias, pads, and arcs.
+• #1 5-Viewer Chrome 159 Performance: 2,547 ms cold ready and 240.1 MiB JS heap on 42 MiB Marble; 5.4 ms median / 11.5 ms p95 wheel latency and 4.3 MiB cold heap on KERO.
+• OrCAD Capture .DSN, Allegro .BRD & PSpice (Experimental): Real embedded Cache vector symbol renderer, multi-sheet schematic viewing, .BRD cross-probing, and direct Google Drive loading without API keys.
+• Sculpted 3D Fast DC Drop & Continuous Fast Interference Check: Topographic 3D DC-drop terrain with contours, directional current arrows on zones, live 2D/3D zone hover probing, Gaussian-falloff 3D crosstalk halos, and NEXT/FEXT/Total/TDR Z0 3D victim curtains.
+• Precision UX Upgrades: Non-compressing top ribbon with seamless hover-marquee, collapsible context-aware bottom status bar, and 2D/3D ruler center snapping for holes, vias, pads, and arcs.
 
 PRIVACY & LIMITS
-• Files are processed locally in your browser; explicit GitHub/GitLab actions only transfer the data needed for that action.
-• Displays saved ERC/DRC and simulation results rather than running native KiCad engines. Validate engineering sign-off decisions in native tools.
-• Independent tool (formerly Pocket KiView / KiCad Visual Review), not affiliated with or endorsed by KiCad, GitHub, or GitLab.
+• All design files are processed locally in your browser; explicit GitHub/GitLab actions only transfer the data needed for that action.
+• Fast DC Drop, Fast Interference Check, impedance calculators, and OrCAD/Allegro/PSpice import are read-only screening/experimental tools. Displays saved ERC/DRC and simulation results rather than running native desktop solvers — always validate engineering sign-off decisions in native tools.
+• Independent open-source project (MPL-2.0; formerly Pocket KiView / KiCad Visual Review), not affiliated with or endorsed by KiCad, Cadence/OrCAD, GitHub, GitLab, or Google.
 
 LINKS & SUPPORT
 Website: https://wayri.github.io/kicad-online/
@@ -30,4 +31,4 @@ Support: support.kivi@sigharmonic.com
 VS Code: https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review
 Firefox: https://addons.mozilla.org/addon/pocket-kiview-kicad-review/
 
-Licensed under the KiCad Online Source-Available License 1.0.
+Licensed under the Mozilla Public License 2.0 (MPL-2.0).
