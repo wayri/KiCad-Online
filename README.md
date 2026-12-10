@@ -5,19 +5,20 @@
 <h1 align="center">KiCad Online</h1>
 
 <p align="center">
-  Inspect KiCad, Altium Designer, Autodesk EAGLE, and OrCAD/Allegro &amp; PSpice schematics, PCB layouts, 3D boards, Gerbers, Bills of Materials, and PrintView mechanical drawings directly in your browser, VS Code, or Android — on GitHub, GitLab, Google Drive, or locally, with no desktop CAD installation or rendering server required.
+  KiCad Online is a KiCad schematic, PCB and 3D viewer for the browser and VS Code. Open a local design or review a GitHub or GitLab repository with cross-probing, visual revision diffs and drawing-linked comments.
 </p>
 
 <p align="center">
   <a href="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/wayri/KiCad-Online/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/wayri/KiCad-Online?color=2a7b68"></a>
   <a href="docs/DOWNLOAD-STATS.md"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=downloads&color=2ea44f"></a>
-  <a href="LICENSE"><img alt="License: MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue"></a>
+  <a href="LICENSE"><img alt="KiCad Online Source-Available License" src="https://img.shields.io/badge/license-Source--Available-blue"></a>
 </p>
 
 <p align="center">
-  <a href="https://wayri.github.io/kicad-online/">Website</a> ·
+  <a href="https://wayri.github.io/kicad-online/">KiCad Online viewer</a> ·
   <a href="https://wayri.github.io/kicad-viewer/">Viewer Guide</a> ·
+  <a href="https://wayri.github.io/review-kicad-pull-requests/">Review KiCad pull requests</a> ·
   <a href="USER-GUIDE.md">User Guide</a> ·
   <a href="docs/INSTALL.md">Install</a> ·
   <a href="docs/COMPARISON.md">Detailed Comparison</a> ·
@@ -143,6 +144,6 @@ Primary sources for the feature descriptions are the [KiCAD Prism project](https
 
 ## License & Acknowledgements
 
-Copyright © 2026 **Yawar B (wayri)**. Licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE) ([details](LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
+Copyright © 2026 **Yawar B (wayri)**. Licensed under the [KiCad Online Source-Available License 1.0](LICENSE) ([details](LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
 
 Built with **Three.js, PDF.js, fzstd, Open CASCADE, occt-import-js, and Emscripten** ([notices](THIRD-PARTY-NOTICES.md)). Public demo boards credited in [docs/DEMO-BOARD-CREDITS.md](docs/DEMO-BOARD-CREDITS.md). Support & commercial inquiries: **support.kivi@sigharmonic.com**.
