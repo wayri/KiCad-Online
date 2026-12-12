@@ -78,21 +78,20 @@
       }
       if(type==='project'){
         // Follow saved Sheetfile references without first crawling unrelated repository folders.
-        const listDirectory=async(_repo,_sha,directory)=>{
-          const listing=await buffer.directory(repository,sha,directory,signal);
-          return listing.items.filter(item=>item.type==='file'&&/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(item.path)).map(item=>item.path);
-        };
+        const listEntries=async(_repo,_sha,directory)=>(await buffer.directory(repository,sha,directory,signal)).items;
+        const listDirectory=async(repo,ref,directory)=>(await listEntries(repo,ref,directory))
+          .filter(item=>item.type==='file'&&/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(item.path)).map(item=>item.path);
         // Exact source reads and saved Sheetfile links do not require a usable
         // folder listing. Parent discovery below is optional and reports its own
         // omissions; a blocked/unhydrated tree must not prevent the file opening.
-        let sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),listDirectory,'github');
+        let sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),listDirectory,'github',null,listEntries);
         // A leaf may have its parent in a sibling folder. Only that unresolved
         // case needs wider discovery; opening a saved root follows its links first.
         if(/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(file)&&sources.length===1&&sources[0].path===file){
           try{
             const listing=await buffer.inventory(repository,sha,signal);
             const incomplete=listing.warnings?.some(warning=>/incomplete|limited|limit reached/i.test(warning));
-            if(!incomplete)sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),null,'github',async()=>listing.files.map(item=>item.path).filter(path=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path)));
+            if(!incomplete)sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),null,'github',async()=>listing.files.map(item=>item.path).filter(path=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path)),listEntries);
             else sources[0].discoveryWarning='Parent-sheet discovery is incomplete. Open the saved root sheet to follow its full hierarchy.';
           }catch(error){if(signal?.aborted||/invalid|unsafe|different revision|mismatch/i.test(error.message))throw error;sources[0].discoveryWarning='Parent-sheet discovery is incomplete. Open the saved root sheet to follow its full hierarchy.';}
         }

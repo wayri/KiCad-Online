@@ -11,7 +11,7 @@ test('oversized folder metadata recovers only verified same-name project drawing
 });
 
 test('legacy project recovery uses legacy same-name companions and never guesses missing files',async()=>{
- const reads=[],api=create({data,paths,buffer:{inventory:async()=>{throw Object.assign(Error('No tree'),{code:'GITHUB_TREE_UNAVAILABLE'});},file:async(repository,sha,path)=>{reads.push(path);return path==='board.pro'?'':null;}}});
+ const reads=[],api=create({data,paths,buffer:{inventory:async()=>{throw Object.assign(Error('No tree'),{code:'GITHUB_TREE_UNAVAILABLE'});},file:async(repository,sha,path)=>{reads.push(path);return path==='board.pro'?'':null;},asset:async(repository,sha,path)=>{reads.push(path);return null;}}});
  const result=await api.read({type:'project-inventory',repository:'public/legacy',ref:fixture.sha,file:'board.pro'});
  assert.deepEqual(reads,['board.pro','board.sch','board.brd']);assert.deepEqual(result.files.map(item=>item.path),['board.pro']);assert.match(result.warnings.join(' '),/incomplete/);
 });
@@ -56,6 +56,50 @@ test('a direct schematic still loads its saved children when optional parent dis
  const api=create({data,paths,buffer:{directory:async()=>{throw Error('Folder metadata unavailable');},inventory:async()=>{throw Error('Must not crawl unrelated repository folders');},file:async(repository,sha,file)=>{reads.push(file);return files.get(file)??null;}}});
  const result=await api.read({type:'project',repository:'public/hierarchy',ref:fixture.sha,file:'design/root.kicad_sch'});
  assert.deepEqual(result.map(file=>file.path),['design/root.kicad_sch','shared/child.kicad_sch']);assert.match(result[0].discoveryWarning,/Parent-sheet discovery was incomplete/);assert.equal(reads.includes('shared/child.kicad_sch'),true);
+});
+
+test('website project loads case-distinct and compacted subsheet directories even after an exact child succeeds',async()=>{
+ const root='design/root.kicad_sch';
+ const sheet=path=>'(sheet (property "Sheetfile" "'+path+'"))';
+ const files=new Map([
+  [root,'(kicad_sch '+[
+   'channels/monitor.kicad_sch','CHANNELS/control.kicad_sch','channels/units/ADC.kicad_sch',
+   'CHANNELS/twin.kicad_sch','channels/units/adc.kicad_sch'
+  ].map(sheet).join(' ')+')'],
+  ['design/channels/monitor.kicad_sch','(kicad_sch)'],
+  ['design/Channels/control.kicad_sch','(kicad_sch)'],
+  ['design/Channels/Units/adc.kicad_sch','(kicad_sch '+sheet('../../../shared/reference.kicad_sch')+')'],
+  ['design/channels/twin.kicad_sch','(kicad_sch)'],
+  ['design/Channels/twin.kicad_sch','(kicad_sch)'],
+  ['shared/reference.kicad_sch','(kicad_sch)']
+ ]);
+ const directories=new Map([
+  ['', ['design','shared']],
+  ['design',['design/channels','design/Channels']],
+  ['design/Channels',['design/Channels/Units']],
+ ]);
+ const requests=[];
+ const api=create({data,paths,buffer:{
+  directory:async(_repository,sha,dir)=>{
+   assert.equal(sha,fixture.sha);
+   requests.push(dir);
+   const directoriesAtPath=(directories.get(dir)||[]).map(path=>({path,type:'directory'}));
+   if(dir==='design')directoriesAtPath.push({path:'design/Channels/Units',type:'directory',hasSimplifiedPath:true});
+   return {items:[...directoriesAtPath,...[...files.keys()].filter(path=>path.split('/').slice(0,-1).join('/')===dir).map(path=>({path,type:'file'}))]};
+  },
+  inventory:async()=>assert.fail('A partially loaded hierarchy should not trigger a full repository crawl'),
+  file:async(_repository,sha,path)=>{assert.equal(sha,fixture.sha);return files.get(path)??null;}
+ }});
+ const result=await api.read({type:'project',repository:'public/hierarchy',ref:fixture.sha,file:root});
+ assert.equal(result.recentSnapshotRef,fixture.sha);
+ assert.deepEqual(new Set(result.map(file=>file.path)),new Set([
+  root,'design/channels/monitor.kicad_sch','design/Channels/control.kicad_sch',
+  'design/Channels/Units/adc.kicad_sch','shared/reference.kicad_sch'
+ ]));
+ assert.equal(result.length,5);
+ assert.match(result[0].discoveryWarning,/CHANNELS\/twin\.kicad_sch/);
+ assert.doesNotMatch(result[0].discoveryWarning,/control|ADC|adc/);
+ for(const dir of ['design/channels','design/Channels','design/Channels/Units'])assert.ok(requests.includes(dir));
 });
 
 test('a direct leaf recovers its saved hierarchy through the website inventory when optional directory metadata is unavailable',async()=>{

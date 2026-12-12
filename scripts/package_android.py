@@ -37,10 +37,10 @@ def payload(root=ROOT):
             # hierarchy enters WebView memory. Desktop limits remain unchanged.
             text=content.decode('utf-8')
             text=text.replace('const PROJECT_MAX_FILES = 128, PARENT_MAX_CANDIDATES = 128', 'const PROJECT_MAX_FILES = 512, PARENT_MAX_CANDIDATES = 512')
-            text=text.replace('(/\\.kicad_(pcb|sch)$/i.test(path) ? 256 : 8) * 1024 * 1024', '(/\\.kicad_(pcb|sch)$/i.test(path) ? 64 : 8) * 1024 * 1024')
-            text=text.replace('(/\\.(?:kicad_(?:pcb|sch)|schdoc|pcbdoc)$/i.test(path) ? 256 : 8) * 1024 * 1024', '(/\\.(?:kicad_(?:pcb|sch)|schdoc|pcbdoc)$/i.test(path) ? 64 : 8) * 1024 * 1024')
-            if '? 256 : 8) * 1024 * 1024' in text:
-                raise ValueError('Android browser-data.js still carries the desktop 256 MiB source ceiling.')
+            desktop_ceiling = '? 256 : 8) * 1024 * 1024'
+            if text.count(desktop_ceiling) != 1:
+                raise ValueError('Expected one desktop 256 MiB source ceiling in browser-data.js.')
+            text = text.replace(desktop_ceiling, '? 64 : 8) * 1024 * 1024')
             content=text.encode('utf-8')
         if name=='design-diff.js':
             content=content.replace(b'const MAX_MODERN_FILE = 256 * 1024 * 1024;', b'const MAX_MODERN_FILE = 64 * 1024 * 1024;').replace(b'modern ? 12000000',b'modern ? 6000000').replace(b'const MAX_RENDER_PRIMITIVES = 1500000;',b'const MAX_RENDER_PRIMITIVES = 250000;')

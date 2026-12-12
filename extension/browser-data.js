@@ -138,6 +138,7 @@
     if (exact) {
       const ciExact = byLower.get(exact.toLowerCase());
       if (ciExact?.length === 1) return ciExact[0];
+      if (ciExact?.length > 1) return null;
     }
     const strippedRef = (normalizedRef || "").split("/").filter(seg => seg && seg !== "." && seg !== "..").join("/");
     for (const suffixTarget of [exact, strippedRef].filter(Boolean)) {
@@ -264,9 +265,15 @@
         if (listEntries) {
           const raw = await listEntries(repository, ref, directory);
           if (Array.isArray(raw) && raw.length <= 1000) {
-            entries = raw.filter(e => e && typeof e.path === "string" && safePath(e.path) &&
-              e.path.split("/").slice(0, -1).join("/") === directory &&
-              (e.type === "file" || e.type === "directory"));
+            const prefix = directory ? directory + "/" : "";
+            entries = [];
+            for (const entry of raw) {
+              if (!entry || !safePath(entry.path) || !entry.path.startsWith(prefix)) continue;
+              const [child, ...tail] = entry.path.slice(prefix.length).split("/");
+              if (!child || entry.type !== "directory" && (entry.type !== "file" || tail.length)) continue;
+              // The GitHub tree may collapse consecutive single-child directories.
+              entries.push({ path: prefix + child, type: entry.type });
+            }
           }
         } else if (listDirectory) {
           const raw = await listDirectory(repository, ref, directory);
@@ -283,29 +290,26 @@
       return entries;
     }
     async function resolveMissingChild(parentPath, rawName, expectedPath) {
+      if (expectedPath && listEntries) {
+        const segments = expectedPath.split("/");
+        let directories = [""];
+        for (const segment of segments.slice(0, -1)) {
+          const next = new Set();
+          for (const directory of directories) {
+            const entries = await fetchDirEntries(directory);
+            for (const entry of entries || []) {
+              if (entry.type === "directory" && entry.path.split("/").at(-1).toLowerCase() === segment.toLowerCase()) {
+                next.add(entry.path);
+              }
+            }
+          }
+          directories = [...next];
+          if (!directories.length) break;
+        }
+        for (const directory of directories) await fetchDirEntries(directory);
+      }
       const fromKnown = resolveSheetPath(parentPath, rawName, knownSchematics);
       if (fromKnown && fromKnown !== expectedPath) return fromKnown;
-      if (!listEntries && !listDirectory) return null;
-      const target = expectedPath || normalizeSheetRef(rawName);
-      if (target) {
-        const segments = target.split("/");
-        let currentDir = "";
-        let ok = true;
-        for (let i = 0; i < segments.length - 1; i++) {
-          const seg = segments[i];
-          const entries = await fetchDirEntries(currentDir);
-          if (!entries) { ok = false; break; }
-          const match = entries.find(e => e.type === "directory" && e.path.split("/").at(-1).toLowerCase() === seg.toLowerCase());
-          if (!match) { ok = false; break; }
-          currentDir = match.path;
-        }
-        if (ok) {
-          const entries = await fetchDirEntries(currentDir);
-          const leaf = segments.at(-1).toLowerCase();
-          const match = entries?.find(e => e.type === "file" && e.path.split("/").at(-1).toLowerCase() === leaf && schematicPattern.test(e.path));
-          if (match) return match.path;
-        }
-      }
       if (listEntries) {
         const parentDir = parentPath.includes("/") ? parentPath.slice(0, parentPath.lastIndexOf("/")) : "";
         const dirsToCheck = [parentDir, ...(parentDir ? [""] : [])];
@@ -325,7 +329,7 @@
     }
     function rawDescendants(path, content) {
       if (!rawSheetCache.has(path)) rawSheetCache.set(path, content === null || !schematicPattern.test(path) ? [] :
-        sheetFiles(content).map(rawName => ({ rawName, expected: childPath(path, rawName) })).filter(item => item.expected || normalizeSheetRef(item.rawName)));
+        sheetFiles(content).map(rawName => ({ rawName, expected: childPath(path, rawName) })).filter(item => item.expected));
       return rawSheetCache.get(path);
     }
     function descendants(path, content, pool = null) {
@@ -428,11 +432,8 @@
     while (queue.length) {
       const batch = [];
       for (const item of queue.splice(0)) {
-        let path = item.path;
-        if (!path && item.parent && item.rawName) {
-          path = await resolveMissingChild(item.parent, item.rawName, null);
-        }
-        if (!path || seen.has(path)) continue;
+        const path = item.path;
+        if (seen.has(path)) continue;
         if (seen.size >= PROJECT_MAX_FILES) throw new Error(`Schematic hierarchy exceeds ${PROJECT_MAX_FILES} files; open a smaller subproject.`);
         seen.add(path); batch.push({ ...item, path });
       }
@@ -442,6 +443,7 @@
         let content = cache.get(path);
         if (content === null && item.parent && item.rawName) {
           const recovered = await resolveMissingChild(item.parent, item.rawName, path);
+          if (recovered && seen.has(recovered) && cache.get(recovered) != null) continue;
           if (recovered && !seen.has(recovered)) {
             if (seen.size >= PROJECT_MAX_FILES) throw new Error(`Schematic hierarchy exceeds ${PROJECT_MAX_FILES} files; open a smaller subproject.`);
             seen.add(recovered);
@@ -455,8 +457,9 @@
         }
         files.push({ path, content });
         for (const child of rawDescendants(path, content)) {
-          const resolved = resolveSheetPath(path, child.rawName, knownSchematics) || child.expected;
-          if (resolved ? !seen.has(resolved) : true) queue.push({ path: resolved, parent: path, rawName: child.rawName });
+          // A partially discovered tree can contain an unrelated same-name sheet.
+          // Try the path saved by KiCad before attempting case or location recovery.
+          if (!seen.has(child.expected)) queue.push({ path: child.expected, parent: path, rawName: child.rawName });
         }
       }
     }

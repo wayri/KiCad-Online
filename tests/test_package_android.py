@@ -1,5 +1,7 @@
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
 import unittest
 import tempfile
 ROOT=Path(__file__).resolve().parents[1]
@@ -11,8 +13,27 @@ class AndroidPackageTests(unittest.TestCase):
         self.assertIn(b'const MAX_MODERN_FILE = 64 * 1024 * 1024;',assets['design-diff.js'])
         self.assertIn(b'modern ? 6000000',assets['design-diff.js'])
         self.assertIn(b'const MAX_RENDER_PRIMITIVES = 250000;',assets['design-diff.js'])
-        self.assertIn(b'pcbdoc)$/i.test(path) ? 64 : 8',assets['browser-data.js'])
         self.assertNotIn(b'? 256 : 8) * 1024 * 1024',assets['browser-data.js'])
+        browser_limits = subprocess.run(['node', '-e', '''
+            const source = require('node:fs').readFileSync(0, 'utf8');
+            const context = {};
+            require('node:vm').runInNewContext(source, context);
+            const { fileByteLimit } = context.KiCadBrowserData;
+            const files = process.argv.slice(1);
+            console.log(JSON.stringify(Object.fromEntries(
+                files.map(path => [path, fileByteLimit(path)]))));
+        ''', 'root.kicad_sch', 'carrier.kicad_pcb', 'main.SchDoc', 'main.PcbDoc',
+            'capture.dsn', 'capture.edf', 'allegro.alg', 'allegro.mcm', 'allegro.brd',
+            'waveform.csd', 'model.step'], input=assets['browser-data.js'],
+            capture_output=True, check=True)
+        mib = 1024 * 1024
+        self.assertEqual(json.loads(browser_limits.stdout), {
+            'root.kicad_sch': 64 * mib, 'carrier.kicad_pcb': 64 * mib,
+            'main.SchDoc': 64 * mib, 'main.PcbDoc': 64 * mib,
+            'capture.dsn': 64 * mib, 'capture.edf': 64 * mib,
+            'allegro.alg': 64 * mib, 'allegro.mcm': 64 * mib, 'allegro.brd': 64 * mib,
+            'waveform.csd': 64 * mib, 'model.step': 8 * mib,
+        })
     def test_source_archive_excludes_local_signing_material(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
