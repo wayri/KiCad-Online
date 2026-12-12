@@ -1,5 +1,7 @@
 # KiCad Online benchmark portfolio
 
+The current desktop comparison and the historical 90-trial portfolio use different workloads and browser versions. The separate [WebView 45-trial comparison](https://wayri.github.io/kicad-webview/docs/performance/#layout-comparison) and selected-net 3D figures use their own protocols.
+
 ## Latest 0.68.20 5-viewer Chrome 159 comparison
 
 [![KiCad Online v0.68.20 5-Viewer Chrome 159 Benchmark](images/0.68.20/benchmark-0.68.20-5viewer.svg)](images/0.68.20/benchmark-0.68.20-5viewer.svg)
@@ -26,13 +28,13 @@ Measured on 9 December 2026 using Chrome 159 (ANGLE D3D11, Intel Arc 140T on Win
 | KiCanvas | 160 ms | 5.9 ms | 15.5 ms | **5 ms** | 11.0 MiB |
 | KiCAD Prism | 161 ms | 8.4 ms | 57.0 ms | **5 ms** | 24.6 MiB |
 
----
+The Chrome 159 run reports specific trials. Marble uses cold trial t0. KERO uses warm trial t1 for timing and cold trial t0 for heap. Bold marks the lowest observed sample per board and metric, including ties. Wheel p95 summarizes events within the recorded trial. Sampled JavaScript heap excludes GPU and native allocations and can vary with garbage collection. The comparison used the 0.68.20 release candidate at commit c47b6f5. The subsequent release tag changed documentation and version metadata.
 
 ## Historical 0.50.4 90-trial portfolio
 
 The 0.50.4 run compared five browser rendering surfaces on six pinned public PCB files. Ninety trials were collected on 5 December 2026 using Chrome 158.0.8127.107, ANGLE D3D11 and an Intel Arc 140T on Windows. All boards used a 1280 × 760 viewport at DPR 1.
 
-## Layout benchmark matrix
+### Layout benchmark matrix
 
 Each cell shows median [min–max] across three trials in milliseconds. The green marker and bold values identify the lowest median for each board and metric, including ties.
 

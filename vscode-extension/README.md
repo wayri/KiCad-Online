@@ -30,9 +30,11 @@ Pan, zoom, flip the board, focus individual copper layers, enable **Pin / pad nu
 
 ![View and page setup with copper net names, pad numbers, and proportional UI scale](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/copper-net-names.jpg)
 
-## Performance Benchmarks (WebGL2 vs. KiCanvas)
+## Performance benchmarks
 
-![KiCad Online WebGL2 vs KiCanvas Pan, Zoom, Memory and Cross-Selection Benchmarks](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.20.8/benchmark-0.20.8-kicanvas.png)
+This comparison measures KiCad Online's browser Layout viewer on Chrome 159. KiCad Online recorded the lowest viewport-ready time on cold Marble at **2,547 ms**. HuaQiu recorded the lowest Marble wheel p95 at **9.9 ms** and final draw at **4 ms**. On warm KERO, KiCad Online recorded the lowest wheel p95 at **11.5 ms** and HuaQiu reached the viewport first at **85 ms**. VS Code host performance remains unmeasured by this comparison.
+
+[Benchmark chart](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.68.20/benchmark-0.68.20-5viewer.svg) · [Full results and trial conditions](https://github.com/wayri/KiCad-Online/blob/main/docs/BENCHMARKS.md)
 
 ## BoM Manager & Assembly
 

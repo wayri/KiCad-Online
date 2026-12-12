@@ -74,26 +74,35 @@ Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), A
 - **Bus & Subsheet Tracing on Dense Boards:** Search `DATA[0..7]`, `SPI{MOSI MISO SCK CS}`, `${VAR}` variables, or component properties and highlight entire buses or groups in one click.
 - **Assembly, Manufacturing & PrintView Packages:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, and export revision-pinned PrintView mechanical drawing packages (PDF/SVG/JSON) without modifying source CAD files.
 
-## Layout performance benchmarks (`v0.68.20` Chrome 159)
+## Layout performance benchmarks (Chrome 159, 9 December 2026)
 
-[![KiCad Online v0.68.20 5-Viewer Chrome 159 Benchmark](docs/images/0.68.20/benchmark-0.68.20-5viewer.svg)](docs/BENCHMARKS.md)
+[![Five-viewer PCB Layout benchmark on Marble and KERO](docs/images/0.68.20/benchmark-0.68.20-5viewer.svg)](docs/BENCHMARKS.md)
 
-Measured on Chrome 159 (`1280×760`, DPR 1, ANGLE D3D11, Intel Arc 140T WebGL2) across five browser PCB viewers on the pinned public **Berkeley Lab Marble** (42.02 MiB, ~205k primitives, cold trial 0) and **KERO Encoder** (0.69 MiB, warm trial 1 / cold heap trial 0) fixtures:
+KiCad Online recorded the lowest viewport-ready time on cold Marble at **2,547 ms**. HuaQiu recorded the lowest Marble wheel p95 at **9.9 ms** and final draw at **4 ms**. On warm KERO, KiCad Online recorded the lowest wheel p95 at **11.5 ms** and HuaQiu reached the viewport first at **85 ms**.
 
-| Board | Viewer | Viewport Ready | Wheel Median | Wheel p95 | Final Draw | JS Heap |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **Marble (42 MiB)** | **KiCad Online 0.68.20** | **2,547 ms** | **5.7 ms** | 11.9 ms | 6 ms | **240.1 MiB** |
-| **Marble (42 MiB)** | KiCAD Prism | 2,701 ms | 9.2 ms | 51.3 ms | 15 ms | 682.1 MiB |
-| **Marble (42 MiB)** | KiCad WebView (baseline) | 2,910 ms | 6.8 ms | 13.1 ms | 93 ms | 700.3 MiB |
-| **Marble (42 MiB)** | HuaQiu / ECAD Viewer | 7,987 ms | 5.9 ms | **9.9 ms** | **4 ms** | 928.5 MiB |
-| **Marble (42 MiB)** | KiCanvas | 9,370 ms | 7.2 ms | 19.4 ms | 5 ms | 840.4 MiB |
-| **KERO (0.69 MiB)** | **KiCad Online 0.68.20** | 136 ms | **5.4 ms** | **11.5 ms** | 8 ms | **4.3 MiB** |
-| **KERO (0.69 MiB)** | HuaQiu / ECAD Viewer | **85 ms** | 6.8 ms | 14.1 ms | 10 ms | 26.6 MiB |
-| **KERO (0.69 MiB)** | KiCad WebView (baseline) | 110 ms | 9.3 ms | 15.2 ms | 109 ms | 10.3 MiB |
-| **KERO (0.69 MiB)** | KiCanvas | 160 ms | 5.9 ms | 15.5 ms | **5 ms** | 11.0 MiB |
-| **KERO (0.69 MiB)** | KiCAD Prism | 161 ms | 8.4 ms | 57.0 ms | **5 ms** | 24.6 MiB |
+### Berkeley Lab Marble (42.02 MiB, ~205k primitives, cold trial t0)
 
-Bold values indicate the lowest observed figure per metric on each board. See the full [benchmark report](docs/BENCHMARKS.md) for measurement scope, the historical 90-trial 6-board portfolio, and selected-net 3D results. KiRI and ECAD Forge are listed for workflow comparison and have no timings in this run.
+| Viewer | Viewport ready | Wheel median | Wheel p95 | Final draw | Sampled JS heap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **KiCad Online 0.68.20** | **2,547 ms** | **5.7 ms** | 11.9 ms | 6 ms | **240.1 MiB** |
+| KiCAD Prism | 2,701 ms | 9.2 ms | 51.3 ms | 15 ms | 682.1 MiB |
+| KiCad WebView (baseline) | 2,910 ms | 6.8 ms | 13.1 ms | 93 ms | 700.3 MiB |
+| HuaQiu / ECAD Viewer | 7,987 ms | 5.9 ms | **9.9 ms** | **4 ms** | 928.5 MiB |
+| KiCanvas | 9,370 ms | 7.2 ms | 19.4 ms | 5 ms | 840.4 MiB |
+
+### KERO Encoder (0.69 MiB, warm trial t1 / cold heap t0)
+
+| Viewer | Viewport ready | Wheel median | Wheel p95 | Final draw | Sampled JS heap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **KiCad Online 0.68.20** | 136 ms | **5.4 ms** | **11.5 ms** | 8 ms | **4.3 MiB** |
+| HuaQiu / ECAD Viewer | **85 ms** | 6.8 ms | 14.1 ms | 10 ms | 26.6 MiB |
+| KiCad WebView (baseline) | 110 ms | 9.3 ms | 15.2 ms | 109 ms | 10.3 MiB |
+| KiCanvas | 160 ms | 5.9 ms | 15.5 ms | **5 ms** | 11.0 MiB |
+| KiCAD Prism | 161 ms | 8.4 ms | 57.0 ms | **5 ms** | 24.6 MiB |
+
+The Chrome 159 run reports specific trials. Marble uses cold trial t0. KERO uses warm trial t1 for timing and cold trial t0 for heap. Bold marks the lowest observed sample per board and metric, including ties. Wheel p95 summarizes events within the recorded trial. Sampled JavaScript heap excludes GPU and native allocations and can vary with garbage collection.
+
+[Benchmark method and historical six-board matrix](docs/BENCHMARKS.md#historical-0504-90-trial-portfolio) · [Product site benchmark](https://wayri.github.io/kicad-online/#benchmarks)
 
 ## Feature comparison
 
