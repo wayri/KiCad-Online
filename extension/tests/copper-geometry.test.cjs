@@ -24,7 +24,7 @@ test('3D dimming desaturates context, preserves vivid selected instances, and re
  instances.setColorAt(0,new THREE.Color(0x7733aa));instances.setColorAt(1,new THREE.Color(0x2288cc));
  const sourceColors=instances.instanceColor,sourceValues=Array.from(sourceColors.array),appearance=createSelectionAppearance(THREE,()=>[single,instances]);
  appearance.update(record=>record?.id==='chosen',true);
- assert.notEqual(single.material,material);assert.equal(single.material.color.getHex(),material.color.getHex());assert.equal(single.material.opacity,.24);assert.equal(single.material.transparent,true);
+ assert.notEqual(single.material,material);assert.equal(single.material.color.getHex(),material.color.getHex());assert.equal(single.material.opacity,.18);assert.equal(single.material.transparent,true);
  assert.equal(instances.material.color.getHex(),0xffffff);
  const baseChannels=material.color.toArray(),other=baseChannels.map((value,channel)=>value*sourceValues[3+channel]);
  const contextLuminance=(other[0]*.2126+other[1]*.7152+other[2]*.0722)*.24;
@@ -34,8 +34,8 @@ test('3D dimming desaturates context, preserves vivid selected instances, and re
  }
  const shader={fragmentShader:'#include <opaque_fragment>'};single.material.onBeforeCompile(shader);assert.match(shader.fragmentShader,/dot\(outgoingLight/);
  appearance.update(()=>false,true,{translucent:true});
- assert.equal(single.material.color.getHex(),material.color.getHex());assert.equal(single.material.opacity,.14);
- assert.equal(instances.material.color.getHex(),material.color.getHex());assert.equal(instances.material.opacity,.14);
+ assert.equal(single.material.color.getHex(),material.color.getHex());assert.equal(single.material.opacity,.12);
+ assert.equal(instances.material.color.getHex(),material.color.getHex());assert.equal(instances.material.opacity,.12);
  appearance.update(()=>false,false);
  assert.equal(single.material,material);assert.equal(instances.material,material);assert.equal(instances.instanceColor,sourceColors);assert.deepEqual(Array.from(sourceColors.array),sourceValues);
  appearance.dispose();geometry.dispose();material.dispose();

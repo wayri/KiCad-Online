@@ -9,6 +9,14 @@ const MAX_TREE_ENTRIES = 10000;
 const MAX_METADATA = 32 * MiB;
 const MAX_CONTENT = 96 * MiB;
 
+// Remote downloads retain their own limits when user-selected local imports grow.
+function sourceByteLimit(path) {
+  if (/\.(?:kicad_pcb|pcbdoc)$/i.test(path)) return 64 * MiB;
+  if (/\.schdoc$/i.test(path)) return 16 * MiB;
+  if (/\.(?:kicad_sch|sch|lib)$/i.test(path)) return 8 * MiB;
+  return 32 * MiB;
+}
+
 function parse(value, kind) {
   if (kind !== 'bitbucket' && kind !== 'gitea') return null;
   if (typeof value !== 'string' || value.length > 2048) return null;
@@ -109,7 +117,7 @@ async function load(source, {
   let declaredBytes = 0;
   function select(path, size) {
     if (!local.pathOK(path)) throw Error('The forge returned an invalid repository path.');
-    const limit = local.textFile(path) ? local.textFileByteLimit(path)
+    const limit = local.textFile(path) ? sourceByteLimit(path)
       : /\.(step|stp|wrl|vrml|glb|pdf)$/i.test(path) ? 32 * MiB : 0;
     if (!limit) return;
     if (selected.has(path)) throw Error('The forge returned a duplicate source path.');

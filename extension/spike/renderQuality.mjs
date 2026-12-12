@@ -55,7 +55,9 @@ export function boardClipRange(distance, radius, orthographic = false) {
   const near = margin > r * 0.08
     ? Math.max(.005, d / 20, margin * .9)
     : Math.max(.005, Math.min(d / 120, margin > 0 ? margin * .5 : d / 120), far / 1800);
-  return { near, far };
+  // At extreme zoom, the precision floor can exceed the target distance on a
+  // large board. Keep the target inside the perspective frustum.
+  return { near: Math.min(near, d * .5), far };
 }
 
 // Neutral studio lighting is paired about the board plane, so turning a PCB

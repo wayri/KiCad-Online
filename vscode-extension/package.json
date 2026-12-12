@@ -2,7 +2,7 @@
   "name": "kicad-visual-review",
   "displayName": "KiCad Online",
   "description": "View KiCad schematics and PCBs, inspect nets and assembly fields, and resolve Git conflicts visually.",
-  "version": "0.68.21",
+  "version": "0.68.22",
   "publisher": "wayri",
   "license": "MPL-2.0",
   "engines": {

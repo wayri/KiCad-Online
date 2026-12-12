@@ -16,9 +16,14 @@ const [{LineSegments2},{LineSegmentsGeometry},{LineMaterial}]=await Promise.all(
  ['LineSegments2','LineSegmentsGeometry','LineMaterial'].map(name=>import(new URL('../examples/jsm/lines/'+name+'.js',location))));
 function setup(pickables,netState={active:false,warnings:[]},selectionDim=true){
  const source=readFileSync(new URL('../extension/spike/board3d.js',import.meta.url),'utf8'),start=source.indexOf('  const selectionGeometry=createSelectionGeometry('),end=source.indexOf('  function clearSelection()',start);
- assert.ok(start>=0&&end>start,'Exercise the production main-scene selection integration.');const code=source.slice(start,end),scene=new THREE.Scene(),appearance=[];for(const object of pickables)if(!object.parent)scene.add(object);let redraws=0;
- const ui=Function('explode','THREE','initialDark','scene','document','stage','selectionMatcher','selectionNetNames','layerThreeColor','board','pickables','invalidate','selectionAppearance','selectionDim','netInspection','fullNet3D','netInspectionHelp','hint','createSelectionGeometry','graphicsHealth','createFootprintFocus','world','terminalSurfaceZ','LineSegments2','LineSegmentsGeometry','LineMaterial','layerInspection','loadedModelIndexes','objectVisibility','const mechanical=false;let selectionPartFocus=false;'+code+';return {setSelection,selectionGeometry,selectionNotice};')(createExplodeView(THREE,{layers:[]}),THREE,true,scene,{createElement:()=>({style:{}})},{append(){}},selectionMatcher,selectionNetNames,()=>0xfa6f68,{nets:{},pads:[],components:[],drawings:[]},pickables,()=>redraws++,{update(matches,enabled,options){appearance.push({matches,enabled,options});}},selectionDim,{group:new THREE.Group(),update(){return netState;}},true,{},{},createSelectionGeometry,createGraphicsHealth({NO_ERROR:0,getError:()=>0}),createFootprintFocus,point=>point,()=>0,LineSegments2,LineSegmentsGeometry,LineMaterial,{partsVisible:()=>true,visible:()=>true},new Set(),{visible:()=>true});
- return {...ui,scene,appearance,redraws:()=>redraws};
+ const statusStart=source.indexOf('  let lastSelectionHint'),statusEnd=source.indexOf('  function setStatusHidden(',statusStart);
+ assert.ok(start>=0&&end>start,'Exercise the production main-scene selection integration.');
+ assert.ok(statusStart>=0&&statusEnd>statusStart,'Exercise the production status updater.');
+ const code=source.slice(statusStart,statusEnd)+source.slice(start,end);
+ const scene=new THREE.Scene(),appearance=[],hintText={},defaultHintText='Default 3D controls';
+ for(const object of pickables)if(!object.parent)scene.add(object);let redraws=0;
+ const ui=Function('explode','THREE','initialDark','scene','document','stage','selectionMatcher','selectionNetNames','layerThreeColor','board','pickables','invalidate','selectionAppearance','selectionDim','netInspection','fullNet3D','netInspectionHelp','hint','createSelectionGeometry','graphicsHealth','createFootprintFocus','world','terminalSurfaceZ','LineSegments2','LineSegmentsGeometry','LineMaterial','layerInspection','loadedModelIndexes','objectVisibility','hintText','defaultHintText','const mechanical=false;let selectionPartFocus=false;'+code+';return {setSelection,selectionGeometry,selectionNotice};')(createExplodeView(THREE,{layers:[]}),THREE,true,scene,{createElement:()=>({style:{}})},{append(){}},selectionMatcher,selectionNetNames,()=>0xfa6f68,{nets:{},pads:[],components:[],drawings:[]},pickables,()=>redraws++,{update(matches,enabled,options){appearance.push({matches,enabled,options});}},selectionDim,{group:new THREE.Group(),update(){return netState;}},true,{},{},createSelectionGeometry,createGraphicsHealth({NO_ERROR:0,getError:()=>0}),createFootprintFocus,point=>point,()=>0,LineSegments2,LineSegmentsGeometry,LineMaterial,{partsVisible:()=>true,visible:()=>true},new Set(),{visible:()=>true},hintText,defaultHintText);
+ return {...ui,scene,appearance,hintText,defaultHintText,redraws:()=>redraws};
 }
 
 test('main component cross-selection highlights body and pads with exact source meshes, clears and redraws',()=>{
@@ -29,7 +34,8 @@ test('main component cross-selection highlights body and pads with exact source 
  const overlays=ui.selectionGeometry.group.children;assert.equal(overlays.length,2);assert.ok(overlays.every(object=>object.isMesh&&!object.isLineSegments));assert.equal(overlays[0].geometry,body.geometry);assert.equal(overlays[1].geometry,pad.geometry);assert.equal(overlays[0].geometry.attributes.position,body.geometry.attributes.position);assert.deepEqual(overlays[0].matrix.elements,body.matrixWorld.elements);assert.deepEqual(overlays[1].matrix.elements,pad.matrixWorld.elements);assert.equal(overlays[0].material.depthTest,true);assert.equal(overlays[0].material.depthWrite,false);
  assert.equal(ui.appearance.at(-1).enabled,true,'part focus is independent of the disabled net X-ray');
  assert.deepEqual(ui.appearance.at(-1).options,{netContext:false,partFocus:true});
- ui.setSelection({});assert.equal(ui.selectionGeometry.group.children.length,0);assert.equal(ui.selectionGeometry.group.visible,false);assert.equal(ui.redraws(),2);assert.equal(ui.appearance.at(-1).enabled,false);ui.selectionGeometry.dispose();body.geometry.dispose();pad.geometry.dispose();other.geometry.dispose();
+ assert.equal(ui.hintText.textContent,'Selected · U1');
+ ui.setSelection({});assert.equal(ui.selectionGeometry.group.children.length,0);assert.equal(ui.selectionGeometry.group.visible,false);assert.equal(ui.redraws(),2);assert.equal(ui.appearance.at(-1).enabled,false);assert.equal(ui.hintText.textContent,ui.defaultHintText);ui.selectionGeometry.dispose();body.geometry.dispose();pad.geometry.dispose();other.geometry.dispose();
 });
 
 test('main pin cross-selection uses the selected instance exact geometry and saved world transform',()=>{
@@ -45,7 +51,7 @@ test('main selection budget is visibly disclosed and clearing removes the warnin
 });
 
 test('main full-net inspection retains its own internal copper overlay and translucent context',()=>{
- const state={active:true,nets:['VCC'],tracks:2,pads:1,vias:1,platedPads:0,fills:1,boundaries:0,omitted:0,sourceLimited:false,warnings:[]},ui=setup([],state),result=ui.setSelection({netNames:['VCC']});assert.equal(result.fullNet3D,true);assert.equal(result.highlighted,5);assert.equal(ui.selectionGeometry.group.children.length,0);assert.deepEqual(ui.appearance.at(-1).options,{translucent:true});assert.equal(ui.appearance.at(-1).enabled,true);ui.selectionGeometry.dispose();
+ const state={active:true,nets:['VCC'],tracks:2,pads:1,vias:1,platedPads:0,fills:1,boundaries:0,omitted:0,sourceLimited:false,warnings:[]},ui=setup([],state),result=ui.setSelection({netNames:['VCC']});assert.equal(result.fullNet3D,true);assert.equal(result.highlighted,5);assert.equal(ui.hintText.textContent,'Net · VCC · 2 tracks · 1 vias');assert.equal(ui.selectionGeometry.group.children.length,0);assert.deepEqual(ui.appearance.at(-1).options,{translucent:true});assert.equal(ui.appearance.at(-1).enabled,true);ui.selectionGeometry.dispose();
 });
 
 test('source-only net selection tints exact instances by layer and restores ordinary part highlighting',()=>{

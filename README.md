@@ -44,14 +44,14 @@ Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), A
 - [KiCad WebView](https://github.com/wayri/kicad-webview) provides a JavaScript SDK and standalone HTML export for publishing interactive designs on a website.
 - The [KiCad viewer guide](https://wayri.github.io/kicad-viewer/) explains both workflows.
 
-## Install (`v0.68.21`)
+## Install (`v0.68.22`)
 
 | Platform | Install | Notes |
 | --- | --- | --- |
-| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.21`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.21) also available |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.22`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.22) also available |
 | **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
-| **Android & Safari** | [GitHub Releases (`v0.68.20`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.20) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+| **Android & Safari** | [GitHub Releases (`v0.68.22`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.22) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
 
 ## Key Capabilities
 

@@ -131,32 +131,43 @@ test('dashboard Help closes on Escape, outside clicks, and activation',async()=>
  assert.equal(help.open,false);
 });
 
-test('Drive and Bitbucket imports ask for exact API access and use the local snapshot handoff',async()=>{
- const parked=[],grants=[],messages=[],routes=[];
+test('API-free Drive and public Bitbucket imports request exact origins and hand off snapshots',async()=>{
+ const parked=[],grants=[],messages=[],routes=[],imports=[];
+ const driveUrl='https://drive.google.com/drive/folders/folder';
+ const cloud=require('../cloud-import.js'),driveEntries=[{path:'main.kicad_sch'}];
+ const driveResult={project:{name:'Drive project'}},bitbucketResult={project:{name:'Bitbucket project'}};
  const f=fixture({globals:{
-  KiCadDriveSnapshot:require('../drive-snapshot.js'),KiCadGitSnapshot:require('../git-snapshot.js'),KiCadLocalImport:{},
+  KiCadGitSnapshot:require('../git-snapshot.js'),
+  KiCadCloudImport:{fetchCloudEntries:async(url,{requestPermission})=>{
+   assert.equal(url,driveUrl);
+   await requestPermission([cloud.resolveCloudUrl(url).origin]);
+   return {entries:driveEntries,stripFolder:false};
+  }},
+  KiCadLocalImport:{readFiles:async(entries,options)=>{imports.push([entries,options.stripFolder]);return driveResult;}},
   KiCadLocalHandoff:{save:async payload=>{parked.push(payload);return 'safe-token';}},
-  KiCadChunkedReplies:{send:async(_runtime,request)=>{messages.push(request);return {ok:true,result:{project:{name:'snapshot'}}};}},
+  KiCadChunkedReplies:{send:async(_runtime,request)=>{messages.push(request);return {ok:true,result:bitbucketResult};}},
   location:{assign:url=>routes.push(url)},chrome:{runtime:{sendMessage:async()=>({ok:true,result:{networkEnabled:true,entries:[]}})},
-   permissions:{request:async value=>{grants.push(value);return true;}}}
+   permissions:{request:async value=>{grants.push([...value.origins]);return true;}}}
  }});
  await tick();
- f.get('searchProjects').value='https://drive.google.com/drive/folders/folder';
- f.get('searchProjects').oninput();
- assert.equal(f.get('driveSettings').hidden,false);
- f.get('driveApiKey').value='synthetic-drive-api-key';
- await f.get('openProject').onsubmit({preventDefault(){}});
- assert.equal(grants[0].origins[0],'https://www.googleapis.com/*');
- assert.equal(messages[0].sourceKind,'drive');
- assert.equal(messages[0].driveKey,'synthetic-drive-api-key');
- assert.equal(f.get('driveApiKey').value,'');
- assert.equal(JSON.stringify(parked).includes('synthetic-drive-api-key'),false);
- assert.equal(routes[0],'local-viewer.html?handoff=safe-token');
- f.get('searchProjects').value='https://bitbucket.org/example/board';
+ f.get('searchProjects').value=driveUrl;
  f.get('searchProjects').oninput();
  assert.equal(f.get('driveSettings').hidden,true);
  await f.get('openProject').onsubmit({preventDefault(){}});
- assert.equal(grants[1].origins[0],'https://api.bitbucket.org/*');
- assert.equal(messages[1].sourceKind,'bitbucket');
- assert.equal('driveKey' in messages[1],false);
+ assert.deepEqual(grants,[['https://drive.google.com/*']]);
+ assert.deepEqual(imports,[[driveEntries,false]]);
+ assert.deepEqual(messages,[]);
+ assert.deepEqual(parked,[driveResult]);
+ assert.equal(routes[0],'local-viewer.html?handoff=safe-token');
+
+ const bitbucketUrl='https://bitbucket.org/example/board';
+ f.get('searchProjects').value=bitbucketUrl;
+ f.get('searchProjects').oninput();
+ await f.get('openProject').onsubmit({preventDefault(){}});
+ assert.deepEqual(grants[1],['https://api.bitbucket.org/*']);
+ assert.equal(messages[0].sourceKind,'bitbucket');
+ assert.equal(messages[0].url,bitbucketUrl);
+ assert.equal('driveKey' in messages[0],false);
+ assert.deepEqual(parked,[driveResult,bitbucketResult]);
+ assert.equal(routes[1],'local-viewer.html?handoff=safe-token');
 });

@@ -27,10 +27,10 @@ test('selection restore retains collapsed substrate opacity and depth writes',{s
  const originals=[new THREE.MeshPhysicalMaterial(),new THREE.MeshStandardMaterial()],mesh=new THREE.Mesh(undefined,originals);
  const appearance=createSelectionAppearance(THREE,()=>[mesh]);
  for(const translucent of [false,true]){
-  appearance.update(()=>false,true,{translucent});updateSubstrateMaterials(originals,mesh.material,true,.12);
-  assert.ok(mesh.material.every(m=>m.opacity===.12));appearance.restore();assert.ok(originals.every(m=>m.opacity===.12&&m.transparent&&!m.depthWrite));
+  appearance.update(()=>false,true,{translucent});updateSubstrateMaterials(originals,mesh.material,true,.10);
+  assert.ok(mesh.material.every(m=>m.opacity===.10));appearance.restore();assert.ok(originals.every(m=>m.opacity===.10&&m.transparent&&!m.depthWrite));
   appearance.update(()=>false,true,{translucent});updateSubstrateMaterials(originals,mesh.material,false,1);
-  assert.ok(mesh.material.every(m=>m.opacity===(translucent?.14:.24)));appearance.restore();
+  assert.ok(mesh.material.every(m=>m.opacity===(translucent?.12:.18)));appearance.restore();
   assert.equal(mesh.material,originals);assert.ok(originals.every(m=>m.opacity===1&&!m.transparent&&m.depthWrite));
  }
  mesh.geometry.dispose();for(const m of originals)m.dispose();

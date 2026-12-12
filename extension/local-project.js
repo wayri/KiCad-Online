@@ -10,14 +10,35 @@ const binaryAnalysisFile=p=>typeof p==='string'&&/\.(raw|qraw|fft|qsch|asc)$/i.t
 const modelFile=p=>typeof p==='string'&&/\.(step|stp|wrl|vrml|glb)$/i.test(p);
 const projectAsset=p=>modelFile(p)||pdfFile(p)||binaryAnalysisFile(p);
 const pdfFile=p=>typeof p==='string'&&/\.pdf$/i.test(p);
+const PDF_BYTE_LIMIT=32*1024*1024,ASSET_BYTE_LIMIT=128*1024*1024,DISK_FILE_BYTE_LIMIT=256*1024*1024;
 // Match drawing parser budgets in UTF-8 bytes; allow large KiCad, Altium & OrCAD/Allegro designs.
 const textFileByteLimit=p=>(/\.(?:kicad_pcb|pcbdoc|brd|alg|mcm)$/i.test(p)?256:/\.(?:schdoc|dsn|edf|kicad_sch|sch|lib)$/i.test(p)?64:128)*1024*1024;
 function validate(value){
  if(!value||!Array.isArray(value.files)||value.files.length>5000||!Array.isArray(value.assets||[])||(value.assets||[]).length>5000)throw Error('Invalid local project.');
- const disk=Boolean(value.diskBacked),temporary=Boolean(value.temporary);if(temporary&&(!disk||!Number.isSafeInteger(value.expiresAt)||value.expiresAt<=Date.now()))throw Error('Temporary project expired. Download it again.');const diskEntry=f=>pathOK(f.path)&&new RegExp('^/assets/viewer/'+(temporary?'temporary-downloads':'downloaded')+'/[a-f0-9]{32}/[0-9]{1,4}$').test(f.diskPath)&&Number.isSafeInteger(f.size)&&f.size>=0&&f.size<=512*1024*1024;
+ const disk=Boolean(value.diskBacked),temporary=Boolean(value.temporary);if(temporary&&(!disk||!Number.isSafeInteger(value.expiresAt)||value.expiresAt<=Date.now()))throw Error('Temporary project expired. Download it again.');const diskEntry=f=>pathOK(f.path)&&new RegExp('^/assets/viewer/'+(temporary?'temporary-downloads':'downloaded')+'/[a-f0-9]{32}/[0-9]{1,4}$').test(f.diskPath)&&Number.isSafeInteger(f.size)&&f.size>=0&&f.size<=DISK_FILE_BYTE_LIMIT;
  const names=new Set();let total=0;
  const files=value.files.filter(f=>!/(?:^|\/)\.kicad-review\.json$/i.test(f.path)).map(f=>{if(disk){if(!diskEntry(f)||!textFile(f.path)||names.has(f.path))throw Error('Invalid disk project file.');names.add(f.path);total+=f.size;return{path:f.path,size:f.size,diskPath:f.diskPath};}if(!pathOK(f.path)||!textFile(f.path)||names.has(f.path)||typeof f.content!=='string')throw Error('Invalid or duplicate project file.');const limit=textFileByteLimit(f.path);if(f.content.length>limit)throw Error('Project file exceeds '+limit/(1024*1024)+' MiB: '+f.path);const bytes=new TextEncoder().encode(f.content).length;if(bytes>limit)throw Error('Project file exceeds '+limit/(1024*1024)+' MiB: '+f.path);names.add(f.path);total+=bytes;return{path:f.path,content:f.content};});
- const assets=(value.assets||[]).map(f=>{if(disk){if(!diskEntry(f)||!projectAsset(f.path)||names.has(f.path))throw Error('Invalid disk model.');if(pdfFile(f.path)&&f.size>128*1024*1024)throw Error('PDF exceeds 128 MiB.');names.add(f.path);total+=f.size;return{path:f.path,size:f.size,diskPath:f.diskPath};}if(!pathOK(f.path)||!projectAsset(f.path)||names.has(f.path)||typeof f.base64!=='string'||f.base64.length>175*1024*1024||! /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(f.base64))throw Error('Invalid model asset.');const bytes=f.base64.length*3/4-(f.base64.endsWith('==')?2:f.base64.endsWith('=')?1:0);if(pdfFile(f.path)&&bytes>128*1024*1024)throw Error('PDF exceeds 128 MiB.');names.add(f.path);total+=bytes;return{path:f.path,base64:f.base64,...(pdfFile(f.path)?{encoding:'base64'}:{})};});
+ const assets=(value.assets||[]).map(f=>{
+  if(!pathOK(f.path)||!projectAsset(f.path)||names.has(f.path))throw Error(disk?'Invalid disk model.':'Invalid model asset.');
+  const pdf=pdfFile(f.path);
+  let size,asset;
+  if(disk){
+   if(!diskEntry(f))throw Error('Invalid disk model.');
+   size=f.size;asset={path:f.path,size,diskPath:f.diskPath};
+  }else{
+   const {base64}=f,limit=pdf?PDF_BYTE_LIMIT:ASSET_BYTE_LIMIT;
+   if(typeof base64!=='string')throw Error('Invalid model asset.');
+   if(base64.length>4*Math.ceil(limit/3))throw Error(pdf?'PDF exceeds 32 MiB.':'Invalid model asset.');
+   const padding=base64.endsWith('==')?2:base64.endsWith('=')?1:0;
+   size=base64.length*3/4-padding;
+   if(size>limit)throw Error(pdf?'PDF exceeds 32 MiB.':'Invalid model asset.');
+   if(base64.length%4||/[^A-Za-z0-9+/]/.test(base64.slice(0,base64.length-padding)))throw Error('Invalid model asset.');
+   asset={path:f.path,base64,...(pdf?{encoding:'base64'}:{})};
+  }
+  if(pdf&&size>PDF_BYTE_LIMIT)throw Error('PDF exceeds 32 MiB.');
+  names.add(f.path);total+=size;
+  return asset;
+ });
  if(total>(disk?1024:512)*1024*1024||!(assets.some(f=>pdfFile(f.path)||binaryAnalysisFile(f.path))||files.some(f=>drawing(f.path)||/(?:\.kicad_pro|\.pro|\.prjpcb|\.opj)$/i.test(f.path)||analysisFile(f.path)||fabricationFile(f.path))))throw Error(disk?'Downloaded project exceeds 1 GiB or has no supported drawings or analysis reports.':'Choose a KiCad, Altium, OrCAD/Allegro, or PSpice project/drawing (maximum 512 MiB).');
  let repositoryTree;if(value.repositoryTree){const tree=value.repositoryTree;if(!Array.isArray(tree.entries)||tree.entries.length>10000)throw Error('Invalid repository tree.');const seen=new Set();repositoryTree={truncated:Boolean(tree.truncated),entries:tree.entries.map(entry=>{if(!pathOK(entry.path)||!['blob','tree','commit'].includes(entry.type)||seen.has(entry.path))throw Error('Invalid repository tree entry.');seen.add(entry.path);return{path:entry.path,type:entry.type};})};}
  let github;if(value.github){if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.github.repository||'')||value.github.repository.split('/').some(p=>p==='.'||p==='..')||!/^[a-f0-9]{40}$/.test(value.github.sha||''))throw Error('Invalid GitHub project revision.');github={repository:value.github.repository,sha:value.github.sha,...(value.github.transport==='website-session'?{transport:'website-session'}:{})};}
@@ -113,10 +134,10 @@ function transport(project,storage,options={}){
     }
     return message.previewOnly===true?previewSource(message.file):readSource(message.file);
    }
-   case 'project':return root.KiCadBrowserData.loadProject(scope,ref,message.file,async(_,__,file)=>{if(source.has(file))return(await readSource(file)).content;const lower=String(file).toLowerCase(),match=[...source.keys()].find(k=>k.toLowerCase()===lower);return match?(await readSource(match)).content:null;},async(_,__,dir)=>project.files.filter(f=>/(?:\.kicad_sch|\.sch|\.schdoc|\.dsn|\.edf)$/i.test(f.path)&&f.path.split('/').slice(0,-1).join('/')===dir).map(f=>f.path),project.remote?.provider||'github',async()=>project.files.filter(f=>/(?:\.kicad_sch|\.sch|\.schdoc|\.dsn|\.edf)$/i.test(f.path)).map(f=>f.path));
+   case 'project':return root.KiCadBrowserData.loadProject(scope,ref,message.file,async(_,__,file)=>source.has(file)?(await readSource(file)).content:null,async(_,__,dir)=>project.files.filter(f=>/(?:\.kicad_sch|\.sch|\.schdoc|\.dsn|\.edf)$/i.test(f.path)&&f.path.split('/').slice(0,-1).join('/')===dir).map(f=>f.path),project.remote?.provider||'github',async()=>project.files.filter(f=>/(?:\.kicad_sch|\.sch|\.schdoc|\.dsn|\.edf)$/i.test(f.path)).map(f=>f.path));
    case 'drawing-files':return{files:project.files.filter(f=>drawing(f.path)).map(f=>f.path),warnings:[]};
    case 'project-search-files':if(project.diskBacked&&project.files.reduce((n,f)=>n+f.size,0)>512*1024*1024)throw Error('Whole-project search exceeds the active 512 MiB memory budget. Search the current drawing instead.');return{files:await Promise.all(project.files.filter(f=>drawing(f.path)).map(f=>readSource(f.path))),settings:await Promise.all(project.files.filter(f=>/(?:\.kicad_pro|\.pro)$/i.test(f.path)).map(f=>readSource(f.path))),warnings:[],snapshotRef:ref,totalDrawings:project.files.filter(f=>drawing(f.path)).length};
-   case 'pdf-file':case 'repo-asset':if(!pathOK(message.file)||!assets.has(message.file)||!(message.type==='pdf-file'?pdfFile(message.file):modelFile(message.file)))throw Error(message.type==='pdf-file'?'PDF is not in the imported folder.':'Model is not in the imported folder.');{const entry=assets.get(message.file);if(!entry.diskPath)return entry;if(pdfFile(entry.path)&&entry.size>32*1024*1024)throw Error('PDF exceeds 32 MiB.');const response=await root.fetch(entry.diskPath);if(!response.ok)throw Error('Downloaded asset unavailable.');const bytes=new Uint8Array(await response.arrayBuffer());if(pdfFile(entry.path)&&bytes.length>32*1024*1024)throw Error('PDF exceeds 32 MiB.');let text='';for(let i=0;i<bytes.length;i+=32768)text+=String.fromCharCode(...bytes.subarray(i,i+32768));return{path:entry.path,base64:root.btoa(text),...(pdfFile(entry.path)?{encoding:'base64'}:{})};}
+   case 'pdf-file':case 'repo-asset':if(!pathOK(message.file)||!assets.has(message.file)||!(message.type==='pdf-file'?pdfFile(message.file):modelFile(message.file)))throw Error(message.type==='pdf-file'?'PDF is not in the imported folder.':'Model is not in the imported folder.');{const entry=assets.get(message.file);if(!entry.diskPath)return entry;if(pdfFile(entry.path)&&entry.size>PDF_BYTE_LIMIT)throw Error('PDF exceeds 32 MiB.');const response=await root.fetch(entry.diskPath);if(!response.ok)throw Error('Downloaded asset unavailable.');const bytes=new Uint8Array(await response.arrayBuffer());if(pdfFile(entry.path)&&bytes.length>PDF_BYTE_LIMIT)throw Error('PDF exceeds 32 MiB.');let text='';for(let i=0;i<bytes.length;i+=32768)text+=String.fromCharCode(...bytes.subarray(i,i+32768));return{path:entry.path,base64:root.btoa(text),...(pdfFile(entry.path)?{encoding:'base64'}:{})};}
    case 'repo-model-index':return{paths:[...assets.keys()].filter(modelFile)};
    case 'rule-report':return readSource(message.reportPath);
    case 'github-auth-status':case 'github-device-status':return{configured:false,pending:false};
@@ -138,5 +159,5 @@ function transport(project,storage,options={}){
  };
  return{scope,ref,send:async m=>{try{return{ok:true,result:await dispatch(m)};}catch(e){return{ok:false,error:e.message};}}};
 }
-root.KiCadLocalProject=root.KiCadAndroidLocal={validate,transport,pathOK,analysisFile,binaryAnalysisFile,fabricationFile,pdfFile,textFile,drawing,textFileByteLimit};if(typeof module==='object'&&module.exports)module.exports=root.KiCadAndroidLocal;
+root.KiCadLocalProject=root.KiCadAndroidLocal={validate,transport,pathOK,analysisFile,binaryAnalysisFile,fabricationFile,pdfFile,textFile,drawing,textFileByteLimit,PDF_BYTE_LIMIT,ASSET_BYTE_LIMIT};if(typeof module==='object'&&module.exports)module.exports=root.KiCadAndroidLocal;
 })(globalThis);

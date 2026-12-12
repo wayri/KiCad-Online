@@ -45,7 +45,7 @@ test('net context preserves matching via gold and fades only the other instances
   const shader = compile(displayed);
   assert.match(shader.fragmentShader, /saved copper depth hook/);
   assert.match(shader.vertexShader, /vNetContext = instanceColor\.r < 0\.0/);
-  assert.match(shader.fragmentShader, /if \(vNetContext > 0\.5\) \{\s*outgoingLight = vec3\(dot\(outgoingLight,[^;]+;\s*diffuseColor\.a \*= 0\.24;/);
+  assert.match(shader.fragmentShader, /if \(vNetContext > 0\.5\) \{\s*float ctxLuma = min\(dot\(outgoingLight,[^;]+;\s*outgoingLight = vec3\(ctxLuma\);\s*diffuseColor\.a \*= 0\.16;\s*\}/);
   appearance.update(record => record?.net === 'VCC', true, {netContext:true});
   assert.equal(mesh.instanceColor, indices);
   assert.deepEqual([...indices.array], [-2,1,1, 0,.25,1]);
@@ -54,7 +54,7 @@ test('net context preserves matching via gold and fades only the other instances
   appearance.update(() => false, true, {translucent:true});
   assert.equal(disposed, 1);
   assert.equal(mesh.instanceColor, colors);
-  assert.equal(mesh.material.opacity, .14);
+  assert.equal(mesh.material.opacity, .12);
   appearance.restore();
   assert.equal(mesh.material, material);
   assert.equal(mesh.customDepthMaterial, depth);
@@ -82,7 +82,7 @@ test('a connected textured model and board structures remain gray context while 
     assert.notEqual(material, source);
     assert.equal(material.map, texture);
     assert.equal(material.transparent, true);
-    assert.equal(material.opacity, .24);
+    assert.equal(material.opacity, .18);
     assert.equal(material.depthWrite, false);
     const {fragmentShader} = compile(material);
     assert.ok(fragmentShader.indexOf('#include <map_fragment>') < fragmentShader.indexOf('dot(outgoingLight'));
@@ -162,7 +162,7 @@ test('footprint focus keeps context opaque and attenuates only unrelated shaded 
     }
     appearance.update(() => false,true,{translucent:true});
     assert.equal(substrate.material.transparent,true);
-    assert.equal(substrate.material.opacity,.14);
+    assert.equal(substrate.material.opacity,.12);
     appearance.update(selectionMatcher({references:['U2']}),true,{partFocus:true});
     assert.equal(model.material.transparent,false);
     assert.ok(pads.instanceColor.array[0]<0);

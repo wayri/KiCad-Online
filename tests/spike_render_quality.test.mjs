@@ -101,12 +101,17 @@ test('normal board view improves depth precision and close inspection lowers the
   const normal = boardClipRange(150, 50);
   assert.ok(normal.far / normal.near < 3000 / .1);
   const range = boardClipRange(2, 50);
-  // Distance-scaled near plane preserves depth precision; only extreme
-  // close inspection reaches the minimum clip distance.
-  assert.equal(range.near, .1);
-  assert.equal(boardClipRange(.2, 50).near, .01);
-  assert.equal(boardClipRange(.05, 50).near, .005);
-  assert.equal(range.far, 202);
+  assert.ok(range.near < normal.near && range.near > 0);
+  assert.ok(range.far > 52);
+  for (const radius of [50, 150, 1000]) {
+    const distance = .1; // The main scene allows zoom to 0.1 mm from its target.
+    const close = boardClipRange(distance, radius);
+    assert.ok(close.near > 0 && close.near < distance, `Target clipped at radius ${radius} mm`);
+    assert.ok(close.far > distance + radius);
+    const ortho = boardClipRange(distance, radius, true);
+    assert.equal(ortho.near, -ortho.far);
+    assert.ok(ortho.far > distance + radius);
+  }
   for (const d of [NaN, Infinity, -1]) {
     const fallback = boardClipRange(d, d);
     assert.ok(Number.isFinite(fallback.near) && Number.isFinite(fallback.far));

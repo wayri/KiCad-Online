@@ -48,7 +48,7 @@ async function readFiles(entries,{stripFolder=false}={}){
   const isOptionalAsset=/\.(step|stp|wrl|vrml|glb|pdf)$/i.test(path);
   // Keep every selected filename in the tree without reading unsupported bytes.
   if(!isBoard&&!isAltium&&!isOrCad&&!binaryAnalysis&&!local.textFile(path)&&!isOptionalAsset){ignored++;continue;}
-  const perFileLimit=isBoard?256*1024*1024:isAltium?(altium.isAltiumBoard(path)?256*1024*1024:64*1024*1024):isOrCad?(orcad.isAllegroBoardPath(path)?256*1024*1024:64*1024*1024):(local.textFile(path)?local.textFileByteLimit(path):128*1024*1024);
+  const perFileLimit=local.pdfFile(path)?local.PDF_BYTE_LIMIT:isBoard?256*1024*1024:isAltium?(altium.isAltiumBoard(path)?256*1024*1024:64*1024*1024):isOrCad?(orcad.isAllegroBoardPath(path)?256*1024*1024:64*1024*1024):(local.textFile(path)?local.textFileByteLimit(path):local.ASSET_BYTE_LIMIT);
   if(!Number.isSafeInteger(file.size)||file.size<0)throw Error('Invalid file size: '+path);
   if(file.size>perFileLimit||total+file.size>MAX){
    // Never abort an entire KiCad/Altium/Allegro folder because of a giant optional STEP/PDF asset.

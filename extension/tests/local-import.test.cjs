@@ -46,8 +46,11 @@ test('real file selection imports a PCB above32MiB using its format budget and l
  assert.equal(result.project.files[0].content,content);assert.equal(result.project.files.length,4);assert.equal(result.ignored,0);
  for(const [name,size]of [['small.sch',64*1024*1024+1]]){let read=false;await assert.rejects(api.readFiles([{name,size,arrayBuffer:async()=>{read=true;}}]),/MiB/);assert.equal(read,false);}
  // Oversized optional assets (STEP/PDF) are skipped gracefully instead of aborting the whole project
- const withBigStep=await api.readFiles([file('board.kicad_pcb','(kicad_pcb)'),{name:'giant.step',size:200*1024*1024,arrayBuffer:async()=>{throw Error('should skip oversized optional asset');}}]);
- assert.equal(withBigStep.project.files.length,1);assert.equal(withBigStep.ignored,1);
+ const oversizedAssets=[['giant.step',200*1024*1024],['giant.pdf',32*1024*1024+1]].map(([name,size])=>({
+  name,size,arrayBuffer:async()=>{throw Error('should skip oversized optional asset');}
+ }));
+ const withBigAssets=await api.readFiles([file('board.kicad_pcb','(kicad_pcb)'),...oversizedAssets]);
+ assert.equal(withBigAssets.project.files.length,1);assert.equal(withBigAssets.ignored,2);
 });
 
 test('folder opening excludes Git internals without reading or counting them against the project', async()=>{
