@@ -123,7 +123,8 @@
   const imageInput=make('input','chat-image-input');imageInput.id='chatImageInput';imageInput.type='file';imageInput.accept='image/png,image/jpeg,image/webp';imageInput.hidden=true;imageInput.setAttribute('aria-label','Choose image to attach');
   let imagePickerTarget=null;
   const attachImageButton=button('Attach image',()=>{const state=currentDraft();if(disposed||attachImageButton.disabled||!state)return;imageInput.value='';imagePickerTarget={key,state,scope:JSON.stringify(options.getScope())};imageInput.click();},'chat-attach-image');
-  const composeTools=make('div','chat-compose-tools');composeTools.setAttribute('role','toolbar');composeTools.setAttribute('aria-label','Message tools');append(composeTools,markdownEditor.tabs,formatToggle,attachImageButton,contextRow,mentionOptions,annotationLevels,imageInput);
+  const composeTools=make('div','chat-compose-tools');composeTools.setAttribute('role','toolbar');composeTools.setAttribute('aria-label','Message tools');const formatAnchor=make('div','comment-format-anchor');formatAnchor.append(formatToggle,formatTools);
+  append(composeTools,markdownEditor.tabs,formatAnchor,attachImageButton,contextRow,mentionOptions,annotationLevels,imageInput);
   for(const [control,icon]of [[attachImageButton,'camera'],[attach,'pin'],[remove,'close']]){
    control.className+=' composer-tool icon-only';control.setAttribute('data-icon',icon);control.title=control.textContent;control.setAttribute('aria-label',control.textContent);h.KiCadUIIcons?.decorate?.(control);
   }
@@ -141,7 +142,7 @@
   const outboxView=make('details','chat-outbox'),outboxStatus=make('span'),outboxRows=make('ul');
   outboxView.hidden=true;outboxStatus.setAttribute('role','status');
   const outboxSummary=make('summary');outboxSummary.append(outboxStatus);outboxView.append(outboxSummary,outboxRows);
-  append(optionsMenu,meta,messageTools,conversationTools,preferences);const composerBody=make('div','chat-composer-body');append(composerBody,target,contextHint,composeTools,formatTools,input,markdownEditor.preview,mentionList,metadata,captureStrip);append(composer,composerBody,actions,status);append(shell,header,peopleBar,messageToolsBar,optionsMenu,markerScope,list,jump,outboxView,composer);container.replaceChildren(shell);
+  append(optionsMenu,meta,messageTools,conversationTools,preferences);const composerBody=make('div','chat-composer-body');append(composerBody,target,contextHint,composeTools,input,markdownEditor.preview,mentionList,metadata,captureStrip);append(composer,composerBody,actions,status);append(shell,header,peopleBar,messageToolsBar,optionsMenu,markerScope,list,jump,outboxView,composer);container.replaceChildren(shell);
   const participantSummary=make('small','chat-participant-summary'),threadIdentifier=make('span','chat-thread-identifier'),headerDetail=make('div','chat-header-detail');participantSummary.onclick=()=>{if(peopleBar.children.length)peopleBar.hidden=!peopleBar.hidden;};append(headerDetail,threadIdentifier,participantSummary,syncStatus);heading.append(headerDetail);
   optionsMenu.append(append(make('div','chat-options-group chat-options-footer'),participants,providerLink));
   h.KiCadUIIcons?.decorate?.(optionsMenu);
@@ -409,7 +410,10 @@
      item.phase='sending';renderOutbox();
      const {payload}=item;
      let receipt;
-     try{receipt=await options.request('chat-message-write',{...payload,confirmedSend:true});}
+     try{
+      if(workspaceIdentity(payload)!==workspaceIdentity(options.getScope()))throw Error('Return to the original project revision to retry.');
+      receipt=await options.request('chat-message-write',{...payload,confirmedSend:true});
+     }
      catch(error){
       item.phase='failed';item.error=String(error.message||'Sending failed.').slice(0,1000);
       persistOutbox();outboxView.open=true;renderOutbox();item.done?.();delete item.done;continue;

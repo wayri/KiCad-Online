@@ -348,7 +348,7 @@ test('compact chat groups send and draft actions and keeps attachment tools abov
  assert.equal(send.getAttribute('data-icon'),'send');
  assert.equal(options.children[0].getAttribute('data-icon'),'chevron-down');
  send.oncontextmenu({preventDefault(){}});assert.equal(options.open,true);
- const toolbar=h.find('chat-compose-tools'),body=h.find('chat-composer-body');assert.ok(body.children.indexOf(toolbar)<body.children.indexOf(h.byId('chatMessageText')));assert.equal(h.find('chat-attach-image').parentElement,toolbar);assert.equal(h.find('chat-format-toggle').parentElement,toolbar);
+ const toolbar=h.find('chat-compose-tools'),body=h.find('chat-composer-body');assert.ok(body.children.indexOf(toolbar)<body.children.indexOf(h.byId('chatMessageText')));assert.equal(h.find('chat-attach-image').parentElement,toolbar);assert.equal(h.find('chat-format-toggle').parentElement.parentElement,toolbar);assert.equal(h.find('chat-format-tools').parentElement,h.find('chat-format-toggle').parentElement);
  assert.deepEqual(h.find('chat-header').children.map(node=>node.className),['chat-back','chat-heading','review-state-badge chat-thread-badge','chat-options-toggle','chat-close']);
  assert.equal(h.find('chat-thread-meta').parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-search-toggle').parentElement.parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-close').parentElement,h.find('chat-header'));assert.equal(h.find('chat-header').children.at(-1),h.find('chat-close'));assert.equal(h.find('chat-format-tools').hidden,true);assert.equal(h.find('chat-mention-options').children[0].getAttribute('aria-label'),'Mention settings');assert.notEqual(h.find('chat-mention-options').open,true);assert.equal(h.find('chat-send').getAttribute('aria-label'),'Send message');
  assert.equal(h.find('chat-refresh').parentElement.parentElement,h.find('chat-options-menu'));assert.equal(h.find('chat-account').parentElement.parentElement,h.find('chat-options-menu'));assert.equal(h.byId('chatAutoRefresh').parentElement.parentElement.parentElement,h.find('chat-options-menu'));
@@ -701,6 +701,16 @@ test('slow writes queue in order, a failure stays visible, and later typing stay
  assert.deepEqual(received[3],received[1]);
  assert.equal(h.find('chat-outbox').hidden,true);
  assert.equal(h.byId('chatMessageText').value,'Still writing');
+ h.api.dispose();
+});
+
+test('reconnect after changing revision waits for explicit retry in the original workspace',async()=>{
+ const h=harness(),original=h.options.getScope();h.host.navigator={onLine:false};h.api.render(thread());h.type('Offline message');
+ const pending=h.find('chat-send').click();await new Promise(setImmediate);
+ h.setScope({...original,ref:'b'.repeat(40)});h.host.navigator.onLine=true;h.events.get('host:online')();await pending;
+ assert.equal(h.requests.length,0);assert.match(h.find('chat-outbox').textContent,/original project revision/);
+ h.setScope(original);await h.find('chat-outbox-retry').click();await new Promise(setImmediate);
+ assert.equal(h.confirmations.length,2);assert.equal(h.requests.length,1);assert.equal(h.requests[0].payload.ref,original.ref);
  h.api.dispose();
 });
 

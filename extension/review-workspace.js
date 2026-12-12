@@ -7598,7 +7598,8 @@
         annotateOverlay?.toggle();
       });
       annotateButton.id='annotateButton';
-      annotateButton.title='Annotate drawing with arrows, boxes, circles, pen & text (A)';
+      const annotateTitle='Annotate drawing with arrows, boxes, circles, pen & text (A)';
+      annotateButton.title=annotateTitle;
       annotateButton.setAttribute('aria-pressed','false');
       annotateOverlay=root.KiCadAnnotateOverlay.mount({
         document,
@@ -7610,7 +7611,11 @@
         onStatus:msg=>notice(msg),
         onChange:({count,active})=>{
           annotateButton.setAttribute('aria-pressed',String(active));
-          annotateButton.textContent=count>0?`Annotate (${count})`:'Annotate';
+          const caption=count>0?`Annotate (${count})`:'Annotate';
+          if(root.KiCadUIIcons?.label)root.KiCadUIIcons.label(annotateButton,caption);
+          else annotateButton.textContent=caption;
+          annotateButton.title=count>0?`${annotateTitle} - ${count} mark${count===1?'':'s'}`:annotateTitle;
+          annotateButton.setAttribute('aria-label',annotateButton.title);
         },
         onCapture:async(svgLayer)=>{
           const base=root.KiCadReviewTools?.currentViewportImage?.(getCanvas(),{host:$('drawingHost'),scene});

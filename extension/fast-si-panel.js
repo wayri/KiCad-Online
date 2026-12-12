@@ -50,6 +50,7 @@
     const scopeBody = make("div", "", "analysis-info-content");
     scopeBody.append(
       make("strong", "Fast Interference Check scope"),
+      make("p", "Five samples along each aggressor overlap check adjacent saved power or ground fills. Narrow gaps may be missed. Each uncovered sample adds 7% to estimated coupling, up to 35%. Guard estimates assume one continuous grounded trace and do not verify stitching."),
       make("p", "Quasi-static 2D MoM + segmented MTL pairwise screening · net-preset or manual edge inputs · excludes IBIS driver/receiver models, simultaneous multi-aggressor superposition, and 3D full-wave discontinuities. Use full-wave EM / SPICE+IBIS for sign-off.")
     );
     scopeDisclosure.append(scopeSummary, scopeBody);
@@ -197,10 +198,11 @@
       addKpi("Avg Z₀ (TDR)", `${fmt(s.avgZ0Ohm, "Ω", 1)} (${s.zMinOhm.toFixed(0)}–${s.zMaxOhm.toFixed(0)})`);
       addKpi("Loss S₂₁ / S₁₁", `${fmt(s.s21Db, "dB", 2)} / ${fmt(s.s11Db, "dB", 1)}`);
       addKpi("Victims / Windows", `${s.victimCount} nets · ${s.windowCount} segs`);
-      addKpi("3W / 5H Spacing", s.rule3WViolations === 0 ? "3W Pass" : `${s.rule3WViolations} × 3W flags`, s.rule3WViolations === 0 ? "trace-impedance-within" : "trace-impedance-outside");
+      addKpi("3W / 5H Spacing", s.windowCount ? `${s.rule3WViolations} × 3W · ${s.rule5HViolations} × 5H` : "No trace pairs",
+        s.rule3WViolations || s.rule5HViolations ? "trace-impedance-outside" : "");
       if (s.planeVoidCount > 0 || s.viaCrosstalkCount > 0 || s.shieldedCount > 0) {
         const flags = [
-          s.planeVoidCount > 0 ? `${s.planeVoidCount} plane void${s.planeVoidCount === 1 ? "" : "s"}` : null,
+          s.planeVoidCount > 0 ? `${s.planeVoidCount} window${s.planeVoidCount === 1 ? "" : "s"} with fill gaps` : null,
           s.viaCrosstalkCount > 0 ? `${s.viaCrosstalkCount} via pair${s.viaCrosstalkCount === 1 ? "" : "s"}` : null,
           s.shieldedCount > 0 ? `${s.shieldedCount} guarded` : null
         ].filter(Boolean).join(" · ");
@@ -208,6 +210,9 @@
       }
 
       output.append(head, legend, kpis);
+      if (s.uncheckedReferenceCount) {
+        output.append(make("p", `Reference unchecked for ${s.uncheckedReferenceCount} of ${s.windowCount} windows. No adjacent saved power or ground fill identified.`, "hint"));
+      }
 
       // Interactive 2D Cross-Section & Time-Domain NEXT/FEXT Waveform Inspector
       const inspectorBox = make("div", "", "fast-si-inspector");
@@ -228,7 +233,7 @@
           make("small", [
             win.topology || "microstrip",
             win.shielded ? "GND guard" : null,
-            win.planeVoid ? "⚠ Ref plane void" : null,
+            win.planeVoid ? `⚠ ${win.missedSamples}/5 samples outside reference fill` : null,
             win.viaPair ? "Via barrel" : null
           ].filter(Boolean).join(" · "))
         );

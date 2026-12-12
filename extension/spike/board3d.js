@@ -59,6 +59,7 @@ import {createProbeRegistry,createSharedProbeViewport} from './probeViewport.mjs
 import {createTerminalAnnotations,createTerminalLabelController} from './terminalLabels.mjs';
 import { MeasurementSession,distanceLabel,snapProjectedEdges } from "./measurement3d.mjs";
 import {projectionCamera,resizeProjection,fitProjection,zoomCameraAt} from "./cameraProjection.mjs";
+import {createRouteBarrels} from "./dcCopperViewport.mjs";
 import {createDCCopperViewport,dcBoardLayerZ,dcBoardLayerOverlay} from "./dcCopperViewport.mjs";
 import {mountCompactToolbar} from "./toolbarLayout.mjs";
 import { boardViewPresets,boardViewPreset } from "./viewPresets.mjs";
@@ -1626,6 +1627,7 @@ export function mountBoard3D(container, source, options = {}) {
   const traceSnapBaseDot=new THREE.Mesh(traceSnapDotGeo,new THREE.MeshBasicMaterial({color:0x65e6ff,depthTest:false,toneMapped:false}));traceSnapBaseDot.renderOrder=131;
   const traceSnapTopDot=new THREE.Mesh(traceSnapDotGeo,new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false,toneMapped:false}));traceSnapTopDot.renderOrder=132;
   traceSnapGroup.add(traceSnapStem,traceSnapBaseDot,traceSnapTopDot);
+  const snapText=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
   const traceSnapHud=document.createElement('div');traceSnapHud.className='trace-snap-hud';traceSnapHud.hidden=true;stage.append(traceSnapHud);
   const tracePlotPill=document.createElement('button');tracePlotPill.type='button';tracePlotPill.className='trace-plot-pill';tracePlotPill.hidden=true;tracePlotPill.setAttribute('aria-pressed','false');
   tracePlotPill.title='Overlay a 2D resistance/voltage-drop plot vertically (Z height) along the trace with trace-snapping cursor';
@@ -1708,13 +1710,13 @@ export function mountBoard3D(container, source, options = {}) {
     const rawSegs=[];
     let cumDist=0;
     for(const step of steps){
-      if(step.isZone)continue;
+      if(step.isZone||!layerInspection.visible(step.layer))continue;
       const [sx,sy]=step.start,[ex,ey]=step.end;
       if(!Number.isFinite(sx)||!Number.isFinite(sy)||!Number.isFinite(ex)||!Number.isFinite(ey))continue;
       const segLen=Math.hypot(ex-sx,ey-sy);
       if(!(segLen>1e-6))continue;
-      const layerInfo=copperPlan.byLayer.get(step.layer);
-      const baseZ=(layerInfo?layerInfo.z:(step.layer==='B.Cu'?bottom:top))+explode.offset(step.layer)+(step.layer==='B.Cu'?-0.06:0.06);
+      const baseZ=dcBoardLayerZ(copperPlan.byLayer,explode,step.layer);
+      if(!Number.isFinite(baseZ))continue;
       const [wx0,wy0]=world([sx,sy]),[wx1,wy1]=world([ex,ey]);
       const startOhm=Number.isFinite(step.cumulativeStartOhm)?step.cumulativeStartOhm:Math.max(0,step.cumulativeOhm-step.stepResistanceOhm);
       const endOhm=step.cumulativeOhm;
@@ -1780,6 +1782,7 @@ export function mountBoard3D(container, source, options = {}) {
       const zoneFields=siMode?[]:(Array.isArray(traceZoneFields)?traceZoneFields:[]);
       const zonePolys=siMode?[]:(Array.isArray(traceRouteMeta.zonePolygons)?traceRouteMeta.zonePolygons:[]);
       if(zoneFields.length||zonePolys.length){
+        const terrainRanges=[];
         const zMeshPos=[],zMeshCol=[],zSkirtPos=[],zSkirtCol=[],zIsoPos=[],zIsoFlatPos=[];
         const isoLevels=[0.125,0.25,0.375,0.5,0.625,0.75,0.875];
         const mtnHeight=Math.max(plotHeightMm,Math.min(15.0,Math.max(5.0,(fittedRadius||40)*0.16)));
@@ -1787,14 +1790,15 @@ export function mountBoard3D(container, source, options = {}) {
           // Directional key light for crisp 3D topographic hill-shading (peaks, ridges, side slopes)
           const lx=0.45,ly=-0.52,lz=0.725;
           for(const zf of zoneFields){
+            if(!layerInspection.visible(zf.layer))continue;
             const cols=zf.gridCols|0,rows=zf.gridRows|0,mask=zf.gridMask;
             const srcField=(fieldMode==='current-density'||fieldMode==='power-loss')?zf.gridScalar:(zf.gridPotential||zf.gridScalar);
             if(!(cols>=2&&rows>=2&&mask&&srcField&&zf.bounds))continue;
             const {minX,minY,maxX,maxY}=zf.bounds;
             const spanX=maxX-minX,spanY=maxY-minY;
             if(!(spanX>1e-4&&spanY>1e-4))continue;
-            const layerInfo=copperPlan.byLayer.get(zf.layer);
-            const baseZ=(layerInfo?layerInfo.z:(zf.layer==='B.Cu'?bottom:top))+explode.offset(zf.layer)+(zf.layer==='B.Cu'?-0.06:0.06);
+            const baseZ=dcBoardLayerZ(copperPlan.byLayer,explode,zf.layer);
+            if(!Number.isFinite(baseZ))continue;
             // Subsample high-res harmonic grid to <= 56x56 for silky <2ms 3D terrain mesh
             const step=Math.max(1,Math.ceil(Math.max(cols,rows)/56));
             const sCols=Math.max(2,Math.floor((cols-1)/step)+1);
@@ -1893,17 +1897,18 @@ export function mountBoard3D(container, source, options = {}) {
                     for(const [p0,p1] of edges){
                       if((p0.f<=lv&&p1.f>lv)||(p1.f<=lv&&p0.f>lv)){
                         const t=(lv-p0.f)/(p1.f-p0.f);
-                        hits.push([p0.wx+(p1.wx-p0.wx)*t,p0.wy+(p1.wy-p0.wy)*t,baseZ+lv*mtnHeight+0.07]);
+                        hits.push([p0.wx+(p1.wx-p0.wx)*t,p0.wy+(p1.wy-p0.wy)*t,baseZ+lv*mtnHeight]);
                       }
                     }
                     if(hits.length>=2){
                       zIsoPos.push(hits[0][0],hits[0][1],hits[0][2], hits[1][0],hits[1][1],hits[1][2]);
-                      zIsoFlatPos.push(hits[0][0],hits[0][1],baseZ+0.06, hits[1][0],hits[1][1],baseZ+0.06);
+                      zIsoFlatPos.push(hits[0][0],hits[0][1],baseZ, hits[1][0],hits[1][1],baseZ);
                     }
                   }
                 }
               }
             }
+            terrainRanges.push({endFace:zMeshPos.length/9,field:zf});
           }
         }
         if(zSkirtPos.length){
@@ -1921,7 +1926,7 @@ export function mountBoard3D(container, source, options = {}) {
           zmGeo.setAttribute('color',new THREE.Float32BufferAttribute(zMeshCol,3));
           zmGeo.computeBoundingSphere();
           const zmMesh=new THREE.Mesh(zmGeo,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.80,side:THREE.DoubleSide,depthWrite:false,depthTest:true,toneMapped:false}));
-          zmMesh.renderOrder=126;zmMesh.frustumCulled=false;zmMesh.userData.isZoneTerrain=true;
+          zmMesh.renderOrder=126;zmMesh.frustumCulled=false;zmMesh.userData.terrainRanges=terrainRanges;
           traceElevationGroup.add(zmMesh);
         }
         if(zIsoPos.length){
@@ -1985,21 +1990,25 @@ export function mountBoard3D(container, source, options = {}) {
         // Probe directly over 2D/3D zone fields (including raised 3D mountain peaks when enabled)
         dropDragNdc.set((mx/rect.width)*2-1,-(my/rect.height)*2+1);
         dropDragRaycaster.setFromCamera(dropDragNdc,camera);
-        let terrainHitPt=null;
+        let terrainHitPt=null,terrainField=null;
         if(traceElevationEnabled&&traceElevationGroup.visible){
-          const terrainMesh=traceElevationGroup.children.find(ch=>ch.userData?.isZoneTerrain);
+          const terrainMesh=traceElevationGroup.children.find(ch=>ch.userData?.terrainRanges);
           if(terrainMesh){
             const hits=dropDragRaycaster.intersectObject(terrainMesh,false);
-            if(hits.length)terrainHitPt=hits[0].point;
+            if(hits.length){
+              terrainHitPt=hits[0].point;
+              terrainField=terrainMesh.userData.terrainRanges.find(range=>hits[0].faceIndex<range.endFace)?.field;
+            }
           }
         }
         const mtnHeight=Math.min(15.0,Math.max(5.0,(fittedRadius||40)*0.16));
-        let zoneHit=null;
+        let zoneHit=null,nearest=Infinity;
         for(const zf of traceZoneFields){
+          if(terrainField&&terrainField!==zf)continue;
           if(!zf.bounds||!zf.gridMask||!(zf.gridCols>=2&&zf.gridRows>=2))continue;
           if(!layerInspection.visible(zf.layer))continue;
-          const layerInfo=copperPlan.byLayer.get(zf.layer);
-          const baseZ=(layerInfo?layerInfo.z:(zf.layer==='B.Cu'?bottom:top))+explode.offset(zf.layer)+(zf.layer==='B.Cu'?-0.06:0.06);
+          const baseZ=dcBoardLayerZ(copperPlan.byLayer,explode,zf.layer);
+          if(!Number.isFinite(baseZ))continue;
           let wx,wy,hitTopZ=null;
           if(terrainHitPt){
             wx=terrainHitPt.x;wy=terrainHitPt.y;hitTopZ=terrainHitPt.z;
@@ -2027,8 +2036,11 @@ export function mountBoard3D(container, source, options = {}) {
           const pct=totalR>0?(ohm/totalR)*100:0;
           const fElev=(zf.fieldMode==='current-density'||zf.fieldMode==='power-loss')?scVal:vPot;
           const topZ=traceElevationEnabled?(hitTopZ!==null?hitTopZ:(baseZ+(0.05+0.95*fElev)*mtnHeight)):baseZ;
+          // When fields overlap, sample the copper nearest the pointer ray origin.
+          const distance=dropDragRaycaster.ray.origin.distanceToSquared(terrainHitPt||dropDragHit);
+          if(distance>=nearest)continue;
+          nearest=distance;
           zoneHit={zf,wx,wy,baseZ,topZ,ohm,pct,vPot,scVal,fElev};
-          break;
         }
         if(!zoneHit){hideTraceSnap();return;}
         const {zf,wx,wy,baseZ,topZ,ohm,pct,scVal,fElev}=zoneHit;
@@ -2054,7 +2066,7 @@ export function mountBoard3D(container, source, options = {}) {
         const dropRow=dropA?`<div class="snap-row"><span class="snap-muted">Drop @ ${dropA.toPrecision(3)} A</span><span>${(ohm*dropA*1000).toFixed(2)} mV (${pct.toFixed(1)}%)</span></div>`:'';
         const fieldRow=(zf.fieldMode==='current-density'||zf.fieldMode==='power-loss')
           ?`<div class="snap-row"><span class="snap-muted">${zf.fieldMode==='power-loss'?'Local loss':'Local density'}</span><span>${(scVal*100).toFixed(0)}% of peak</span></div>`:'';
-        traceSnapHud.innerHTML=`<strong>${zf.net||traceRouteMeta?.net||'Zone'} · ${zf.layer} (Zone)</strong>`+
+        traceSnapHud.innerHTML=`<strong>${snapText(zf.net||traceRouteMeta?.net||'Zone')} · ${snapText(zf.layer)} (Zone)</strong>`+
           `<div class="snap-row"><span class="snap-muted">Resistance</span><span>${resLabel} (${pct.toFixed(1)}%)</span></div>`+
           dropRow+fieldRow;
         lastProbeHint=`Probe · ${zf.net||traceRouteMeta?.net||'Zone'} · ${zf.layer} (Zone) · ${resLabel} (${pct.toFixed(1)}%)`+(dropA?` · ${(ohm*dropA*1000).toFixed(2)} mV @ ${dropA.toPrecision(3)} A`:'')+((zf.fieldMode==='current-density'||zf.fieldMode==='power-loss')?` · ${(scVal*100).toFixed(0)}% peak`:'');
@@ -2097,12 +2109,12 @@ export function mountBoard3D(container, source, options = {}) {
       if(bestSeg.siMeta){
         const sm=bestSeg.siMeta;
         if(sm.kind==='tdr'||sm.kind==='aggressor'){
-          traceSnapHud.innerHTML=`<strong>${sm.net||bestSeg.net} · ${bestSeg.layer}</strong>`+
+          traceSnapHud.innerHTML=`<strong>${snapText(sm.net||bestSeg.net)} · ${snapText(bestSeg.layer)}</strong>`+
             `<div class="snap-row"><span class="snap-muted">Local Z₀</span><span>${Number(sm.z0Ohm||50).toFixed(2)} Ω</span></div>`+
             (Number.isFinite(sm.mismatchOhm)?`<div class="snap-row"><span class="snap-muted">ΔZ₀ Mismatch</span><span>${sm.mismatchOhm.toFixed(2)} Ω</span></div>`:'');
           lastProbeHint=`Probe · ${sm.net||bestSeg.net} · ${bestSeg.layer} · Z₀ ${Number(sm.z0Ohm||50).toFixed(2)} Ω`+(Number.isFinite(sm.mismatchOhm)?` · ΔZ₀ ${sm.mismatchOhm.toFixed(2)} Ω`:'');
         }else{
-          traceSnapHud.innerHTML=`<strong>Victim: ${sm.victimNet} · ${bestSeg.layer}</strong>`+
+          traceSnapHud.innerHTML=`<strong>Victim: ${snapText(sm.victimNet)} · ${snapText(bestSeg.layer)}</strong>`+
             `<div class="snap-row"><span class="snap-muted">NEXT</span><span>${sm.nextMv.toFixed(2)} mV (${sm.nextDb.toFixed(1)} dB)</span></div>`+
             `<div class="snap-row"><span class="snap-muted">FEXT</span><span>${sm.fextMv.toFixed(2)} mV (${sm.fextDb.toFixed(1)} dB)</span></div>`+
             `<div class="snap-row"><span class="snap-muted">Gap / Overlap</span><span>${sm.gapMm.toFixed(3)} mm · ${sm.overlapMm.toFixed(1)} mm (${sm.pass3W?'3W OK':'3W!'})</span></div>`;
@@ -2111,7 +2123,7 @@ export function mountBoard3D(container, source, options = {}) {
       }else{
         const resLabel=ohm>=1?`${ohm.toFixed(3)} Ω`:`${(ohm*1000).toFixed(2)} mΩ`;
         const dropRow=bestSeg.dropA?`<div class="snap-row"><span class="snap-muted">Drop @ ${bestSeg.dropA.toPrecision(3)} A</span><span>${(ohm*bestSeg.dropA*1000).toFixed(2)} mV (${pct.toFixed(1)}%)</span></div>`:'';
-        traceSnapHud.innerHTML=`<strong>${bestSeg.net||'Trace'} · ${bestSeg.layer}</strong>`+
+        traceSnapHud.innerHTML=`<strong>${snapText(bestSeg.net||'Trace')} · ${snapText(bestSeg.layer)}</strong>`+
           `<div class="snap-row"><span class="snap-muted">Distance</span><span>${distMm.toFixed(2)} / ${bestSeg.totalDist.toFixed(2)} mm</span></div>`+
           `<div class="snap-row"><span class="snap-muted">Resistance</span><span>${resLabel} (${pct.toFixed(1)}%)</span></div>`+
           dropRow;
@@ -2129,7 +2141,13 @@ export function mountBoard3D(container, source, options = {}) {
     });
   }
   let lastSiExplode=0;
+  let routeBarrels=null;
   function syncTraceResistance(){
+    routeBarrels?.sync();
+    if(dropHandleNodes){
+      for(const node of [dropHandleNodes.start,dropHandleNodes.end])alignHandle(node);
+      if(activeDropDrag)activeDropDrag.planeZ=activeDropDrag.node.holder.position.z;
+    }
     for(const entry of traceResistanceOverlays){
       entry.placement.update(entry.overlay.group);
       entry.overlay.group.visible=layerInspection.visible(entry.placement.layer);
@@ -2142,6 +2160,8 @@ export function mountBoard3D(container, source, options = {}) {
     if(traceRouteMeta)buildTraceElevation();
   }
   function clearTraceResistance(){
+    routeBarrels?.dispose();
+    routeBarrels=null;
     for(const entry of traceResistanceOverlays)entry.overlay.dispose();
     traceResistanceOverlays=[];
     traceZoneFields=[];
@@ -2497,13 +2517,13 @@ export function mountBoard3D(container, source, options = {}) {
       const holder=new THREE.Group();
       holder.userData.dropHandle=which;
       const core=new THREE.Mesh(
-        new THREE.SphereGeometry(r,20,16),
-        new THREE.MeshStandardMaterial({color:coreColor,emissive:coreColor,emissiveIntensity:0.5,roughness:0.22,metalness:0.12,depthTest:false})
+        new THREE.SphereGeometry(r*0.36,20,16),
+        new THREE.MeshStandardMaterial({color:coreColor,emissive:coreColor,emissiveIntensity:0.5,roughness:0.22,metalness:0.12,transparent:true,depthWrite:false,depthTest:false})
       );
       core.renderOrder=225;
       core.userData.dropHandle=which;
       const halo=new THREE.Mesh(
-        new THREE.TorusGeometry(r*1.38,r*0.28,10,24),
+        new THREE.TorusGeometry(r*1.12,r*0.095,10,40),
         new THREE.MeshBasicMaterial({color:netColor,depthTest:false,transparent:true,opacity:0.95})
       );
       halo.renderOrder=224;
@@ -2515,6 +2535,11 @@ export function mountBoard3D(container, source, options = {}) {
     };
     dropHandleNodes={r,start:buildNode('start','#22c55e'),end:buildNode('end','#f97316')};
     return dropHandleNodes;
+  }
+  function alignHandle(node){
+    const layer=node.holder.userData.layer;
+    node.holder.position.z=dcBoardLayerZ(copperPlan.byLayer,explode,layer);
+    node.holder.visible=layerInspection.visible(layer);
   }
   function setTraceDropHandles(startPt,endPt,netColor='#38bdf8',onDrag=null){
     dropHandleCallback=typeof onDrag==='function'?onDrag:null;
@@ -2528,12 +2553,12 @@ export function mountBoard3D(container, source, options = {}) {
     const nodes=ensureDropHandleNodes(r,netColor);
     const place=(node,pt)=>{
       const [wx,wy]=world([pt.x,pt.y]);
-      const layerEntry=copperPlan.byLayer?.get(pt.layer);
-      const baseZ=(layerEntry?layerEntry.z+(explode?.offset?.(pt.layer)||0):(top+(explode?.offset?.('F.Cu')||0)))+r*1.15;
-      node.holder.position.set(wx,wy,baseZ);
-      node.holder.userData.layer=pt.layer;
-      node.core.userData.layer=pt.layer;
-      node.halo.userData.layer=pt.layer;
+      const layer=copperPlan.byLayer.has(pt.layer)?pt.layer:'F.Cu';
+      node.holder.position.set(wx,wy,0);
+      node.holder.userData.layer=layer;
+      node.core.userData.layer=layer;
+      node.halo.userData.layer=layer;
+      alignHandle(node);
     };
     place(nodes.start,startPt);
     place(nodes.end,endPt);
@@ -2546,6 +2571,7 @@ export function mountBoard3D(container, source, options = {}) {
     let best=null,bestDist=24;
     for(const key of ['start','end']){
       const node=dropHandleNodes[key];
+      if(!node.holder.visible)continue;
       dropProjVec.copy(node.holder.position).project(camera);
       if(dropProjVec.z<-1||dropProjVec.z>1)continue;
       const sx=(dropProjVec.x*0.5+0.5)*rect.width;
@@ -2557,7 +2583,7 @@ export function mountBoard3D(container, source, options = {}) {
     // 2. Fallback exact 3D raycast when zoomed very close.
     dropDragNdc.set((px/rect.width)*2-1,-(py/rect.height)*2+1);
     dropDragRaycaster.setFromCamera(dropDragNdc,camera);
-    const hits=dropDragRaycaster.intersectObjects(traceDropHandles,false);
+    const hits=dropDragRaycaster.intersectObjects(traceDropHandles.filter(mesh=>mesh.parent.visible),false);
     if(!hits.length)return null;
     return dropHandleNodes[hits[0].object.userData.dropHandle]||null;
   }
@@ -2659,9 +2685,8 @@ export function mountBoard3D(container, source, options = {}) {
   function buildZoneFieldGroup3D(surface,placement,siMode){
     const group=new THREE.Group();
     const disposables=[];
-    const layerInfo=copperPlan.byLayer.get(placement.layer);
-    const baseZ=(layerInfo?layerInfo.z:(placement.layer==='B.Cu'?bottom:top));
-    const zSign=placement.layer==='B.Cu'?-1:1;
+    // Render order separates the field and arrows without lifting them off the copper.
+    const baseZ=copperPlan.byLayer.get(placement.layer).z;
     // 1. Per-pixel GPU DataTexture mapped onto exact Earcut-triangulated zone polygons
     for(const zf of surface.zoneFields||[]){
       if(!Array.isArray(zf.points)||zf.points.length<3||!zf.rgba||!(zf.width>0&&zf.height>0))continue;
@@ -2680,11 +2705,10 @@ export function mountBoard3D(container, source, options = {}) {
       const spanX=Math.max(1e-6,maxX-minX),spanY=Math.max(1e-6,maxY-minY);
       const pos=new Float32Array(pts.length*3);
       const uvs=new Float32Array(pts.length*2);
-      const zOff=baseZ+zSign*0.015;
       for(let i=0;i<pts.length;i++){
         const px=pts[i][0],py=pts[i][1];
         const [wx,wy]=world([px,py]);
-        pos[i*3]=wx;pos[i*3+1]=wy;pos[i*3+2]=zOff;
+        pos[i*3]=wx;pos[i*3+1]=wy;pos[i*3+2]=baseZ;
         uvs[i*2]=(px-minX)/spanX;
         uvs[i*2+1]=(py-minY)/spanY;
       }
@@ -2733,14 +2757,13 @@ export function mountBoard3D(container, source, options = {}) {
       haloMesh.renderOrder=128;coreMesh.renderOrder=129;
       haloMesh.frustumCulled=false;coreMesh.frustumCulled=false;
       const dummy=new THREE.Object3D();
-      const arrowZ=baseZ+zSign*0.055;
       for(let i=0;i<arrows.length;i++){
         const a=arrows[i];
         const [wx,wy]=world([a.x,a.y]);
         // PCB +Y maps to 3D -Y, so rotate by atan2(-uy, ux)
         const angle=Math.atan2(-a.uy,a.ux);
         const s=Math.max(0.22,a.sizeMm||0.45)*(0.82+0.34*(a.strength||0.5));
-        dummy.position.set(wx,wy,arrowZ);
+        dummy.position.set(wx,wy,baseZ);
         dummy.rotation.set(0,0,angle);
         dummy.scale.set(s*1.28,s*1.28,1);
         dummy.updateMatrix();
@@ -2774,6 +2797,9 @@ export function mountBoard3D(container, source, options = {}) {
       else traceElevationEnabled=keepElevation;
     }
     try{
+      if(traceRouteMeta?.resistanceVias?.length){
+        routeBarrels=createRouteBarrels(THREE,scene,traceRouteMeta.resistanceVias,copperPlan.byLayer,explode,world,layer=>layerInspection.visible(layer));
+      }
       for(const surface of surfaces){
         const placement=dcBoardLayerOverlay(surface,copperPlan.byLayer,explode,centerX,centerY);
         if(!placement)continue;
@@ -2863,11 +2889,13 @@ export function mountBoard3D(container, source, options = {}) {
     const resultsActive=traceResistanceOverlays.length>0||Boolean(analysisOverlay)||siFieldGroup.visible||traceElevationGroup.visible;
     const motionPreview=moving&&!wheelPreview&&!xrayActive&&!resultsActive&&selectionDim&&netInspection.group.visible&&denseContext();
     const xrayOrResultsMoving=moving&&(xrayActive||resultsActive||(selectionDim&&netInspection.group.visible));
-    // Hide only heavy 3D STEP/WRL parts during dense motion so navigation stays 60+ FPS;
+    // Defer heavy STEP/WRL models during dense motion.
     // NEVER hide board copper or silkscreen during resultsActive scroll/pan (prevents board/results flashing dark).
     const hidePartsForMotion=xrayNetMoving||(moving&&resultsActive&&denseContext())||(xrayOrResultsMoving&&denseContext());
     const hideSilkForWheel=moving&&!resultsActive&&wheelPreview&&denseContext()&&(xrayActive||(selectionDim&&netInspection.group.visible));
-    const hideBgCopperForWheel=false;
+    // Full-net geometry lives outside boardGroup. Keep the substrate and edges
+    // during zoom, skipping duplicate background copper only in dimmed previews.
+    const hideBgCopperForWheel=moving&&(wheelPreview||xrayActive)&&!resultsActive&&selectionDim&&netInspection.group.visible&&denseContext();
     const quickZoom=moving&&wheelPreview&&graphics.constrained&&(denseContext()||netInspection.group.visible);
     // Avoid dynamic setPixelRatio() swapchain reallocations on desktop GPUs during zoom;
     // only downscale on constrained GPUs.
@@ -2886,7 +2914,10 @@ export function mountBoard3D(container, source, options = {}) {
     if(hidePulse)pulseOverlayGroup.visible=false;
     const hiddenSilk=[],hiddenCopper=[];
     if(hideSilkForWheel){for(const face of silkscreen)if(face.mesh.visible){face.mesh.visible=false;hiddenSilk.push(face.mesh);}}
-    if(hideBgCopperForWheel){for(const group of copperGroups.values())if(group.visible){group.visible=false;hiddenCopper.push(group);}}
+    if(hideBgCopperForWheel){
+      for(const group of copperGroups.values())if(group.visible){group.visible=false;hiddenCopper.push(group);}
+      for(const {mesh} of viaExplode)if(mesh.visible){mesh.visible=false;hiddenCopper.push(mesh);}
+    }
     let rendered=false;shaderFailure=false;try{
       if(pipeline&&!moving&&!resultsActive){pipeline.composer.render();const graphicsError=(modelInventoryPending||pendingModelCounts.size||pendingZoneQueue.length)?gl.NO_ERROR:graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
       else {

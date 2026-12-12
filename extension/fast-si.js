@@ -91,7 +91,14 @@
    * Returns exact [C], [L], Z0, Zeven, Zodd, Zdiff, Kc, Kl, Kb (NEXT), Kf (FEXT), vp.
    */
   const globalMomCache = new Map();
-  function momCacheGet(key) { return globalMomCache.get(key); }
+  function solveCached(params) {
+    // Include copper, dielectric split and mask, even across successive board loads.
+    const key = JSON.stringify(params);
+    if (globalMomCache.has(key)) return globalMomCache.get(key);
+    const result = solveCrossSectionMoM(params);
+    momCacheSet(key, result);
+    return result;
+  }
   function momCacheSet(key, val) {
     if (globalMomCache.size >= 2048) {
       const firstKey = globalMomCache.keys().next().value;
@@ -273,6 +280,40 @@
   }
 
   const astExtractCache = new WeakMap();
+  // Keep the complete polygon private. The capped points array is only for display.
+  const fillCoordinates = new WeakMap();
+  const blockStride = 128; // 64 edges per block, two coordinates per vertex
+  function coversPoint(zone, x, y) {
+    const [xmin, ymin, xmax, ymax] = zone.box;
+    if (x < xmin || x > xmax || y < ymin || y > ymax) return false;
+    const fill = fillCoordinates.get(zone);
+    const { xy } = fill;
+    // Build only for queried pours. Include each block's incoming edge in its range.
+    if (!fill.ranges) {
+      const ranges = [];
+      for (let start = 0; start < xy.length; start += blockStride) {
+        let low = xy[(start || xy.length) - 1], high = low;
+        const end = Math.min(start + blockStride, xy.length);
+        for (let i = start + 1; i < end; i += 2) {
+          low = Math.min(low, xy[i]);
+          high = Math.max(high, xy[i]);
+        }
+        ranges.push(low, high);
+      }
+      fill.ranges = ranges;
+    }
+    let inside = false;
+    for (let start = 0, k = 0; start < xy.length; start += blockStride, k += 2) {
+      if (y < fill.ranges[k] || y >= fill.ranges[k + 1]) continue;
+      const end = Math.min(start + blockStride, xy.length);
+      for (let i = start, j = (start || xy.length) - 2; i < end; j = i, i += 2) {
+        const y0 = xy[j + 1], y1 = xy[i + 1];
+        if ((y0 > y) === (y1 > y)) continue;
+        if (x < xy[j] + (y - y0) * (xy[i] - xy[j]) / (y1 - y0)) inside = !inside;
+      }
+    }
+    return inside;
+  }
   function extractTracksAndStackup(ast) {
     if (ast && typeof ast === "object" && astExtractCache.has(ast)) return astExtractCache.get(ast);
     const ti = root.KiCadTraceImpedance || (typeof require === "function" ? require("./trace-impedance.js") : null);
@@ -320,6 +361,7 @@
           const ptsNode = child(fill, "pts");
           if (!Array.isArray(ptsNode)) continue;
           const pts = [];
+          const xy = ptsNode[1] instanceof Float64Array ? ptsNode[1] : [];
           let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, count = 0;
           if (ptsNode[1] instanceof Float64Array) {
             const arr = ptsNode[1];
@@ -335,6 +377,7 @@
                 const x = Number(value(ptsNode[i][1])), y = Number(value(ptsNode[i][2]));
                 if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
                 if (pts.length < 256) pts.push([x, y]);
+                xy.push(x, y);
                 count++;
               }
             }
@@ -349,7 +392,9 @@
           const widthMm = Math.max(0.2, Math.min(spanX, spanY));
           if (len > 1e-4) {
             tracks.push({ x1, y1, x2, y2, len, ux: (x2 - x1) / len, uy: (y2 - y1) / len, widthMm, layer, netId, uuid, isZone: true });
-            zones.push({ points: pts, box: [minX, minY, maxX, maxY], x1, y1, x2, y2, len, ux: (x2 - x1) / len, uy: (y2 - y1) / len, widthMm, layer, netId });
+            const zone = { points: pts, box: [minX, minY, maxX, maxY], x1, y1, x2, y2, len, ux: (x2 - x1) / len, uy: (y2 - y1) / len, widthMm, layer, netId };
+            fillCoordinates.set(zone, { xy });
+            zones.push(zone);
           }
         }
       }
@@ -539,37 +584,45 @@
     }
     const guardTracksByLayer = new Map();
     for (const tr of tracks) {
-      if (!isPowerOrGnd(tr.netName) || tr.isZone) continue;
+      if (tr.isZone || tr.netName === aggressorNet || !/^(?:[ADP]?GND|VSS)(?:$|[_0-9])/i.test(tr.netName)) continue;
       if (!guardTracksByLayer.has(tr.layer)) guardTracksByLayer.set(tr.layer, []);
       guardTracksByLayer.get(tr.layer).push(tr);
     }
     const layersList = stackup?.layers || [];
-    const hasRefPlaneAt = (layer, mx, my) => {
-      const idx = layersList.findIndex(l => l.name === layer);
-      if (idx < 0 || layersList.length < 2) return true;
-      const adj = [layersList[idx - 1]?.name, layersList[idx + 1]?.name].filter(Boolean);
-      const anyPlanesOnAdj = adj.some(l => (refZonesByLayer.get(l)?.length || 0) > 0);
-      if (!anyPlanesOnAdj) return true; // board doesn't use filled reference pours on adjacent layers
-      for (const l of adj) {
-        for (const z of refZonesByLayer.get(l) || []) {
-          const [minX, minY, maxX, maxY] = z.box;
-          if (mx >= minX && mx <= maxX && my >= minY && my <= maxY) return true;
-        }
+    const referenceFills = new Map(layersList.map((layer, i) => [
+      layer.name, [layersList[i - 1], layersList[i + 1]].flatMap(l => refZonesByLayer.get(l?.name) || [])
+    ]));
+    const referenceMisses = w => {
+      const fills = referenceFills.get(w.aggressorLayer);
+      if (!fills?.length) return null;
+      let misses = 0;
+      // Sample the aggressor centerline, not the space between traces.
+      for (let i = 0; i < 5; i++) {
+        const t = (i + 0.5) / 5;
+        const x = w.aggStart[0] + (w.aggEnd[0] - w.aggStart[0]) * t;
+        const y = w.aggStart[1] + (w.aggEnd[1] - w.aggStart[1]) * t;
+        if (!fills.some(z => coversPoint(z, x, y))) misses++;
       }
-      return false;
+      return misses;
     };
-    const findGuardBetween = (w) => {
+    const findGuardBetween = w => {
       if (w.broadside) return 0;
-      const guards = guardTracksByLayer.get(w.aggressorLayer);
-      if (!guards?.length) return 0;
-      const [mx, my] = w.midpoint || [NaN, NaN];
-      if (!Number.isFinite(mx) || !Number.isFinite(my)) return 0;
-      const tol = Math.max(0.15, w.edgeGapMm * 0.45);
-      for (const g of guards) {
-        const dx = g.x2 - g.x1, dy = g.y2 - g.y1, l2 = dx * dx + dy * dy || 1;
-        const t = Math.max(0, Math.min(1, ((mx - g.x1) * dx + (my - g.y1) * dy) / l2));
-        const px = g.x1 + t * dx, py = g.y1 + t * dy;
-        if (Math.hypot(mx - px, my - py) <= tol && g.widthMm < w.edgeGapMm * 0.85) return g.widthMm;
+      const ux = (w.aggEnd[0] - w.aggStart[0]) / w.overlapMm;
+      const uy = (w.aggEnd[1] - w.aggStart[1]) / w.overlapMm;
+      for (const g of guardTracksByLayer.get(w.aggressorLayer) || []) {
+        if (g.netName === w.victimNet || g.widthMm >= w.edgeGapMm * 0.85) continue;
+        const dot = g.ux * ux + g.uy * uy;
+        if (Math.abs(dot) < 0.99) continue;
+        // Only credit a continuous guard fitting between both copper edges at both ends.
+        const fits = (a, v) => {
+          const t = ((a[0] - g.x1) * ux + (a[1] - g.y1) * uy) / dot;
+          if (t < -1e-6 || t > g.len + 1e-6) return false;
+          const span = (v[1] - a[1]) * ux - (v[0] - a[0]) * uy;
+          const offset = ((g.y1 + t * g.uy - a[1]) * ux - (g.x1 + t * g.ux - a[0]) * uy) * Math.sign(span);
+          return offset > (g.widthMm + w.aggWidthMm) / 2 &&
+            Math.abs(span) - offset > (g.widthMm + w.vicWidthMm) / 2;
+        };
+        if (fits(w.aggStart, w.vicStart) && fits(w.aggEnd, w.vicEnd)) return g.widthMm;
       }
       return 0;
     };
@@ -577,28 +630,16 @@
     const solveWindow = (w) => {
       const geom = layerGeometry(stackup, w.aggressorLayer, assumedCopperMm, assumedEr);
       const shieldWidthMm = findGuardBetween(w);
-      const planeVoid = !hasRefPlaneAt(w.aggressorLayer, w.midpoint?.[0], w.midpoint?.[1]);
-      const qKey = `${w.aggressorLayer}:${w.broadside ? 1 : 0}:${Math.round(w.aggWidthMm * 200)}:${Math.round(w.vicWidthMm * 200)}:${Math.round(w.edgeGapMm * 200)}:${Math.round(shieldWidthMm * 200)}:${Math.round(geom.er * 100)}:${Math.round(geom.heightMm * 200)}`;
-      let em = momCacheGet(qKey);
-      if (!em) {
-        em = solveCrossSectionMoM({
-          w1Mm: w.aggWidthMm,
-          w2Mm: w.vicWidthMm,
-          gapMm: w.edgeGapMm,
-          heightMm: geom.heightMm,
-          upperHeightMm: geom.upperHeightMm,
-          lowerHeightMm: geom.lowerHeightMm,
-          copperMm: geom.copperMm,
-          er: geom.er,
-          topology: geom.topology,
-          mask: geom.mask,
-          broadside: w.broadside,
-          verticalSepMm: w.broadside ? (geom.outer ? geom.heightMm : Math.min(geom.upperHeightMm || 0.18, geom.lowerHeightMm || 0.18)) : null,
-          shieldWidthMm
-        });
-        momCacheSet(qKey, em);
-      }
-      return { geom, em, shielded: shieldWidthMm > 0, shieldWidthMm, planeVoid };
+      const missedSamples = referenceMisses(w);
+      const em = solveCached({
+        w1Mm: w.aggWidthMm, w2Mm: w.vicWidthMm, gapMm: w.edgeGapMm,
+        heightMm: geom.heightMm, upperHeightMm: geom.upperHeightMm, lowerHeightMm: geom.lowerHeightMm,
+        copperMm: geom.copperMm, er: geom.er, topology: geom.topology, mask: geom.mask,
+        broadside: w.broadside,
+        verticalSepMm: w.broadside ? (geom.outer ? geom.heightMm : Math.min(geom.upperHeightMm || 0.18, geom.lowerHeightMm || 0.18)) : null,
+        shieldWidthMm
+      });
+      return { geom, em, shielded: shieldWidthMm > 0, shieldWidthMm, missedSamples };
     };
 
     const victimMap = new Map();
@@ -607,11 +648,12 @@
     let rule3WViolations = 0, rule5HViolations = 0, planeVoidCount = 0, shieldedCount = 0;
 
     for (const w of windows) {
-      const { geom, em, shielded, shieldWidthMm, planeVoid } = solveWindow(w);
+      const { geom, em, shielded, shieldWidthMm, missedSamples } = solveWindow(w);
+      const planeVoid = missedSamples > 0;
       if (!em) continue;
       if (shielded) shieldedCount++;
       if (planeVoid) planeVoidCount++;
-      const voidBoost = planeVoid ? 1.35 : 1.0;
+      const voidBoost = 1 + 0.35 * ((missedSamples ?? 0) / 5);
       const tdPs = (w.overlapMm / em.vpMmNs) * 1000;
       const satFactor = Math.min(1, (2 * tdPs) / riseTimePs);
       const termScale = (2 * loadOhm) / (em.victimZ0Ohm + loadOhm);
@@ -651,6 +693,7 @@
         shielded,
         shieldWidthMm,
         planeVoid,
+        missedSamples,
         topology: geom.topology,
         hRefMm: hRef
       };
@@ -749,16 +792,11 @@
     const kRough = 1 + (2 / Math.PI) * Math.atan(1.4 * Math.pow(rqM / Math.max(1e-9, skinDepthM), 2));
     for (const tr of aggTracks) {
       const geom = layerGeometry(stackup, tr.layer, assumedCopperMm, assumedEr);
-      const qKey = `agg:${tr.layer}:${Math.round(tr.widthMm * 200)}:${Math.round(geom.er * 100)}:${Math.round(geom.heightMm * 200)}`;
-      let em = momCacheGet(qKey);
-      if (!em) {
-        em = solveCrossSectionMoM({
-          w1Mm: tr.widthMm, w2Mm: tr.widthMm, gapMm: Math.max(2.0, 8 * geom.heightMm),
-          heightMm: geom.heightMm, upperHeightMm: geom.upperHeightMm, lowerHeightMm: geom.lowerHeightMm,
-          copperMm: geom.copperMm, er: geom.er, topology: geom.topology, mask: geom.mask
-        });
-        momCacheSet(qKey, em);
-      }
+      const em = solveCached({
+        w1Mm: tr.widthMm, w2Mm: tr.widthMm, gapMm: Math.max(2.0, 8 * geom.heightMm),
+        heightMm: geom.heightMm, upperHeightMm: geom.upperHeightMm, lowerHeightMm: geom.lowerHeightMm,
+        copperMm: geom.copperMm, er: geom.er, topology: geom.topology, mask: geom.mask
+      });
       const z0 = em?.z0Ohm || 50;
       const vp = em?.vpMmNs || (C0_MM_NS / Math.sqrt(geom.er));
       const delayPs = (tr.len / vp) * 1000;
@@ -827,6 +865,7 @@
         rule3WViolations,
         rule5HViolations,
         planeVoidCount,
+        uncheckedReferenceCount: solvedWindows.filter(w => w.missedSamples == null).length,
         shieldedCount,
         viaCrosstalkCount: viaCrosstalk.length
       },

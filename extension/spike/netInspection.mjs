@@ -79,7 +79,7 @@ export function createNetInspection(THREE,{board,plan,zones,pads,world,colorForL
    if(!geometry||!plan.byLayer.has(record.layer)){state.omitted++;continue;}
    const layer=record.layer;
    const mat=record.filled?material(layer,'zone').clone():tagMaterial(new THREE.LineBasicMaterial({color:color(layer),toneMapped:false}),layer,'zone');
-   if(record.filled){mat.onBeforeCompile=material(layer,'zone').onBeforeCompile;mat.customProgramCacheKey=material(layer,'zone').customProgramCacheKey;mat.transparent=true;mat.opacity=.28;mat.depthWrite=false;}
+   if(record.filled){mat.onBeforeCompile=material(layer,'zone').onBeforeCompile;mat.customProgramCacheKey=material(layer,'zone').customProgramCacheKey;mat.transparent=true;mat.forceSinglePass=true;mat.opacity=.28;mat.depthWrite=false;}
    resources.add(mat);
    const object=record.filled?new THREE.Mesh(geometry,mat):new THREE.LineLoop(geometry,mat);
    object.userData.record=record;object.position.z=depth;group.add(object);

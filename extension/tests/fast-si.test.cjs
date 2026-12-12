@@ -140,3 +140,58 @@ test("0.60.8 Fast PI multi-sink loads, per-via current ranking, and hot-copper t
   assert.ok(hot.peakTempC > 25, "hot-copper feedback must raise peak copper temperature above ambient");
   assert.ok(hot.dropV > cold.dropV, "hot-copper resistivity increase must raise voltage drop");
 });
+
+function coupledBoard({ fill = "", guard = "", copper = 0.035 } = {}) {
+  return fastSI.analyze(parse(`(kicad_pcb
+    (layers (0 "F.Cu" signal) (31 "B.Cu" power))
+    (setup (stackup
+      (layer "F.Cu" (type "copper") (thickness ${copper}))
+      (layer "dielectric 1" (type "core") (thickness 0.18) (epsilon_r 4.2))
+      (layer "B.Cu" (type "copper") (thickness 0.035))))
+    (net 1 "CLK") (net 2 "DATA") (net 3 "GND") (net 4 "VDD")
+    (segment (start 0 0) (end 10 0) (width 0.2) (layer "F.Cu") (net 1))
+    (segment (start 10 1) (end 0 1) (width 0.2) (layer "F.Cu") (net 2))
+    ${guard}
+    ${fill && `(zone (net 3) (layer "B.Cu") (filled_polygon (layer "B.Cu") (pts ${fill})))`}
+  )`), { net: "CLK", searchRadiusMm: 1.5, riseTimePs: 200 });
+}
+
+test("Reference sampling distinguishes missing data, concave notches and covered aggressors", () => {
+  const unknown = coupledBoard();
+  assert.equal(unknown.summary.uncheckedReferenceCount, 1);
+  assert.equal(unknown.summary.planeVoidCount, 0);
+  const covered = coupledBoard({ fill: "(xy -1 -1) (xy 11 -1) (xy 11 0.2) (xy -1 0.2)" });
+  assert.equal(covered.windows[0].missedSamples, 0);
+  // A notch at x=1..3, beyond the 256-point display cap. The midpoint is covered.
+  const edge = Array.from({ length: 260 }, (_, i) => `(xy ${-1 + i / 25} -1)`).join(" ");
+  const notch = coupledBoard({ fill: `${edge} (xy 11 -1) (xy 11 2) (xy 4 2)
+    (xy 4 -0.5) (xy 0 -0.5) (xy 0 2) (xy -1 2)` });
+  assert.equal(notch.summary.planeVoidCount, 1);
+  assert.equal(notch.windows[0].missedSamples, 2);
+  assert.ok(Math.abs(notch.summary.peakNextMv / covered.summary.peakNextMv - 1.14) < 1e-9);
+});
+
+test("Only a spanning ground guard earns shielding credit, including reversed routes", () => {
+  const unguarded = coupledBoard();
+  const solve = (start, end, net = 3) => coupledBoard({
+    guard: `(segment (start ${start}) (end ${end}) (width 0.2) (layer "F.Cu") (net ${net}))`
+  });
+  for (const result of [solve("4 0.5", "6 0.5"), solve("5 0.3", "5 0.7"), solve("0 0.5", "10 0.5", 4)]) {
+    assert.equal(result.summary.shieldedCount, 0);
+    assert.equal(result.summary.peakNextMv, unguarded.summary.peakNextMv);
+  }
+  const shielded = solve("10 0.5", "0 0.5");
+  assert.equal(shielded.summary.shieldedCount, 1);
+  assert.ok(shielded.summary.peakNextMv < unguarded.summary.peakNextMv);
+});
+
+test("Changing board copper thickness invalidates both coupled and isolated cross sections", () => {
+  const thin = coupledBoard();
+  const thick = coupledBoard({ copper: 0.07 });
+  const expected = fastSI.solveCrossSectionMoM({
+    w1Mm: 0.2, gapMm: 0.8, heightMm: 0.18, copperMm: 0.07, er: 4.2
+  });
+  assert.ok(Math.abs(thick.windows[0].z0Ohm - expected.z0Ohm) < 1e-8);
+  assert.ok(thick.summary.avgZ0Ohm < thin.summary.avgZ0Ohm);
+  assert.equal(coupledBoard().summary.avgZ0Ohm, thin.summary.avgZ0Ohm);
+});

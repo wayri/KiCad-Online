@@ -690,7 +690,7 @@ body[data-ui-theme=light] .comment-delta-clear:hover:not(:disabled),[data-theme=
 body[data-commenting-disabled=true] :is(
  #commentsSidebar,#rightTab-comments,#commentsButton,#showComments,#showGitHub,#commentSelected,
  #quickCommentButton,#toggleCommentMarkers,#pointComment,#areaComment,
- .workspace-comment-group,.workspace-highlight-comment
+ .workspace-comment-group:not(:has(#annotateButton)),.workspace-highlight-comment
 ){display:none!important}
 
 .schematic-signal-badges{pointer-events:none;--signal-badge-bg:#171e28}

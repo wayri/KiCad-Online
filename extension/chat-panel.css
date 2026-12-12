@@ -734,17 +734,17 @@ body[data-unified-dock=true] #commentsSidebar #githubPane .collaboration-guide{
 .comment-markdown-preview{min-height:3.6em;max-height:45dvh;overflow:auto;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--control)}
 .comment-markdown-preview[hidden],#commentEditor #commentText[hidden],.chat-composer textarea[hidden]{display:none!important}
 #commentsSidebar.compact-comments .comment-compose-top{
-  display:flex;align-items:center;flex-wrap:wrap;margin:0;padding-block-end:3px;
+  display:flex;align-items:center;flex-wrap:wrap;margin:0;padding-block-end:2px;
 }
 #commentsSidebar.compact-comments .composer-image-preview:not(:has(> :not([hidden]))){display:none}
 .comment-format-anchor{position:relative;flex:none}
-#commentFormatting{
+.comment-format-anchor>.chat-format-tools{
   position:absolute;inset-block-start:100%;inset-inline-start:0;z-index:4;
   width:max-content;max-width:calc(100vw - 132px);padding:2px 3px;
   border:1px solid var(--line);border-radius:6px;background:var(--panel);
   box-shadow:0 4px 12px #0003;
 }
-#commentFormatting button{min-width:24px;padding-inline:4px}
+.comment-format-anchor>.chat-format-tools button{min-width:24px;padding-inline:4px}
 #commentsSidebar.compact-comments #commentInlinePublishBar{padding:3px 0 5px}
 #commentsSidebar.compact-comments #commentComposeTop{position:relative}
 #commentsSidebar.compact-comments #commentComposerOptions{
@@ -816,14 +816,14 @@ body[data-unified-dock=true] #commentsSidebar .chat-inline-search:focus{
   box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 20%,transparent);
 }
 body[data-unified-dock=true] #commentsSidebar #commentEditor{
-  margin:1px 0 3px;
-  padding:4px 6px;
+  margin:1px 0 2px;
+  padding:2px 6px;
   border:1px solid var(--line);
   border-radius:10px;
   background:var(--raised);
   box-shadow:none;
   display:grid;
-  gap:3px;
+  gap:2px;
 }
 body[data-unified-dock=true] #commentsSidebar #commentEditor[hidden]{display:none!important}
 .comment-inline-publish-bar{
@@ -872,7 +872,7 @@ body[data-unified-dock=true] #commentsSidebar #commentEditor #commentText{
   background:var(--control);
   border:1px solid var(--line);
   border-radius:7px;
-  padding:5px 8px;
+  padding:3px 8px;
   font-size:12.5px;
   line-height:1.45;
 }
@@ -1065,11 +1065,13 @@ body[data-ui-theme=light] .chat-panel .chat-message-menu .chat-menu-destructive{
 #inlineSeveritySelect.severity-minor{--severity-color:#d4c64f}
 #inlineSeveritySelect.severity-major{--severity-color:#ed9b49}
 #inlineSeveritySelect:is(.severity-critical,.severity-level-1){--severity-color:#e65b69}
-.chat-panel .chat-composer .chat-format-tools{
-  min-width:0;max-width:100%;gap:2px;padding-inline:0;
+/* Keep the palette independent of the narrow Aa anchor. */
+.comment-format-anchor>.chat-format-tools:not([hidden]){
+  display:grid;grid-template-columns:repeat(6,26px);gap:2px;
+  max-width:none;inset-inline-start:-32px;
 }
-.chat-panel .chat-composer .chat-format-tools>button{
-  flex:0 1 26px;min-width:0;min-height:23px;padding:1px 2px;white-space:nowrap;
+.comment-format-anchor>.chat-format-tools>button{
+  width:26px;min-height:26px;padding:1px 2px;white-space:nowrap;
 }
 @container comments-dock (width < 330px){
   #commentComposeTop .comment-markdown-tabs button:has(.ui-icon){

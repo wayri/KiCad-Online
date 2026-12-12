@@ -71,3 +71,44 @@ test('opt-in inner-layer result follows saved elevation and live explode offset'
 });
 
 test('saved KiCad named-net zone retains its identity for direct 3D contact picking',async()=>{const {sourceZoneGeometry}=await import('../spike/sourceGeometry.mjs');const {parse}=require('../design-diff.js');const ast=parse(require('node:fs').readFileSync(require.resolve('./fixtures/fast-pi/dc-strip.kicad_pcb'),'utf8'));assert.equal(sourceZoneGeometry(ast).records[0].net,'VCC');});
+
+test('result barrels meet both saved copper planes through orbit, expansion and layer filtering', async () => {
+  const [{ createRouteBarrels, dcBoardLayerOverlay }, THREE] = await modules();
+  const layers = new Map([['F.Cu',{z:.8}], ['In2.Cu',{z:-.32}], ['B.Cu',{z:-.8}]]);
+  let gap = 0, hide = false;
+  const explode = { offset: layer => layer === 'In2.Cu' ? -gap : gap };
+  const scene = new THREE.Scene();
+  const via = { at:[12,17], drillMm:.3, fromLayer:'In2.Cu', toLayer:'F.Cu' };
+  const overlay = createRouteBarrels(THREE, scene, [via,{...via,toLayer:'unknown'},{...via,fromLayer:'F.Cu',toLayer:'In2.Cu'}], layers,
+    explode, ([x,y]) => [x-10,20-y], layer => !hide || layer !== 'In2.Cu');
+  const [bore,edge,rim] = scene.children;
+  const m = new THREE.Matrix4();
+  const camera = new THREE.PerspectiveCamera(45,1,.01,100);
+  for (gap of [0,3]) {
+    overlay.sync();
+    assert.equal(bore.count,1);
+    assert.equal(edge.count,2);
+    for (const [i,layer] of ['In2.Cu','F.Cu'].entries()) {
+      const placement = dcBoardLayerOverlay({layer,points:[[12,17,0]]}, layers, explode,10,20);
+      const group = new THREE.Group();
+      placement.update(group);
+      const expected = group.localToWorld(new THREE.Vector3(...placement.transform(via.at)));
+      bore.getMatrixAt(0,m);
+      const end = new THREE.Vector3(0,0,i-.5).applyMatrix4(m);
+      assert.ok(end.distanceTo(expected)<1e-6);
+      rim.getMatrixAt(i,m);
+      const center = new THREE.Vector3().setFromMatrixPosition(m);
+      for (const z of [-12, 1, 12]) {
+        camera.position.set(5,12,z);
+        camera.lookAt(0,0,0);
+        camera.updateMatrixWorld();
+        assert.ok(center.clone().project(camera).distanceTo(expected.clone().project(camera))<1e-6);
+      }
+    }
+  }
+  hide = true;
+  overlay.sync();
+  assert.deepEqual(scene.children.map(mesh=>mesh.count),[0,0,0]);
+  overlay.dispose();
+  assert.equal(scene.children.length,0);
+});
