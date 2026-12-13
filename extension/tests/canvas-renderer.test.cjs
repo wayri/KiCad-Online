@@ -647,6 +647,26 @@ test('quarter-turn camera projection round-trips all orientations and fits rotat
  c.center.set(0,0);c.zoom=1;c.flipped=false;c.quarterTurns=1;assert.deepEqual(c.world_to_screen({x:10,y:0}),{x:450,y:260});c.quarterTurns=-1;assert.equal(c.quarterTurns,3);c.quarterTurns=9;assert.equal(c.quarterTurns,1);
 });
 
+test('direct GPU wheel zoom restores overlays after the last tick without another gesture',()=>{
+ let frame,draws=0,previews=0,next=0;
+ const timers=new Map();
+ const {canvas,listeners}=runtime(1,{
+  requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame:()=>{frame=null;},
+  setTimeout:fn=>{timers.set(++next,fn);return next;},clearTimeout:id=>timers.delete(id)
+ });
+ canvas.pcb=true;canvas.webgl={compileKeyIsCurrent:()=>true,dispose(){}};
+ canvas.drawWebGL=()=>true;canvas.draw=()=>draws++;
+ canvas.addEventListener('kicad:viewframe',()=>previews++);
+ const wheel=deltaY=>{
+  listeners.get('wheel')({deltaY,clientX:200,clientY:100,preventDefault(){}});
+  frame(16);assert.equal(timers.size,1);
+ };
+ wheel(-100);wheel(100);
+ assert.equal(previews,2);assert.equal(draws,0);
+ [...timers.values()][0]();assert.equal(draws,1);assert.equal(timers.size,0);
+ wheel(10);canvas.dispose();assert.equal(timers.size,0);
+});
+
 test('wheel bursts are eased per frame in Layout and Schematic and retain the cursor anchor',()=>{
  const point={x:235,y:178};
  for(const pcb of [false,true]){

@@ -26,8 +26,28 @@
     clk: {label: "Clock", z0: [45, 55], zdiff: [85, 115], source: tiLayoutGuide},
     rf: {label: "RF 50 Ω", z0: [47.5, 52.5], source: tiLayoutGuide}
   };
+  const profileByBus = {
+    i2c:'i2c', i3c:'i2c', smbus:'i2c', spi:'spi', qspi:'spi', uart:'uart', rs232:'uart',
+    rs485:'rs485', rs422:'rs485', i2s:'i2s', sdio:'sdio', jtag:'jtag', rgmii:'rgmii',
+    rmii:'rgmii', gmii:'rgmii', mii:'rgmii', sgmii:'eth', lvds:'lvds', serdes:'lvds',
+    ddr:'ddr', sata:'sata'
+  };
   function guessProtocol(name) {
     const net = (name ?? "").toUpperCase();
+    const bus = root.KiCadReviewWorkspace?.classifyProtocolNet?.(name);
+    // A bus can also carry control and power nets. Only infer a high-speed
+    // profile for the corresponding signal roles.
+    if (bus && !bus.implicit) {
+      if (profileByBus[bus.id]) return profileByBus[bus.id];
+      if (bus.id === 'usb' && /^D[MPN]$/.test(bus.role)) return 'usb2';
+      if (bus.id === 'usb' && /^(?:SS)?[TR]X/.test(bus.role)) return 'usb3';
+      if (bus.id === 'can' && /^(?:H|L|HI|LO|HIGH|LOW|P|N)$/.test(bus.role)) return 'can';
+      if (bus.id === 'pcie' && /^(?:[TR]X|PET|PER[PN0-9]|REFCLK|CLK$)/.test(bus.role)) return 'pcie';
+      if (bus.id === 'ethernet' && /^(?:TX|RX|TD|RD|TRD|MDI[0-9])/.test(bus.role)) return 'eth';
+      if (bus.id === 'mipi' && /^(?:D\d|DATA|LANE|C[PNK]|CLK)/.test(bus.role)) return 'csi';
+      if (bus.id === 'hdmi' && /^(?:D\d|TMDS|CLK|ML|AUX|LANE|TX|RX)/.test(bus.role))
+        return /^(?:E?DP|DISPLAYPORT)/.test(bus.instance.split('/').pop()) ? 'dp' : 'hdmi';
+    }
     if (/(?:^|[^A-Z0-9])(?:USB[ _-]?3[0-9]*[_ -](?:SS)?(?:TX|RX)|SSUSB|USB[ _-]?SS|SSTX|SSRX)/.test(net)) return "usb3";
     if (/(?:^|[^A-Z0-9])USB(?:[ _-]?2[.]0|[0-9]*)[_ -]D(?:P|M|[+-])(?:$|[^A-Z0-9])/.test(net)) return "usb2";
     if (/(?:^|[^A-Z0-9])PCIE[0-9]*[_ -](?:TX|RX|CLK|REFCLK)/.test(net)) return "pcie";
@@ -835,7 +855,7 @@
       updateAxes();
       return plot;
     }
-    function renderRoute(path, preset, showDrop, assumptions) {
+    function renderRoute(path, preset, showDrop, assumptions, mate) {
       const card = make("section");card.className = "trace-impedance-result";
       applyCardNetColor(card, path.net);
       const impedance = new Set(path.sections.map(section => section.impedanceOhm));
@@ -851,7 +871,7 @@
       if (onFastSI && path.net) {
         const headRow = make("div");
         headRow.className = "trace-impedance-card-head";
-        const siBtn = action("Interference check", () => onFastSI(path.net));
+        const siBtn = action("Interference check", () => onFastSI(path.net, mate, preset));
         siBtn.className = "trace-impedance-si-btn";
         siBtn.title = "Open Fast Interference Check for " + path.net;
         headRow.append(make("h3", path.net), siBtn);
@@ -1098,8 +1118,8 @@
             if (pair.endpointMatch === false) notes.push(analysis.primary.net + " · The two routes connect different endpoint components.");
             output.append(card);
           }
-          output.append(renderRoute(analysis.primary, comparison, singleEnded, assumptions));
-          if (analysis.secondary) output.append(renderRoute(analysis.secondary, comparison, false, assumptions));
+          output.append(renderRoute(analysis.primary, comparison, singleEnded, assumptions, analysis.secondary?.net));
+          if (analysis.secondary) output.append(renderRoute(analysis.secondary, comparison, false, assumptions, analysis.primary.net));
         }
         updateRecommendedOptions();
         const sections = routes.flatMap(route => route.sections);
@@ -1221,5 +1241,5 @@
     };
   }
 
-  root.KiCadTraceImpedancePanel = {open};
+  root.KiCadTraceImpedancePanel = {open, guessProtocol, protocolFor:name=>protocols[guessProtocol(name)]};
 })(globalThis);

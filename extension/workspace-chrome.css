@@ -1437,8 +1437,8 @@ body[data-workspace-chrome] #drawingHost>.sheet-tree-miniature.maximized{
 .trace-impedance-reference-row label:first-child{display:flex;align-items:center;gap:4px;flex-direction:row-reverse;justify-content:flex-end;min-height:26px;color:var(--text)}
 .trace-impedance-reference-row input{margin:0;accent-color:var(--accent)}
 .trace-impedance-report [hidden]{display:none}
-.trace-impedance-result{--trace-within:#8cddb0;--trace-outside:#ff9d9e}
-body:is([data-theme=light],[data-ui-theme=light],.vscode-light) .trace-impedance-result{--trace-within:#146237;--trace-outside:#a71c27}
+:is(.trace-impedance-result,.fast-si-panel){--trace-within:#8cddb0;--trace-outside:#ff9d9e}
+body:is([data-theme=light],[data-ui-theme=light],.vscode-light) :is(.trace-impedance-result,.fast-si-panel){--trace-within:#146237;--trace-outside:#a71c27}
 .trace-impedance-metrics .trace-impedance-within{color:var(--trace-within)}
 .trace-impedance-metrics .trace-impedance-outside{color:var(--trace-outside)}
 .trace-impedance-metrics :is(.trace-impedance-within,.trace-impedance-outside)>small{display:block;color:inherit;font-size:10px;font-weight:500}

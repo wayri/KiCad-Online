@@ -128,90 +128,166 @@
     return folded.length===1?folded[0]:null;
   }
   const PROTOCOL_RULES=[
-    {id:'rgmii',label:'RGMII',prefix:/(?:^|[_./-])(RGMII\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD\d|RXD\d|TXC|TX_?CLK|RXC|RX_?CLK|TX_?CTL|RX_?CTL|TX_?EN|RX_?DV|GTX_?CLK)(?:$|[_./-])/i,minNets:2},
-    {id:'rmii',label:'RMII',prefix:/(?:^|[_./-])(RMII\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD\d|RXD\d|TX_?EN|CRS_?DV|REF_?CLK|RX_?ER)(?:$|[_./-])/i,minNets:2},
-    {id:'sgmii',label:'SGMII',prefix:/(?:^|[_./-])(Q?SGMII\d*|XGMII\d*|XAUI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|CLK|REFCLK|S?IN|S?OUT)/i,minNets:2},
-    {id:'gmii',label:'GMII',prefix:/(?:^|[_./-])(GMII\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD\d|RXD\d|GTX_?CLK|TX_?CLK|RX_?CLK|TX_?EN|TX_?ER|RX_?DV|RX_?ER|COL|CRS)(?:$|[_./-])/i,minNets:2},
-    {id:'mii',label:'MII',prefix:/(?:^|[_./-])(MII\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD\d|RXD\d|TX_?CLK|TXC|RX_?CLK|RXC|TX_?EN|TX_?ER|RX_?DV|RX_?ER|COL|CRS)(?:$|[_./-])/i,minNets:2},
-    {id:'mdio',label:'MDIO',prefix:/(?:^|[_./-])(ETH\d*|PHY\d*|MAC\d*|GMAC\d*|SMI\d*|MDIO\d*)?(?:[_./-]|^)(MDC|MDIO)\d*(?:$|[_./-])/i,role:/(?:^|[_./-])(MDC|MDIO)\d*(?:$|[_./-])/i,minNets:2},
-    {id:'ethernet',label:'Ethernet',prefix:/(?:^|[_./-])(ETH\d*|ENET\d*|LAN\d*|PHY\d*|MDI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|TD|RD|MDI|MDIO|MDC|CLK|INT|RST|LED|LINK)/i,minNets:2},
-    {id:'pcie',label:'PCIe',prefix:/(?:^|[_./-])(PCIE\d*|PCI_?E\d*|PEG\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|PET|PER|REFCLK|CLK|PERST|RST|WAKE|CLKREQ|PRSNT)/i,minNets:2},
-    {id:'pxi',label:'PXI',prefix:/(?:^|[_./-])(PXIE?\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(AD\d+|CBE\d|CLK|TRIG\d*|STAR|GA\d|RST|REQ|GNT|INT|TX|RX|FRAME|IRDY|TRDY)/i,minNets:2},
-    {id:'pci',label:'PCI',prefix:/(?:^|[_./-])(C?PCI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(AD\d+|CBE\d|FRAME|IRDY|TRDY|DEVSEL|STOP|IDSEL|PAR|CLK|RST|REQ|GNT|INT|LOCK|PERR|SERR)(?:$|[_./-])/i,minNets:2},
-    {id:'sata',label:'SATA',prefix:/(?:^|[_./-])(E?SATA\d*|SAS\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|CLK|DEVSLP|DAS|ACT)/i,minNets:2},
-    {id:'m2',label:'M.2',prefix:/(?:^|[_./-])(M\.?2\d*|M_2\d*|NGFF\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|PET|PER|CLK|SUSCLK|PERST|CLKREQ|WAKE|PEDET|DEVSLP|DAS|SMB|USB|W_?DISABLE|RST)/i,minNets:2},
-    {id:'serdes',label:'SerDes',prefix:/(?:^|[_./-])(SERDES\d*|JESD\d*|AURORA\d*|MGT\d*|GT[XHY]\d*|XCVR\d*|HSSI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|REFCLK|CLK|SYNC|SYSREF|LANE)/i,minNets:2},
-    {id:'lvds',label:'LVDS',prefix:/(?:^|[_./-])(LVDS\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(CLK|CK|D\d+|DATA|TX|RX|CH\d+|LANE\d+|A|B|C|Y|Z)/i,minNets:2},
-    {id:'rs485',label:'RS-485',prefix:/(?:^|[_./-])(RS_?485\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX[PN+-]?|RX[PN+-]?|A|B|D[+-]?|DE|RE|RO|DI|EN|DIR|P|N)(?:$|[_./-])/i,minNets:2},
-    {id:'rs422',label:'RS-422',prefix:/(?:^|[_./-])(RS_?422\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX[PN+-]?|RX[PN+-]?|A|B|Y|Z|P|N|D[+-]?)(?:$|[_./-])/i,minNets:2},
-    {id:'rs232',label:'RS-232',prefix:/(?:^|[_./-])(RS_?232\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD?|RXD?|RTS|CTS|DTR|DSR|DCD|RI)(?:$|[_./-])/i,minNets:2},
-    {id:'uart',label:'UART',prefix:/(?:^|[_./-])(LP?U?S?ART\d*|CONSOLE\d*|DEBUG_?UART\d*|DBG_?UART\d*|TTL_?UART\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD?|RXD?|N?RTS|N?CTS|DTR|DSR|DCD|RI|DOUT|DIN)(?:$|[_./-])/i,minNets:2},
-    {id:'qspi',label:'QSPI',prefix:/(?:^|[_./-])([QO]SPI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(CLK|SCLK|SCK|CS\d*|SS\d*|N?CS\d*|IO\d|D\d|DQ\d|DQS|MOSI|MISO|WP|HOLD|RST)(?:$|[_./-])/i,minNets:2},
-    {id:'spi',label:'SPI',prefix:/(?:^|[_./-])([DFHV]?SPI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(MOSI|MISO|COPI|CIPO|SDO|SDI|SCK|SCLK|CLK|N?CS\d*|N?SS\d*|SSEL\d*|CE\d*|WP|HOLD|IRQ|INT|RST)(?:$|[_./-])/i,minNets:2},
-    {id:'i3c',label:'I3C',prefix:/(?:^|[_./-])(I3C\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(SDA|SCL|DAT|CLK|INT)(?:$|[_./-])/i,minNets:2},
-    {id:'smbus',label:'SMBus/PMBus',prefix:/(?:^|[_./-])(SMBUS\d*|PMBUS\d*|SMB\d*|PMB\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(SDA|SCL|DAT|DATA|CLK|ALERT|SMBA|CTRL|RST)(?:$|[_./-])/i,minNets:2},
-    {id:'i2c',label:'I2C',prefix:/(?:^|[_./-])(I2C\d*|IIC\d*|TWI\d*|DDC\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(SDA|SCL|DAT|DATA|CLK|INT|RST|SMBA|ALERT)(?:$|[_./-])/i,minNets:2},
-    {id:'i2s',label:'I2S/Audio',prefix:/(?:^|[_./-])(I2S\d*|IIS\d*|SAI\d*|TDM\d*|PCM\d*|AUD\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(BCLK|BCK|SCK|SCLK|LRCLK|LRCK|WS|FS|FSYNC|MCLK|MCK|SD|SDOUT|SDIN|DOUT|DIN|DATA|TX|RX)(?:$|[_./-])/i,minNets:2},
-    {id:'can',label:'CAN',prefix:/(?:^|[_./-])(CAN_?FD\d*|CAN\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(H|L|HI|LO|P|N|TXD?|RXD?|STB|SHDN|EN|SILENT|SPLIT)(?:$|[_./-])/i,minNets:2},
-    {id:'lin',label:'LIN',prefix:/(?:^|[_./-])(LIN\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TXD?|RXD?|BUS|SLP|EN|WAKE|CS)(?:$|[_./-])/i,minNets:2},
-    {id:'usb',label:'USB',prefix:/(?:^|[_./-])(SS?USB\d*|USB\d*|ULPI\d*|UTMI\d*|OTG\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(D[PMN+-]|SSTX|SSRX|TX|RX|CC[12]|SBU[12]|VBUS|ID|CLK|DIR|STP|NXT|DATA\d|OC|EN)(?:$|[_./-])/i,minNets:2},
-    {id:'hdmi',label:'HDMI/DP',prefix:/(?:^|[_./-])(HDMI\d*|TMDS\d*|E?DP\d*|DVI\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|D\d|CLK|AUX|HPD|CEC|DDC|SDA|SCL|LANE\d)/i,minNets:2},
-    {id:'mipi',label:'MIPI CSI/DSI',prefix:/(?:^|[_./-])(MIPI\d*|CSI\d*|DSI\d*|DPHY\d*|CAM\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(CLK|CK|D\d|DATA\d|LANE\d|MCLK|RST|PWDN|SCL|SDA)/i,minNets:2},
-    {id:'ddr',label:'DDR/Memory',prefix:/(?:^|[_./-])(LP?DDR\d*|SDRAM\d*|SRAM\d*|FMC\d*|FSMC\d*|QDR\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(DQ\d+|DQS\d*|DM\d*|DQM\d*|A\d+|ADDR\d*|BA\d|BG\d|CK|CLK|CKE|CS\d*|RAS|CAS|WE|ODT|RESET|ACT|PAR|ALERT|VREF)/i,minNets:3},
-    {id:'sdio',label:'SDIO/eMMC',prefix:/(?:^|[_./-])(SDIO\d*|SDMMC\d*|EMMC\d*|MMC\d*|SD\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(CLK|CMD|D\d|DAT\d|DATA\d|CD|DET|WP|RST|DS|RCLK)(?:$|[_./-])/i,minNets:2},
-    {id:'jtag',label:'JTAG/SWD',prefix:/(?:^|[_./-])(JTAG\d*|SWD\d*|TRACE\d*|ETM\d*|DBG\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TCK|TMS|TDI|TDO|N?TRST|N?SRST|NRST|SWDIO|SWCLK|SWO|TRACECLK|TRACED\d)(?:$|[_./-])/i,minNets:2},
-    {id:'spacewire',label:'SpaceWire',prefix:/(?:^|[_./-])(SPW\d*|SPACEWIRE\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(D|S|DI|DO|SI|SO|DIN|DOUT|SIN|SOUT)/i,minNets:2},
-    {id:'mil1553',label:'MIL-STD-1553',prefix:/(?:^|[_./-])(1553\w*|MIL1553\w*|ARINC\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(TX|RX|A|B|P|N|BUS)/i,minNets:2},
-    {id:'encoder',label:'Encoder/Hall',prefix:/(?:^|[_./-])(ENC\d*|QEI\d*|HALL\d*)(?:[_./-]|$)/i,role:/(?:^|[_./-])(A|B|Z|IDX|INDEX|U|V|W|H[123])(?:$|[_./-])/i,minNets:2}
+    {id:'rgmii',label:'RGMII',prefix:/^(RGMII\d*)/,role:/^(?:TXD\d|RXD\d|TXC|TXCLK|RXC|RXCLK|TXCTL|RXCTL|TXEN|RXDV|GTXCLK)$/,minNets:2},
+    {id:'rmii',label:'RMII',prefix:/^(RMII\d*)/,role:/^(?:TXD\d|RXD\d|TXEN|CRSDV|REFCLK|RXER)$/,minNets:2},
+    {id:'sgmii',label:'SGMII',prefix:/^(Q?SGMII\d*|XGMII\d*|XAUI\d*)/,role:/^(?:TX|RX|CLK|REFCLK|S?IN|S?OUT)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'gmii',label:'GMII',prefix:/^(GMII\d*)/,role:/^(?:TXD\d|RXD\d|GTXCLK|TXCLK|RXCLK|TXEN|TXER|RXDV|RXER|COL|CRS)$/,minNets:2},
+    {id:'mii',label:'MII',prefix:/^(MII\d*)/,role:/^(?:TXD\d|RXD\d|TXCLK|TXC|RXCLK|RXC|TXEN|TXER|RXDV|RXER|COL|CRS)$/,minNets:2},
+    {id:'mdio',label:'MDIO',prefix:/^(ETH\d*|PHY\d*|MAC\d*|GMAC\d*|SMI\d*|MDIO\d*)/,role:/^(?:MDC|MDIO)$/,minNets:2},
+    {id:'ethernet',label:'Ethernet',prefix:/^(ETH\d*|ENET\d*|LAN\d*|PHY\d*|MDI\d*)/,role:/^(?:TX|RX|TD|RD|MDI|MDIO|MDC|CLK|INT|RST|LED|LINK|TRD[0-3]|TXD\d*|RXD\d*|TXCLK|RXCLK|REFCLK)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'pcie',label:'PCIe',prefix:/^(PCIE\d*|PEG\d*)/,role:/^(?:TX|RX|PET|PER|REFCLK|CLK|PERST|RST|WAKE|CLKREQ|PRSNT|PET[PN]|PER[PN])(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'pxi',label:'PXI',prefix:/^(PXIE?\d*)/,role:/^(?:AD\d+|CBE\d|CLK|TRIG\d*|STAR|GA\d|RST|REQ|GNT|INT|TX|RX|FRAME|IRDY|TRDY)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'pci',label:'PCI',prefix:/^(C?PCI\d*)/,role:/^(?:AD\d+|CBE\d|FRAME|IRDY|TRDY|DEVSEL|STOP|IDSEL|PAR|CLK|RST|REQ|GNT|INT|LOCK|PERR|SERR)$/,minNets:2},
+    {id:'sata',label:'SATA',prefix:/^(E?SATA\d*|SAS\d*)/,role:/^(?:TX|RX|CLK|DEVSLP|DAS|ACT)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'m2',label:'M.2',prefix:/^(M2\d*|NGFF\d*)/,role:/^(?:TX|RX|PET|PER|CLK|SUSCLK|PERST|CLKREQ|WAKE|PEDET|DEVSLP|DAS|SMB|USB|WDISABLE|RST)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'serdes',label:'SerDes',prefix:/^(SERDES\d*|JESD\d*|AURORA\d*|MGT\d*|GT[XHY]\d*|XCVR\d*|HSSI\d*)/,role:/^(?:TX|RX|REFCLK|CLK|SYNC|SYSREF|LANE)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'lvds',label:'LVDS',prefix:/^(LVDS\d*)/,role:/^(?:CLK|CK|D\d+|DATA|TX|RX|CH\d+|LANE\d+|A|B|C|Y|Z)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'rs485',label:'RS-485',prefix:/^(RS485\d*)/,role:/^(?:TX[PN+-]?|RX[PN+-]?|A|B|D[+-]?|DE|RE|RO|DI|EN|DIR|P|N)$/,minNets:2},
+    {id:'rs422',label:'RS-422',prefix:/^(RS_?422\d*)/,role:/^(?:TX[PN+-]?|RX[PN+-]?|A|B|Y|Z|P|N|D[+-]?)$/,minNets:2},
+    {id:'rs232',label:'RS-232',prefix:/^(RS_?232\d*)/,role:/^(?:TXD?|RXD?|RTS|CTS|DTR|DSR|DCD|RI)$/,minNets:2},
+    {id:'uart',label:'UART',prefix:/^(USART\d*|UART\d*|CONSOLE\d*|LPUART\d*|LPUSART\d*)/,role:/^(?:TXD?|RXD?|N?RTS|N?CTS|DTR|DSR|DCD|RI|DOUT|DIN)$/,minNets:2},
+    {id:'qspi',label:'QSPI',prefix:/^([QO]SPI\d*)/,role:/^(?:CLK|SCLK|SCK|CS\d*|SS\d*|N?CS\d*|IO\d|D\d|DQ\d|DQS|MOSI|MISO|WP|HOLD|RST)$/,minNets:2},
+    {id:'spi',label:'SPI',prefix:/^([DFHV]?SPI\d*)/,role:/^(?:MOSI|MISO|COPI|CIPO|SDO|SDI|SCK|SCLK|CLK|N?CS\d*|N?SS\d*|SSEL\d*|CE\d*|WP|HOLD|IRQ|INT|RST|DIN|DOUT|SDIN|SDOUT)$/,minNets:2},
+    {id:'i3c',label:'I3C',prefix:/^(I3C\d*)/,role:/^(?:SDA|SCL|DAT|CLK|INT)$/,minNets:2},
+    {id:'smbus',label:'SMBus/PMBus',prefix:/^(SMBUS\d*|PMBUS\d*|SMB\d*|PMB\d*)/,role:/^(?:SDA|SCL|DAT|DATA|CLK|ALERT|SMBA|CTRL|RST)$/,minNets:2},
+    {id:'i2c',label:'I2C',prefix:/^(I2C\d*|IIC\d*|TWI[MS]?\d*|DDC\d*)/,role:/^(?:SDA|SCL|DAT|DATA|CLK|INT|RST|SMBA|ALERT|SCLK)$/,minNets:2},
+    {id:'i2s',label:'I2S/Audio',prefix:/^(I2S\d*|IIS\d*|SAI\d*|TDM\d*|PCM\d*|AUD\d*)/,role:/^(?:BCLK|BCK|SCK|SCLK|LRCLK|LRCK|WS|FS|FSYNC|MCLK|MCK|SD|SDOUT|SDIN|DOUT|DIN|DATA|TX|RX|SDI|SDO)$/,minNets:2},
+    {id:'can',label:'CAN',prefix:/^(CAN_?FD\d*|CAN\d*|FDCAN\d*)/,role:/^(?:H|L|HI|LO|P|N|TXD?|RXD?|STB|SHDN|EN|SILENT|SPLIT|HIGH|LOW)$/,minNets:2},
+    {id:'lin',label:'LIN',prefix:/^(LIN\d*)/,role:/^(?:TXD?|RXD?|BUS|SLP|EN|WAKE|CS)$/,minNets:2},
+    {id:'usb',label:'USB',prefix:/^(SS?USB\d*|USB\d*|ULPI\d*|UTMI\d*|OTG\d*)/,role:/^(?:D[PMN]|SSTX|SSRX|TX|RX|CC[12]|SBU[12]|VBUS|ID|CLK|DIR|STP|NXT|DATA\d|OC|EN)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'hdmi',label:'HDMI/DP',prefix:/^(HDMI\d*|TMDS\d*|E?DP\d*|DVI\d*|DISPLAYPORT\d*)/,role:/^(?:TX|RX|D\d|CLK|AUX|HPD|CEC|DDC|SDA|SCL|LANE\d|ML\d*|TMDS\d*)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'mipi',label:'MIPI CSI/DSI',prefix:/^(MIPI\d*|CSI\d*|DSI\d*|DPHY\d*|CAM\d*)/,role:/^(?:CLK|CK|D\d|DATA\d|LANE\d|MCLK|RST|PWDN|SCL|SDA|C[PN])(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'ddr',label:'DDR/Memory',prefix:/^((?:LP)?DDR\d*|SDRAM\d*|SRAM\d*|FMC\d*|FSMC\d*|QDR\d*)/,role:/^(?:DQ\d+|DQS\d*|DM\d*|DQM\d*|A\d+|ADDR\d*|BA\d|BG\d|CK|CLK|CKE|CS\d*|RAS|CAS|WE|ODT|RESET|ACT|PAR|ALERT|VREF|RESETN|DQSN?\d+)(?:\d*[PN]?|[PN]\d+)$/,minNets:3},
+    {id:'sdio',label:'SDIO/eMMC',prefix:/^(SDIO\d*|SDMMC\d*|EMMC\d*|MMC\d*|SD\d*)/,role:/^(?:CLK|CMD|D\d|DAT\d|DATA\d|CD|DET|WP|RST|DS|RCLK)$/,minNets:2},
+    {id:'jtag',label:'JTAG/SWD',prefix:/^(JTAG\d*|SWD\d*|TRACE\d*|ETM\d*|DBG\d*)/,role:/^(?:TCK|TMS|TDI|TDO|N?TRST|N?SRST|NRST|SWDIO|SWCLK|SWO|TRACECLK|TRACED\d|IO|CLK)$/,minNets:2},
+    {id:'spacewire',label:'SpaceWire',prefix:/^(SPW\d*|SPACEWIRE\d*)/,role:/^(?:D|S|DI|DO|SI|SO|DIN|DOUT|SIN|SOUT)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'mil1553',label:'MIL-STD-1553',prefix:/^(1553[AB]?|MIL1553[AB]?|ARINC\d*)/,role:/^(?:TX|RX|A|B|P|N|BUS)(?:\d*[PN]?|[PN]\d+)$/,minNets:2},
+    {id:'encoder',label:'Encoder/Hall',prefix:/^(ENC\d*|QEI\d*|HALL\d*)/,role:/^(?:A|B|Z|IDX|INDEX|U|V|W|H[123])$/,minNets:2}
   ];
-  const IMPLICIT_ROLE_RULES=[
-    {id:'i2c',label:'I2C',re:/^(.*?)(?:^|[_./-])(SDA|SCL)\d*(?:$|[_./-])/i,minNets:2},
-    {id:'spi',label:'SPI',re:/^(.*?)(?:^|[_./-])(MOSI|MISO|COPI|CIPO|SCLK|SCK|N?CS\d*|N?SS\d*)(?:$|[_./-])/i,minNets:3},
-    {id:'uart',label:'UART',re:/^(.*?)(?:^|[_./-])(TXD|RXD|N?RTS|N?CTS)(?:$|[_./-])/i,minNets:2},
-    {id:'jtag',label:'JTAG/SWD',re:/^(.*?)(?:^|[_./-])(TCK|TMS|TDI|TDO|N?TRST|SWDIO|SWCLK|SWO)(?:$|[_./-])/i,minNets:2},
-    {id:'mdio',label:'MDIO',re:/^(.*?)(?:^|[_./-])(MDC|MDIO)(?:$|[_./-])/i,minNets:2},
-    {id:'i2s',label:'I2S/Audio',re:/^(.*?)(?:^|[_./-])(BCLK|LRCLK|LRCK|MCLK|SDOUT|SDIN)(?:$|[_./-])/i,minNets:2}
+  // Match complete signal tokens. Keep sheet names and peripheral qualifiers
+  // in the instance key, but strip lane indices, polarity and active-low marks.
+  const implicitRoles=[
+    ['i2c',/^(SDA|SCL)(\d*)$/],
+    ['spi',/^(MOSI|MISO|COPI|CIPO|SCLK|SCK|N?CS\d*|N?SS\d*)$/,3],
+    ['uart',/^(TXD?|RXD?|N?RTS|N?CTS)(\d*)$/],
+    ['jtag',/^(TCK|TMS|TDI|TDO|N?TRST|SWDIO|SWCLK|SWO)$/],
+    ['mdio',/^(MDC|MDIO)(\d*)$/],
+    ['i2s',/^(BCLK|LRCLK|LRCK|MCLK|SDOUT|SDIN)$/]
   ];
+  const ruleById=new Map(PROTOCOL_RULES.map(rule=>[rule.id,rule]));
+  function protocolTokens(leaf){
+    return leaf.normalize('NFKC').replace(/~\{([^}]*)\}/g,'$1')
+      .replace(/([a-z])([A-Z])/g,'$1_$2').toUpperCase()
+      .replace(/([A-Z0-9])\+$/,'$1_P').replace(/([A-Z0-9])-$/,'$1_N')
+      .replace(/[^A-Z0-9]+/g,'_').replace(/^_|_$/g,'')
+      .replace(/(^|_)RS_(232|422|485)/g,'$1RS$2').replace(/(^|_)CAN_FD/g,'$1CANFD')
+      .replace(/(^|_)PCI_E(?=\d|_|$)/g,'$1PCIE').replace(/(^|_)M_2(?=_|$)/g,'$1M2')
+      .replace(/(^|_)(I2C|I3C|UART|USART|SPI|CAN|USB|SDIO|QSPI)_(\d+)(?=_|$)/g,'$1$2$3')
+      .replace(/(^|_)MIL_STD_1553/g,'$1MIL1553')
+      .replace(/(^|_)(DQ|DQS|IO|DAT|DATA|LANE|TXD|RXD|TRIG|AD|D|A|CS|SS|TX|RX|SCL|SDA)_(\d+)(?=_|$)/g,'$1$2$3')
+      .replace(/(^|_)(TX|RX|GTX|REF|LR|B|M|SW|S)_(CLK|CK|EN|CTL|DV|ER|D|IO)(?=_|$)/g,'$1$2$3')
+      .replace(/(^|_)W_DISABLE(?=_|$)/g,'$1WDISABLE')
+      .replace(/(^|_)N_(CS|SS|RESET|RST|TRST)(?=\d|_|$)/g,'$1$2')
+      .replace(/(^|_)CRS_DV(?=_|$)/g,'$1CRSDV')
+      .replace(/(^|_)(?:N_)?(CS|SS|RESET|RST|TRST)(\d*)_N(?=_|$)/g,'$1$2$3')
+      .split('_').filter(Boolean);
+  }
+  function protocolHit(rule,ns,parts,role,implicit=false){
+    const stem=ns+parts.join('_'),instance=stem||rule.label;
+    return {id:rule.id,label:rule.label,role,instance,implicit,
+      groupKey:rule.id+':'+(implicit?'implicit:':'')+instance.toLowerCase(),
+      displayName:stem&&stem!==rule.label?rule.label+' · '+stem:rule.label,minNets:rule.minNets};
+  }
   function classifyProtocolNet(raw){
-    const s=String(raw||'').replace(/~\{([^}]*)\}/g,'$1').trim();
-    if(!s||s.startsWith('Unnamed network (')||/^Net-\(/i.test(s))return null;
-    const slash=s.lastIndexOf('/'),ns=slash>=0?s.slice(0,slash+1):'',leaf=s.slice(slash+1);
-    if(!leaf)return null;
+    const s=String(raw||'').trim();
+    if(!s||s.length>1024||s.includes('\0')||/^(?:Unnamed network|Net-\(|unconnected-\()/i.test(s))return null;
+    const slash=s.lastIndexOf('/'),ns=s.slice(0,slash+1).replace(/^\/+/,''),parts=protocolTokens(s.slice(slash+1));
+    if(!parts.length)return null;
+    if(parts.length>1&&/^[PN]$/.test(parts.at(-1))&&parts.at(-2)==='D'&&parts.some(p=>/^USB/.test(p))){
+      parts.splice(-2,2,'D'+parts.at(-1));
+    }
     for(const rule of PROTOCOL_RULES){
-      const pm=rule.prefix.exec(leaf);
-      if(pm&&rule.role.test(leaf)){
-        const token=(pm[1]||rule.label).toUpperCase().replace(/[^A-Z0-9._-]/g,'');
-        const before=leaf.slice(0,pm.index).replace(/[_./-]+$/,'');
-        const inst=(ns+(before?before+'_':'')+token).replace(/^\/+/,'');
-        return {id:rule.id,label:rule.label,groupKey:`${rule.id}:${inst.toLowerCase()}`,displayName:`${rule.label} · ${inst}`,minNets:rule.minNets};
+      for(let i=0;i<parts.length;i++){
+        const pm=rule.prefix.exec(parts[i]);
+        if(!pm)continue;
+        let token=pm[1];
+        const tail=parts[i].slice(token.length);
+        if(tail&&!rule.role.test(tail))continue;
+        if(rule.id==='jtag'&&parts[i]==='SWDIO')continue; // Pair bare SWDIO with SWCLK.
+        if(rule.id==='mipi'&&token.startsWith('CAM')&&parts.some(p=>/^(?:I2C|IIC|I3C|TWI)/.test(p)))continue;
+        const rest=parts.slice();
+        rest.splice(i,1,...(tail?[tail]:[]));
+        if(/^\d+$/.test(rest[i]))token+=rest.splice(i,1)[0];
+        // UART_TX1 and UART1_TX denote the same instance. Lane numbers
+        // on wide buses (DDR_DQ1, PCIe_TX1, etc.) stay part of the role.
+        if(/^(?:uart|i2c|i3c|smbus|spi|can|lin)$/.test(rule.id)){
+          const last=rest.at(-1)?.match(/^(SDA|SCL|TXD?|RXD?|MOSI|MISO|SCK|SCLK|COPI|CIPO)(\d+)$/);
+          if(last&&rule.role.test(last[1])){
+            rest[rest.length-1]=last[1];
+            token+=(/\d$/.test(token)?'_':'')+last[2];
+          }
+        }
+        // A trailing role wins over qualifiers such as CLK in I2C_CLK_SDA.
+        let index=rest.length-1;
+        if(index>0&&/^[PN]$/.test(rest[index])&&rule.role.test(rest[index-1]))index--;
+        while(index>=0&&!rule.role.test(rest[index]))index--;
+        if(index<0)continue;
+        const role=rest[index]+(/^[PN]$/.test(rest[index+1])?rest[index+1]:'');
+        rest.splice(index,1);
+        if(/^[PN]$/.test(rest[index]))rest.splice(index,1);
+        return protocolHit(rule,ns,[token,...rest],role);
       }
     }
-    for(const rule of IMPLICIT_ROLE_RULES){
-      const m=rule.re.exec(leaf);
-      if(m){
-        const stem=(ns+(m[1]||'')).replace(/^\/+|[_./-]+$/g,'');
-        const inst=stem||rule.label;
-        return {id:rule.id,label:rule.label,groupKey:`${rule.id}:implicit:${inst.toLowerCase()}`,displayName:stem?`${rule.label} · ${stem}`:rule.label,minNets:rule.minNets};
+    for(const [id,re,minNets] of implicitRoles){
+      for(let i=parts.length-1;i>=0;i--){
+        const match=re.exec(parts[i]);
+        if(!match)continue;
+        const rest=parts.slice();rest.splice(i,1);
+        if(match[2])rest.push(match[2]);
+        const hit=protocolHit(ruleById.get(id),ns,rest,match[1],true);
+        if(minNets)hit.minNets=minNets;
+        return hit;
       }
     }
     return null;
+  }
+  function protocolNames(net){
+    const names=new Set(differentialNames(net));
+    for(const name of net.hierarchicalNames||[])names.add(name);
+    // Unlabelled schematic wires can have two different endpoint names.
+    // Inspect each separately, without splitting real hierarchical paths.
+    if(net.endpointNames?.length){
+      for(const name of net.endpointNames)names.add(name);
+    }else if(net.displayName&&net.displayName!==net.name){
+      for(const name of net.displayName.replace(/\s+…$/,'').split(/\s+\/\s+/))names.add(name);
+    }
+    return names;
   }
   function detectProtocolGroups(nets,path=null){
     const buckets=new Map();
     for(const net of nets||[]){
       if(!net||net.busLane||(path&&net.path!==path))continue;
-      const names=differentialNames(net);
-      let hit=null;
-      for(const nm of names){hit=classifyProtocolNet(nm);if(hit)break;}
-      if(!hit)continue;
-      const fullKey=`${net.path}\0${hit.groupKey}`;
-      let grp=buckets.get(fullKey);
-      if(!grp){grp={id:fullKey,protocol:hit.id,label:hit.label,name:hit.displayName,path:net.path,minNets:hit.minNets,nets:[],netIds:new Set()};buckets.set(fullKey,grp);}
-      if(!grp.netIds.has(net.id)){grp.netIds.add(net.id);grp.nets.push(net);}
+      for(const nm of protocolNames(net)){
+        const hit=classifyProtocolNet(nm);
+        if(!hit)continue;
+        const fullKey=net.path+'\0'+hit.groupKey;
+        let grp=buckets.get(fullKey);
+        if(!grp){
+          grp={id:fullKey,protocol:hit.id,label:hit.label,name:hit.displayName,instance:hit.instance,
+            path:net.path,minNets:hit.minNets,nets:[],netIds:new Set(),implicit:hit.implicit,roles:new Set()};
+          buckets.set(fullKey,grp);
+        }
+        if(!grp.netIds.has(net.id)){grp.netIds.add(net.id);grp.nets.push(net);grp.roles.add(hit.role);}
+      }
     }
-    const groups=[],byNetId=new Map();
-    for(const grp of buckets.values()){
-      if(grp.nets.length<grp.minNets)continue;
+    const groups=[],byNetId=new Map(),seen=new Set();
+    // Prefer explicit bus labels over guesses from bare pin names.
+    for(const grp of [...buckets.values()].sort((a,b)=>Number(a.implicit)-Number(b.implicit))){
+      if(grp.nets.length<grp.minNets||grp.roles.size<2)continue;
+      if(grp.implicit&&grp.nets.some(n=>byNetId.has(n.id)))continue;
+      const signature=JSON.stringify([grp.protocol,grp.path,[...grp.netIds].sort()]);
+      if(seen.has(signature))continue;
+      seen.add(signature);
       grp.nets.sort((a,b)=>String(a.name).localeCompare(String(b.name),undefined,{numeric:true}));
       groups.push(grp);
       for(const n of grp.nets)if(!byNetId.has(n.id))byNetId.set(n.id,grp);
@@ -4836,14 +4912,14 @@
       if(settingTraceResistance)return;
       settingTraceResistance=true;
       try{
-        const hadResults=Boolean(resistanceView);
+        const hadResults=Boolean(resistanceView),previousLabel=resistanceView?.route?.net;
         if(resistanceScene){resistanceScene.setTraceResistanceOverlay?.([]);resistanceScene=null;}
         resistanceView=null;
         if(route&&path===currentFile()){
           const surfaces=root.KiCadTraceImpedance.resistanceSurfaces(route);
           if(surfaces.length||route.zonePolygons?.length)resistanceView={path,route,surfaces,groups:null};
         }
-        if(!skipHighlightRefresh&&hadResults!==Boolean(resistanceView))updateHighlights();
+        if(!skipHighlightRefresh&&(hadResults!==Boolean(resistanceView)||previousLabel!==resistanceView?.route?.net))updateHighlights();
         draw();
       }finally{
         settingTraceResistance=false;
@@ -5262,7 +5338,7 @@
       else if(!scene)safeRun('2D endpoint drag draw',()=>draw());
     }
     function resolveTraceDropEndpoints(route){
-      if(!route)return {startPt:null,endPt:null};
+      if(!route||route.siMode)return {startPt:null,endPt:null};
       if(route.startPoint&&route.endPoint)return {startPt:route.startPoint,endPt:route.endPoint};
       const steps=route.resistanceProfile||[];
       if(steps.length){
@@ -5496,11 +5572,11 @@
             else openFastPI();
             return fastPISession.runTrace({...payload,file:path,fileContent:source.content});
           },
-          onFastSI:netName=>{
+          onFastSI:(netName,mate,protocol)=>{
             setTraceResistance(null,path);
             if(rightDockApi)rightDockApi.activate('si');
             else openFastSI();
-            if(netName)fastSIView?.followNet?.(netName);
+            if(netName)fastSIView?.followNet?.(netName,mate,protocol);
           },
           ast:traceImpedanceSource.ast,routeIndex:traceImpedanceSource.routeIndex,file:path,netName:name,tracks,highlighted,
           host:rightDockApi?traceImpedancePane:null,onPickMode:rightDockApi?tracePickMode:undefined,
@@ -5841,6 +5917,7 @@
             if(!termAst){try{termAst=fileEntry._termAst=root.KiCadDesignDiff.parse(fileEntry.content);}catch{termAst=null;}}
             if(termAst){
               const guessProto=name=>{
+                if(root.KiCadTraceImpedancePanel?.guessProtocol)return root.KiCadTraceImpedancePanel.guessProtocol(name);
                 const s=String(name||'').toUpperCase();
                 if(/(?:^|[^A-Z0-9])(?:USB[ _-]?3[0-9]*[_ -](?:SS)?(?:TX|RX)|SSUSB|SSTX|SSRX)/.test(s))return 'usb3';
                 if(/(?:^|[^A-Z0-9])PCIE[0-9]*[_ -](?:TX|RX|CLK|REFCLK)/.test(s))return 'pcie';
@@ -7525,6 +7602,8 @@
           host,
           ast:traceImpedanceSource.ast,
           initialNet,
+          findPartner:name=>pairForNet(netModel.nets.find(net=>net.kind==='pcb'&&net.path===path&&net.name===name))?.name,
+          tuningProfile:name=>root.KiCadProjectSearch?.netTuningProfile?.(name,classConfig||savedTuningConfig),
           onOverlay:route=>setTraceResistance(route,path),
           onClearOverlay:()=>{stopSIPulse();scene?.setPulsingNet?.(null);setTraceResistance(null,path);},
           onHoverNet:pulseSINet,
@@ -8036,7 +8115,18 @@
       if(messageUrl)chatPanel?.focusMessage?.(messageUrl);
       return true;
     }
-    return {commentingEnabled,revealProjectComment,setMountingFilter,getMountingFilter:()=>objectVisibility.mounting,openRightTab(tab,sub){if(tab!=='comments'||commentingEnabled)rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,open3DContextMenu,downloadPartAsset,highlightComparison(path,uuids,focusUuid,comparisonColor=false,variantLabels=[],changeKind='removed',modifiedUuids=[],colorDiffMode=false){const ids=new Set(uuids),modIds=new Set(modifiedUuids||[]);if(comparisonColor){comparisonChangeKind=changeKind;comparisonDiffOverlay=Boolean(colorDiffMode);comparisonObjects=objects.filter(object=>object.path===path&&ids.has(object.uuid));comparisonModifiedObjects=objects.filter(object=>object.path===path&&modIds.has(object.uuid));comparisonVariantLabels=new Map(variantLabels.filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&['added','removed'].includes(entry[1])));variants();updateHighlights();draw();return;}comparisonModifiedObjects=[];comparisonDiffOverlay=false;pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focus=highlightObjects.find(o=>o.uuid===focusUuid);if(focus)selectObject(focus,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,refreshVariantInstance(){if(!pcb&&KiCadDesignModel.isNativeVariantId(variant)){updateVariantObjects(variant);variants();}},enableSimulationProbes,attachCanvas,clearDrawingHover:()=>attach?.clearHover(),draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,
+    // Reproject cached analysis geometry without refreshing the inspector,
+    // comment list or net model on every gesture frame.
+    function drawAnalysisFrame(){
+      if(!pcb||scene)return false;
+      fastPISession?.draw();
+      if(!resistanceView||resistanceView.path!==currentFile())return false;
+      const overlay=$('reviewOverlay');
+      overlay.replaceChildren();
+      drawTraceResistance(overlay,getCanvas());
+      return true;
+    }
+    return {drawAnalysisFrame,commentingEnabled,revealProjectComment,setMountingFilter,getMountingFilter:()=>objectVisibility.mounting,openRightTab(tab,sub){if(tab!=='comments'||commentingEnabled)rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,open3DContextMenu,downloadPartAsset,highlightComparison(path,uuids,focusUuid,comparisonColor=false,variantLabels=[],changeKind='removed',modifiedUuids=[],colorDiffMode=false){const ids=new Set(uuids),modIds=new Set(modifiedUuids||[]);if(comparisonColor){comparisonChangeKind=changeKind;comparisonDiffOverlay=Boolean(colorDiffMode);comparisonObjects=objects.filter(object=>object.path===path&&ids.has(object.uuid));comparisonModifiedObjects=objects.filter(object=>object.path===path&&modIds.has(object.uuid));comparisonVariantLabels=new Map(variantLabels.filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&['added','removed'].includes(entry[1])));variants();updateHighlights();draw();return;}comparisonModifiedObjects=[];comparisonDiffOverlay=false;pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focus=highlightObjects.find(o=>o.uuid===focusUuid);if(focus)selectObject(focus,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,refreshVariantInstance(){if(!pcb&&KiCadDesignModel.isNativeVariantId(variant)){updateVariantObjects(variant);variants();}},enableSimulationProbes,attachCanvas,clearDrawingHover:()=>attach?.clearHover(),draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,
       overviewNetworks(){refreshNets(true);return netModel.busNets?netModel.nets.concat(netModel.busNets):netModel.nets;},overviewSheets(){const hier=effectiveSheetHierarchy();return sheetOverviewEntries(hier.sheets,hier.links);},
       overviewSelection(path,instanceId){if(pcb){const matches=pcbHighlightedSheetMatches();const hit=matches.has(path);const inv=hit?getBlockInventory(path,null):null;const hiPartIds=new Set(highlightObjects.map(o=>o.id));if(selected?.kind==='footprint')hiPartIds.add(selected.id);const partUuids=inv?inv.parts.filter(p=>hiPartIds.has(p.id)).map(p=>p.uuid).filter(Boolean):[];const netRows=hit?(matches.get(path)||[]):[];const netIds=netRows.length?netRows.map(n=>n.id):(partUuids.length?['__parts__']:[]);const netNames=netRows.map(n=>netDisplayName(n)).filter(Boolean);return {netIds:netIds.length?netIds:(hit?['__parts__']:[]),netNames,instanceIds:[],limits:[],uuids:partUuids,mode:highlightedNets().length?highlightMode:'bright',netActive:highlightedNets().length>0};}const graph=overviewConnectivity();const matchedNets=graph?graph.matches.filter(m=>m.net.path===path&&(!instanceId||m.instanceId===instanceId)).map(m=>m.net):(netSheetMatches().get(path)||[]);const netNames=[...new Set(matchedNets.map(n=>netDisplayName(n)).filter(Boolean))];return {netIds:[...new Set(matchedNets.map(n=>n.id))],netNames,instanceIds:graph?[...new Set(graph.matches.filter(m=>m.net.path===path).map(m=>m.instanceId))]:[],limits:graph?.limits||[],uuids:highlightObjects.filter(o=>o.path===path).map(o=>o.uuid).filter(Boolean),mode:highlightMode,netActive:graph?graph.active:netSheetMatches().size>0};},
       selectOverviewNet(path,uuid,instanceId,multi=$('multiHighlight').checked,origin=null){const matches=netModel.nets.filter(n=>n.path===path&&n.uuids.includes(uuid));if(matches.length===1){selectNet(matches[0],false,multi,multi,false,instanceId,origin);return true;}return false;},

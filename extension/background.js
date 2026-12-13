@@ -353,7 +353,8 @@ async function githubJson(url,signal) {
   return response.json();
 }
 
-async function githubFile(repository, ref, path, signal, previewOnly=false, analysisBytes=false) {
+const githubProjectSource = (repo, ref, path) => githubFile(repo, ref, path, undefined, false, false, true);
+async function githubFile(repository, ref, path, signal, previewOnly=false, analysisBytes=false, withPages=false) {
   if (!KiCadBrowserData.validRepository(repository) || !KiCadBrowserData.validRef(ref) ||
       typeof path !== "string" || !path || path.startsWith("/") || path.split("/").some(part => !part || part === "." || part === ".." || /[\\:\x00-\x1f\x7f]/.test(part))) throw new Error("Invalid GitHub file location.");
   const limit = previewOnly?KiCadBrowserData.PREVIEW_BYTE_LIMIT:KiCadBrowserData.fileByteLimit(path);
@@ -396,7 +397,7 @@ async function githubFile(repository, ref, path, signal, previewOnly=false, anal
       if (count > responseLimit) { await reader.cancel(); throw new Error("KiCad file exceeds the browser preview size limit."); }
       chunks.push(value);
     }}finally{controller.signal.removeEventListener('abort',cancelBody);}
-    checkLoad(controller.signal);const bytes = new Uint8Array(count); let offset = 0;
+    checkLoad(controller.signal);let bytes = new Uint8Array(count); let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
     const body = new TextDecoder().decode(bytes);
     let data;
@@ -406,15 +407,19 @@ async function githubFile(repository, ref, path, signal, previewOnly=false, anal
       const binary = atob(data.content.replace(/\s/g, ""));
       if (binary.length > limit) throw new Error("KiCad file exceeds the browser preview size limit.");
       if(analysisBytes)return {encoding:'base64',base64:data.content.replace(/\s/g,'')};
-      return new TextDecoder().decode(Uint8Array.from(binary, ch => ch.charCodeAt(0)));
+      bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0));
+      if (!/\.(dsn|edf)$/i.test(path)) return new TextDecoder().decode(bytes);
     }
-    if (count > limit) throw new Error("KiCad file exceeds the browser preview size limit.");
+    if (bytes.length > limit) throw new Error("KiCad file exceeds the browser preview size limit.");
     if (analysisBytes) return KiCadBrowserData.savedAnalysisPayload(bytes);
     if (/\.(?:schdoc|pcbdoc)$/i.test(path) && globalThis.KiCadAltiumImporter) {
       return (/\.pcbdoc$/i.test(path) ? KiCadAltiumImporter.convertPcbDoc(bytes, path, { preservePaths: true }) : KiCadAltiumImporter.convertSchDoc(bytes, path, { preservePaths: true })).content;
     }
     if (/\.(?:dsn|edf|alg|mcm|brd)$/i.test(path) && globalThis.KiCadOrCadAllegroImporter) {
-      if (KiCadOrCadAllegroImporter.isOrCadSchematic(path)) return KiCadOrCadAllegroImporter.convertDsn(bytes, path, { preservePaths: true }).content;
+      if (KiCadOrCadAllegroImporter.isOrCadSchematic(path)) {
+        const drawing = KiCadOrCadAllegroImporter.convertDsn(bytes, path, { preservePaths: true });
+        return withPages ? drawing : drawing.content;
+      }
       if (KiCadOrCadAllegroImporter.isAllegroBoard(path, bytes)) return KiCadOrCadAllegroImporter.convertAllegroBoard(bytes, path, { preservePaths: true }).content;
     }
     return body;
@@ -1498,7 +1503,7 @@ async function gitlabDispatch(message, sender,signal) {
     case 'project': {
       authorizeHostRead(message,sender);
       const snapshot=await api.resolve(repository,ref,file);
-      return recentSnapshot(await KiCadBrowserData.loadProject(repository,snapshot.sha,file,api.file,api.directory,'gitlab',api.schematics),snapshot.sha);
+      return recentSnapshot(await KiCadBrowserData.loadProject(repository,snapshot.sha,file,(repo,ref,path)=>api.file(repo,ref,path,Infinity,false,true),api.directory,'gitlab',api.schematics),snapshot.sha);
     }
     case 'project-inventory': return api.inventory(repository,ref,file,{analysisOnly:message.analysisOnly===true,formatOnly:message.formatOnly===true});
     case 'repo-model-index': return api.modelIndex(repository,ref);
@@ -2133,10 +2138,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (/\.kicad_sch$/i.test(file || '')) {
           revisionScope(repository,ref,file);
           const snapshot=await githubSchematicSnapshot(repository,ref);
-          return recentSnapshot(await KiCadBrowserData.loadProject(repository,snapshot.sha,file,githubFile,githubDirectory,'github',
+          return recentSnapshot(await KiCadBrowserData.loadProject(repository,snapshot.sha,file,githubProjectSource,githubDirectory,'github',
             () => githubSchematicInventory(repository,snapshot.sha,snapshot.treeSha),githubDirectoryEntries),snapshot.sha);
         }
-        return await KiCadBrowserData.loadProject(repository, ref, file, githubFile, githubDirectory, 'github', null, githubDirectoryEntries);
+        return await KiCadBrowserData.loadProject(repository, ref, file, githubProjectSource, githubDirectory, 'github', null, githubDirectoryEntries);
         } catch(error) {
           if(!/HTTP (401|403|404)|rate limit/i.test(error.message))throw error;
           return githubSessionProject(repository,ref,file,error);

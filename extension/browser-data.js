@@ -202,7 +202,7 @@
   // must be acyclic and all parent branches must converge on one root.
   function rootSheetPath(files, start = null) {
     if (files.length > PROJECT_MAX_FILES) return null;
-    const sources = new Map(files.filter(file => /(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(file.path)).map(file => [file.path, file.content]));
+    const sources = new Map(files.filter(file => schematicPattern.test(file.path)).map(file => [file.path, file.content]));
     if (start !== null && !sources.has(start)) return null;
     const parents = new Map([...sources.keys()].map(path => [path, new Set()]));
     for (const [path, content] of sources) for (const name of sheetFiles(content)) {
@@ -240,7 +240,25 @@
       if (readCount >= PROJECT_MAX_FILES + PARENT_MAX_CANDIDATES) throw new Error("Project discovery exceeds the bounded KiCad file count.");
       readCount++;
       const work = (async () => {
-      const content = await readFile(repository, ref, path);
+      const result = await readFile(repository, ref, path);
+      let content = result;
+      // A Capture file contains its own hierarchy. Keep generated sheets scoped
+      // to this load and count them against the same limits as repository files.
+      if (path === file && /\.(dsn|edf)$/i.test(path) && result?.path === path && typeof result.content === "string") {
+        content = result.content;
+        const pages = result.extraFiles || [];
+        if (!Array.isArray(pages) || pages.length >= PROJECT_MAX_FILES) throw Error("OrCAD hierarchy exceeds the project file limit.");
+        const targets = new Set(sheetFiles(content).map(name => childPath(path, name)));
+        for (const page of pages) {
+          if (!targets.has(page.path) || !validPath(page.path) || cache.has(page.path) || typeof page.content !== "string")
+            throw Error("Invalid OrCAD page in project.");
+          const size = encoder.encode(page.content).length;
+          if (size > fileByteLimit(page.path) || totalBytes + size > budget) throw Error("OrCAD project exceeds the browser preview size limit.");
+          cache.set(page.path, page.content);
+          sizes.set(page.path, size);
+          totalBytes += size;
+        }
+      }
       if (content !== null && typeof content !== "string") throw new Error("GitHub returned invalid KiCad file contents.");
       if (content !== null) {
         const size = encoder.encode(content).length;

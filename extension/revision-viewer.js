@@ -202,6 +202,7 @@
     canvas.draw=()=>{cachedCanvasRect=null;originalDraw();showOverlays(true);afterFrame();};
     canvas.addEventListener('kicad:viewframe',()=>{
       showOverlays(false);
+      if(!scene&&workspace?.drawAnalysisFrame?.())drawingOverlays[0].style.visibility='';
       const backend=canvas.motionActive?'webgl-motion':'canvas2d';
       if(host.dataset.renderBackend!==backend)host.dataset.renderBackend=backend;
       if(!scene)setStatusText('renderMode',canvas.motionActive?'2D · WebGL':'2D');

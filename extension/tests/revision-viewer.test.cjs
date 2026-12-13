@@ -21,7 +21,7 @@ async function revision(query='',extraFiles=[],options={}){
   KiCadSchematicRenderer:{build:(_ast,file,metadata)=>{(calls.schematicBuilds||=[]).push({file,metadata});return {primitives:[],layers:[],page:{width:297,height:210},warnings:[]};}},
   KiCadPCBRenderer:{build:()=>({primitives:[],layers:options.layers||[],page:{width:297,height:210},warnings:[]})},
   SpikeBoard3D:{mountBoard3D(_pane,_source,config){calls.sceneMounts=(calls.sceneMounts||0)+1;calls.modelOptions=config;return{createProbeViewport(holder,config){calls.probeOptions=config;return{setSelection(){},dispose(){}};},getProbeCount(){return calls.activeProbes||0;},layerViewCapabilities(){const visibility=(options.layers||[]).filter(layer=>/\.(Cu|SilkS)$/.test(layer));return{visibility,focus:visibility.filter(layer=>layer.endsWith('.Cu'))};},setLayerView({visibleLayers,focusedLayer,preset}){calls.layerView={visibleLayers:[...visibleLayers],focusedLayer,preset};},dispose(){calls.sceneDisposed=(calls.sceneDisposed||0)+1;},setTheme(){},setTerminalLabels(visible){calls.terminalLabels=visible;}};}},
-  KiCadOwnedCanvas:{bounds:core.bounds,mount:()=>canvas},KiCadReviewWorkspace:{sheetOverviewEntries:require('../review-workspace.js').sheetOverviewEntries,composeSheetOverview:require('../review-workspace.js').composeSheetOverview,refreshSheetOverview:require('../review-workspace.js').refreshSheetOverview,sheetPageHighlights:require('../review-workspace.js').sheetPageHighlights,mount:options=>{calls.workspaceOptions=options;return {openRightTab(tab){calls.openedRightTab=tab;},selectOverviewNet(...args){calls.overviewNetPick=args;return true;},selectOverviewObject(...args){calls.overviewObjectPick=args;return true;},draw(){},setScene(){},fitSelection(){if(!captureFits)return false;(calls.fitModes||=[]).push(get('threePane').hidden?'layout':'3d');return true;},attachCanvas(){calls.attach++;},dispose(){calls.disposed++;},highlightRelated(selection){calls.related=selection;calls.relatedLayoutVisible=get('threePane').hidden&&!canvas.canvas.hidden;options.onSelection?.(selection);return true;},refreshComments(){calls.refreshed=(calls.refreshed||0)+1;},options};}},
+  KiCadOwnedCanvas:{bounds:core.bounds,mount:()=>canvas},KiCadReviewWorkspace:{sheetOverviewEntries:require('../review-workspace.js').sheetOverviewEntries,composeSheetOverview:require('../review-workspace.js').composeSheetOverview,refreshSheetOverview:require('../review-workspace.js').refreshSheetOverview,sheetPageHighlights:require('../review-workspace.js').sheetPageHighlights,mount:options=>{calls.workspaceOptions=options;return {openRightTab(tab){calls.openedRightTab=tab;},selectOverviewNet(...args){calls.overviewNetPick=args;return true;},selectOverviewObject(...args){calls.overviewObjectPick=args;return true;},drawAnalysisFrame(){calls.analysisFrames=(calls.analysisFrames||0)+1;return calls.analysisActive;},draw(){},setScene(){},fitSelection(){if(!captureFits)return false;(calls.fitModes||=[]).push(get('threePane').hidden?'layout':'3d');return true;},attachCanvas(){calls.attach++;},dispose(){calls.disposed++;},highlightRelated(selection){calls.related=selection;calls.relatedLayoutVisible=get('threePane').hidden&&!canvas.canvas.hidden;options.onSelection?.(selection);return true;},refreshComments(){calls.refreshed=(calls.refreshed||0)+1;},options};}},
   addEventListener:(type,callback)=>listeners.set(type,callback),removeEventListener:(type,callback)=>{if(listeners.get(type)===callback)listeners.delete(type);}};
  if(options.lazy3d){
    calls.engine=context.SpikeBoard3D;delete context.SpikeBoard3D;
@@ -60,6 +60,22 @@ test('an opaque parent receives no viewer messages and a live parent receives re
  v.canvas.draw();
  assert.ok(v.reports.some(({data})=>data.type==='kicad-review:view'&&data.phase==='ready'));
  v.hide();
+});
+
+test('PCB motion reprojects active analysis separately from pins and restores overlays at rest',async()=>{
+ const v=await revision('',[],{pcb:true,layers:['F.Cu','B.Cu']});
+ v.calls.analysisActive=true;
+ for(const zoom of [2,4,1]){
+  v.camera.zoom=zoom;v.viewframe();
+  assert.equal(v.get('reviewOverlay').style.visibility,'');
+  assert.equal(v.get('commentPins').style.visibility,'hidden');
+ }
+ assert.equal(v.calls.analysisFrames,3);
+ v.calls.analysisActive=false;v.viewframe();
+ assert.equal(v.get('reviewOverlay').style.visibility,'hidden');
+ v.canvas.draw();
+ assert.equal(v.get('commentPins').style.visibility,'');
+ assert.equal(v.get('reviewOverlay').style.visibility,'');
 });
 
 test('GPU gesture frames update viewport status and camera reports; Canvas2D-only mode is selectable',async()=>{

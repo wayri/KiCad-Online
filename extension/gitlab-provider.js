@@ -77,7 +77,7 @@
     }catch(error){if(error.name==='AbortError')throw Error(signal?.aborted?'Project loading cancelled.':'GitLab retrieval timed out.');throw error;}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
   async function json(url){const result=await response(url);if(!result)throw new Error('GitLab resource was not found or access is unavailable.');return {...result,value:JSON.parse(new TextDecoder().decode(result.bytes))};}
-  async function file(repository,ref,path,maxBytes=Infinity,analysisBytes=false){
+  async function file(repository,ref,path,maxBytes=Infinity,analysisBytes=false,withPages=false){
     scope(repository,ref,path);
     const result=await response(`${endpoint(repository)}/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(ref)}`,Math.min(root.KiCadBrowserData.fileByteLimit(path),maxBytes));
     if(!result)return null;
@@ -90,7 +90,10 @@
     if(/\.(?:dsn|edf|alg|mcm|brd)$/i.test(path)){
       const orcad=root.KiCadOrCadAllegroImporter||(typeof require==='function'?require('./orcad-allegro-importer.js'):null);
       if(orcad){
-        if(orcad.isOrCadSchematic(path))return orcad.convertDsn(result.bytes,path,{preservePaths:true}).content;
+        if(orcad.isOrCadSchematic(path)){
+          const drawing=orcad.convertDsn(result.bytes,path,{preservePaths:true});
+          return withPages ? drawing : drawing.content;
+        }
         if(orcad.isAllegroBoard(path,result.bytes))return orcad.convertAllegroBoard(result.bytes,path,{preservePaths:true}).content;
       }
     }

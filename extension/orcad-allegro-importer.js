@@ -302,13 +302,14 @@
       i = j;
     }
     let pos = 0;
-    const read = () => {
+    const read = (depth = 0) => {
+      if (depth > 128) throw Error("EDIF nesting exceeds the schematic limit.");
       if (pos >= tokens.length) return null;
       const t = tokens[pos++];
       if (t === "(") {
         const arr = [];
         while (pos < tokens.length && tokens[pos] !== ")") {
-          arr.push(read());
+          arr.push(read(depth + 1));
         }
         if (tokens[pos] === ")") pos++;
         return arr;
@@ -320,8 +321,6 @@
 
   function extractEdifSchematic(text, filePath) {
     const ast = parseEdifSexpr(text);
-    const symbols = [], wires = [], labels = [], junctions = [];
-    const warnings = [];
     const strVal = (v) => (v && typeof v === "object" && "str" in v) ? v.str : String(v ?? "");
     const findAll = (node, head, out = []) => {
       if (!Array.isArray(node)) return out;
@@ -344,61 +343,84 @@
       if (cname) cellPins.set(cname, ports);
     }
 
-    // Extract placed instances from pages / contents
-    let autoX = 40, autoY = 40;
-    for (const inst of findAll(ast, "instance")) {
-      const rawName = Array.isArray(inst[1]) && String(inst[1][0]).toLowerCase() === "rename" ? strVal(inst[1][2] || inst[1][1]) : strVal(inst[1]);
-      const viewRef = findChild(inst, "viewref");
-      const cellRef = viewRef ? findChild(viewRef, "cellref") : findChild(inst, "cellref");
-      const cellName = cellRef ? strVal(cellRef[1]) : "PART";
-      const tf = findChild(inst, "transform");
-      const orig = tf ? findChild(tf, "origin") : null;
-      const pt = orig ? findChild(orig, "pt") : null;
-      let x = pt ? Number(pt[1]) * ORCAD_UNIT_TO_MM : autoX;
-      let y = pt ? Number(pt[2]) * ORCAD_UNIT_TO_MM : autoY;
-      if (!pt) { autoX += 35; if (autoX > 240) { autoX = 40; autoY += 30; } }
-      let ref = rawName || "U?", value = cellName, footprint = "", partNumber = "";
-      for (const prop of findAll(inst, "property")) {
-        const pKey = strVal(Array.isArray(prop[1]) ? prop[1][1] : prop[1]).toLowerCase();
-        const pValNode = findChild(prop, "string") || findChild(prop, "number");
-        const pVal = pValNode ? strVal(pValNode[1]) : "";
-        if (!pVal) continue;
-        if (pKey === "reference" || pKey === "part reference" || pKey === "refdes") ref = pVal;
-        else if (pKey === "value" || pKey === "part value") value = pVal;
-        else if (pKey.includes("footprint") || pKey === "pcb footprint") footprint = pVal;
-        else if (pKey.includes("part") && pKey.includes("num") || pKey === "mpn") partNumber = pVal;
-      }
-      const pins = cellPins.get(cellName) || [{ number: "1", name: "1", dir: "passive" }, { number: "2", name: "2", dir: "passive" }];
-      symbols.push({ ref, value, libId: `OrCAD:${cellName.replace(/[^A-Za-z0-9_.-]/g, "_") || "PART"}`, footprint, partNumber, x, y, angle: 0, pins });
-    }
+    const title = normPath(filePath).split("/").pop().replace(/\.(edf|dsn)$/i, "");
+    const pages = findAll(ast, "page");
+    if (pages.length > 256) throw Error("Too many OrCAD EDIF pages.");
+    if (pages.length > 1) return { title, multiPage: pages.map((page, index) => {
+      const name = Array.isArray(page[1]) ? page[1][2] || page[1][1] : page[1];
+      return convertPage(page, strVal(name) || "Page " + (index + 1));
+    }) };
+    return convertPage(pages[0] || ast, title);
 
-    // Extract nets -> wires & labels
-    for (const net of findAll(ast, "net")) {
-      const netName = Array.isArray(net[1]) && String(net[1][0]).toLowerCase() === "rename" ? strVal(net[1][2] || net[1][1]) : strVal(net[1]);
-      const paths = findAll(net, "path");
-      for (const path of paths) {
-        const pts = findAll(path, "pt").map((p) => ({ x: Number(p[1]) * ORCAD_UNIT_TO_MM, y: Number(p[2]) * ORCAD_UNIT_TO_MM }))
-          .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-        for (let i = 1; i < pts.length; i++) {
-          wires.push({ x1: pts[i - 1].x, y1: pts[i - 1].y, x2: pts[i].x, y2: pts[i].y });
+    function convertPage(scope, pageTitle) {
+      const symbols = [], wires = [], labels = [];
+      // Extract placed instances from pages / contents
+      const placed = new Map();
+      let autoX = 40, autoY = 40;
+      for (const inst of findAll(scope, "instance")) {
+        const instanceId = strVal(Array.isArray(inst[1]) ? inst[1][1] : inst[1]);
+        const rawName = Array.isArray(inst[1]) && String(inst[1][0]).toLowerCase() === "rename" ? strVal(inst[1][2] || inst[1][1]) : strVal(inst[1]);
+        const viewRef = findChild(inst, "viewref");
+        const cellRef = viewRef ? findChild(viewRef, "cellref") : findChild(inst, "cellref");
+        const cellName = cellRef ? strVal(cellRef[1]) : "PART";
+        const tf = findChild(inst, "transform");
+        const orig = tf ? findChild(tf, "origin") : null;
+        const pt = orig ? findChild(orig, "pt") : null;
+        let x = pt ? Number(pt[1]) * ORCAD_UNIT_TO_MM : autoX;
+        let y = pt ? Number(pt[2]) * ORCAD_UNIT_TO_MM : autoY;
+        if (!pt) { autoX += 35; if (autoX > 240) { autoX = 40; autoY += 30; } }
+        let ref = rawName || "U?", value = cellName, footprint = "", partNumber = "";
+        for (const prop of findAll(inst, "property")) {
+          const pKey = strVal(Array.isArray(prop[1]) ? prop[1][2] || prop[1][1] : prop[1]).toLowerCase().replace(/_/g, " ");
+          const pValNode = findChild(prop, "string") || findChild(prop, "number");
+          const pVal = pValNode ? strVal(pValNode[1]) : "";
+          if (!pVal) continue;
+          if (pKey === "reference" || pKey === "part reference" || pKey === "refdes") ref = pVal;
+          else if (pKey === "value" || pKey === "part value") value = pVal;
+          else if (pKey.includes("footprint") || pKey === "pcb footprint") footprint = pVal;
+          else if (pKey.includes("part") && pKey.includes("num") || pKey === "mpn") partNumber = pVal;
         }
-        if (pts.length && netName) {
-          labels.push({ name: netName, x: pts[0].x, y: pts[0].y, global: /^(?:GND|VCC|VDD|VSS|\+\d|\-\d)/i.test(netName) });
-        }
+        const pins = cellPins.get(cellName) || [{ number: "1", name: "1", dir: "passive" }, { number: "2", name: "2", dir: "passive" }];
+        symbols.push({ ref, value, libId: `OrCAD:${cellName.replace(/[^A-Za-z0-9_.-]/g, "_") || "PART"}`, footprint, partNumber, x, y, angle: 0, pins });
+        placed.set(instanceId.toLowerCase(), symbols.at(-1));
       }
-      // If net has joined portRefs without explicit path geometry, attach labels to connected symbols
-      if (!paths.length && netName) {
-        for (const pr of findAll(net, "portref")) {
-          const ir = findChild(pr, "instanceref");
-          const instName = ir ? strVal(ir[1]) : "";
-          const sym = symbols.find((s) => s.ref === instName);
-          if (sym) {
-            labels.push({ name: netName, x: sym.x, y: sym.y - 5.08, global: /^(?:GND|VCC|VDD|VSS|\+\d|\-\d)/i.test(netName) });
+
+      // Extract nets -> wires & labels
+      for (const net of findAll(scope, "net")) {
+        const netName = Array.isArray(net[1]) && String(net[1][0]).toLowerCase() === "rename" ? strVal(net[1][2] || net[1][1]) : strVal(net[1]);
+        const paths = findAll(net, "path");
+        for (const path of paths) {
+          const pts = findAll(path, "pt").map((p) => ({ x: Number(p[1]) * ORCAD_UNIT_TO_MM, y: Number(p[2]) * ORCAD_UNIT_TO_MM }))
+            .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+          for (let i = 1; i < pts.length; i++) {
+            wires.push({ x1: pts[i - 1].x, y1: pts[i - 1].y, x2: pts[i].x, y2: pts[i].y });
+          }
+          if (pts.length && netName) {
+            labels.push({ name: netName, x: pts[0].x, y: pts[0].y, global: /^(?:GND|VCC|VDD|VSS|\+\d|\-\d)/i.test(netName) });
+          }
+        }
+        // If net has joined portRefs without explicit path geometry, attach labels to connected symbols
+        if (!paths.length && netName) {
+          for (const pr of findAll(net, "portref")) {
+            const ir = findChild(pr, "instanceref");
+            const instName = ir ? strVal(ir[1]) : "";
+            const sym = placed.get(instName.toLowerCase());
+            const port = strVal(pr[1]).toLowerCase();
+            const index = sym?.pins.findIndex(pin => pin.name.toLowerCase() === port) ?? -1;
+            if (index >= 0) {
+              const pos = defaultPin(sym.pins.length, index);
+              labels.push({ name: netName, x: sym.x + pos.x, y: sym.y - pos.y, global: /^(?:GND|VCC|VDD|VSS|\+\d|\-\d)/i.test(netName) });
+            }
           }
         }
       }
+      return { title: pageTitle, pageTitle, symbols, wires, labels, junctions: [], warnings: [] };
     }
-    return { title: normPath(filePath).split("/").pop().replace(/\.edf$/i, ""), symbols, wires, labels, junctions, warnings };
+  }
+
+  function defaultPin(count, index) {
+    const rows = Math.ceil(count / 2);
+    return { x: index % 2 ? 7.62 : -7.62, y: (rows - 1 - Math.floor(index / 2)) * 2.54 };
   }
 
   // Extract printable ASCII strings + structured OrCAD records from a CFB binary .DSN
@@ -639,7 +661,6 @@
     // 3. Parse ALL PlacedInstances (any marker whose +16 string ends in .Normal / .Convert)
     //    plus immediately following 0x10 PortInst pins, 0x25 Global/Power, and 0x26 OffPage.
     const refRe = /^([A-Z]{1,4}\d{1,5}[A-Z]?)$/;
-    const seenRefs = new Set();
     const powerSymbols = [];
     const isPlacedInst = (idx) => {
       const mk = markers[idx];
@@ -650,6 +671,39 @@
     let symSeq = 0;
     for (let mi = 0; mi < markers.length; mi++) {
       const m = markers[mi];
+      // Capture hierarchical block instance, graphic, named ports and placed
+      // terminals. Require the complete record sequence and saved edge positions.
+      if (m.type === 0x0c && m.off + 37 <= data.length) {
+        let k = mi + 1;
+        while (markers[k]?.type === 0x27) k++;
+        const shape = markers[k];
+        if (shape?.type !== 0x18 || shape.off + 30 > data.length || data[m.off + 16] !== 0) continue;
+        const x = dv.getInt16(m.off + 31, true), y = dv.getInt16(m.off + 33, true);
+        const w = dv.getUint16(shape.off + 24, true), h = dv.getUint16(shape.off + 26, true);
+        const count = dv.getUint16(shape.off + 28, true);
+        if (!w || !h || !count || count > 2048 || k + 2 * count >= markers.length) continue;
+        const pins = [];
+        let title;
+        for (let j = 1; j <= count; j++) {
+          const port = markers[k + j], terminal = markers[k + count + j];
+          if (port.type !== 0x1a || terminal.type !== 0x10 || terminal.off + 14 > data.length) break;
+          const name = readLenStr(data, dv, port.off + 8);
+          if (!name || name.end > markers[k+j+1].off) break;
+          if (j === count) title = readLenStr(data, dv, name.end + 46);
+          const px = dv.getInt16(terminal.off + 10, true) - x, py = dv.getInt16(terminal.off + 12, true) - y;
+          if (px < 0 || px > w || py < 0 || py > h || (px && px !== w && py && py !== h)) break;
+          pins.push({ name: name.text, number: String(dv.getUint16(terminal.off + 8, true)),
+            rx: (px - w / 2) * ORCAD_UNIT_TO_MM, ry: (h / 2 - py) * ORCAD_UNIT_TO_MM,
+            rot: px === 0 ? 0 : px === w ? 180 : py === 0 ? 270 : 90, len: 0 });
+        }
+        if (pins.length === count && title && title.end < markers[k+count+1].off) {
+          symbols.push({ block: true, ref: '#BLOCK' + (++symSeq), value: title.text, libId: 'OrCAD:Block_' + symSeq,
+            x: (x + w / 2) * ORCAD_UNIT_TO_MM, y: (y + h / 2) * ORCAD_UNIT_TO_MM,
+            halfW: w * ORCAD_UNIT_TO_MM / 2, halfH: h * ORCAD_UNIT_TO_MM / 2, pins });
+          mi = k + count * 2;
+        }
+        continue;
+      }
       if (isPlacedInst(mi)) {
         const sName = readLenStr(data, dv, m.off + 16);
         const base = sName.end;
@@ -671,7 +725,7 @@
         let endMi = mi + 1;
         const pins = [];
         let ref = "", value = cellName;
-        while (endMi < markers.length && !isPlacedInst(endMi) && markers[endMi].type !== 0x25 && markers[endMi].type !== 0x26 && markers[endMi].type !== 0x37) {
+        while (endMi < markers.length && [0x27, 0x10].includes(markers[endMi].type)) {
           const cm = markers[endMi];
           if (cm.type === 0x10 && cm.off + 14 <= data.length) {
             const pNum = dv.getUint16(cm.off + 8, true);
@@ -688,7 +742,7 @@
         const blockEnd = endMi < markers.length ? markers[endMi].off : Math.min(data.length, m.off + 4096);
         for (let off = base + 18; off < blockEnd - 4; off++) {
           const ls = readLenStr(data, dv, off);
-          if (!ls) continue;
+          if (!ls || ls.end > blockEnd) continue;
           const t = ls.text.trim();
           if (!ref && refRe.test(t) && !/^(GND|VCC|VDD|VSS)$/i.test(t)) {
             ref = t;
@@ -697,9 +751,7 @@
           }
           off = ls.end - 1;
         }
-        if (!ref) ref = `U${++symSeq}`;
-        else if (seenRefs.has(ref)) ref = `${ref}_${++symSeq}`;
-        seenRefs.add(ref);
+        if (!ref) ref = `U?`;
 
         const cacheDef = cacheSymbols?.get(sName.text) || null;
         if (cacheDef && (cacheDef.prims.length || cacheDef.pins.length)) {
@@ -787,10 +839,10 @@
             }
             let num = String(pi + 1);
             if (bestIdx >= 0) { usedPlaced.add(bestIdx); num = pins[bestIdx].number || num; }
-            const [hx, hy] = toLib(wp.h);
+            const [hx, hy] = toLib(bestIdx < 0 ? wp.h : [pins[bestIdx].absX, pins[bestIdx].absY]);
             const [sx, sy] = toLib(wp.s);
             const dx = sx - hx, dy = sy - hy;
-            const len = Math.hypot(dx, dy);
+            const len = Math.max(Math.abs(dx), Math.abs(dy));
             let pinRot = 0;
             if (len > 1e-4) {
               if (Math.abs(dx) >= Math.abs(dy)) pinRot = dx >= 0 ? 0 : 180;
@@ -804,7 +856,7 @@
             const p = pins[j];
             const rx = p.absX - cx, ry = -(p.absY - cy);
             const pinRot = Math.abs(rx) >= Math.abs(ry) ? (rx <= 0 ? 0 : 180) : (ry <= 0 ? 90 : 270);
-            relPins.push({ number: p.number, name: p.name, rx, ry, rot: pinRot, len: 2.54 });
+            relPins.push({ number: p.number, name: p.name, rx, ry, rot: pinRot, len: Math.max(0, Math.abs(rx) - halfW, Math.abs(ry) - halfH) });
           }
 
           symbols.push({
@@ -914,12 +966,12 @@
     }
     pageStreams.sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
 
-    const cacheSymbols = parseDsnCacheSymbols(cfb.streams.get("Cache"));
+    const cacheSymbols = parseDsnCacheSymbols(cfb.streams.get("Cache") || [...cfb.streams].find(([key]) => /^cache$/i.test(key))?.[1]);
     const parsedPages = [];
     for (const [streamName, data] of pageStreams) {
       const pageTitle = streamName.split("/").pop() || baseTitle;
       const parsed = parseDsnPageStream(data, pageTitle, cacheSymbols);
-      if (parsed && (parsed.symbols.length || parsed.wires.length || parsed.labels.length)) {
+      if (parsed && (parsed.symbols.length || parsed.wires.length || parsed.labels.length || parsed.powerSymbols.length)) {
         parsedPages.push({ streamName, pageTitle, ...parsed });
       }
     }
@@ -931,41 +983,8 @@
       return { title: baseTitle, multiPage: parsedPages, symbols: [], wires: [], labels: [], junctions: [], warnings: [] };
     }
 
-    // Fallback for synthetic/minimal CFB fixtures without 0xFFE45C39 page records
-    const symbols = [], wires = [], labels = [], junctions = [], warnings = [];
-    const seenRefs = new Set();
-    let title = baseTitle;
-    const refRe = /^([A-Z]{1,4}\d{1,5}[A-Z]?)$/;
-    const valRe = /^(\d+(?:\.\d+)?\s*[pnuμmkMG]?[ΩRHFVAW]?|LM\w+|STM32\w+|ESP32\w+|ATMEGA\w+|TPS\w+|INA\w+|SN74\w+|MAX\w+|LTC\w+|AD\w+|NE555|1N\d+|2N\d+|BSS\d+|AO\d+|GND|VCC|VDD|\+\d+(?:V\d*)?)$/i;
-    const allStreams = [...cfb.streams.entries()];
-    let autoX = 35, autoY = 35;
-    for (const [, data] of allStreams) {
-      if (!data || data.length < 8) continue;
-      const strs = extractCfbStrings(data);
-      for (let i = 0; i < strs.length; i++) {
-        const s = strs[i].text.trim();
-        if (s === "Title" && strs[i + 1]?.text) { title = strs[i + 1].text.trim(); continue; }
-        if (refRe.test(s) && !seenRefs.has(s) && !/^(GND|VCC|VDD|VSS|PAGE|VIEW|CELL|WIRE|PORT|TEXT|FONT|LINE|RECT|ARC)$/i.test(s)) {
-          seenRefs.add(s);
-          let value = "";
-          for (let j = i + 1; j < Math.min(strs.length, i + 6); j++) {
-            const nxt = strs[j].text.trim();
-            if (refRe.test(nxt) && nxt !== s) break;
-            if (!value && valRe.test(nxt) && nxt !== s) value = nxt;
-          }
-          const prefix = s.replace(/\d.*$/, "");
-          const pinCount = /^(R|C|L|D|F|FB|Y)$/.test(prefix) ? 2 : /^(Q|M|T)$/.test(prefix) ? 3 : 4;
-          const pins = Array.from({ length: pinCount }, (_, k) => ({ number: String(k + 1), name: String(k + 1), dir: "passive" }));
-          symbols.push({ ref: s, value: value || prefix || "PART", libId: `OrCAD:${(value || prefix || "PART").replace(/[^A-Za-z0-9_.-]/g, "_")}`, footprint: "", partNumber: "", x: autoX, y: autoY, angle: 0, pins });
-          autoX += 38.1;
-          if (autoX > 250) { autoX = 35; autoY += 30.48; }
-        }
-      }
-    }
-    if (!symbols.length && !wires.length) {
-      warnings.push("OrCAD .DSN binary stream contained no recognizable schematic symbols; export EDIF (.edf) or OrCAD XML for full schematic fidelity.");
-    }
-    return { title, symbols, wires, labels, junctions, warnings };
+    // Arbitrary strings in the cache are not evidence of placed parts or pins.
+    throw Error("No supported Capture page geometry found. Export this design as EDIF (.edf) from OrCAD Capture.");
   }
 
   function buildKiCadSch(data, filePath, options = {}) {
@@ -977,10 +996,16 @@
       const dir = outPath.includes("/") ? outPath.slice(0, outPath.lastIndexOf("/") + 1) : "";
       const extraFiles = [];
       const sheetBlocks = [];
-      const cols = Math.min(3, Math.ceil(Math.sqrt(data.multiPage.length)));
+      const cols = Math.ceil(Math.sqrt(data.multiPage.length));
+      const titleCounts = new Map();
+      for (const page of data.multiPage) {
+        const key = page.pageTitle.toLowerCase();
+        titleCounts.set(key, (titleCounts.get(key) || 0) + 1);
+      }
       data.multiPage.forEach((pg, idx) => {
+        const caption = titleCounts.get(pg.pageTitle.toLowerCase()) > 1 ? `${pg.pageTitle} (${idx + 1})` : pg.pageTitle;
         const safeName = pg.pageTitle.replace(/[^A-Za-z0-9_.\-&]/g, "_");
-        const childName = `${safeName}.kicad_sch`;
+        const childName = `${outPath.split("/").pop().replace(/[^A-Za-z0-9_.-]/g, "_")}.page-${idx + 1}-${safeName.slice(0, 80)}.kicad_sch`;
         const childPath = dir + childName;
         const built = buildKiCadSch(pg, childPath, { preservePaths: false });
         extraFiles.push({ path: childPath, content: built.content });
@@ -991,7 +1016,7 @@
           `  (sheet (at ${fmt(sx)} ${fmt(sy)}) (size 58 34) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (fields_autoplaced yes)`,
           `    (stroke (width 0.1524) (type solid)) (fill (color 255 255 255 0.0000))`,
           `    (uuid ${q(suuid)})`,
-          `    (property "Sheetname" ${q(pg.pageTitle)} (at ${fmt(sx)} ${fmt(sy - 1.5)} 0) (effects (font (size 1.524 1.524)) (justify left bottom)))`,
+          `    (property "Sheetname" ${q(caption)} (at ${fmt(sx)} ${fmt(sy - 1.5)} 0) (effects (font (size 1.524 1.524)) (justify left bottom)))`,
           `    (property "Sheetfile" ${q(childName)} (at ${fmt(sx)} ${fmt(sy + 35.5)} 0) (effects (font (size 1.27 1.27)) (justify left top)))`,
           `  )`
         ].join("\n"));
@@ -999,7 +1024,7 @@
       const rootLines = [
         `(kicad_sch (version 20231120) (generator "kicad-online-orcad-importer")`,
         `  (uuid ${q(docUuid)})`,
-        `  (paper "A4")`,
+        `  (paper ${q(cols <= 3 ? "A4" : cols <= 5 ? "A3" : cols <= 7 ? "A2" : cols <= 11 ? "A1" : "A0")})`,
         `  (title_block`,
         `    (title ${q(data.title || "OrCAD Schematic")})`,
         `    (comment 1 ${q(`OrCAD Capture multi-page schematic (${data.multiPage.length} pages)`)})`,
@@ -1012,7 +1037,7 @@
         content: rootLines.join("\n"),
         extraFiles,
         warnings: data.warnings || [],
-        sourceFormat: "orcad-dsn",
+        sourceFormat: /\.edf$/i.test(filePath) ? "orcad-edif" : "orcad-dsn",
         stats: {
           pages: data.multiPage.length,
           symbols: data.multiPage.reduce((s, p) => s + p.symbols.length, 0),
@@ -1077,9 +1102,8 @@
           return `        (pin passive line (at ${fmt(pin.rx)} ${fmt(pin.ry)} ${pin.rot || 0}) (length ${fmt(pLen)}) (name ${q(pin.name || pin.number)} (effects (font (size 0.9 0.9))${hideName})) (number ${q(pin.number || String(idx + 1))} (effects (font (size 0.9 0.9)))))`;
         }
         const left = idx % 2 === 0;
-        const row = Math.floor(idx / 2);
-        const py = fmt(halfH - 2.54 - row * 2.54);
-        const px = fmt(left ? -(halfW + 2.54) : halfW + 2.54);
+        const pos = defaultPin(pins.length, idx);
+        const py = fmt(pos.y), px = fmt(pos.x);
         const rot = left ? 0 : 180;
         return `        (pin passive line (at ${px} ${py} ${rot}) (length 2.54) (name ${q(pin.name || pin.number)} (effects (font (size 1.016 1.016)))) (number ${q(pin.number || String(idx + 1))} (effects (font (size 1.016 1.016)))))`;
       });
@@ -1144,7 +1168,7 @@
     ];
 
     for (const w of data.wires) {
-      lines.push(`  (wire (pts (xy ${fmt(w.x1)} ${fmt(w.y1)}) (xy ${fmt(w.x2)} ${fmt(w.y2)})) (stroke (width ${w.bus ? "0.508" : "0.254"}) (type default)) (uuid ${q(detUuid(`w:${w.x1},${w.y1},${w.x2},${w.y2}`))}))`);
+      lines.push(`  (${w.bus ? "bus" : "wire"} (pts (xy ${fmt(w.x1)} ${fmt(w.y1)}) (xy ${fmt(w.x2)} ${fmt(w.y2)})) (stroke (width ${w.bus ? "0.508" : "0.254"}) (type default)) (uuid ${q(detUuid(`w:${w.x1},${w.y1},${w.x2},${w.y2}`))}))`);
     }
     for (const j of data.junctions || []) {
       lines.push(`  (junction (at ${fmt(j.x)} ${fmt(j.y)}) (diameter 0.9144) (color 0 0 0 0) (uuid ${q(detUuid(`j:${j.x},${j.y}`))}))`);
@@ -1171,10 +1195,10 @@
     }
     for (const sym of data.symbols) {
       const suuid = detUuid(`sym:${outPath}:${sym.ref}:${sym.x}:${sym.y}`);
-      const refOff = (sym.halfH || 5.08) + 1.8;
-      lines.push(`  (symbol (lib_id ${q(sym.libId)}) (at ${fmt(sym.x)} ${fmt(sym.y)} ${fmt(sym.angle || 0)}) (unit 1) (in_bom yes) (on_board yes) (dnp no) (uuid ${q(suuid)})`);
-      lines.push(`    (property "Reference" ${q(sym.ref)} (at ${fmt(sym.x)} ${fmt(sym.y - refOff)} 0) (effects (font (size 1.27 1.27))))`);
-      lines.push(`    (property "Value" ${q(sym.value)} (at ${fmt(sym.x)} ${fmt(sym.y + refOff)} 0) (effects (font (size 1.27 1.27))))`);
+      const refOff = sym.block ? 0 : (sym.halfH || 5.08) + 1.8;
+      lines.push(`  (symbol (lib_id ${q(sym.libId)}) (at ${fmt(sym.x)} ${fmt(sym.y)} ${fmt(sym.angle || 0)}) (unit 1) (in_bom ${sym.block ? "no" : "yes"}) (on_board ${sym.block ? "no" : "yes"}) (dnp no) (uuid ${q(suuid)})`);
+      lines.push(`    (property "Reference" ${q(sym.ref)} (at ${fmt(sym.x)} ${fmt(sym.y - refOff)} 0) (effects (font (size 1.27 1.27))${sym.block ? " hide" : ""}))`);
+      lines.push(`    (property "Value" ${q(sym.value)} (at ${fmt(sym.x)} ${fmt(sym.y + refOff)} 0) (effects (font (size ${sym.block ? "2.54 2.54" : "1.27 1.27"}))))`);
       lines.push(`    (property "Footprint" ${q(sym.footprint || "")} (at ${fmt(sym.x)} ${fmt(sym.y + refOff + 2.54)} 0) (effects (font (size 1.016 1.016)) hide))`);
       if (sym.partNumber) lines.push(`    (property "MPN" ${q(sym.partNumber)} (at ${fmt(sym.x)} ${fmt(sym.y + refOff + 5.08)} 0) (effects (font (size 1.016 1.016)) hide))`);
       for (const pin of sym.pins || []) {
@@ -1195,15 +1219,12 @@
 
   function convertDsn(bytes, filePath = "schematic.dsn", options = {}) {
     const u8 = toU8(bytes);
-    if (/\.edf$/i.test(filePath)) {
+    if (/\.edf$/i.test(filePath) || /^\s*\(edif\b/i.test(new TextDecoder().decode(u8.subarray(0, 256)))) {
       const text = new TextDecoder("utf-8").decode(u8);
       return buildKiCadSch(extractEdifSchematic(text, filePath), filePath, options);
     }
     const cfb = readCFB(u8);
     if (cfb) return buildKiCadSch(extractDsnCfb(cfb, filePath), filePath, options);
-    // Fallback: check if text EDIF was saved with .dsn extension
-    const text = new TextDecoder("utf-8").decode(u8);
-    if (/^\s*\(edif\b/i.test(text)) return buildKiCadSch(extractEdifSchematic(text, filePath), filePath, options);
     throw Error("Unsupported OrCAD schematic format. Provide an OrCAD Capture .DSN (OLE2) or EDIF (.EDF) file.");
   }
 

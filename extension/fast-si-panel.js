@@ -6,7 +6,7 @@
   function open(doc, {
     host,
     ast,
-    initialNet = "",
+    initialNet = "", findPartner, tuningProfile,
     onOverlay,
     onFocusHotspot,
     onHoverNet,
@@ -50,6 +50,8 @@
     const scopeBody = make("div", "", "analysis-info-content");
     scopeBody.append(
       make("strong", "Fast Interference Check scope"),
+      make("p", "Each leg is screened separately. Each neighbor shows its stronger leg, without assuming cancellation. Skew uses straight trace totals and estimated propagation, excluding vias, arcs and branches as paths. Loss and isolated Z₀ refer to the selected leg."),
+      make("p", "Zdiff uses matched-width parallel overlaps on one layer within the search radius. Unmatched spans are excluded. Targets use the saved tuning profile, protocol guide or a preset. Confirm the tolerance and stack before review."),
       make("p", "Five samples along each aggressor overlap check adjacent saved power or ground fills. Narrow gaps may be missed. Each uncovered sample adds 7% to estimated coupling, up to 35%. Guard estimates assume one continuous grounded trace and do not verify stitching."),
       make("p", "Quasi-static 2D MoM + segmented MTL pairwise screening · net-preset or manual edge inputs · excludes IBIS driver/receiver models, simultaneous multi-aggressor superposition, and 3D full-wave discontinuities. Use full-wave EM / SPICE+IBIS for sign-off.")
     );
@@ -70,7 +72,16 @@
         netSelect.append(opt);
       }
     };
-    for (const n of allNets) ensureNetOption(n.name);
+    const mateSelect = make("select");
+    mateSelect.setAttribute("aria-label", "Differential partner");
+    const single = make("option", "Single-ended");
+    single.value = "";
+    mateSelect.append(single);
+    for (const n of allNets) {
+      const a=make("option",n.name), b=make("option",n.name);
+      a.value=b.value=n.name;
+      netSelect.append(a);mateSelect.append(b);
+    }
     if (currentNet) ensureNetOption(currentNet);
     netSelect.value = currentNet;
 
@@ -95,12 +106,17 @@
       l.append(make("span", labelText), control);
       return l;
     };
+    const targetDiff = numInput(100,"any","1","Target differential impedance");
+    const tolerance = numInput(10,"any","0.01","Impedance tolerance (%)");
+    tolerance.max="99.99";
+    for(const input of [riseInput,swingInput,freqInput,targetZInput,loadInput])input.step="any";
+    const diffField = field("Target Zdiff (Ω)",targetDiff);
     const grid2 = make("div", "", "fast-si-setup-grid");
     grid2.append(
       field("Rise time (ps)", riseInput),
       field("Swing (V)", swingInput),
       field("Frequency (GHz)", freqInput),
-      field("Target Z₀ (Ω)", targetZInput),
+      field("Target Z₀ (Ω)", targetZInput), diffField, field("Tolerance (±%)",tolerance),
       field("Termination (Ω)", loadInput),
       field("Search radius (mm)", radiusInput)
     );
@@ -114,7 +130,7 @@
     const setupActions = make("div", "", "fast-si-setup-actions");
     setupActions.append(runBtn, autoBtn);
 
-    setupBox.append(field("Aggressor net", netSelect), grid2, broadsideRow, setupActions);
+    setupBox.append(field("Aggressor net", netSelect),field("Differential partner",mateSelect),grid2, broadsideRow, setupActions);
 
     editBtn.onclick = () => {
       const openNow = setupBox.hidden;
@@ -132,7 +148,7 @@
       ["next", "NEXT (Near-End mV)"],
       ["fext", "FEXT (Far-End mV)"],
       ["hotspots", "Hotspots & 3W/5H Violations"],
-      ["tdr", "TDR Impedance Mismatch (Ω)"]
+      ["tdr", "Impedance mismatch (Ω)"]
     ]) {
       const opt = make("option", txt);
       opt.value = val;
@@ -147,18 +163,41 @@
     const status = make("p", "", "fast-si-status");
     const output = make("div", "", "fast-si-output");
 
-    function applyPresetToInputs(netName) {
+    let chosenProtocol;
+    function evidence(){
+      const mate=mateSelect.value;
+      const a=tuningProfile?.(currentNet), b=mate && tuningProfile?.(mate);
+      const conflict=mate && a?.kind==="differential" && b?.kind==="differential" && a.targetOhms!==b.targetOhms;
+      return {tuningProfile:conflict?null:mate && b?.kind==="differential"?b:a, conflict,
+        protocol:chosenProtocol || root.KiCadTraceImpedancePanel?.protocolFor?.(currentNet)};
+    }
+    function setTargets(){
+      const mate=mateSelect.value;
+      const target=engine.lineTarget(currentNet,mate,evidence());
+      diffField.hidden=!mate;
+      targetDiff.disabled=!mate;
+      if(mate)targetDiff.value=String(target.nominal);
+      const z0=engine.lineTarget(currentNet,"",evidence()).nominal;
+      targetZInput.value=loadInput.value=String(z0);
+      tolerance.value=String(Number(target.tolerance.toFixed(4)));
+    }
+    mateSelect.onchange=setTargets;
+    function applyPresetToInputs(netName,mate,protocol) {
       const p = engine.inferSignalPreset(netName);
       riseInput.value = String(p.riseTimePs);
       swingInput.value = String(p.swingV);
       freqInput.value = String(p.freqGHz);
-      targetZInput.value = String(p.targetZ0);
-      loadInput.value = String(p.targetZ0);
+      chosenProtocol=protocol;
+      for(const option of mateSelect.options)option.disabled=Boolean(option.value)&&option.value===netName;
+      const candidate=mate??findPartner?.(netName)??engine.autoPartner(allNets.map(n=>n.name),netName);
+      mateSelect.value=candidate && candidate!==netName && allNets.some(n=>n.name===candidate)?candidate:"";
+      setTargets();
       manualOverrides = {};
     }
 
     function pushOverlay() {
       if (!lastResult || !onOverlay) return;
+      if(currentViewMode==="tdr"&&!lastResult.impedance.worst){onClearOverlay?.();return;}
       const route = engine.buildOverlayRoute(lastResult, currentViewMode, elevation3D);
       onOverlay(route, lastResult);
     }
@@ -168,7 +207,7 @@
       const s = res.summary;
       const head = make("div", "", "fast-si-head");
       head.append(
-        make("strong", res.net),
+        make("strong", res.pair ? res.net+" ↔ "+res.pair.mate : res.net),
         make("small", `${res.preset.label} · tr=${res.inputs.riseTimePs} ps · ${res.inputs.swingV} V · ${res.inputs.freqGHz} GHz`)
       );
 
@@ -177,7 +216,7 @@
       const bar = make("div", "", "fast-si-legend-bar");
       const scaleText = make("small",
         currentViewMode === "tdr"
-          ? `0 Ω → ${fmt(Math.max(Math.abs(s.zMaxOhm - res.inputs.targetZ0), Math.abs(s.zMinOhm - res.inputs.targetZ0)), "Ω")} ΔZ₀`
+          ? res.impedance.worst ? "0 Ω → "+fmt(res.impedance.worst.mismatchOhm,"Ω")+" Δ"+(res.pair?"Zdiff":"Z₀") : "No supported impedance sections"
           : `0 mV → ${fmt(s.peakTotalMv, "mV")} (${fmt(Math.max(s.peakNextPct, s.peakFextPct), "%", 1)} swing)`
       );
       legend.append(bar, scaleText);
@@ -191,6 +230,23 @@
         tile.append(dt, dd);
         kpis.append(tile);
       };
+      const {target,worst,checkedMm,outsideMm,assumed}=res.impedance;
+      const kind=res.pair?"Zdiff":"Z₀";
+      head.append(make("small",target.source+" · "+kind+" "+fmt(target.nominal,"Ω")+" ±"+fmt(target.tolerance,"%",2)));
+      if(res.pair){
+        addKpi("Trace length skew",fmt(res.pair.lengthSkewMm,"mm",3));
+        addKpi("Trace delay skew",fmt(res.pair.delaySkewPs,"ps",2));
+        addKpi("Via count",res.pair.viaCounts.join(" / "));
+        addKpi("Leg lengths",res.pair.lengths.map(n=>Number(n.toFixed(2))).join(" / ")+" mm");
+      }
+      if(worst){
+        addKpi("Worst "+kind,fmt(worst.z0Ohm,"Ω"),outsideMm?"trace-impedance-outside":assumed||res.impedance.uncheckedMm||res.impedance.missingReferenceMm||res.truncated?"":"trace-impedance-within");
+        addKpi("Outside / checked",fmt(outsideMm,"mm")+" / "+fmt(checkedMm,"mm"));
+        if(res.pair){
+          addKpi("Odd / even at worst",fmt(worst.oddOhm,"Ω")+" / "+fmt(worst.evenOhm,"Ω"));
+          addKpi("Edge gap at worst",fmt(worst.gapMm,"mm",3));
+        }
+      }
       const nextBad = s.peakNextPct >= 5;
       const fextBad = s.peakFextPct >= 5;
       addKpi("Peak NEXT", `${fmt(s.peakNextMv, "mV", 1)} (${fmt(s.peakNextDb, "dB", 1)})`, nextBad ? "trace-impedance-outside" : "trace-impedance-within");
@@ -210,7 +266,24 @@
       }
 
       output.append(head, legend, kpis);
-      if (s.uncheckedReferenceCount) {
+      if(worst){
+        const locate=make("button","Locate worst "+kind+" · "+worst.layer,"fast-si-edit-btn");
+        locate.type="button";
+        locate.onclick=()=>{
+          currentViewMode=modeSelect.value="tdr";renderResult(res);pushOverlay();
+          onFocusHotspot?.({x:(worst.start[0]+worst.end[0])/2,y:(worst.start[1]+worst.end[1])/2,layer:worst.layer,net:res.net});
+        };
+        output.append(locate);
+      }else output.append(make("small","No supported "+kind+" sections within search radius."));
+      const {geometryMismatchMm,missingReferenceMm,uncheckedMm}=res.impedance;
+      if(geometryMismatchMm)output.append(make("small","Width or gap differs from profile · "+fmt(geometryMismatchMm,"mm")));
+      if(missingReferenceMm)output.append(make("small","Sections with reference gaps · "+fmt(missingReferenceMm,"mm")));
+      if(uncheckedMm)output.append(make("small","Reference unverified · "+fmt(uncheckedMm,"mm")));
+      if(res.pair)output.append(make("small","External noise · stronger leg per neighbor"));
+      if(res.truncated)output.append(make("small","Window limit reached · partial screen"));
+      if(assumed)output.append(make("small","Estimated stack inputs · verify before use"));
+      if(evidence().conflict)output.append(make("small","Pair targets disagree · set a manual target"));
+      if (s.uncheckedReferenceCount && !uncheckedMm) {
         output.append(make("p", `Reference unchecked for ${s.uncheckedReferenceCount} of ${s.windowCount} windows. No adjacent saved power or ground fill identified.`, "hint"));
       }
 
@@ -333,7 +406,7 @@
             make("span", `${fmt(v.totalMv, "mV", 1)} (${v.nextDb > v.fextDb ? fmt(v.nextDb, "dB", 1) : fmt(v.fextDb, "dB", 1)})`, isHot ? "fast-si-score fast-si-hot" : "fast-si-score")
           );
           const subLine = make("small",
-            `NEXT ${fmt(v.nextMv, "mV", 1)} · FEXT ${fmt(v.fextMv, "mV", 1)} · gap ${fmt(v.minGapMm, "mm", 3)} · len ${fmt(v.totalOverlapMm, "mm", 1)} · ${v.pass3W ? "3W OK" : "3W!"}`
+            (res.pair?v.peakWindow.aggressorNet+" · ":"")+`NEXT ${fmt(v.nextMv, "mV", 1)} · FEXT ${fmt(v.fextMv, "mV", 1)} · gap ${fmt(v.minGapMm, "mm", 3)} · len ${fmt(v.totalOverlapMm, "mm", 1)} · ${v.pass3W ? "3W OK" : "3W!"}`
           );
           row.append(topLine, subLine);
           row.title = `Click to focus peak coupling hotspot with ${v.net}`;
@@ -367,7 +440,7 @@
       try {
         status.textContent = "";
         const opts = {
-          net: currentNet,
+          net: currentNet, pairNet:mateSelect.value, ...evidence(),
           includeBroadside: Boolean(broadsideCheck.checked),
           ...manualOverrides
         };
@@ -390,6 +463,8 @@
         swingV: Number(swingInput.value),
         freqGHz: Number(freqInput.value),
         targetZ0: Number(targetZInput.value),
+        targetZdiff: Number(targetDiff.value),
+        tolerancePct: Number(tolerance.value),
         loadOhm: Number(loadInput.value),
         searchRadiusMm: Number(radiusInput.value)
       };
@@ -418,15 +493,16 @@
     surface.append(topBar, setupBox, viewBar, status, output);
     if (host) host.replaceChildren(surface);
 
+    applyPresetToInputs(currentNet);
     run();
 
     return {
-      followNet(netName) {
-        if (disposed || !netName || netName === currentNet) return;
+      followNet(netName,mate,protocol) {
+        if (disposed || !netName || (netName === currentNet && mate===undefined && !protocol)) return;
         ensureNetOption(netName);
         netSelect.value = netName;
         currentNet = netName;
-        applyPresetToInputs(netName);
+        applyPresetToInputs(netName,mate,protocol);
         run();
       },
       getResult: () => lastResult,

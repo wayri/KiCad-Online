@@ -2190,14 +2190,19 @@ root.KiCadWebGL2 = KiCadWebGL2;
           const gpuReady=Boolean(this.webgl?.compileKeyIsCurrent?.(this));
           if(gpuReady&&this.pcb){
             // Direct 1-frame WebGL2 zoom: apply the accumulated wheel step
-            // immediately and render crisp GPU geometry without a trailing
-            // easing tail or post-motion settle stall.
+            // immediately. Coalesce the full text and overlay pass until idle.
             this.applyWheelZoom();
             this.wheelMotion=false;
             this.setHoverNet(null);
             if(this.hoverCanvas)this.hoverCanvas.hidden=true;
             const fastWheel=this.primitives.length>=40000;
-            if(this.drawWebGL(fastWheel,false)){this.dispatchEvent(new CustomEvent('kicad:viewframe'));return;}
+            if(this.drawWebGL(fastWheel,false)){
+              // A viewframe is a preview. Even a single wheel tick needs a
+              // matching draw to restore pins, labels and other drawing aids.
+              this.wheelSettleTimer=setTimeout(()=>this.finishMotion(),100);
+              this.dispatchEvent(new CustomEvent('kicad:viewframe'));
+              return;
+            }
           }else{
             const count=this.pcb?this.primitives.length:0;
             if(count>=20000){

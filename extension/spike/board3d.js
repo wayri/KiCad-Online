@@ -1,3 +1,4 @@
+import {mountFlex} from './flexPreview.mjs';
 import {createLayerInspection} from './layerInspection.mjs';
 import {createSelectionGeometry} from './selectionGeometry.mjs';
 import * as THREE from "three";
@@ -410,6 +411,9 @@ export function mountBoard3D(container, source, options = {}) {
     return copperGroups.get(layer);
   };
   let silkscreen=[],silkRefreshTimer=null,silkInitTimer=null,zoneSliceTimer=null,flushPendingZones=()=>{};const pendingZoneQueue=[];
+  const padOnCopper=(item,layer)=>Array.isArray(item.layers)&&item.layers.length
+    ? (item.layers.includes(layer)||item.layers.includes('*.Cu')||(item.layers.includes('F&B.Cu')&&['F.Cu','B.Cu'].includes(layer)))
+    : item.layer===layer;
   const refinedTracks=mechanical?{tracks:[],warnings:[]}:refineCopperTracks(board.tracks,sourceAST);geometryDiagnostics.push(...refinedTracks.warnings);
   const substratePose=substrateEnvelope(thickness,copperPlan.byLayer);
   if(substratePose.missingOuterDepths)geometryDiagnostics.push('Outer copper inner-face depths are incomplete; missing substrate faces use the nominal board envelope.');
@@ -508,9 +512,6 @@ export function mountBoard3D(container, source, options = {}) {
       if(typeof setTimeout==='function')silkInitTimer=setTimeout(mountSilk,0);else mountSilk();
     }
   } catch(error){geometryDiagnostics.push("Saved silkscreen could not be rendered: "+error.message);}
-  const padOnCopper=(item,layer)=>Array.isArray(item.layers)&&item.layers.length
-    ? (item.layers.includes(layer)||item.layers.includes('*.Cu')||(item.layers.includes('F&B.Cu')&&['F.Cu','B.Cu'].includes(layer)))
-    : item.layer===layer;
   const layerDrillHoles=new Map();
   const pushLayerHole=(layer,at,drill,outer)=>{if(!(drill>0&&outer>drill)||!Array.isArray(at))return;const[x,y]=world(at);if(!layerDrillHoles.has(layer))layerDrillHoles.set(layer,[]);if(layerDrillHoles.get(layer).length<4096)layerDrillHoles.get(layer).push({x,y,drillRadius:drill/2,outerRadius:outer/2});};
   for(const via of board.vias){const span=copperPlan.viaSpans.get(via.id);if(!span)continue;const i0=copperPlan.layers.findIndex(l=>l.name===span.from),i1=copperPlan.layers.findIndex(l=>l.name===span.to);if(i0>=0&&i1>=0){const lo=Math.min(i0,i1),hi=Math.max(i0,i1);for(let i=lo;i<=hi;i++)pushLayerHole(copperPlan.layers[i].name,via.at,via.drill,via.size);}}
@@ -996,6 +997,11 @@ export function mountBoard3D(container, source, options = {}) {
   const explodeCaption=document.createElement('span');explodeCaption.textContent='Expand';const explodeSlider=document.createElement('input');explodeSlider.type='range';explodeSlider.min='0';explodeSlider.max='100';explodeSlider.step='1';explodeSlider.value='0';explodeSlider.setAttribute('aria-label','Expand board layers');const explodeValue=document.createElement('output');explodeValue.textContent='0%';explodeLabel.append(explodeCaption,explodeSlider,explodeValue);explodeLabel.hidden=mechanical;bar.append(explodeLabel);
   const secondaryTools=document.createElement('div');secondaryTools.className='secondary-tools';secondaryTools.id='more-3d-tools';secondaryTools.setAttribute('role','group');secondaryTools.setAttribute('aria-label','More 3D tools');secondaryTools.append(projectionButton,divider,measureButton,displayButton,explodeLabel);bar.append(secondaryTools);
   const moreButton=document.createElement('button');moreButton.type='button';moreButton.textContent='More';moreButton.setAttribute('aria-label','More 3D tools');moreButton.setAttribute('aria-controls',secondaryTools.id);bar.append(moreButton);
+  const flex=mechanical?null:mountFlex(THREE,{
+    ast:sourceAST,outline:outerWorld,world,half:top,host:canvasHost,toolbar:secondaryTools,invalidate,
+    context:{board,parts,tracks:refinedTracks.tracks,zones:savedZones,padOnCopper,plan:copperPlan},
+    enter(){setMeasurementMode(false);hideTraceSnap();clearAnalysisHover();menu.hidden=true;}
+  });
   const compactToolbar=mountCompactToolbar({host,moreButton,panel:secondaryTools,force:options.compactControls===true});
   moreButton.addEventListener('click',()=>compactToolbar.toggle());
   for(const control of [projectionButton,measureButton,displayButton])control.addEventListener('click',()=>{if(compactToolbar.open){compactToolbar.close();moreButton.focus();}});
@@ -1172,7 +1178,7 @@ export function mountBoard3D(container, source, options = {}) {
     }
     for(const marker of measureMarkers){const viewportHeight=camera.isOrthographicCamera?(camera.top-camera.bottom)/camera.zoom:camera.position.distanceTo(marker.position)*2*Math.tan(camera.fov*Math.PI/360);const radius=Math.max(.005,viewportHeight/Math.max(1,canvasHost.clientHeight)*3.5);marker.scale.setScalar(radius);}
   }
-  function setMeasurementMode(enabled){if(!active)return false;measuring=Boolean(enabled);host.dataset.measuring=String(measuring);measureButton.setAttribute('aria-pressed',String(measuring));measurementPanel.hidden=!measuring;if(!measuring){measurementSession.pending=null;measurementTouch=null;measurementTouchDrag=null;measurementPointers.clear();controls.enabled=true;measurementLens.hidden=true;clearMeasurementPreview();}updateMeasurementPanel();options.onMeasurementMode?.(measuring);return measuring;}
+  function setMeasurementMode(enabled){if(!active)return false;if(enabled&&flex?.enabled)flex.close();measuring=Boolean(enabled);host.dataset.measuring=String(measuring);measureButton.setAttribute('aria-pressed',String(measuring));measurementPanel.hidden=!measuring;if(!measuring){measurementSession.pending=null;measurementTouch=null;measurementTouchDrag=null;measurementPointers.clear();controls.enabled=true;measurementLens.hidden=true;clearMeasurementPreview();}updateMeasurementPanel();options.onMeasurementMode?.(measuring);return measuring;}
   function clearMeasurements(){measurementSession.clear();clearMeasurementPreview();updateMeasurementPanel();options.onMeasurement?.(null);}
   for(const select of [measurementFilter,measurementSnap])select.onchange=()=>{
     measurementHover=null;updateMeasurementPanel();if(measurementPointer)queueMeasurementPreview(measurementPointer);
@@ -1434,6 +1440,7 @@ export function mountBoard3D(container, source, options = {}) {
     inspector.append(heading, list); inspector.hidden = Boolean(options.externalInspector);
   }
   function pick(event,clearOnMiss=true) {
+    if(flex?.enabled)return;
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
@@ -1486,6 +1493,7 @@ export function mountBoard3D(container, source, options = {}) {
       else if(measurementPointer||measurementHover)clearMeasurementPreview();
     }
     if(measuring&&event.pointerType==='touch'){measurementTouch={x:event.clientX,y:event.clientY};invalidate();}
+    if(flex?.enabled)return;
     if (analysisOverlay && options.onAnalysisHover && !cameraMoving && !wheelPreview && !measuring && event.buttons === 0) {
       analysisHoverPointer={x:pointer.x,y:pointer.y};
       if(!analysisHoverFrame){
@@ -1509,7 +1517,7 @@ export function mountBoard3D(container, source, options = {}) {
     if(measuring&&event.pointerType==='touch'){if(measurementTouchDrag===event.pointerId&&measurementPointers.size===1)pick(event);measurementPointers.delete(event.pointerId);measurementTouchDrag=null;controls.enabled=true;}measurementTouch=null;measurementLens.hidden=true;
   });
   function contextMenu(event) {
-    if(dcProbeMode){event.preventDefault?.();return;}
+    if(dcProbeMode||flex?.enabled){event.preventDefault?.();return;}
     event.preventDefault?.();if(measuring)return;pick(event,false);
     if (typeof options.onContextMenu === "function") {
       menu.hidden = true;
@@ -2109,10 +2117,11 @@ export function mountBoard3D(container, source, options = {}) {
       if(bestSeg.siMeta){
         const sm=bestSeg.siMeta;
         if(sm.kind==='tdr'||sm.kind==='aggressor'){
+          const symbol=Number.isFinite(sm.zDiffOhm)?'Zdiff':'Z₀';
           traceSnapHud.innerHTML=`<strong>${snapText(sm.net||bestSeg.net)} · ${snapText(bestSeg.layer)}</strong>`+
-            `<div class="snap-row"><span class="snap-muted">Local Z₀</span><span>${Number(sm.z0Ohm||50).toFixed(2)} Ω</span></div>`+
-            (Number.isFinite(sm.mismatchOhm)?`<div class="snap-row"><span class="snap-muted">ΔZ₀ Mismatch</span><span>${sm.mismatchOhm.toFixed(2)} Ω</span></div>`:'');
-          lastProbeHint=`Probe · ${sm.net||bestSeg.net} · ${bestSeg.layer} · Z₀ ${Number(sm.z0Ohm||50).toFixed(2)} Ω`+(Number.isFinite(sm.mismatchOhm)?` · ΔZ₀ ${sm.mismatchOhm.toFixed(2)} Ω`:'');
+            `<div class="snap-row"><span class="snap-muted">Local ${symbol}</span><span>${Number(sm.z0Ohm||50).toFixed(2)} Ω</span></div>`+
+            (Number.isFinite(sm.mismatchOhm)?`<div class="snap-row"><span class="snap-muted">Δ${symbol} Mismatch</span><span>${sm.mismatchOhm.toFixed(2)} Ω</span></div>`:'');
+          lastProbeHint=`Probe · ${sm.net||bestSeg.net} · ${bestSeg.layer} · ${symbol} ${Number(sm.z0Ohm||50).toFixed(2)} Ω`+(Number.isFinite(sm.mismatchOhm)?` · Δ${symbol} ${sm.mismatchOhm.toFixed(2)} Ω`:'');
         }else{
           traceSnapHud.innerHTML=`<strong>Victim: ${snapText(sm.victimNet)} · ${snapText(bestSeg.layer)}</strong>`+
             `<div class="snap-row"><span class="snap-muted">NEXT</span><span>${sm.nextMv.toFixed(2)} mV (${sm.nextDb.toFixed(1)} dB)</span></div>`+
@@ -2902,7 +2911,7 @@ export function mountBoard3D(container, source, options = {}) {
     const renderRatio=quickZoom?Math.min(fullPixelRatio,.72):fullPixelRatio;
     if(renderer.getPixelRatio()!==renderRatio)renderer.setPixelRatio(renderRatio);
     if(measuring)updateMeasurementGraphics();
-    if(motionPreview||moving)terminalLabels.visible=false;
+    if(motionPreview||moving||flex?.enabled)terminalLabels.visible=false;
     else terminalLabelController.update();
     const silkMaps=motionPreview||moving?[]:applySilkscreenDetail();
     const deferShadow=moving&&renderer.shadowMap.needsUpdate;
@@ -2919,7 +2928,8 @@ export function mountBoard3D(container, source, options = {}) {
       for(const {mesh} of viaExplode)if(mesh.visible){mesh.visible=false;hiddenCopper.push(mesh);}
     }
     let rendered=false;shaderFailure=false;try{
-      if(pipeline&&!moving&&!resultsActive){pipeline.composer.render();const graphicsError=(modelInventoryPending||pendingModelCounts.size||pendingZoneQueue.length)?gl.NO_ERROR:graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
+      if(flex?.enabled)flex.render(renderer,scene,camera);
+      else if(pipeline&&!moving&&!resultsActive){pipeline.composer.render();const graphicsError=(modelInventoryPending||pendingModelCounts.size||pendingZoneQueue.length)?gl.NO_ERROR:graphicsHealth.check();if(shaderFailure||graphicsError!==gl.NO_ERROR)throw Error(`Enhanced rendering failed (shader=${shaderFailure}, WebGL=${graphicsError}).`);}
       else {
         if(motionPreview)netInspection.withMotionDetail(()=>renderNetMotion(renderer,scene,camera,boardGroup,edges.visible?motionOutline:null));
         else renderer.render(scene,camera);
@@ -3123,7 +3133,7 @@ export function mountBoard3D(container, source, options = {}) {
         if (index != null && !population[index]) clearSelection();
       }
     },
-    dispose() { clearAnalysisHover(); clearTimeout(pulseTimer); pulseTimer=null; probeRegistry.dispose();probeCopperMaterials.dispose();clearTimeout(silkRefreshTimer);clearTimeout(silkInitTimer);clearTimeout(zoneSliceTimer);clearTimeout(motionSettleTimer);clearTimeout(modelBatchTimer);clearTimeout(measurementPreviewTimer);snapTint.geometry=snapPlaceholder;for(const face of silkscreen)face.dispose();terminalAnnotations.dispose();if(measuring)options.onMeasurementMode?.(false);active = false;captureAbort.abort(); analysisOverlay?.dispose();clearTraceResistance(); stepClient?.dispose(); cancelAnimationFrame(frame); cancelAnimationFrame(layoutFrame);cancelAnimationFrame(explodeFrame); observer.disconnect();compactToolbar.dispose();document.removeEventListener('pointerdown',closeCompactTools);shadow.removeEventListener('keydown',escapeCompactTools,true);controls.removeEventListener('change',onControlsChange); controls.removeEventListener("change", updateClipping); controls.removeEventListener("start", cameraInteraction); controls.removeEventListener("end", cameraInteractionEnd); controls.dispose();renderer.domElement.removeEventListener('wheel',onZoomWheel,true);disposePipeline();lightingRig.dispose();environment?.dispose();renderer.domElement.removeEventListener('webglcontextlost',onContextLost);renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored);document.removeEventListener('pointerdown',closeVisibility,true);globalThis.removeEventListener?.('kicad:outside-dismiss',closeVisibility);shadow.removeEventListener('keydown',escapeVisibility,true);shadow.removeEventListener('keydown',escapeMeasurement);
+    dispose() { flex?.dispose();clearAnalysisHover(); clearTimeout(pulseTimer); pulseTimer=null; probeRegistry.dispose();probeCopperMaterials.dispose();clearTimeout(silkRefreshTimer);clearTimeout(silkInitTimer);clearTimeout(zoneSliceTimer);clearTimeout(motionSettleTimer);clearTimeout(modelBatchTimer);clearTimeout(measurementPreviewTimer);snapTint.geometry=snapPlaceholder;for(const face of silkscreen)face.dispose();terminalAnnotations.dispose();if(measuring)options.onMeasurementMode?.(false);active = false;captureAbort.abort(); analysisOverlay?.dispose();clearTraceResistance(); stepClient?.dispose(); cancelAnimationFrame(frame); cancelAnimationFrame(layoutFrame);cancelAnimationFrame(explodeFrame); observer.disconnect();compactToolbar.dispose();document.removeEventListener('pointerdown',closeCompactTools);shadow.removeEventListener('keydown',escapeCompactTools,true);controls.removeEventListener('change',onControlsChange); controls.removeEventListener("change", updateClipping); controls.removeEventListener("start", cameraInteraction); controls.removeEventListener("end", cameraInteractionEnd); controls.dispose();renderer.domElement.removeEventListener('wheel',onZoomWheel,true);disposePipeline();lightingRig.dispose();environment?.dispose();renderer.domElement.removeEventListener('webglcontextlost',onContextLost);renderer.domElement.removeEventListener('webglcontextrestored',onContextRestored);document.removeEventListener('pointerdown',closeVisibility,true);globalThis.removeEventListener?.('kicad:outside-dismiss',closeVisibility);shadow.removeEventListener('keydown',escapeVisibility,true);shadow.removeEventListener('keydown',escapeMeasurement);
     renderer.domElement.removeEventListener('pointerdown',measurementTouchCapture,true);
     renderer.domElement.removeEventListener('pointerdown',onDropHandleDown,true);
     renderer.domElement.removeEventListener('pointermove',onDropHandleMove,true);

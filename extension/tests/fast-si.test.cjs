@@ -195,3 +195,60 @@ test("Changing board copper thickness invalidates both coupled and isolated cros
   assert.ok(thick.summary.avgZ0Ohm < thin.summary.avgZ0Ohm);
   assert.equal(coupledBoard().summary.avgZ0Ohm, thin.summary.avgZ0Ohm);
 });
+
+function usbPairBoard(mateY=0.32, width=0.15) {
+  return parse(`(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+    (setup (stackup (layer "F.Cu" (type "copper") (thickness 0.035))
+      (layer "dielectric 1" (type "core") (thickness 0.15) (epsilon_r 4.2))
+      (layer "B.Cu" (type "copper") (thickness 0.035))))
+    (net 1 "/USB_DP") (net 2 "/USB_DM") (net 3 "CLK")
+    (segment (start 0 0)(end 20 0)(width 0.15)(layer "F.Cu")(net 1))
+    (segment (start 18 ${mateY})(end 2 ${mateY})(width ${width})(layer "F.Cu")(net 2))
+    (segment (start 2 0.7)(end 18 0.7)(width 0.15)(layer "F.Cu")(net 3))
+    (via (at 0 0)(layers "F.Cu" "B.Cu")(net 1))
+    (via (at 0 0.4)(layers "F.Cu" "B.Cu")(net 2)))`);
+}
+test('Fast SI separates intended pair coupling from external trace and via noise on both legs',()=>{
+  const board=usbPairBoard();
+  const r=fastSI.analyze(board,{net:'/USB_DP',searchRadiusMm:0.4,targetZdiff:120,tolerancePct:1});
+  assert.equal(r.pair.mate,'/USB_DM');
+  assert.deepEqual(r.victims.map(v=>v.net),['CLK']);
+  assert.equal(r.victims[0].peakWindow.aggressorNet,'/USB_DM');
+  assert.equal(r.viaCrosstalk.length,0);
+  assert.equal(r.summary.windowCount,1);
+  assert.equal(r.pair.lengthSkewMm,4);
+  assert.equal(r.impedance.checkedMm,16);
+  assert.equal(r.impedance.outsideMm,16);
+  assert.equal(r.impedance.worst.zDiffOhm,2*r.impedance.worst.oddOhm);
+  assert.ok(Math.abs(r.impedance.worst.gapMm-.17)<1e-6);
+  const reverse=fastSI.analyze(board,{net:'/USB_DM',searchRadiusMm:0.4});
+  assert.equal(r.impedance.worst.zDiffOhm,reverse.impedance.worst.zDiffOhm);
+  const route=fastSI.buildOverlayRoute(r,'tdr');
+  assert.deepEqual(route.resistanceProfile.map(s=>s.siMeta.net),['/USB_DP','/USB_DM']);
+  assert.equal(route.resistanceOhm,r.impedance.worst.mismatchOhm);
+});
+test('Fast SI impedance targets prefer overrides, then compatible tuning, guide and preset',()=>{
+  const tuningProfile={kind:'differential',targetOhms:93,name:'USB pair',layers:new Map([['F.Cu',{widthMm:.15,gapMm:.25}]])};
+  const options={net:'/USB_DP',tuningProfile,protocol:{label:'USB',zdiff:[81,99]}};
+  const measured=fastSI.analyze(usbPairBoard(),options).impedance;
+  assert.equal(measured.target.nominal,93);
+  assert.equal(measured.geometryMismatchMm,16);
+  assert.equal(measured.uncheckedMm,16);
+  assert.equal(measured.assumed,false);
+  assert.equal(fastSI.analyze(usbPairBoard(),{...options,targetZdiff:110}).impedance.target.nominal,110);
+  assert.equal(fastSI.analyze(usbPairBoard(),{...options,tuningProfile:null}).impedance.target.nominal,90);
+  const single=fastSI.analyze(usbPairBoard(),{net:'/USB_DP',pairNet:'',tuningProfile:{kind:'single-ended',targetOhms:48,name:'RF'}});
+  assert.equal(single.inputs.targetZ0,48);
+  assert.equal(single.impedance.checkedMm,20);
+  assert.ok(single.victims.some(v=>v.net==='/USB_DM'));
+  assert.equal(single.viaCrosstalk.length,1);
+});
+test('unsupported and ambiguous pairs do not fabricate impedance',()=>{
+  for(const b of [usbPairBoard(5),usbPairBoard(.35,.25)]){
+    const r=fastSI.analyze(b,{net:'/USB_DP'});
+    assert.equal(r.impedance.worst,null);
+    assert.equal(fastSI.buildOverlayRoute(r,'tdr').resistanceProfile.length,0);
+  }
+  assert.equal(fastSI.autoPartner(['USB_DP','USB_DM','USB_DN'],'USB_DP'),'');
+  assert.throws(()=>fastSI.analyze(usbPairBoard(),{net:'CLK',pairNet:'CLK'}),/distinct/);
+});

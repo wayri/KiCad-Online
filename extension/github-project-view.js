@@ -27,7 +27,7 @@
       const snapshot=SHA.test(ref)?{sha:ref.toLowerCase()}:await buffer.resolve(repository,ref,signal);
       const sha=snapshot.sha;
       if(type==='revision-resolve')return {repository,ref,sha};
-      const get=async(path,limit=data.fileByteLimit(path))=>{
+      const get=async(path,limit=data.fileByteLimit(path),withPages=false)=>{
         if(/\.(?:schdoc|pcbdoc)$/i.test(path)){
           const altium=root.KiCadAltiumImporter||(typeof require==='function'?require('./altium-importer.js'):null);
           if(!altium)throw Error('Experimental Altium importer is unavailable; reload the extension.');
@@ -42,7 +42,10 @@
             const asset=await buffer.asset(repository,sha,path,Math.min(limit,32*1024*1024),signal);
             if(!asset)return null;
             const bytes=root.atob?Uint8Array.from(root.atob(asset.base64),c=>c.charCodeAt(0)):new Uint8Array(Buffer.from(asset.base64,'base64'));
-            if(orcad.isOrCadSchematic(path))return orcad.convertDsn(bytes,path,{preservePaths:true}).content;
+            if(orcad.isOrCadSchematic(path)){
+              const drawing=orcad.convertDsn(bytes,path,{preservePaths:true});
+              return withPages ? drawing : drawing.content;
+            }
             if(orcad.isAllegroBoard(path,bytes))return orcad.convertAllegroBoard(bytes,path,{preservePaths:true}).content;
             return new TextDecoder('utf-8').decode(bytes);
           }
@@ -84,14 +87,14 @@
         // Exact source reads and saved Sheetfile links do not require a usable
         // folder listing. Parent discovery below is optional and reports its own
         // omissions; a blocked/unhydrated tree must not prevent the file opening.
-        let sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),listDirectory,'github',null,listEntries);
+        let sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path,undefined,true),listDirectory,'github',null,listEntries);
         // A leaf may have its parent in a sibling folder. Only that unresolved
         // case needs wider discovery; opening a saved root follows its links first.
         if(/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(file)&&sources.length===1&&sources[0].path===file){
           try{
             const listing=await buffer.inventory(repository,sha,signal);
             const incomplete=listing.warnings?.some(warning=>/incomplete|limited|limit reached/i.test(warning));
-            if(!incomplete)sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),null,'github',async()=>listing.files.map(item=>item.path).filter(path=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path)),listEntries);
+            if(!incomplete)sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path,undefined,true),null,'github',async()=>listing.files.map(item=>item.path).filter(path=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path)),listEntries);
             else sources[0].discoveryWarning='Parent-sheet discovery is incomplete. Open the saved root sheet to follow its full hierarchy.';
           }catch(error){if(signal?.aborted||/invalid|unsafe|different revision|mismatch/i.test(error.message))throw error;sources[0].discoveryWarning='Parent-sheet discovery is incomplete. Open the saved root sheet to follow its full hierarchy.';}
         }

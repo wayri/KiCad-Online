@@ -583,6 +583,7 @@
       const endpointNames=[...new Set(group.flatMap(e=>[e.sheetPin?.name,e.pinName]).filter(name=>name&&name!=='~'))].sort();
       const connections=[...new Set(group.filter(e=>e.kind==='pin' && e.record.metadata.properties.Reference)
         .map(e=>`${e.record.metadata.properties.Reference} pin ${e.pin}`))].sort();
+      if(!preferred&&endpointNames.length)net.endpointNames=Object.freeze(endpointNames);
       net.displayName=preferred || (endpointNames.length?
         endpointNames.slice(0,3).join(' / ')+(endpointNames.length>3?' …':''):
         'Unnamed network'+(connections.length?' · '+connections.slice(0,2).join(', ')+(connections.length>2?' …':''):''));

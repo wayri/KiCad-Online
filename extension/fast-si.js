@@ -1,5 +1,5 @@
 /* Browser-native Fast SI & Crosstalk Engine: 2D Cross-Section MoM + Segmented MTL.
- * Computes exact multi-conductor [L]/[C], NEXT, FEXT, TDR impedance profile, S21/S11,
+ * Estimates multi-conductor [L]/[C], NEXT, FEXT, TDR impedance profile, S21/S11,
  * E/H coupling fields, and 3W/5H neighbor hotspots directly from saved KiCad PCB geometry. */
 ((root) => {
   "use strict";
@@ -24,7 +24,10 @@
   const positive = v => Number.isFinite(v) && v > 0;
 
   function inferSignalPreset(netName = "") {
-    const n = String(netName || "").toUpperCase();
+    // Prefer an explicit interface over unrelated substrings in qualifiers
+    // (e.g. CLK in I2C_CLKMUX_SCL and TXD in UART_TXD).
+    const bus = root.KiCadReviewWorkspace?.classifyProtocolNet?.(netName);
+    const n = (!bus || bus.implicit ? String(netName || "") : bus.id).toUpperCase();
     if (/PCIE|SATA|SERDES|SGMII|XAUI|MGT|GTX|GTH/.test(n)) {
       return { id: "pcie", label: "PCIe / SerDes", riseTimePs: 50, swingV: 0.8, freqGHz: 4.0, targetZ0: 50, tanD: 0.015 };
     }
@@ -34,13 +37,13 @@
     if (/USB|DP_|DM_|D_P|D_N/.test(n)) {
       return { id: "usb", label: "USB High-Speed", riseTimePs: 150, swingV: 0.8, freqGHz: 0.48, targetZ0: 45, tanD: 0.02 };
     }
-    if (/ETH|RGMII|RMII|MDI|TXD|RXD/.test(n)) {
+    if (/ETH|RGMII|RMII|GMII|MII|MDI|TXD|RXD/.test(n)) {
       return { id: "eth", label: "Ethernet / RGMII", riseTimePs: 200, swingV: 2.5, freqGHz: 0.125, targetZ0: 50, tanD: 0.02 };
     }
-    if (/SPI|QSPI|OSPI|SDIO|SD_|CLK|SCK|MCLK|SCLK/.test(n)) {
+    if (/SPI|QSPI|OSPI|I2S|SDIO|SD_|CLK|SCK|MCLK|SCLK/.test(n)) {
       return { id: "spi", label: "SPI / Clock", riseTimePs: 350, swingV: 3.3, freqGHz: 0.1, targetZ0: 50, tanD: 0.02 };
     }
-    if (/I2C|SDA|SCL|CAN|UART|TX|RX|RS485|RS232/.test(n)) {
+    if (/I2C|I3C|SMBUS|SDA|SCL|CAN|UART|TX|RX|RS485|RS422|RS232|^LIN$/.test(n)) {
       return { id: "serial", label: "Serial / Control", riseTimePs: 1500, swingV: 3.3, freqGHz: 0.01, targetZ0: 50, tanD: 0.02 };
     }
     return { id: "cmos", label: "Digital CMOS", riseTimePs: 250, swingV: 3.3, freqGHz: 0.5, targetZ0: 50, tanD: 0.02 };
@@ -88,7 +91,7 @@
   /**
    * Lightweight 2D Cross-Section Method-of-Moments (MoM / BEM) solver for two coupled
    * rectangular finite-thickness conductors above 1 (microstrip) or between 2 (stripline) planes.
-   * Returns exact [C], [L], Z0, Zeven, Zodd, Zdiff, Kc, Kl, Kb (NEXT), Kf (FEXT), vp.
+   * Estimates [C], [L], Z0, Zeven, Zodd, Zdiff, Kc, Kl, Kb (NEXT), Kf (FEXT), vp.
    */
   const globalMomCache = new Map();
   function solveCached(params) {
@@ -523,7 +526,7 @@
             const vicEnd = [v.x1 + v.ux * vt1, v.y1 + v.uy * vt1];
             windows.push({
               aggressorNet,
-              victimNet: v.netName,
+              victimNet: v.netName, aggIndex:ai, vicIndex:vi, victimZone:v.isZone, parallel:Math.abs(dot),
               aggressorLayer: a.layer,
               victimLayer: v.layer,
               broadside,
@@ -551,7 +554,89 @@
    * Main Fast SI & Crosstalk Analysis Entrypoint.
    * Highly automated (infers preset, stackup, terminations, and radius), with full manual overrides.
    */
+  function autoPartner(names, net) {
+    const ws = root.KiCadReviewWorkspace || (typeof require === "function" ? require("./review-workspace.js") : null);
+    if (!ws?.differentialPartner) return "";
+    const entries = [...new Set(names)].map(name => ({name, id:name, kind:"pcb"}));
+    const primary = entries.find(n => n.name === net);
+    const other = ws.differentialPartner(entries, primary);
+    return other && ws.differentialPartner(entries, other) === primary ? other.name : "";
+  }
+
+  function lineTarget(net, mate, options = {}) {
+    const pair = Boolean(mate);
+    const key = pair ? "zdiff" : "z0";
+    const profile = options.tuningProfile;
+    const manual = pair ? options.targetZdiff : options.targetZ0;
+    const tuned = profile?.kind === (pair ? "differential" : "single-ended") && positive(profile.targetOhms);
+    const guide = options.protocol?.[key];
+    const useGuide = !positive(manual) && !tuned && positive(guide?.[0]) && guide[1] > guide[0];
+    const nominal = positive(manual) ? manual : tuned ? profile.targetOhms : useGuide ? (guide[0]+guide[1])/2 :
+      inferSignalPreset(net).targetZ0 * (pair ? 2 : 1);
+    const tolerance = positive(options.tolerancePct) && options.tolerancePct < 100 ? options.tolerancePct :
+      useGuide ? (guide[1]-guide[0])*50/nominal : 10;
+    const source = positive(manual) ? "Manual" : tuned ? "KiCad · "+profile.name :
+      useGuide ? options.protocol.label : "Estimated target";
+    return {nominal, tolerance, source, low:nominal*(1-tolerance/100), high:nominal*(1+tolerance/100)};
+  }
+
   function analyze(ast, options = {}) {
+    if (!Array.isArray(ast)) throw new Error("A parsed KiCad PCB AST is required for Fast SI.");
+    const {tracks} = extractTracksAndStackup(ast);
+    const names = new Set(tracks.filter(t=>!t.isZone).map(t=>t.netName));
+    const net = String(options.net || "").trim();
+    const mate = options.pairNet ?? autoPartner(names, net);
+    if (mate && (mate === net || !names.has(mate) || !names.has(net))) throw Error("Select two distinct routed nets.");
+    const target = lineTarget(net, mate, options);
+    const settings = {...options, net, pairNet:mate, targetZ0:mate ? options.targetZ0 : target.nominal};
+    const result = analyzeLeg(ast, settings);
+    let sections = result.tdrSegments.filter(s=>s.solved);
+    if (mate) {
+      // Screen each leg against external nets independently. Never add the
+      // opposing signals as if their timing and direction were known.
+      const other = analyzeLeg(ast, {...settings, net:mate, pairNet:net, ...result.inputs, collectPair:false});
+      const a = result.summary, b = other.summary;
+      sections = result.coupled;
+      result.pair = {
+        mate, lengthSkewMm:Math.abs(a.aggressorLengthMm-b.aggressorLengthMm),
+        delaySkewPs:Math.abs(a.aggressorDelayPs-b.aggressorDelayPs),
+        viaCounts:[result.aggressorVias.length,other.aggressorVias.length],
+        lengths:[a.aggressorLengthMm,b.aggressorLengthMm], sections
+      };
+      const byVictim = new Map();
+      for (const victim of [...result.victims,...other.victims]) {
+        if (!byVictim.has(victim.net) || victim.totalMv > byVictim.get(victim.net).totalMv) byVictim.set(victim.net,victim);
+      }
+      result.victims = [...byVictim.values()].sort((x,y)=>y.totalMv-x.totalMv);
+      a.victimCount=result.victims.length;
+      for (const k of ["peakNextMv","peakFextMv","peakNextDb","peakFextDb","peakNextPct","peakFextPct","peakTotalMv"]) a[k]=Math.max(a[k],b[k]);
+      for (const k of ["windowCount","rule3WViolations","rule5HViolations","planeVoidCount","shieldedCount","uncheckedReferenceCount","viaCrosstalkCount"]) a[k]+=b[k];
+      if (b.worstGapMm!=null) a.worstGapMm=Math.min(a.worstGapMm??Infinity,b.worstGapMm);
+      for (const k of ["windows","viaCrosstalk","aggressorVias","aggressorZones","tdrSegments"]) result[k].push(...other[k]);
+      Object.assign(result.heightByLayer,other.heightByLayer);
+      result.hotspots=result.windows.slice().sort((x,y)=>y.totalMv-x.totalMv).slice(0,12);
+      result.truncated ||= other.truncated;
+    }
+    let worst=null, outsideMm=0, checkedMm=0, geometryMismatchMm=0, missingReferenceMm=0, uncheckedMm=0;
+    const profile=options.tuningProfile;
+    const rules=profile?.kind===(mate?"differential":"single-ended") ? profile.layers : null;
+    for (const s of sections) {
+      s.mismatchOhm=Math.abs(s.z0Ohm-target.nominal);
+      s.outside=s.z0Ohm<target.low || s.z0Ohm>target.high;
+      checkedMm+=s.lengthMm;
+      if(s.missedSamples==null)uncheckedMm+=s.lengthMm;
+      else if(s.missedSamples>0)missingReferenceMm+=s.lengthMm;
+      const rule=rules?.get(s.layer);
+      if(rule && (Math.abs(rule.widthMm-s.widthMm)>1e-5 ||
+          (mate && positive(rule.gapMm) && Math.abs(rule.gapMm-s.gapMm)>1e-5)))geometryMismatchMm+=s.lengthMm;
+      if (s.outside) outsideMm+=s.lengthMm;
+      if (!worst || s.mismatchOhm>worst.mismatchOhm) worst=s;
+    }
+    result.impedance={target,checkedMm,outsideMm,geometryMismatchMm,missingReferenceMm,uncheckedMm,worst,assumed:sections.some(s=>s.assumed)};
+    return result;
+  }
+
+  function analyzeLeg(ast, options) {
     if (!Array.isArray(ast)) throw new Error("A parsed KiCad PCB AST is required for Fast SI.");
     const { tracks, vias, zones, stackup, ti } = extractTracksAndStackup(ast);
     const aggressorNet = String(options.net || "").trim();
@@ -643,11 +728,44 @@
     };
 
     const victimMap = new Map();
-    const solvedWindows = [];
+    const solvedWindows = [], coupled = [];
+    const used = new Map();
+    const assumed = layer => {
+      const i = layersList.findIndex(l=>l.name===layer);
+      if (i<0 || !positive(layersList[i].thicknessMm) || layersList.length<2) return true;
+      const gaps = stackup.gaps.slice(Math.max(0,i-1),Math.min(layersList.length-1,i+1));
+      return !gaps.length || gaps.some(g=>!g.length || g.some(p=>!positive(p.thicknessMm)||!positive(p.er)));
+    };
+    if (options.pairNet && options.collectPair!==false) {
+      // Nearest non-overlapping, symmetric edge-coupled sections only.
+      // Reject ambiguous repeated runs instead of counting meander legs twice.
+      const candidates=windows.filter(w=>w.victimNet===options.pairNet && !w.victimZone && !aggTracks[w.aggIndex].isZone &&
+        !w.broadside && w.parallel>0.99999 && Math.abs(w.aggWidthMm-w.vicWidthMm)<1e-6 &&
+        w.centerDistMm-w.aggWidthMm>=0.02-1e-8).sort((a,b)=>a.edgeGapMm-b.edgeGapMm);
+      for(const w of candidates){
+        const intervals=[[aggTracks[w.aggIndex],w.aggStart,w.aggEnd],[tracks[w.vicIndex],w.vicStart,w.vicEnd]].map(([tr,a,b])=>{
+          const at=p=>(p[0]-tr.x1)*tr.ux+(p[1]-tr.y1)*tr.uy;
+          return [tr,Math.min(at(a),at(b)),Math.max(at(a),at(b))];
+        });
+        if(intervals.some(([tr,lo,hi])=>used.get(tr)?.some(([x,y])=>hi>x+1e-6&&lo<y-1e-6)))continue;
+        const {em,shielded,missedSamples}=solveWindow(w);
+        if(!positive(em?.zDiffOhm)||shielded)continue;
+        for(const [tr,lo,hi] of intervals){
+          if(!used.has(tr))used.set(tr,[]);
+          used.get(tr).push([lo,hi]);
+        }
+        coupled.push({start:w.aggStart,end:w.aggEnd,mateStart:w.vicStart,mateEnd:w.vicEnd,
+          layer:w.aggressorLayer,widthMm:w.aggWidthMm,lengthMm:w.overlapMm,gapMm:w.edgeGapMm,
+          z0Ohm:em.zDiffOhm,zDiffOhm:em.zDiffOhm,oddOhm:em.zOddOhm,evenOhm:em.zEvenOhm,
+          assumed:assumed(w.aggressorLayer),missedSamples:missedSamples==null?null:
+            missedSamples+referenceMisses({...w,aggStart:w.vicStart,aggEnd:w.vicEnd})});
+      }
+    }
     let peakNextMv = 0, peakFextMv = 0, worstGapMm = Infinity;
     let rule3WViolations = 0, rule5HViolations = 0, planeVoidCount = 0, shieldedCount = 0;
 
     for (const w of windows) {
+      if(w.victimNet===options.pairNet)continue;
       const { geom, em, shielded, shieldWidthMm, missedSamples } = solveWindow(w);
       const planeVoid = missedSamples > 0;
       if (!em) continue;
@@ -737,7 +855,7 @@
     const viaCrosstalk = [];
     const boardThickMm = positive(stackup?.boardThicknessMm) ? stackup.boardThicknessMm : 1.6;
     if (aggressorVias.length) {
-      const otherVias = (vias || []).filter(v => v.netName && v.netName !== aggressorNet && !isPowerOrGnd(v.netName));
+      const otherVias = (vias || []).filter(v => v.netName && v.netName !== aggressorNet && v.netName !== options.pairNet && !isPowerOrGnd(v.netName));
       for (const av of aggressorVias) {
         for (const vv of otherVias) {
           const pitchMm = Math.hypot(av.x - vv.x, av.y - vv.y);
@@ -791,6 +909,7 @@
     const rqM = 0.5e-6; // 0.5 um RMS RTF copper surface roughness
     const kRough = 1 + (2 / Math.PI) * Math.atan(1.4 * Math.pow(rqM / Math.max(1e-9, skinDepthM), 2));
     for (const tr of aggTracks) {
+      if (tr.isZone && options.pairNet) continue;
       const geom = layerGeometry(stackup, tr.layer, assumedCopperMm, assumedEr);
       const em = solveCached({
         w1Mm: tr.widthMm, w2Mm: tr.widthMm, gapMm: Math.max(2.0, 8 * geom.heightMm),
@@ -812,7 +931,10 @@
       zSum += z0 * tr.len;
       if (z0 < zMin) zMin = z0;
       if (z0 > zMax) zMax = z0;
-      tdrSegments.push({ start: [tr.x1, tr.y1], end: [tr.x2, tr.y2], layer: tr.layer, widthMm: tr.widthMm, lengthMm: tr.len, z0Ohm: z0, mismatchOhm: Math.abs(z0 - targetZ0) });
+      const start=[tr.x1,tr.y1], end=[tr.x2,tr.y2];
+      tdrSegments.push({ net:aggressorNet, solved:!tr.isZone && positive(em?.z0Ohm), assumed:assumed(tr.layer),
+        missedSamples:options.pairNet?null:referenceMisses({aggressorLayer:tr.layer,aggStart:start,aggEnd:end}),
+        start,end,layer:tr.layer,widthMm:tr.widthMm,lengthMm:tr.len,z0Ohm:z0,mismatchOhm:Math.abs(z0-targetZ0) });
     }
     const avgZ0Ohm = totalLenMm > 0 ? zSum / totalLenMm : targetZ0;
     const s21Db = -(totalCondLossDb + totalDielLossDb);
@@ -873,7 +995,7 @@
       victims,
       hotspots,
       viaCrosstalk,
-      windows: solvedWindows,
+      windows: solvedWindows, coupled, truncated: windows.length>=2500,
       tdrSegments,
       aggressorVias,
       aggressorZones,
@@ -893,16 +1015,19 @@
     let maxVal = 1e-6;
 
     if (mode === "tdr") {
-      for (const seg of siResult.tdrSegments || []) maxVal = Math.max(maxVal, seg.mismatchOhm);
-      for (const seg of siResult.tdrSegments || []) {
+      const impedanceSegments=siResult.pair ? siResult.pair.sections.flatMap(s=>[
+        {...s,net:siResult.net},{...s,net:siResult.pair.mate,start:s.mateStart,end:s.mateEnd}
+      ]) : (siResult.tdrSegments||[]).filter(s=>s.solved!==false);
+      for (const seg of impedanceSegments) maxVal = Math.max(maxVal, seg.mismatchOhm);
+      for (const seg of impedanceSegments) {
         profile.push({
           start: seg.start, end: seg.end, layer: seg.layer, widthMm: Math.max(seg.widthMm, 0.25),
           stepResistanceOhm: 0, cumulativeStartOhm: seg.mismatchOhm, cumulativeOhm: seg.mismatchOhm,
-          siMeta: { kind: "tdr", net: siResult.net, z0Ohm: seg.z0Ohm, mismatchOhm: seg.mismatchOhm }
+          siMeta: { kind: "tdr", net: seg.net||siResult.net, zDiffOhm:seg.zDiffOhm, outside:seg.outside, z0Ohm: seg.z0Ohm, mismatchOhm: seg.mismatchOhm }
         });
       }
       return {
-        net: `${siResult.net} (TDR ΔZ₀)`,
+        net: siResult.pair ? `${siResult.net} ↔ ${siResult.pair.mate} (ΔZdiff)` : `${siResult.net} (TDR ΔZ₀)`,
         resistanceOhm: maxVal,
         lengthMm: siResult.summary.aggressorLengthMm,
         resistanceProfile: profile,
@@ -1085,13 +1210,13 @@
         start: seg.start, end: seg.end, layer: seg.layer,
         widthMm: Math.max(seg.widthMm, 0.22),
         stepResistanceOhm: 0, cumulativeStartOhm: maxVal * 0.08, cumulativeOhm: maxVal * 0.08,
-        siMeta: { kind: "aggressor", net: siResult.net, z0Ohm: seg.z0Ohm }
+        siMeta: { kind: "aggressor", net: seg.net||siResult.net, z0Ohm: seg.z0Ohm }
       });
     }
 
     const modeLabel = mode === "next" ? "NEXT" : mode === "fext" ? "FEXT" : mode === "field" ? "H-Rings & E-Field" : mode === "hotspots" ? "Hotspots" : "Crosstalk";
     return {
-      net: `${siResult.net} (${modeLabel})`,
+      net: (siResult.pair ? siResult.net+" ↔ "+siResult.pair.mate : siResult.net)+" ("+modeLabel+")",
       resistanceOhm: maxVal,
       lengthMm: siResult.summary.aggressorLengthMm,
       resistanceProfile: profile,
@@ -1138,7 +1263,7 @@
   }
 
   const api = {
-    inferSignalPreset,
+    autoPartner, lineTarget, inferSignalPreset,
     solveCrossSectionMoM,
     scanCoupledNeighbors,
     computeCrosstalkWaveform,
