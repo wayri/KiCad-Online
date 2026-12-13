@@ -1,5 +1,9 @@
 # Flex and rigid-flex preview
 
+Keep **Edge.Cuts** closed around the whole board, including the flex. Draw two parallel **User.2** graphic lines across the board where rigid material ends and resumes. Extend them just beyond both edges. The outline completes the sides of the amber region and preserves cutouts. Use separate lines for transitions, since rectangles and polygons designate stiffeners.
+
+Place each **User.1** bend parallel to and between those lines. The nearest transition limits the bend radius and angle. Repeat the pair for each separate flex section. With no transition pair, the original User.1 preview remains available. Amber in Layout and 3D represents a Kapton-style coverlay for inspection only. It adds no material, thickness or length.
+
 Draw a straight board-level line across the entire board on **User.1**. Snap both ends to the outer Edge.Cuts or extend them past the edge. In **3D → Flex**, hover or tap a dashed line and drag the slider. Use the arrow keys for 1° increments or Home and End for −180° and +180°. Zero resets the selected bend. Flatten resets all bends. Exit returns to the normal board. Fold settings live only in the current viewer.
 
 Each bend has an angle and an inner radius measured to the surface of a virtual cylinder. Use the radius slider or enter millimetres in the Inner R field. The initial radius is a preview setting of up to 5 mm where space permits. The curved section uses existing board length equally on either side of the line. The mid-plane radius equals the inner radius plus half the board thickness. For a 0.20 mm board, a 90° turn around a 5 mm cylinder uses 8.01 mm of existing board. A smaller cylinder produces a tighter turn at the same angle. The remaining board follows the tangent. The preview keeps original materials and does not modify the PCB file.

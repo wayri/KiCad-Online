@@ -262,5 +262,5 @@
     }
   }
 
-  root.KiCadCopperCoverage={measure};
+  root.KiCadCopperCoverage={measure,boardOutline};
 })(globalThis);

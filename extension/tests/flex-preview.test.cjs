@@ -96,3 +96,34 @@ test('uniform strip EI, copper contribution, strain and invalid layer depths',as
   assert.equal(screenBend([layer],.1,.02,10),null);
   assert.equal(screenBend([layer,layer],.1,5,10),null);
 });
+
+test('User.2 pairs follow position, ignore stiffeners and limit cylindrical bends',async()=>{
+  const {flexRegions}=require('../pcb-renderer.js');
+  const {bendLines}=await import('../spike/flexPreview.mjs');
+  const {constrainBends}=await import('../spike/flexFinish.mjs');
+  const {availableSpan}=await import('../spike/bendSurface.mjs');
+  const cut=x=>line(x,35,'User.2');
+  const guides='(gr_rect(start 1 1)(end 7 7)(layer "User.2"))'+line(8,35,'User.3');
+  assert.deepEqual(flexRegions(parse('(kicad_pcb '+guides+cut(12)+')')),[]);
+  const ast=parse('(kicad_pcb '+guides+cut(60)+cut(10)+cut(50)+
+    '(gr_line(start 30 35)(end 30 0)(layer "User.2"))'+line(14)+line(40)+line(55)+')');
+  const regions=flexRegions(ast);
+  assert.deepEqual(regions.map(r=>r.center[0]).sort(),[20,55]);
+  const lines=bendLines(ast,outline);
+  constrainBends(lines,regions);
+  assert.deepEqual(lines.map(l=>availableSpan(l,outline,lines)),[8,0,10]);
+  const flipped=flexRegions(ast,([x,y])=>[x-40,35-y]);
+  assert.deepEqual(flipped.map(r=>r.center[0]).sort(),[-20,15]);
+});
+
+test('covered traces retain their original placement after instance transforms change',{skip:!three},async()=>{
+  const T=await import(pathToFileURL(three).href);
+  const {saveFlatInstances}=await import('../spike/flexFinish.mjs');
+  const mesh=new T.InstancedMesh(new T.PlaneGeometry(),new T.MeshBasicMaterial(),1);
+  mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(21,7,0));
+  saveFlatInstances(T,mesh);
+  mesh.setMatrixAt(0,new T.Matrix4());
+  const {flatX,flatY}=mesh.geometry.attributes;
+  near(flatX.getW(0),21);
+  near(flatY.getW(0),7);
+});

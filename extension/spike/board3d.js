@@ -1,3 +1,4 @@
+import {applyFlexFinish,saveFlatInstances} from './flexFinish.mjs';
 import {mountFlex} from './flexPreview.mjs';
 import {createLayerInspection} from './layerInspection.mjs';
 import {createSelectionGeometry} from './selectionGeometry.mjs';
@@ -472,6 +473,8 @@ export function mountBoard3D(container, source, options = {}) {
     [configureCopperDepth(new THREE.MeshPhysicalMaterial(studioMaterials.solderMask), 'substrate'),
       configureCopperDepth(new THREE.MeshStandardMaterial(studioMaterials.substrateEdge), 'substrate')]);
   const substrateMaterials=substrate.material;
+  const flexRegions=mechanical||!outer?.length?[]:pcbRenderer?.flexRegions?.(sourceAST,world)||[];
+  applyFlexFinish(THREE,substrateGeometry,substrateMaterials,flexRegions);
   substrate.position.z = substratePose.bottom;
   substrate.receiveShadow = true;
   substrate.userData.record = { type: "Board", name: "Substrate", layer: "Edge.Cuts", id: "board" };
@@ -518,6 +521,7 @@ export function mountBoard3D(container, source, options = {}) {
   for(const pad of nativePads){const d=pad.drillWidth||pad.drill;if(pad.nativeType==='thru_hole'&&d>0){for(const {name:layer}of copperPlan.layers)if(padOnCopper(pad,layer))pushLayerHole(layer,pad.at,d,Math.min(pad.width||0,pad.height||0));}}
   const outerZoneTasks=[],innerZoneTasks=[];
   for (const {name:layer} of copperPlan.layers) {
+    const film=flexRegions.length&&['F.Cu','B.Cu'].includes(layer);
     const color=layerThreeColor(layer);
     const saved=copperPlan.byLayer.get(layer),placement=['F.Cu','B.Cu'].includes(layer)?outerCopperPlacement(layer,thickness,saved?.thickness||.035,saved?.z):{center:saved.z,base:saved.z-saved.thickness/2,thickness:saved.thickness},z=placement.center;
     for(const category of ['tracks','arcs']){
@@ -525,7 +529,8 @@ export function mountBoard3D(container, source, options = {}) {
     if(stroke.invalid)geometryDiagnostics.push(`${layer}: invalid saved track widths or positions omitted.`);
     if(stroke.plan?.limited)geometryDiagnostics.push(`${layer}: large track caps exceed the ${stroke.plan.tolerance} mm tessellation tolerance at the 128-segment display limit.`);
     const trackMaterial=configureCopperDepth(new THREE.MeshStandardMaterial({color,...studioMaterials.copper}),'track');
-    for(const batch of stroke.batches){const mesh=makeInstanced(groupFor(layer),batch.geometry,trackMaterial,batch.records,batch.place,viewportSceneIdentity('copper-track',layer,category+'-'+batch.part));if(mesh){visibilityRecord(mesh,category,layer);pickables.push(mesh);appearanceRecords.push({mesh,role:'tracks',layer});}}
+    if(film)applyFlexFinish(THREE,null,[trackMaterial],flexRegions,physicalColors.coatedCopper);
+    for(const batch of stroke.batches){const mesh=makeInstanced(groupFor(layer),batch.geometry,trackMaterial,batch.records,batch.place,viewportSceneIdentity('copper-track',layer,category+'-'+batch.part));if(mesh){if(film)saveFlatInstances(THREE,mesh);visibilityRecord(mesh,category,layer);pickables.push(mesh);appearanceRecords.push({mesh,role:'tracks',layer});}}
     if(!stroke.batches.length)trackMaterial.dispose();
     }
     const pads = nativePads.filter(item=>item.nativeType!=='np_thru_hole'&&padOnCopper(item,layer))
@@ -549,13 +554,14 @@ export function mountBoard3D(container, source, options = {}) {
     if(omittedPads)geometryDiagnostics.push(`${layer}: ${omittedPads} unsupported/ambiguous pad shapes omitted; no rectangular stand-ins were substituted.`);
     const exposedPadMaterial=batches.size?copperCapMaterials(THREE,'pad',{color:0xffffff,...studioMaterials.copper},{logarithmicDepth:true}):null;
     const coatedPadMaterial=batches.size?copperCapMaterials(THREE,'coatedPad',{color:0xffffff,...studioMaterials.copper},{logarithmicDepth:true}):null;
+    if(film&&coatedPadMaterial)applyFlexFinish(THREE,null,coatedPadMaterial,flexRegions,physicalColors.coatedCopper);
     let usedExposed=false,usedCoated=false;
     for(const [key,batch]of batches){const geometry=padExtrusion(batch.outline,placement.thickness);
       const padMaterial=batch.exposed?exposedPadMaterial:coatedPadMaterial;
       if(batch.exposed)usedExposed=true;else usedCoated=true;
       for(const [mounting,pads] of batch.byMounting){
         const padMesh=makeInstanced(groupFor(layer),geometry,padMaterial,pads,(object,pad)=>{const[x,y]=world(pad.at);object.position.set(x,y,placement.base);object.rotation.z=(pad.rotation||0)*Math.PI/180;},viewportSceneIdentity('copper-pad',layer,JSON.stringify([key,mounting])));
-        if(padMesh){visibilityRecord(padMesh,'pads',layer,mounting);pickables.push(padMesh);appearanceRecords.push({mesh:padMesh,role:'pads',layer,pads});}
+        if(padMesh){if(film&&!batch.exposed)saveFlatInstances(THREE,padMesh);visibilityRecord(padMesh,'pads',layer,mounting);pickables.push(padMesh);appearanceRecords.push({mesh:padMesh,role:'pads',layer,pads});}
       }
     }
     if(exposedPadMaterial&&!usedExposed)exposedPadMaterial.forEach(m=>m.dispose());
@@ -591,6 +597,7 @@ export function mountBoard3D(container, source, options = {}) {
       new THREE.LineLoop(geometry,new THREE.LineBasicMaterial({color:layerThreeColor(layer),transparent:true,opacity:.6}));
     mesh.position.z=depth;mesh.userData.record=record;groupFor(layer).add(mesh);
     visibilityRecord(mesh,zone.filled?'fills':'polygons',layer);
+    if(zone.filled&&['F.Cu','B.Cu'].includes(layer))applyFlexFinish(THREE,mesh.geometry,[mesh.material],flexRegions,physicalColors.coatedCopper);
     if(zone.filled){pickables.push(mesh);appearanceRecords.push({mesh,role:'zone',layer});}
     return mesh;
   }
@@ -999,7 +1006,7 @@ export function mountBoard3D(container, source, options = {}) {
   const moreButton=document.createElement('button');moreButton.type='button';moreButton.textContent='More';moreButton.setAttribute('aria-label','More 3D tools');moreButton.setAttribute('aria-controls',secondaryTools.id);bar.append(moreButton);
   const flex=mechanical?null:mountFlex(THREE,{
     ast:sourceAST,outline:outerWorld,world,half:top,host:canvasHost,toolbar:secondaryTools,invalidate,
-    context:{board,parts,tracks:refinedTracks.tracks,zones:savedZones,padOnCopper,plan:copperPlan},
+    context:{board,parts,flexRegions,tracks:refinedTracks.tracks,zones:savedZones,padOnCopper,plan:copperPlan},
     enter(){setMeasurementMode(false);hideTraceSnap();clearAnalysisHover();menu.hidden=true;}
   });
   const compactToolbar=mountCompactToolbar({host,moreButton,panel:secondaryTools,force:options.compactControls===true});

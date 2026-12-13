@@ -1,3 +1,4 @@
+import {constrainBends} from './flexFinish.mjs';
 import {midRadius,arcLength,availableSpan,bendPlan,bendRenderer,bendTransform} from './bendSurface.mjs';
 import {screenBend,sampleBend,stiffenerRegions} from './flexMaterials.mjs';
 // User.1 has no native bend semantics. Only accept straight board-level
@@ -43,6 +44,7 @@ export function bendLines(ast,outline,world=p=>p){
 export function mountFlex(T,{ast,outline,world,half,host,toolbar,invalidate,enter,context}){
   const lines=bendLines(ast,outline,world);
   if(!lines.length)return null;
+  constrainBends(lines,context.flexRegions||[]);
   let enabled=false,selected=null,dragging=false,plan=[];
   const surface=bendRenderer(T,context.parts);
   const minRadius=0.01;
@@ -56,7 +58,7 @@ export function mountFlex(T,{ast,outline,world,half,host,toolbar,invalidate,ente
     parent.append(el);return el;
   };
   const toggle=make(toolbar,'button','flex-toggle','Flex');
-  toggle.title='Preview cylindrical bends along User.1 with a fixed developed length';
+  toggle.title='Bend along User.1. Draw two parallel User.2 lines across Edge.Cuts to mark each amber flex region.';
   toggle.setAttribute('aria-pressed','false');
   const layer=make(host,'div','fold-layer');layer.hidden=true;
   const style=make(layer,'style','');
@@ -128,7 +130,7 @@ export function mountFlex(T,{ast,outline,world,half,host,toolbar,invalidate,ente
     const label=make(analysis,'label','',text),input=make(label,'input','');
     input.type='checkbox';input.checked=on;input.onchange=invalidate;return input;
   };
-  const plates=option('User.2 outlines · '+regions.length,true);plates.disabled=!regions.length;
+  const plates=option('Stiffeners · '+regions.length,true);plates.disabled=!regions.length;
   const input=(text,value)=>{
     const label=make(analysis,'label','',text),el=make(label,'input','');
     el.type='number';el.min='0.001';el.step='any';el.value=value;el.oninput=report;return el;
@@ -143,7 +145,7 @@ export function mountFlex(T,{ast,outline,world,half,host,toolbar,invalidate,ente
   const cu=input('Copper modulus (GPa)','117');
   more.append(cu.parentNode);
   make(more,'p','','Elastic estimate using the board stack as a uniform film with copper inlays. Samples 65 sections across the developed bend or a 2 mm inspection band when flat. Strain assumes constant curvature. Pad shapes approximated. Unfilled zones, artwork, cutouts, adhesive layers, stiffener stiffness and local stack transitions excluded. Inner R is the cylinder radius. The mid-plane radius adds half the board thickness. No fatigue, yield or clearance qualification.');
-  make(more,'p','','User.2 outlines mark stiffeners without adding material. Keep plates, pads and vias outside bend zones.');
+  make(more,'p','','Two parallel User.2 lines across the outline mark the flex limits. Draw a parallel User.1 bend between them. User.2 rectangles and polygons mark stiffeners. Keep plates, pads and vias outside bend zones.');
   const cache=new Map();
   function report(){
     if(analysis.hidden||!selected)return;
@@ -209,7 +211,7 @@ export function mountFlex(T,{ast,outline,world,half,host,toolbar,invalidate,ente
     radius.max=String(Math.max(minRadius,Math.floor((space/(Math.abs(l.angle)*Math.PI/180||Math.PI/4)-half)*100+eps)/100,l.radius));
     radius.value=String(l.radius);radius.disabled=slider.disabled;
     readout.value=l.radius.toFixed(2);readout.max=radius.max;readout.disabled=radius.disabled;
-    warning.textContent=slider.disabled?(plan.length>=8?'8 bends active':'No free bend span'):'';
+    warning.textContent=slider.disabled?(plan.length>=8?'8 bends active':l.flexSpan===0?'Place User.1 between parallel User.2 lines':'No free bend span'):'';
     slider.setAttribute('aria-label','Bend '+index+' angle in degrees');
     slider.value=String(l.angle);
     guides.forEach((b,i)=>b.setAttribute('aria-pressed',String(lines[i]===l)));

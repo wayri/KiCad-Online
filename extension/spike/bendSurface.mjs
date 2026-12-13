@@ -10,7 +10,7 @@ const eps=1e-7;
 // Bound the bend by the outline along its centre normal and by the nearest
 // other active strip. Never enlarge the PCB to accommodate a requested arc.
 export function availableSpan(line,outline,lines){
-  let space=Infinity;
+  let space=(line.flexSpan??Infinity)/2;
   for(let i=0;i<outline.length;i++){
     const a=outline[i],b=outline[(i+1)%outline.length];
     const x=dot(a,line.d)-dot(line.mid,line.d),y=dot(b,line.d)-dot(line.mid,line.d);
@@ -88,7 +88,7 @@ function slices(polygon,b,linear){
 
 export function curvedGeometry(T,geo,world,plan,linear=false){
   const result=new T.BufferGeometry(),step=linear?2:3;
-  const attrs=['position','normal','uv','color','uv1'].filter(k=>geo.attributes[k]);
+  const attrs=['position','normal','uv','color','uv1','flexXY'].filter(k=>geo.attributes[k]);
   const data=attrs.map(()=>[]),v=new T.Vector3(),normalMatrix=new T.Matrix3().getNormalMatrix(world);
   const vertex=index=>{
     const id=geo.index?geo.index.getX(index):index;
@@ -102,7 +102,9 @@ export function curvedGeometry(T,geo,world,plan,linear=false){
     return row;
   };
   const transform=new T.Matrix4(),rotation=new T.Matrix4();
+  const flat=geo.attributes.flatX?[]:null;
   function emit(row){
+    flat?.push(row[0],row[1]);
     bendTransform(T,plan,v.fromArray(row),transform,rotation);
     let offset=0;
     for(let i=0;i<attrs.length;i++){
@@ -128,6 +130,11 @@ export function curvedGeometry(T,geo,world,plan,linear=false){
     if(geo.groups.length)result.addGroup(start,data[0].length/3-start,group.materialIndex);
   }
   attrs.forEach((k,i)=>result.setAttribute(k,new T.Float32BufferAttribute(data[i],geo.attributes[k].itemSize)));
+  if(flat){
+    // Coordinates are baked for curved instances, including coloured pads.
+    result.setAttribute('flexXY',new T.Float32BufferAttribute(flat,2));
+    for(const key of ['flatX','flatY'])result.setAttribute(key,new T.InstancedBufferAttribute(new Float32Array(4),4));
+  }
   return result;
 }
 
@@ -179,6 +186,10 @@ export function bendRenderer(T,parts){
         // Models remain rigid about their footprint anchor.
         m.premultiply(bendTransform(T,plan,anchor===true?center:anchor||center));
         if(instances){
+          if(used!==i&&geo.attributes.flatX){
+            if(batch.geometry===geo)batch.geometry=geo.clone();
+            for(const key of ['flatX','flatY'])batch.geometry.attributes[key].copyAt(used,geo.attributes[key],i);
+          }
           batch.setMatrixAt(used,m);
           if(source.instanceColor){source.getColorAt(i,color);batch.setColorAt(used,color);}
           used++;

@@ -1778,7 +1778,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
     cancelBoundsFit(){if(this.pendingFit&&typeof this.pendingFit==='object')this.pendingFit=null;}
 
     setDocument(design,path,inheritedFonts){
-      this.pendingFit=null;this.resize();this.design=design;this.document={filename:path};this.primitives=design.primitives;this.visibleLayers=new Set(design.layers||[]);this.selected=null;this.focusedLayer=null;this.layerSnapshot=null;this.layerPresetName=null;this.setNetHighlight(null);
+      this.pendingFit=null;this.resize();this.flexDocument=null;this.flexOutline=null;this.design=design;this.document={filename:path};this.primitives=design.primitives;this.visibleLayers=new Set(design.layers||[]);this.selected=null;this.focusedLayer=null;this.layerSnapshot=null;this.layerPresetName=null;this.setNetHighlight(null);
       const ownFonts=design.embeddedFonts;
       const assets=ownFonts||inheritedFonts,faces=new Set();
       if(assets?.length&&root.KiCadEmbeddedFonts){
@@ -2138,7 +2138,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
         const c=this.viewport.camera,ctx=this.ctx;
         const overlays=this.webgl.overlays||[],view=c.bbox,camZ=c.zoom;
         const skipOverlay=reuseRaster||(moving&&this.pcb&&overlays.length>500);
-        if(!skipOverlay||!this.rasterOverlayCleared){
+        if(!skipOverlay||!this.rasterOverlayCleared||this.design?.flexRegions){
           ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,this.canvas.width,this.canvas.height);ctx.setTransform(dpr,0,0,dpr,0,0);
         }
         this.rasterOverlayCleared=skipOverlay;
@@ -2168,7 +2168,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
             this.paint(p,style);
           }
         }
-        if(this.pcb)this.drawGrid();
+        if(this.pcb){this.drawFlexFinish();this.drawGrid();}
         if(!moving)this.drawNetNames();
         this._hasDrawnFrame=true;
         if(Number.isFinite(started)&&this.host.dataset){
@@ -2348,6 +2348,31 @@ root.KiCadWebGL2 = KiCadWebGL2;
       ctx.restore();
     }
 
+    drawFlexFinish(){
+      const regions=this.design?.flexRegions;
+      if(!regions?.length||this.design.unsupportedCoverageEdges||!root.KiCadCopperCoverage?.boardOutline)return;
+      if(this.flexDocument!==this.design){
+        this.flexDocument=this.design;
+        this.flexOutline=root.KiCadCopperCoverage.boardOutline(this.primitives.filter(p=>
+          p.layer==='Edge.Cuts'&&!['text','image'].includes(p.type)&&!['footprint-hit','zone-outline'].includes(p.kind)));
+      }
+      if(!this.flexOutline)return;
+      const ctx=this.ctx,c=this.viewport.camera;
+      const o=c.world_to_screen({x:0,y:0}),u=c.world_to_screen({x:1,y:0}),v=c.world_to_screen({x:0,y:1});
+      ctx.save();
+      ctx.transform(u.x-o.x,u.y-o.y,v.x-o.x,v.y-o.y,o.x,o.y);
+      ctx.clip(this.flexOutline.path,'evenodd');
+      ctx.fillStyle=this.dark?'#f9a526':'#e79514';
+      ctx.globalAlpha=this.netHighlight ? 0.10 : 0.27;
+      ctx.beginPath();
+      for(const {center,normal,halfWidth:w,halfLength:h} of regions){
+        ctx.save();
+        ctx.transform(normal[0],normal[1],-normal[1],normal[0],center[0],center[1]);
+        ctx.rect(-w,-h,w*2,h*2);
+        ctx.restore();
+      }
+      ctx.fill();ctx.restore();
+    }
     drawGeometry(preview=false,dpr=globalThis.devicePixelRatio||1){
       const started=root.performance?.now?.();
       const c=this.viewport.camera,ctx=this.ctx;ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle=this.background();ctx.fillRect(0,0,this.canvas.width,this.canvas.height);ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -2434,7 +2459,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       }
 
       flushAll();
-      if(this.pcb)this.drawGrid();
+      if(this.pcb){this.drawFlexFinish();this.drawGrid();}
       // Selected saved copper stays above the faint context; physical drill cutouts stay open.
       for(const {p,style}of selectedPaint)this.paint(p,style);for(const {p,style}of drillPaint)this.paint(p,style);
       if(this.host.dataset){this.host.dataset.strokeBatches=String(batches);this.host.dataset.batchedPrimitives=String(batched);}

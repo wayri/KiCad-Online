@@ -371,6 +371,44 @@
     }
     return vias;
   }
+  // Two parallel User.2 cuts define the ends of a flex section. The
+  // saved board outline supplies the side walls. Never insert PCB objects.
+  function flexRegions(ast, world = p => p) {
+    const groups = [], result = [];
+    let count = 0;
+    for (const row of ast) {
+      if (row?.[0] !== 'gr_line' || field(row, 'layer') !== 'User.2') continue;
+      if (++count > 64) return [];
+      const a = point(row, 'start'), b = point(row, 'end');
+      if (!a || !b) continue;
+      const p = world([a.x, a.y]), q = world([b.x, b.y]);
+      const dx = q[0]-p[0], dy = q[1]-p[1], length = Math.hypot(dx,dy);
+      if (!(length > 0.01)) continue;
+      let group = groups.find(g => Math.abs(dx*g.n[0]+dy*g.n[1]) < 0.001);
+      if (!group) {
+        group = {d:[dx/length,dy/length],n:[-dy/length,dx/length],cuts:[]};
+        groups.push(group);
+      }
+      const dot = (v,u) => v[0]*u[0]+v[1]*u[1];
+      const x = dot(p,group.d), y = dot(q,group.d);
+      group.cuts.push({offset:dot(p,group.n),lo:Math.min(x,y),hi:Math.max(x,y)});
+    }
+    for (const {d,n,cuts} of groups) {
+      cuts.sort((a,b) => a.offset-b.offset);
+      while (cuts.length > 1) {
+        const a = cuts.shift();
+        const j = cuts.findIndex(b => b.offset-a.offset > 0.01 && Math.min(a.hi,b.hi)-Math.max(a.lo,b.lo) > 0.01);
+        if (j < 0) continue;
+        const [b] = cuts.splice(j,1);
+        const lo = Math.min(a.lo,b.lo), hi = Math.max(a.hi,b.hi);
+        const mid = (a.offset+b.offset)/2, along = (lo+hi)/2;
+        result.push({center:[n[0]*mid+d[0]*along,n[1]*mid+d[1]*along],
+          normal:n, halfWidth:(b.offset-a.offset)/2, halfLength:(hi-lo)/2});
+      }
+    }
+    return result;
+  }
+
   function build(ast, path = "", options = {}) {
     const warnings = [], primitives = [];
     if (kind(ast) !== "kicad_pcb") throw new Error("Expected a KiCad PCB AST.");
@@ -639,9 +677,10 @@
       item.kind === "track" ? 0 : item.kind === "via" ? 1 : item.kind === "pad" ? 2 :
       item.kind === "drill" ? 3 : 0;
     primitives.sort((a,b) => priority(a)-priority(b));
-    return { primitives, page, warnings, compatibility, unsupportedCoverageEdges, embeddedFonts:Compatibility?.embeddedFonts?.(ast), layers:layerNames.length ? layerNames : [...new Set(primitives.map((item) => item.layer))], path,
+    const bands = options.silkscreenOnly ? [] : flexRegions(ast);
+    return { primitives, page, warnings, compatibility, unsupportedCoverageEdges, ...(bands.length ? {flexRegions:bands} : {}), embeddedFonts:Compatibility?.embeddedFonts?.(ast), layers:layerNames.length ? layerNames : [...new Set(primitives.map((item) => item.layer))], path,
       ...(options.packedZones&&primitives.some(primitive=>primitive.zoneCoordinates)?{packedZones:true}:{}) };
   }
-  root.KiCadPCBRenderer = { build, colorFor, firstCopperPadNumber, footprintMounting, pinOneColor, hydrateZonePoints, packPrimitivesForTransfer, viaCopperLayers };
+  root.KiCadPCBRenderer = { build, flexRegions, colorFor, firstCopperPadNumber, footprintMounting, pinOneColor, hydrateZonePoints, packPrimitivesForTransfer, viaCopperLayers };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadPCBRenderer;
 })(typeof globalThis === "object" ? globalThis : this);
