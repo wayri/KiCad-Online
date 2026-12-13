@@ -381,7 +381,7 @@ body[data-workspace-chrome] [data-context-hidden=true]{display:none!important}
 body[data-workspace-chrome][data-workspace-context=pane] #frameControls .drawing-title{display:none}
 
 .workspace-project-name{display:block;flex:1 1 90px;min-width:56px;max-width:clamp(110px,22vw,320px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;font-weight:600;color:var(--text);padding-inline:2px 10px;border-inline-end:1px solid var(--line);cursor:default}
-@media(min-width:1200px){.workspace-project-name[data-active-file]:not([data-marquee-active="true"])::after{content:' Â· ' attr(data-active-file);font-weight:400;color:var(--muted)}}
+@media(min-width:1200px){.workspace-project-name[data-active-file]:not([data-marquee-active="true"])::after{content:' · ' attr(data-active-file);font-weight:400;color:var(--muted)}}
 .workspace-project-name[data-marquee-active="true"]{text-overflow:clip}
 .workspace-project-name .marquee-track{display:inline-flex;align-items:center;gap:36px;white-space:nowrap;will-change:transform;animation:kicad-marquee-loop var(--marquee-duration,8s) linear infinite}
 .workspace-project-name .marquee-copy{display:inline}
@@ -423,7 +423,7 @@ body[data-workspace-chrome] #extraReviewControls #highlightControls>[data-icon=n
 #workspaceHelpers>div details{border:0;margin:0}
 #workspaceHelpers>div details>summary{box-sizing:border-box;display:flex;align-items:center;justify-content:flex-start;gap:9px;min-height:34px;border:1px solid transparent;border-radius:6px;padding:6px 10px;width:100%;color:var(--text);background:transparent}
 #workspaceHelpers>div details>summary:not(:has(>.ui-icon)){padding-inline-start:35px}
-#workspaceHelpers>div details>summary::after{content:'â–¸'!important;margin-left:auto;color:var(--muted);font-size:11px;transition:transform .12s ease}
+#workspaceHelpers>div details>summary::after{content:'▸'!important;margin-left:auto;color:var(--muted);font-size:11px;transition:transform .12s ease}
 #workspaceHelpers>div details[open]>summary{background:var(--raised);border-color:var(--line)}
 #workspaceHelpers>div details[open]>summary::after{transform:rotate(90deg);color:var(--accent)}
 #workspaceHelpers>div details>summary:hover{background:var(--hover);border-color:transparent}
