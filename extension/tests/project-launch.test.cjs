@@ -29,12 +29,32 @@ test('launcher rejects credential-bearing locations and unsafe project paths',()
  const url=launch.viewerURL({repository:'owner/repo',sha:'a'.repeat(40)},'design/board.kicad_pro',p=>'chrome-extension://test/'+p);assert.equal(new URL(url).pathname,'/project-viewer.html');
 });
 
-test('fresh launches discard incoming named branches while explicit historical URLs remain pinned',()=>{
+test('fresh launches preserve incoming named branches while explicit historical URLs remain pinned',()=>{
  const getURL=p=>'chrome-extension://test/'+p,commit='a'.repeat(40),file='design/board.kicad_pcb';
  const named=launch.context('https://github.com/owner/repo/blob/feature/models/'+file,{ref:'feature/models',head:commit,file});
- let url=new URL(launch.firstOpenURL(named,getURL));assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('ref'),'HEAD');assert.equal(url.searchParams.get('current'),file);
+ let url=new URL(launch.firstOpenURL(named,getURL));assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('ref'),'feature/models');assert.equal(url.searchParams.get('source'),'https://github.com/owner/repo/tree/feature/models');assert.equal(url.searchParams.get('current'),file);
  const historical=launch.context('https://github.com/owner/repo/blob/'+commit+'/'+file);
  url=new URL(launch.firstOpenURL(historical,getURL));assert.equal(url.pathname,'/browser-viewer.html');assert.equal(url.searchParams.get('head'),commit);
+});
+test('the toolbar retains a matching branch on non-drawing blobs but ignores stale host metadata',()=>{
+ for(const root of ['https://github.com/team/repo','https://gitlab.com/group/team/repo/-']){
+  const source=root+'/blob/feature/pcb/docs/README.md';
+  assert.equal(launch.context(source,{ref:'feature/pcb'}).source,root+'/tree/feature/pcb');
+  assert.equal(launch.context(source,{ref:'stale'}).ref,'HEAD');
+ }
+});
+test('branch picker resolves named comparisons, shows the default branch, and offers sign-in on failure',async t=>{
+ const node=()=>({children:[],append(...nodes){this.children.push(...nodes);},replaceChildren(...nodes){this.children=nodes;},setAttribute(){},addEventListener(type,fn){this[type]=fn;}});
+ const doc={createElement:node,addEventListener(){}},holder={...node(),ownerDocument:doc},actions=[],sha='b'.repeat(40);
+ const previous=global.chrome;t.after(()=>{global.chrome=previous;});global.chrome={runtime:{openOptionsPage:()=>actions.push('settings')}};
+ launch.mountBranchPicker(holder,{defaultBranch:true,load:async()=>({branches:[{name:'prod',isDefault:true},{name:'fix/test'}]}),resolve:async()=>({sha}),onCompare:(name,id)=>actions.push([name,id])});
+ const [menu]=holder.children,[trigger,form]=menu.children,[choices,,open,compare]=form.children;
+ menu.open=true;await menu.toggle();assert.equal(trigger.children[0].textContent,'prod');
+ choices.value='fix/test';choices.change();assert.equal(compare.disabled,false);assert.equal(open.disabled,false);
+ await compare.onclick();assert.deepEqual(actions,[['fix/test',sha]]);assert.equal(menu.open,false);
+ launch.mountBranchPicker(holder,{load:async()=>{throw Error('access denied');}});
+ const failed=holder.children[1];failed.open=true;await failed.toggle();
+ const signIn=failed.children[1].children.at(-1);assert.equal(signIn.hidden,false);signIn.onclick();assert.equal(actions.at(-1),'settings');
 });
 test('direct commit and PR launches retain exact website revision context',()=>{
  const sha='a'.repeat(40);for(const suffix of ['commit/'+sha,'pull/12/commits/'+sha]){const info=launch.context('https://github.com/owner/repo/'+suffix);assert.equal(info.ref,sha);assert.equal(info.revisionKind,'commit');}

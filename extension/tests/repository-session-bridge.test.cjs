@@ -1,6 +1,25 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const code=fs.readFileSync(path.join(__dirname,'../repository-session-bridge.js'),'utf8');
 function harness(readOverride){let listener,registrations=0,calls=[];const context={AbortController,URL,console,location:{origin:'https://github.com',href:'https://github.com/owner/private'},document:{querySelectorAll:()=>[],querySelector:()=>null},chrome:{runtime:{id:'ours',onMessage:{addListener(fn){listener=fn;registrations++;}}}},KiCadGitHubSessionReader:{create:({signal})=>({read:async message=>{calls.push({message,signal});if(readOverride)return readOverride(message,signal);if(message.path==='denied')throw Error('SECRET PRIVATE PATH');return {sha:'a'.repeat(40),items:[]};}})}};vm.runInNewContext(code,context);return {context,calls,get registrations(){return registrations;},again:()=>vm.runInNewContext(code,context),send(message,sender={id:'ours'}){return new Promise(resolve=>{if(!listener(message,sender,resolve))resolve(null);});}};}
+test('on-demand GitLab launch reads the exact slash branch and blob path from the host app',async()=>{
+ const h=harness(),origin='https://gitlab.com',repository='group/team/board',ref='feature/power',file='hw/board.kicad_pcb';
+ h.context.KiCadGitHub=require('../parsing.js');
+ h.context.location={origin,href:origin+'/'+repository+'/-/blob/'+ref+'/'+file};
+ h.context.document.querySelector=()=>({dataset:{projectPath:repository,blobPath:file,originalBranch:ref}});
+ const hint=await h.send({type:'projectLaunchContext'});
+ assert.equal(hint.head,ref);assert.equal(hint.file,file);assert.equal(hint.repository,repository);
+ h.context.location.href=origin+'/'+repository+'/-/tree/'+ref+'/hw';
+ assert.equal((await h.send({type:'projectLaunchContext'})).ref,ref);
+});
+test('GitHub launch preserves slash refs when the host only provides refInfo',async()=>{
+ const h=harness(),ref='feature/pcb';
+ h.context.KiCadGitHub=require('../parsing.js');
+ h.context.document.querySelectorAll=()=>[{textContent:JSON.stringify({refInfo:{name:ref}})}];
+ for(const file of ['README.md','board.kicad_pcb']){
+  h.context.location.href='https://github.com/owner/private/blob/'+ref+'/hw/'+file;
+  assert.equal((await h.send({type:'projectLaunchContext'})).ref,ref);
+ }
+});
 test('on-demand bridge never accepts website/foreign senders and duplicate installation is inert',async()=>{const h=harness();h.again();assert.equal(h.registrations,1);for(const sender of [{id:'foreign'},{id:'ours',tab:{id:1}}])assert.equal(await h.send({type:'github-session-read'},sender),null);assert.equal(h.calls.length,0);});
 test('bridge forwards source bytes only through isolated reader and keeps private errors opaque',async()=>{const h=harness();const reply=await h.send({type:'github-session-read',repository:'owner/private',ref:'a'.repeat(40),action:'file',path:'board.kicad_pcb'});assert.equal(reply.ok,true);assert.equal(h.calls.length,1);const denied=await h.send({type:'github-session-read',path:'denied'});assert.equal(denied.ok,false);assert.doesNotMatch(denied.error,/SECRET|PRIVATE PATH/);assert.match(denied.error,/SSO/);});
 test('default installation has no permanent repository host grants or automatic scripts',()=>{const m=JSON.parse(fs.readFileSync(path.join(__dirname,'../manifest.json'),'utf8'));assert.deepEqual(m.host_permissions,[]);assert.deepEqual(m.content_scripts,[]);assert.deepEqual(m.web_accessible_resources.flatMap(r=>r.resources),['project-launcher.html','project-viewer.html','browser-viewer.html','gerber-viewer.html']);assert.ok(m.permissions.includes('activeTab'));assert.equal(m.permissions.includes('cookies'),false);});

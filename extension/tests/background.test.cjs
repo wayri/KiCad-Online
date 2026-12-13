@@ -598,16 +598,41 @@ test('public issue reader surfaces rate limits and bounded scan warnings', async
   assert.ok(selected.result.warnings.some(warning=>/500 comments/.test(warning)));
 });
 
-test('toolbar launches the default branch for a drawing or repository without navigating the host page', async()=>{
+test('toolbar keeps the drawing branch and uses the default at repository root without navigating the host page', async()=>{
  calls.created.length=calls.updated.length=calls.messages.length=0;calls.response=null;
  await background.openFromAction({id:3,url:'https://github.com/owner/repo/blob/main/design/root.kicad_sch'});
- let url=new URL(calls.created[0].url);assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('current'),'design/root.kicad_sch');assert.equal(url.searchParams.get('ref'),'HEAD');
+ let url=new URL(calls.created[0].url);assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('current'),'design/root.kicad_sch');assert.equal(url.searchParams.get('ref'),'main');
  await background.openFromAction({id:3,url:'https://github.com/owner/repo'});
  url=new URL(calls.created[1].url);assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('source'),'https://github.com/owner/repo');assert.equal(url.searchParams.get('ref'),'HEAD');
  await background.openFromAction({id:3,url:'https://github.com/owner/repo/pull/12'});
  assert.equal(new URL(calls.created[2].url).pathname,'/project-launcher.html');assert.equal(calls.updated.length,0);assert.ok(calls.messages.every(c=>c.message.type==='projectLaunchContext'));assert.equal(typeof actionListener,'function');
 });
 
+test('owned review discovery is scoped to the viewer and launches only changed head drawings',async t=>{
+ const oldRefs=global.KiCadReviewRefs,oldProvider=global.KiCadGitLabProvider,oldHosts=global.KiCadGitLabHosts;
+ t.after(()=>{global.KiCadReviewRefs=oldRefs;global.KiCadGitLabProvider=oldProvider;global.KiCadGitLabHosts=oldHosts;});
+ global.KiCadGitLabHosts={allowed:async host=>host==='https://gitlab.com'};
+ global.KiCadGitLabProvider={forHost:()=>({mergeRequest(){}})};
+ global.KiCadReviewRefs={list:async()=>({reviews:[]}),resolve:async({repository,provider,number},services)=>{
+  assert.equal(typeof (provider==='gitlab'?services.gitlab.mergeRequest:services.githubFiles),'function');
+  return {repository,number,headRepository:repository,base:sha('a'),head:sha('b'),files:[{status:'removed',file:'deleted.kicad_pcb'},{status:'modified',file:'new.kicad_sch'}]};
+ }};
+ for(const provider of ['github','gitlab']){
+  const lab=provider==='gitlab',repository=lab?'group/sub/board':'owner/repo',host=lab?'https://gitlab.com':'https://github.com';
+  const sender={id:'test-id',url:extensionOrigin+'browser-viewer.html?'+new URLSearchParams({repository,provider,host})};
+  const input={provider,host,repository,number:7};
+  for(const type of ['review-refs-list','review-refs-resolve']){
+   const request={...input,type},reply=await message(request,sender);assert.equal(reply.ok,true,reply.error);
+   assert.equal((await message({...request,repository:'wrong/repo'},sender)).ok,false);
+   assert.equal((await message({...request,host:'https://other.example'},sender)).ok,false);
+   assert.equal((await message(request,options)).ok,false);
+  }
+  const source=host+'/'+repository+(lab?'/-/merge_requests/7/diffs':'/pull/7/files');
+  const launch=await message({type:'repository-detect',source,repository,host,provider,ref:null},{id:'test-id',url:extensionOrigin+'project-launcher.html'});
+  assert.equal(launch.ok,true,launch.error);assert.equal(launch.result.reviewNumber,7);assert.equal(launch.result.sha,sha('b'));
+  assert.deepEqual(launch.result.projects,['new.kicad_sch']);
+ }
+});
 test('toolbar opens the project dashboard outside a supported repository',async t=>{
  const before=chrome.tabs.sendMessage;t.after(()=>{chrome.tabs.sendMessage=before;});chrome.tabs.sendMessage=async()=>{throw Error('No receiving content script');};calls.created.length=0;
  for(const tab of [undefined,{id:3},{id:3,url:'not a URL'},{id:3,url:'chrome://newtab/'},{id:3,url:'https://example.com/'}])await background.openFromAction(tab);
@@ -619,7 +644,7 @@ test('GitLab toolbar keeps namespace and host while requiring approved host acce
  const previous=global.KiCadGitLabHosts;t.after(()=>{global.KiCadGitLabHosts=previous;});global.KiCadGitLabHosts={allowed:async host=>host==='https://gitlab.com'};
  calls.created.length=0;calls.response={repository:'group/sub/project',file:'design/board.kicad_pcb',head:'main'};
  await background.openFromAction({id:3,url:'https://gitlab.com/group/sub/project/-/blob/main/design/board.kicad_pcb'});
- let url=new URL(calls.created[0].url);assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('source'),'https://gitlab.com/group/sub/project');assert.equal(url.searchParams.get('current'),'design/board.kicad_pcb');assert.equal(url.searchParams.get('ref'),'HEAD');
+ let url=new URL(calls.created[0].url);assert.equal(url.pathname,'/project-launcher.html');assert.equal(url.searchParams.get('source'),'https://gitlab.com/group/sub/project/-/tree/main');assert.equal(url.searchParams.get('current'),'design/board.kicad_pcb');assert.equal(url.searchParams.get('ref'),'main');
  await background.openFromAction({id:3,url:'https://gitlab.com/group/sub/project'});url=new URL(calls.created[1].url);assert.equal(url.searchParams.get('source'),'https://gitlab.com/group/sub/project');
  await background.openFromAction({id:3,url:'https://not-approved.example/group/project'});assert.equal(new URL(calls.created[2].url).searchParams.has('source'),false);
 });
@@ -1314,7 +1339,20 @@ test('GitLab discovery reads the project default branch and pins its returned co
  const sender={id:'test-id',url:extensionOrigin+'project-launcher.html'};
  const reply=await message({type:'repository-detect',source:host+'/'+repository,repository,provider:'gitlab',host,ref:'HEAD',current:file},sender);
  assert.equal(reply.ok,true,reply.error);assert.deepEqual(refs,[defaultBranch]);
+ const branch='feature/test',selected=await message({type:'repository-detect',source:host+'/'+repository+'/-/tree/'+branch,repository,provider:'gitlab',host,ref:branch,current:file},sender);
+ assert.equal(selected.ok,true,selected.error);assert.equal(selected.result.requestedFile,file);assert.deepEqual(refs,[defaultBranch,branch]);
  assert.equal(reply.result.ref,defaultBranch);assert.equal(reply.result.sha,sha('b'));assert.equal(reply.result.requestedFile,file);
+});
+test('private website session resolves the exact toolbar branch for discovery and viewer navigation',async t=>{
+ const repository='owner/private-branch',ref='design/new-board',file='sub/board.kicad_pcb',source='https://github.com/'+repository+'/tree/'+ref;
+ const fixture=withWebsite(t,repository,{[file]:'pcb','sub/board.kicad_pro':'{}'},{private:true});
+ const sender={id:'test-id',url:extensionOrigin+'project-launcher.html'};
+ const reply=await message({type:'repository-detect',source,repository,ref,current:file},sender);
+ assert.equal(reply.ok,true,reply.error);assert.equal(reply.result.ref,ref);assert.equal(reply.result.requestedFile,file);
+ const resolved=await message({type:'revision-resolve',repository,ref,file},viewer);
+ assert.equal(resolved.ok,true,resolved.error);assert.equal(resolved.result.sha,sha('a'));
+ assert.deepEqual(fixture.session.filter(row=>row.action==='resolve').map(row=>row.ref),[ref]);
+ assert.equal(fixture.raw.length,0);
 });
 test('repo-main detection uses the existing private website session without first trying API',async t=>{
  const fixture=withWebsite(t,'owner/private',{'board.kicad_pro':'{}'},{private:true});const reply=await message({type:'repository-detect',repository:'owner/private',ref:'HEAD'},githubTab(7,'/owner/private'));assert.equal(reply.ok,true,reply.error);assert.deepEqual(reply.result.projects,['board.kicad_pro']);assert.equal(fixture.raw.length,0);assert.ok(fixture.session.length>0);
@@ -1369,7 +1407,7 @@ test('dashboard and icon open owned project workspaces even before a repository 
  for(const source of ['https://github.com/BerkeleyLab/Marble','https://github.com/BerkeleyLab/Marble/tree/main/design','https://github.com/Ttl/vna2/tree/master/hw']){
   const reply=await message({type:'dashboard-open-project',url:source},dashboard);assert.equal(reply.ok,true,reply.error);const opened=new URL(calls.created.at(-1).url);assert.equal(opened.pathname,'/project-launcher.html');assert.equal(opened.searchParams.get('source'),source.split('/tree/')[0]);assert.equal(opened.searchParams.get('ref'),'HEAD');
  }
- await background.openFromAction({id:42,url:'https://github.com/BerkeleyLab/Marble/tree/main/design'});const action=new URL(calls.created.at(-1).url);assert.equal(action.pathname,'/project-launcher.html');assert.equal(action.searchParams.get('source'),'https://github.com/BerkeleyLab/Marble');assert.equal(action.searchParams.get('ref'),'HEAD');assert.equal(action.searchParams.has('error'),false);assert.equal(calls.created.length,start+4);
+ await background.openFromAction({id:42,url:'https://github.com/BerkeleyLab/Marble/tree/main/design'});const action=new URL(calls.created.at(-1).url);assert.equal(action.pathname,'/project-launcher.html');assert.equal(action.searchParams.get('source'),'https://github.com/BerkeleyLab/Marble/tree/main/design');assert.equal(action.searchParams.get('ref'),null);assert.equal(action.searchParams.has('error'),false);assert.equal(calls.created.length,start+4);
 });
 
 test('owned launcher without a website tab fails explicitly and performs zero background requests',async t=>{
@@ -1402,12 +1440,14 @@ test('inline launch is opt-in, bound to the clicked repository and cannot become
  const fixture=withWebsite(t,'org/inline',{'board.kicad_pro':'{}','board.kicad_sch':'(kicad_sch)'}),oldScripting=chrome.scripting,send=chrome.tabs.sendMessage,commands=[],injections=[];
  t.after(()=>{chrome.scripting=oldScripting;localStore.delete('project-viewer-mode');});
  chrome.scripting={executeScript:async request=>{injections.push(request);return [];}};
- chrome.tabs.sendMessage=async(id,request,opts)=>{if(request.type==='projectLaunchContext')return null;if(request.type==='inline-project-open'){commands.push(request);return {ok:true,result:{opened:true,mode:'inline'}};}return send(id,request,opts);};
+ chrome.tabs.sendMessage=async(id,request,opts)=>{if(request.type==='projectLaunchContext')return {ref:'feature/inline'};if(request.type==='inline-project-open'){commands.push(request);return {ok:true,result:{opened:true,mode:'inline'}};}return send(id,request,opts);};
  assert.equal((await message({type:'viewer-preferences-set',mode:'inline'},viewer)).ok,false);
  assert.equal((await message({type:'viewer-preferences-set',mode:'unsafe'},options)).ok,false);
  assert.equal((await message({type:'viewer-preferences-set',mode:'inline'},options)).ok,true);
  assert.equal((await message({type:'viewer-preferences-get'},options)).result.mode,'inline');
  const before=calls.created.length;await background.openFromAction({id:71,url:'https://github.com/org/inline'});assert.equal(calls.created.length,before);assert.equal(commands.length,1);assert.ok(injections.some(x=>x.files.includes('inline-project-view.js')));
+ await background.openFromAction({id:71,url:'https://github.com/org/inline/tree/feature/inline'});
+ assert.equal(new URL(commands[1].url).searchParams.get('ref'),'feature/inline');
  const frame={id:'test-id',frameId:2,tab:{id:71,url:'https://github.com/org/inline'},url:commands[0].url};
  const request={type:'repository-detect',source:'https://github.com/org/inline',repository:'org/inline',ref:'HEAD'};
  assert.equal((await message(request,frame)).ok,true);

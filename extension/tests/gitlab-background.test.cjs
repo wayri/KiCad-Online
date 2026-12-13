@@ -52,6 +52,8 @@ test('GitLab drafts remain local and provider-isolated with a connected sync cac
 test('GitLab project hierarchy retrieval uses immutable revision and subgroup namespace',async t=>{
  const previous=global.fetch,sha='a'.repeat(40),calls=[];global.fetch=async url=>{calls.push(url);if(url.includes('/commits/'))return new Response(JSON.stringify({id:sha}));if(url.includes('/tree?'))return new Response('[]');assert.equal(new URL(url).searchParams.get('ref'),sha);return new Response('(kicad_pcb)');};t.after(()=>global.fetch=previous);
  withWebsite(t,'group/sub/board',global.fetch);
+ const resolved=await message({type:'revision-resolve',provider:'gitlab',repository:'group/sub/board',ref:'feature/pcb',file:'board.kicad_pcb'});
+ assert.equal(resolved.ok,true,resolved.error);assert.equal(resolved.result.sha,sha);assert.ok(calls[0].endsWith('/commits/feature%2Fpcb'));
  const result=await message({type:'project',provider:'gitlab',repository:'group/sub/board',ref:'feature/pcb',file:'board.kicad_pcb'},{...tab,url:'https://gitlab.com/group/sub/board/-/blob/feature/pcb/board.kicad_pcb'});assert.equal(result.ok,true,result.error);assert.equal(result.result[0].content,'(kicad_pcb)');assert.ok(calls.every(url=>url.startsWith('https://gitlab.com/api/v4/projects/group%2Fsub%2Fboard/')));
 });
 

@@ -40,7 +40,20 @@
   if(message.type==='projectLaunchContext'){
    const parse=root.KiCadGitHub,options={gitlabHosts:location.origin!=='https://github.com'?[location.origin]:[]},route=parse?.route(location.href,options),repo=parse?.repositoryRoute(location.href,options);
    const scripts=[...document.querySelectorAll('script[type="application/json"]')].map(n=>n.textContent),app=document.querySelector('#js-view-blob-app,#js-repository-blob-header-app,#js-repository-tree');
-   reply(route?.kind==='blob'?parse.embeddedBlobData(scripts,route):repo?{ref:parse.repositoryRef(repo,scripts,app?.dataset)}:null);return false;
+   if(route?.provider==='gitlab'&&route.kind==='blob'){
+    const data=app?.dataset;
+    reply(data?{repository:data.projectPath,file:data.blobPath,head:data.originalBranch||data.ref}:null);return false;
+   }
+   if(route?.kind==='blob'){
+    const embedded=parse.embeddedBlobData(scripts,route);
+    const ref=embedded?null:parse.repositoryRef({...route,kind:'repository'},scripts);
+    reply(embedded||(ref?{ref}:null));return false;
+   }
+   if(!repo&&location.href.includes('/blob/')){
+    const tree=parse.repositoryRoute(location.href.replace('/blob/','/tree/'),options);
+    if(tree?.tail){reply({ref:parse.repositoryRef(tree,scripts,app?.dataset)});return false;}
+   }
+   reply(repo?{ref:parse.repositoryRef(repo,scripts,app?.dataset)}:null);return false;
   }
   if(message.type==='github-session-review'&&location.origin==='https://github.com'){
    if(['prepare','verify','commit','prepare-create','verify-create','commit-create','update-prepared'].includes(message.action)&&![root.chrome.runtime.getURL('background.js'),root.chrome.runtime.getURL('_generated_background_page.html')].includes(sender.url))return false;

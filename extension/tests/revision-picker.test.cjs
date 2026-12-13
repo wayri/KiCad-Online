@@ -1,5 +1,21 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {comparisonQuery,mount,panelBounds}=require('../revision-picker.js');
+test('PR and MR comparison preserves immutable fork revisions, status, rename paths and provider',()=>{
+ const {reviewQuery}=require('../revision-picker.js');
+ const file={file:'board/new.kicad_pcb',oldFile:'board/old.kicad_pcb',status:'renamed'};
+ for(const provider of ['github','gitlab']){
+  const repository=provider==='github'?'org/board':'group/sub/board',host='https://lab.example.org';
+  const review={number:26,repository,headRepository:'fork/board',base:'a'.repeat(40),head:'b'.repeat(40)};
+  const query=reviewQuery({provider,host},review,file);
+  for(const key of ['repository','headRepository','base','head'])assert.equal(query.get(key),review[key]);
+  for(const key of ['file','oldFile','status'])assert.equal(query.get(key),file[key]);
+  assert.equal(query.get('comparisonView'),'diff');
+  assert.equal(query.get('pullNumber'),provider==='github'?'26':null);
+  assert.equal(query.get('host'),provider==='gitlab'?host:null);
+  assert.throws(()=>reviewQuery({provider,host},{...review,base:'main'},file));
+  assert.throws(()=>reviewQuery({provider,host},review,{...file,file:'../file.kicad_sch'}));
+ }
+});
 const sha=c=>c.repeat(40),request={repository:'owner/design',headRepository:'fork/design',file:'board.kicad_pcb',oldFile:'old board.kicad_pcb',head:'feature/board'};
 test('comparison keeps fork/base identities, encoded paths and immutable revisions',()=>{
  const params=comparisonQuery(request,sha('a'),sha('b'));assert.equal(params.get('repository'),'owner/design');assert.equal(params.get('headRepository'),'fork/design');assert.equal(params.get('oldFile'),'old board.kicad_pcb');assert.equal(params.get('base'),sha('a'));assert.equal(params.get('head'),sha('b'));assert.equal(params.get('status'),'renamed');

@@ -202,6 +202,22 @@
 .history-timeline-menu .history-menu-action:focus-visible{border-color:var(--ht-accent)}
 @media(pointer:coarse){.history-timeline-menu .history-menu-action{min-height:44px}}
 .history-timeline-menu hr {width:100%;border:0;border-top:1px solid var(--ht-border);margin:3px 0}
+.history-review-tools {display:flex;align-items:center;gap:4px}
+.history-review-tools button,.history-workspace-secondary .revision-pull-list button {
+  display:flex;align-items:center;gap:6px;height:auto;min-height:30px;text-align:left;padding:5px 9px;
+  border:1px solid var(--ht-border);border-radius:7px;background:var(--ht-card);color:inherit;
+}
+.history-review-tools button {white-space:nowrap}
+.history-review-tools svg,.revision-pull-list svg {width:16px;height:16px;flex:none}
+.history-workspace-secondary .revision-pull-list {display:grid;gap:4px}
+.history-workspace-secondary .revision-pull-list button {display:grid;grid-template-columns:16px minmax(0,1fr);width:100%;overflow-wrap:anywhere}
+.revision-pull-list small {grid-column:2;opacity:.8}
+.history-review-tools button:hover,.history-workspace-secondary .revision-pull-list button:hover {border-color:var(--ht-accent);background:var(--ht-bg)}
+.history-workspace-secondary .revision-pull-list [data-change] {border-inline-start:3px solid #d49b30}
+.history-workspace-secondary .revision-pull-list [data-change=added] {border-inline-start-color:#31af85}
+.history-workspace-secondary .revision-pull-list [data-change=removed] {border-inline-start-color:#df596a}
+@media(max-width:1050px){.history-review-tools button span{display:none}.history-review-tools button{padding:5px}}
+@media(max-width:700px){.history-workspace-dialog>header>.history-review-tools{grid-row:2;grid-column:1}}
 .history-workspace-secondary {
   flex:none;
   max-height:40%;

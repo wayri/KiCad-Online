@@ -25,7 +25,9 @@
      await load();
     }catch(err){status.textContent='! '+(err?.message||String(err));connect.disabled=false;}
    };
-   details.append(connect);
+   const signIn=document.createElement('button');signIn.type='button';signIn.className='launch-connect-session';
+   signIn.textContent='Sign in via Settings';signIn.onclick=()=>chrome.runtime.openOptionsPage();
+   details.append(connect);details.append(signIn);
   }
   const help=document.createElement('span');help.className='launch-access-help';help.textContent='Viewing does not require GitHub/GitLab app authorization. If your organization permits downloads but blocks extension page access, download ZIP from the repository website, extract it, then open that folder here. Files are rendered on this device.';
   const local=document.createElement('a');local.href=chrome.runtime.getURL('local-viewer.html');local.textContent='Open downloaded project folder';local.className='launch-local-alternative';details.append(help);details.append(local);
@@ -95,21 +97,28 @@
    const context=KiCadProjectLaunch.context(source,{ref:query.get('ref'),allowUnresolved:true});
    if(context?.kind!=='repository')throw Error('Open a repository page, then click the extension icon again.');
    status.textContent='Checking '+context.repository+'…';details.textContent=context.source+' · '+(context.ref||'Resolving saved branch metadata');
-   const message={type:'repository-detect',source:context.source,repository:context.repository,ref:context.ref,refresh:attempts++>0,...(context.ref==='HEAD'&&current?{current}:{}),...(folderOnly?{folderOnly:true}:{}),...(context.provider?{provider:context.provider,host:context.host}:{})};
+   const message={type:'repository-detect',source:context.source,repository:context.repository,ref:context.ref,refresh:attempts++>0,...(!repositoryProjects&&current?{current}:{}),...(folderOnly?{folderOnly:true}:{}),...(context.provider?{provider:context.provider,host:context.host}:{})};
    const reply=await (globalThis.KiCadChunkedReplies?KiCadChunkedReplies.send(chrome.runtime,message):chrome.runtime.sendMessage(message));
    if(!reply?.ok)throw Error(reply?.accessIssue?[reply.accessIssue.title,reply.accessIssue.message,reply.accessIssue.action].join(' '):reply?.error||'Repository discovery failed. Reload the extension and try again.');
    const result=reply.result;
    if(!/^[a-f0-9]{40}$/i.test(result?.sha||'')||!Array.isArray(result.projects)||result.projects.length>24000||result.folders!==undefined&&(!Array.isArray(result.folders)||result.folders.length>24000))throw Error('Invalid repository discovery response.');
-   if(result.headRepository!==undefined&&!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(result.headRepository)||result.base!==undefined&&!/^[a-f0-9]{40}$/i.test(result.base))throw Error('Invalid pull request discovery response.');
+   if(result.headRepository!==undefined&&!(context.provider==='gitlab'?/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/:/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/).test(result.headRepository)||result.headRepository?.split('/').some(part=>part==='.'||part==='..')||result.base!==undefined&&!/^[a-f0-9]{40}$/i.test(result.base))throw Error('Invalid pull request discovery response.');
    if(context.revisionKind==='commit'&&!result.sha.toLowerCase().startsWith(context.ref.toLowerCase()))throw Error('The discovered commit does not match the requested commit.');
    if(repositoryProjects&&/^[a-f0-9]{40}$/i.test(context.ref||'')&&result.sha.toLowerCase()!==context.ref.toLowerCase())throw Error('The repository listing does not match the open project revision.');
    if(context.revisionKind==='pull'&&(result.pullNumber!==context.pullNumber||result.pullRepository!==context.repository))throw Error('The discovered pull request does not match the requested pull request.');
-   const info={...context,defaultBranch:context.ref==='HEAD',ref:result.ref||context.ref,branch:context.revisionKind?null:KiCadProjectLaunch.branchName(query.get('historyBranch'))||KiCadProjectLaunch.branchName(result.ref||context.ref),sha:result.sha,directory:result.directory||'',...(result.headRepository?{headRepository:result.headRepository}:{}),...(result.base?{base:result.base}:{}),...(result.pullNumber?{pullNumber:result.pullNumber,pullRepository:result.pullRepository}:{})};
+   if(result.reviewNumber!==undefined&&result.reviewNumber!==(context.reviewNumber||context.pullNumber))throw Error('The discovered review does not match this page.');
+   if(context.revisionKind==='merge'&&result.reviewNumber!==context.reviewNumber)throw Error('The discovered merge request does not match the requested merge request.');
+   const info={...context,...(result.reviewNumber?{reviewNumber:result.reviewNumber}:{}),defaultBranch:context.ref==='HEAD',ref:result.ref||context.ref,branch:context.revisionKind?null:KiCadProjectLaunch.branchName(query.get('historyBranch'))||KiCadProjectLaunch.branchName(result.ref||context.ref),sha:result.sha,directory:result.directory||'',...(result.headRepository?{headRepository:result.headRepository}:{}),...(result.base?{base:result.base}:{}),...(result.pullNumber?{pullNumber:result.pullNumber,pullRepository:result.pullRepository}:{})};
    const warnings=Array.isArray(result.warnings)?result.warnings.slice(0,8).map(value=>String(value).slice(0,400)).join(' '):'';
    details.textContent=context.repository;
    // Successful fallback details belong in DevTools, outside Chrome's extension Errors list.
    if(warnings)console.debug('KiCad Online project discovery:',warnings);
    for(const file of result.projects)KiCadProjectLaunch.viewerURL(info,file,p=>chrome.runtime.getURL(p));
+   if(result.reviewNumber){
+    if(result.projects.length)location.replace(KiCadProjectLaunch.viewerURL(info,result.projects[0],getURL));
+    else{title.textContent='No changed drawings to open';status.textContent='This review has no supported changed drawing at the head revision.';}
+    return;
+   }
    const files=result.projects.filter(file=>/\.(?:kicad_pro|pro|prjpcb|opj)$/i.test(file));
    const standalone=result.projects.filter(file=>!/\.(?:kicad_pro|pro|prjpcb|opj)$/i.test(file)),directories=result.folders||[];
    for(const directory of directories)KiCadProjectLaunch.folderURL(info,directory,getURL);
@@ -127,7 +136,7 @@
      const link=document.createElement('a');link.href=gerbers.href;link.textContent='View Gerbers and drill files';other.append(link);other.hidden=false;
     }
    }
-   if(current&&context.ref==='HEAD'&&!result.requestedFile)status.textContent='The previously requested file was not found on the default branch. '+status.textContent;
+   if(current&&!repositoryProjects&&!result.requestedFile)status.textContent='The previously requested file was not found on the '+(context.ref==='HEAD'?'default branch':'selected revision')+'. '+status.textContent;
    if(result.truncated){retry.hidden=false;details.textContent+=' · Partial listing; additional projects may exist.';}
    if(info.directory)details.textContent+=' / '+info.directory;
    populate(info,files,standalone,directories,repositoryProjects&&files.length?null:gerbers,Boolean(result.truncated));

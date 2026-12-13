@@ -10,6 +10,19 @@
     if(request.pullNumber)throw new Error('Manual revision comparison is separate from the pull-request review.');
     return params;
   }
+  function reviewQuery(request,review,file){
+    if(!Number.isSafeInteger(review.number)||review.number<1||!['added','removed','modified','renamed','changed'].includes(file.status))throw Error('Invalid review metadata.');
+    const query=comparisonQuery({...request,pullNumber:null,repository:review.repository,headRepository:review.headRepository,
+      file:file.file,oldFile:file.oldFile||file.file},review.base,review.head);
+    if(!query.has('base'))throw Error('Missing review baseline.');
+    query.set('status',file.status==='changed'?'modified':file.status);
+    query.set('comparisonView','diff');
+    query.set('reviewNumber',review.number);
+    query.set('reviewRepository',review.repository);
+    if(request.provider!=='gitlab'){query.set('pullNumber',review.number);query.set('pullRepository',review.repository);}
+    if(root.KiCadProjectLaunch?.branchName(review.sourceBranch))query.set('historyBranch',review.sourceBranch);
+    return query;
+  }
   function revisionTarget(request,value){
     if(request.provider==='gitlab')throw Error('Pull-request lookup currently supports GitHub projects. Use branch or commit comparison for GitLab.');
     const repository=request.pullRepository||request.repository;if(!data.validRepository(repository))throw Error('Invalid repository.');
@@ -65,7 +78,13 @@
     }
     const actions=make('div'),load=make('button','Load branches + history'),compare=make('button','Compare revisions'),view=make('button','Open revision under review');for(const button of [load,compare,view])button.type='button';actions.append(load,compare,view);advanced.append(actions);
     const status=make('p');status.setAttribute('role','status');panel.append(status);options.holder.append(detail);
-    const tell=text=>{status.textContent=text;};
+    const tell=text=>{
+      status.textContent=text;
+      if(options.reviewRefs&&root.chrome?.runtime?.openOptionsPage&&/401|403|404|private|sign.in|credential|access|token|permission|session/i.test(text)){
+        const login=make('button','Sign in via Settings');login.type='button';
+        login.addEventListener('click',()=>root.chrome.runtime.openOptionsPage());status.append(login);
+      }
+    };
     const busy=value=>{load.disabled=compare.disabled=view.disabled=value;};
     const send=async(type,row,ref)=>{const response=await options.send({type,...(request.provider==='gitlab'?{provider:'gitlab'}:{}),repository:row.repository,ref,file:row.file});if(!response?.ok)throw new Error(response?.error||'Repository history unavailable.');const result=response.result;if(result?.repository!==row.repository)throw new Error('Revision response repository does not match.');return result;};
     const historyLoad=make('button','Browse commit history'),historyList=make('ol');historyLoad.type='button';historyList.className='commit-history-list';historyList.setAttribute('aria-label','Commit history');panel.insertBefore?.(historyLoad,advanced);if(panel.insertBefore)panel.insertBefore(historyList,advanced);else panel.append(historyList);
@@ -191,7 +210,7 @@
         if(disposed||ticket!==epoch)return;const warnings=new Set();
         for(const [side,row] of Object.entries(rows)){const {branches,commits}=row.listing;if(!Array.isArray(branches.branches)||branches.branches.length>100||!Array.isArray(commits.commits)||commits.commits.length>50||!SHA.test(commits.snapshotRef)||commits.file!==row.file)throw new Error('Invalid bounded revision listing.');
           row.select.replaceChildren();const placeholder=make('option','Choose branch or file commit');placeholder.value='';row.select.append(placeholder);
-          const group=make('optgroup');group.label='Branches (resolved when chosen)';for(const branch of branches.branches){if(!data.validRef(branch.name)||branch.sha&&!SHA.test(branch.sha))throw new Error('Invalid branch revision.');const option=make('option',branch.name+(branch.sha?' · '+branch.sha.slice(0,10):''));option.value=branch.sha||branch.name;group.append(option);}row.select.append(group);
+          const group=make('optgroup');group.label='Branches (resolved when chosen)';for(const branch of branches.branches){if(!data.validRef(branch.name)||branch.sha&&!SHA.test(branch.sha))throw new Error('Invalid branch revision.');const option=make('option',branch.name+(branch.sha?' · '+branch.sha.slice(0,10):''));option.value=options.reviewRefs?branch.name:branch.sha||branch.name;group.append(option);}row.select.append(group);
           const history=make('optgroup');history.label='Loaded repository commits';for(const commit of commits.commits){if(!SHA.test(commit.sha))throw new Error('Invalid file commit.');const option=make('option',`${commit.sha.slice(0,10)} · ${String(commit.date||'').slice(0,10)} · ${String(commit.message||'').slice(0,140)}`);option.value=commit.sha;history.append(option);}row.select.append(history);
           if(side==='base'&&!row.input.value&&commits.commits.length>1)row.input.value=commits.commits[1].sha;
           for(const warning of [...(branches.warnings||[]),...(commits.warnings||[])])warnings.add(String(warning).slice(0,500));
@@ -202,7 +221,12 @@
     async function openComparison(withBase){
       const ticket=++epoch;busy(true);tell('Resolving selected refs to immutable commits…');
       try{const values={};for(const side of withBase?['base','head']:['head']){const row=rows[side],ref=row.input.value.trim();if(!data.validRef(ref))throw new Error(`Enter a ${side} branch, tag or commit.`);const result=await send('revision-resolve',row,ref);if(!SHA.test(result.sha))throw new Error('The Git host returned an unresolved revision.');values[side]=result.sha;}
-        if(disposed||ticket!==epoch)return;options.navigate(comparisonQuery(request,values.base||null,values.head));
+        if(disposed||ticket!==epoch)return;if(withBase&&values.base.toLowerCase()===values.head.toLowerCase())throw Error('Both revisions point to the same commit.');
+        const query=comparisonQuery(request,values.base||null,values.head);
+        const branch=root.KiCadProjectLaunch?.branchName(rows.head.input.value.trim());
+        if(branch)query.set('historyBranch',branch);
+        if(withBase)query.set('comparisonView','diff');
+        options.navigate(query);
       }catch(error){if(!disposed&&ticket===epoch)tell(error.message);}finally{if(ticket===epoch)busy(false);}
     }
     load.addEventListener('click',populate);compare.addEventListener('click',()=>openComparison(true));view.addEventListener('click',()=>openComparison(false));
@@ -295,6 +319,7 @@
         return options.openRevision(source);
       }
       async function submitSearch(value){
+        if(options.reviewRefs&&/^[#!][1-9][0-9]{0,8}$/.test(value))return showReviews(Number(value.slice(1)));
         if(/^https?:\/\//i.test(value))return launch(historyURL(request,value));
         if(/^#[1-9][0-9]{0,8}$/.test(value))return launch(revisionTarget(request,value));
         if(!/^[a-f0-9]{7,40}$/i.test(value))return;
@@ -306,7 +331,7 @@
         if(!SHA.test(result.sha)||!result.sha.toLowerCase().startsWith(value.toLowerCase()))throw Error('The requested commit could not be resolved.');
         if(!disposed)await openCommit(result.sha);
       }
-      pullsButton.hidden=request.provider==='gitlab';pullsButton.addEventListener('click',async()=>{const ticket=++discoveryTicket;pullsButton.disabled=true;lookupStatus.textContent='Loading pull requests from your repository website session…';try{
+      pullsButton.hidden=request.provider==='gitlab';pullsButton.addEventListener('click',async()=>{if(options.reviewRefs)return showReviews();const ticket=++discoveryTicket;pullsButton.disabled=true;lookupStatus.textContent='Loading pull requests from your repository website session…';try{
         const repository=request.pullRepository||request.repository,response=await options.send({type:'revision-pulls',repository,ref:options.getCurrentRef?.()||request.head,file:request.file});if(!response?.ok)throw Error(response?.error||'Pull requests unavailable.');const result=response.result;
         if(disposed||ticket!==discoveryTicket)return;if(result?.repository!==repository||!Array.isArray(result.pulls)||result.pulls.length>50)throw Error('Invalid bounded pull-request listing.');
         const entries=result.pulls.map(pull=>{if(!Number.isSafeInteger(pull.number)||pull.number<1)throw Error('Invalid pull-request number.');const source=revisionTarget(request,'#'+pull.number);if(pull.url&&pull.url!==source)throw Error('Pull-request repository does not match.');return {pull,source};});pullList.replaceChildren();
@@ -314,6 +339,79 @@
         lookupStatus.textContent=result.hasMore?'More results are available on GitHub.':entries.length?'':'No pull requests found.';
       }catch(error){if(!disposed&&ticket===discoveryTicket)lookupStatus.textContent=error.message;}finally{if(!disposed&&ticket===discoveryTicket)pullsButton.disabled=false;}});
       discovery.append(pullsButton,lookupStatus,pullList);
+      const gitlab=request.provider==='gitlab',reviewLabel=gitlab?'Merge requests':'Pull requests';
+      const reviewRepository=options.reviewRepository||request.pullRepository||request.repository;
+      const signIn=make('button','Sign in via Settings');
+      signIn.type='button';signIn.hidden=true;
+      signIn.addEventListener('click',()=>root.chrome?.runtime?.openOptionsPage?.());
+      function iconButton(label,icon,action){
+        const b=make('button');b.type='button';b.title=label;b.setAttribute('aria-label',label);
+        if(root.KiCadUIIcons)b.append(root.KiCadUIIcons.icon(icon));
+        b.append(make('span',label));b.addEventListener('click',action);return b;
+      }
+      async function showCompare(){
+        advanced.open=true;showTools(advanced,rows.base.select);
+        await (branchWork||(!branchesReady&&loadGraphBranches()));
+        if(disposed||advanced.hidden)return;
+        for(const [side,row] of Object.entries(rows)){
+          if(row.repository!==request.headRepository||row.listing)continue;
+          const empty=make('option','Choose branch');empty.value='';row.select.replaceChildren(empty);
+          for(const b of graphBranches){
+            const item=make('option',b.name+(b.isDefault?' · default':''));item.value=b.name;row.select.append(item);
+          }
+          if(!row.input.value&&side==='base')row.input.value=graphBranches.find(b=>b.isDefault&&b.name!==openedBranch)?.name||'';
+          if(row.input.value===request.head&&side==='head'&&openedBranch&&graphBranches.some(b=>b.name===openedBranch&&b.sha===request.head))row.input.value=openedBranch;
+          row.select.value=row.input.value;
+        }
+      }
+      async function showReviews(number=null,page=1){
+        showTools(discovery,pullsButton);
+        const ticket=++discoveryTicket;
+        lookupStatus.textContent=number?'Finding changed drawings…':'Loading '+reviewLabel.toLowerCase()+'…';
+        pullList.replaceChildren();signIn.hidden=true;
+        pullsButton.textContent=number?'All '+reviewLabel.toLowerCase():'Refresh';
+        try{
+          const reply=await options.send({type:number?'review-refs-resolve':'review-refs-list',
+            repository:reviewRepository,ref:displayedRef(),file:request.file,...(number?{number}:{page})});
+          if(disposed||ticket!==discoveryTicket)return;
+          if(!reply?.ok)throw Error(reply?.error||'Review unavailable.');
+          const result=reply.result;
+          if(result?.repository!==reviewRepository)throw Error('Unexpected review repository.');
+          if(!number){
+            lookupStatus.textContent=[result.items.length?'':'No open '+reviewLabel.toLowerCase()+'.',...(result.warnings||[])].join(' ').trim();
+            for(const item of result.items){
+              const label=(gitlab?'!':'#')+item.number+'  '+(item.draft?'Draft · ':'')+item.title;
+              const button=iconButton(label,'review-request',()=>showReviews(item.number));
+              if(item.sourceBranch&&item.targetBranch)button.append(make('small',item.sourceBranch+' → '+item.targetBranch));
+              pullList.append(button);
+            }
+            if(result.nextPage)pullList.append(iconButton('Next page','arrow-right',()=>showReviews(null,result.nextPage)));
+            if(page>1)pullList.append(iconButton('Previous page','arrow-left',()=>showReviews(null,page-1)));
+            return;
+          }
+          if(result.number!==number)throw Error('Unexpected review number.');
+          const files=result.files.filter(f=>data.validPath(f.file)&&data.validPath(f.oldFile||f.file)&&['modified','added','removed','renamed','changed'].includes(f.status));
+          lookupStatus.textContent=[(gitlab?'!':'#')+number+' · '+result.title,
+            files.length?files.length+' changed drawing'+(files.length===1?'':'s'):'No supported drawings in the returned changes.',
+            ...(result.warnings||[])].join('  ');
+          for(const f of files){
+            const query=reviewQuery(request,result,f);
+            const button=iconButton(f.file,'design-delta',()=>{if(!disposed&&ticket===discoveryTicket)(options.navigateComparison||options.navigate)(query);});
+            button.append(make('small',f.status+(f.oldFile&&f.oldFile!==f.file?' · from '+f.oldFile:'')));
+            button.dataset.change=f.status;pullList.append(button);
+          }
+        }catch(error){
+          if(disposed||ticket!==discoveryTicket)return;
+          lookupStatus.textContent=error.message;signIn.hidden=!root.chrome?.runtime?.openOptionsPage;
+        }
+      }
+      if(options.reviewRefs){
+        discovery.setAttribute('aria-label',reviewLabel);pullsButton.hidden=false;
+        discovery.append(signIn);
+        const quick=make('div');quick.className='history-review-tools';
+        quick.append(iconButton('Compare branches','design-delta',showCompare),iconButton(reviewLabel,'review-request',()=>showReviews()));
+        header.insertBefore?.(quick,searchGroup);
+      }
       const holder=make('div');holder.className='history-workspace-body';
       const providerName=request.provider==='gitlab'?'GitLab':'GitHub';
       const commitHost=request.provider==='gitlab'?request.host||'https://gitlab.com':'https://github.com';
@@ -327,7 +425,7 @@
         }catch{return null;}
       };
       timeline=root.KiCadHistoryTimeline.mount({holder,searchHolder,controlsHolder,repository:request.headRepository,drawingKind:/\.(kicad_pcb|pcbdoc|brd)$/i.test(request.file)?'pcb':/\.(kicad_sch|schdoc|sch)$/i.test(request.file)?'schematic':'design',onSearchSubmit:submitSearch,loading:true,commits:[],branches:[],providerName,commitLink,actions:[
-        ...(request.provider!=='gitlab'?[['Pull requests',()=>{showTools(discovery,pullsButton);pullsButton.click();},'repository']]:[]),
+        ...(options.reviewRefs?[]:request.provider!=='gitlab'?[['Pull requests',()=>{showTools(discovery,pullsButton);pullsButton.click();},'repository']]:[]),
         ['Compare by branch or SHA',()=>{advanced.open=true;showTools(advanced,rows.base.input);},'design-delta']
       ],currentRef:options.getCurrentRef?.()||request.head,onOpen:sha=>openCommit(sha),onCompareCurrent:sha=>openCommit(sha,true),onCompare:(base,head)=>{
         if(disposed||!SHA.test(base)||!SHA.test(head)||base===head)return;
@@ -353,12 +451,13 @@
         if(!embedded&&more.hidden)return;
         event.preventDefault();event.stopPropagation();if(more.hidden)closeGraph();else hideTools();
       });
-      const openGraph=()=>{
+      const openGraph=(reviewNumber)=>{
         if(disposed)return Promise.resolve();
         detail.open=false;dialog.dataset.theme=doc.body.dataset?.uiTheme||'dark';
         if(embedded){dialog.hidden=false;options.onOpenGraph?.();exit.focus?.();}
         else if(!dialog.open)dialog.showModal();
         busy(false);
+        if(options.reviewRefs&&Number.isSafeInteger(reviewNumber)&&reviewNumber>0)void showReviews(reviewNumber);
         return prepareHistory();
       };
       summary.addEventListener('click',event=>{event.preventDefault();openGraph();});
@@ -371,5 +470,5 @@
 
     return {populate,openComparison,loadHistory,openCommit,openGraph,closeGraph,dispose(){disposed=true;epoch++;historyTicket++;graphBranchTicket++;discoveryTicket++;tipTicket++;timeline?.dispose();historyDialog?.remove();doc.removeEventListener?.('pointerdown',outside);doc.removeEventListener?.('keydown',escape);host.removeEventListener?.('resize',position);host.visualViewport?.removeEventListener('resize',position);detail.remove();}};
   }
-  const api={comparisonQuery,revisionTarget,historyURL,mount,panelBounds};root.KiCadRevisionPicker=api;if(typeof module==='object'&&module.exports)module.exports=api;
+  const api={comparisonQuery,reviewQuery,revisionTarget,historyURL,mount,panelBounds};root.KiCadRevisionPicker=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(typeof globalThis==='object'?globalThis:this);

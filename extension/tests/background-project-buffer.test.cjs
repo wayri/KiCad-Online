@@ -1,3 +1,4 @@
+global.KiCadReviewRefs=require('../review-refs.js');
 global.KiCadGitHubWebsitePulls=require('../github-website-pulls.js');
 global.KiCadGitHubWebsiteHistory=require('../github-website-history.js');
 /* Actual worker dispatch + website snapshot transport, independent of legacy API helpers. */

@@ -1,6 +1,6 @@
 "use strict";
 
-importScripts("chunked-replies.js", "gerber-renderer.js", "altium-importer.js", "orcad-allegro-importer.js", "cloud-import.js", "repository-sessions.js", "github-website-reviews.js", "gitlab-website-reviews.js", "github-website-history.js", "github-website-pulls.js", "github-session-reader.js", "github-project-buffer.js", "github-project-view.js", "draftsman-model.js", "draftsman-export.js", "draftsman-repository.js", "managed-policy.js", "parsing.js", "project-launch.js", "legacy-kicad.js", "browser-data.js", "review-comments.js", "review-file-store.js", "credential-vault.js", "provider-oauth.js", "revision-fork.js", "github-review-api.js", "gitlab-provider.js", "gitlab-review-api.js", "gitlab-hosts.js", "mention-users.js", "environment-diagnostics.js", "project-recents.js", "native-kicad.js", "local-project.js", "local-import.js", "drive-snapshot.js", "git-snapshot.js");
+importScripts("chunked-replies.js", "gerber-renderer.js", "altium-importer.js", "orcad-allegro-importer.js", "cloud-import.js", "repository-sessions.js", "github-website-reviews.js", "gitlab-website-reviews.js", "github-website-history.js", "github-website-pulls.js", "github-session-reader.js", "github-project-buffer.js", "github-project-view.js", "draftsman-model.js", "draftsman-export.js", "draftsman-repository.js", "managed-policy.js", "parsing.js", "project-launch.js", "legacy-kicad.js", "browser-data.js", "review-refs.js", "review-comments.js", "review-file-store.js", "credential-vault.js", "provider-oauth.js", "revision-fork.js", "github-review-api.js", "gitlab-provider.js", "gitlab-review-api.js", "gitlab-hosts.js", "mention-users.js", "environment-diagnostics.js", "project-recents.js", "native-kicad.js", "local-project.js", "local-import.js", "drive-snapshot.js", "git-snapshot.js");
 globalThis.KiCadManagedPolicy?.installFetch();
 
 let mentionService=null;
@@ -1334,12 +1334,12 @@ async function openFromAction(tab) {
   }
   let hint;try{hint=await chrome.tabs.sendMessage(tab.id,{type:'projectLaunchContext'},{frameId:0});}catch{}
   try{
-    const context=KiCadProjectLaunch.context(tab.url,{...hint,preferDefault:true});
+    const context=KiCadProjectLaunch.context(tab.url,{...hint,allowUnresolved:true});
     if(!context)return open({});
     const preferences=await viewerPreferences();
     await repositorySessions().remember(tab,context,preferences.mode==='inline');
     const url=KiCadProjectLaunch.firstOpenURL(context,p=>chrome.runtime.getURL(p));
-    if(preferences.mode==='inline'&&context.revisionKind!=='pull'){
+    if(preferences.mode==='inline'&&!['pull','merge'].includes(context.revisionKind)){
       try{await chrome.scripting.executeScript({target:{tabId:tab.id},files:['inline-project-view.js']});const result=await chrome.tabs.sendMessage(tab.id,{type:'inline-project-open',url,sourceUrl:tab.url},{frameId:0});if(result?.ok)return result.result;}catch{}
     }
     return await presentActionWorkspace(url);
@@ -1492,6 +1492,8 @@ async function gitlabDispatch(message, sender,signal) {
   if (optionsSender(sender)) throw new Error('Options cannot load GitLab projects.');
   switch(message.type) {
     case 'repository-fork-revision': return auth.forkRevision({...message,host});
+    case 'review-refs-list': return KiCadReviewRefs.list({...message,host});
+    case 'review-refs-resolve': return KiCadReviewRefs.resolve({...message,host},{gitlab:api});
     case 'gitlab-merge-request': {
       authorizeHostRead(message,sender);
       if(!viewerSender(sender)){
@@ -1668,12 +1670,29 @@ async function expandGitHubCatalogue(repository,snapshot,directory){
   return operation;
 }
 
+function reviewLaunch(review,repository,number,gitlab){
+  if(review.number!==number||!sameRepositoryName(review.repository,repository)||!SHA.test(review.head)||!SHA.test(review.base))throw Error('The review revisions do not match the requested review.');
+  // Begin with a drawing that exists at the head. The viewer opens the
+  // changes list to select other drawings (including renames and removals).
+  const projects=review.files.filter(item=>item.status!=='removed'&&KiCadProjectLaunch.viewableFile(item.file)).map(item=>item.file);
+  return {repository,ref:review.head,sha:review.head,headRepository:review.headRepository,reviewNumber:number,
+    ...(!gitlab?{pullRepository:repository,pullNumber:number}:{}),projects,warnings:review.warnings||[]};
+}
+
 async function repositoryDetection(message,sender){
   const launcher=launcherSender(sender);
   if(launcher&&(sender.frameId??0)>0&&!repositorySessions().frameAllowed(sender))throw Error('Unbound in-page project launcher.');
   if(!launcher&&(sender?.id!==chrome.runtime.id||!Number.isInteger(sender.tab?.id)||(sender.frameId??0)!==0))throw Error('Repository discovery requires its top-level host page.');
   const host=message.provider==='gitlab'?(message.host||'https://gitlab.com'):'https://github.com';
   const source=launcher?message.source:sender.url,revision=KiCadGitHub.revisionRoute(source),route=KiCadGitHub.repositoryRoute(source,{gitlabHosts:message.provider==='gitlab'?[host]:[]});
+  const merge=launcher&&KiCadProjectLaunch.mergeRoute(source);
+  if(merge){
+    if(message.provider!=='gitlab'||host!==merge.host||message.repository!==merge.repository||message.ref!=null||!await KiCadGitLabHosts.allowed(host))throw Error('Merge request does not match the host page.');
+    const {repository,reviewNumber:number}=merge;
+    const gitlab=KiCadGitLabProvider.forHost(host,{foregroundOnly:true,sessionRead:(url,limit)=>gitlabSessionResponse(host,repository,url,limit)});
+    const review=await KiCadReviewRefs.resolve({provider:'gitlab',host,repository,number},{gitlab});
+    return reviewLaunch(review,repository,number,true);
+  }
   if(revision){
     if(host!=='https://github.com'||message.provider&&message.provider!=='github'||revision.repository!==message.repository)throw Error('Revision discovery does not match the host page.');
     let headRepository=revision.repository,head,pullNumber,warning=[];
@@ -1682,6 +1701,13 @@ async function repositoryDetection(message,sender){
       const metadata=await githubSessionRead(revision.repository,revision.ref,'commit');if(!metadata)throw Error('Keep the invoked repository tab open to resolve this commit.');head=metadata.sha;
     }else{
       if(message.ref!=null)throw Error('PR discovery cannot override its head revision.');
+      if(launcher){
+        const {repository,number}=revision;
+        // A website session may have repository access even when the review
+        // API cannot read the PR. In that case keep the head-only workflow.
+        const review=await KiCadReviewRefs.resolve({provider:'github',repository,number},{githubFiles}).catch(()=>null);
+        if(review)return reviewLaunch(review,repository,number,false);
+      }
       const metadata=await githubSessionRead(revision.repository,'HEAD','pull',String(revision.number));if(!metadata)throw Error('Keep the invoked PR repository tab open.');
       headRepository=metadata.headRepository;pullNumber=revision.number;
       const resolved=await githubSessionRead(headRepository,metadata.headRef,'resolve');
@@ -1742,7 +1768,7 @@ async function repositoryDetection(message,sender){
     listing=launcher?await expandGitHubCatalogue(message.repository,snapshot,directory):{sha:snapshot.snapshotRef,entries:catalogueEntries(snapshot),warnings:snapshot.warnings,truncated:snapshot.warnings.some(warning=>/incomplete|limited|limit reached/i.test(warning))};
   }
   const projects=KiCadGitHub.detectedProjects(listing.entries),fabricationCount=Math.min(1000,countRepositoryFabrication(listing.entries));
-  const requestedFile=launcher&&openingDefault&&KiCadProjectLaunch.viewableFile(message.current)&&listing.entries.some(entry=>entry.type==='blob'&&entry.mode!=='120000'&&entry.path===message.current)?message.current:null;
+  const requestedFile=launcher&&!folderOnly&&KiCadProjectLaunch.viewableFile(message.current)&&listing.entries.some(entry=>entry.type==='blob'&&entry.mode!=='120000'&&entry.path===message.current)?message.current:null;
   return {repository:message.repository,ref,sha:listing.sha,projects,fabricationCount,folders:catalogueFolders(listing.entries,directory),...(directory?{directory}:{}),...(requestedFile?{requestedFile}:{}),
     truncated:Boolean(listing.truncated||listing.hasMore),warnings:[...new Set(listing.warnings||[])]};
 }
@@ -1779,6 +1805,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     await globalThis.KiCadManagedPolicy?.authorize(message);
     if(message.type==='native-kicad-open')return nativeKiCad().open(message,sender);
     if(message.type==='repository-detect')return repositoryDetection(message,sender);
+    if(message.type==='review-refs-list'||message.type==='review-refs-resolve'){
+      if(!viewerSender(sender))throw Error('Review discovery requires an owned viewer.');
+      const page=new URL(sender.url),provider=page.searchParams.get('provider')||'github';
+      const expectedHost=provider==='gitlab'?(page.searchParams.get('host')||'https://gitlab.com'):'https://github.com';
+      if((message.provider||'github')!==provider||(message.host||(provider==='gitlab'?'https://gitlab.com':'https://github.com'))!==expectedHost||
+        !viewerRepositoryAllowed(page,message.repository)&&!sameRepositoryName(page.searchParams.get('reviewRepository'),message.repository))throw Error('Review discovery must match the displayed repository and server.');
+    }
     if(message.type==='revision-pulls'){
       if(!viewerSender(sender)||message.provider&&message.provider!=='github')throw Error('PR discovery requires an owned GitHub viewer.');
       const page=new URL(sender.url);
@@ -1838,8 +1871,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
      const validRepo=provider==='gitlab'?globalThis.KiCadGitLabProvider?.forHost(host)?.validRepository(repository):validRepository(repository);
      if(!validRepo)throw Error('Invalid repository for website session connection.');
      const viewerUrl=new URL(sender.url);
-     const expectedRepo=launcherSender(sender)?KiCadProjectLaunch.context(viewerUrl.searchParams.get('source')||'',{allowUnresolved:true})?.repository:viewerUrl.searchParams.get('repository');
-     const expectedProvider=launcherSender(sender)?(KiCadProjectLaunch.context(viewerUrl.searchParams.get('source')||'',{allowUnresolved:true})?.provider||'github'):(viewerUrl.searchParams.get('provider')||'github');
+     const expectedRepo=launcherSender(sender)?KiCadProjectLaunch.context(viewerUrl.searchParams.get('source')||'',{ref:viewerUrl.searchParams.get('ref'),allowUnresolved:true})?.repository:viewerUrl.searchParams.get('repository');
+     const expectedProvider=launcherSender(sender)?(KiCadProjectLaunch.context(viewerUrl.searchParams.get('source')||'',{ref:viewerUrl.searchParams.get('ref'),allowUnresolved:true})?.provider||'github'):(viewerUrl.searchParams.get('provider')||'github');
      const repoMatches=launcherSender(sender)?sameRepositoryName(expectedRepo,repository):viewerRepositoryAllowed(viewerUrl,repository);
      if(!repoMatches||expectedProvider!==provider)throw Error('Repository session request does not match this viewer.');
      const matchTab=tab=>{
@@ -2083,6 +2116,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       case "project-inventory":
         if(!viewerSender(sender)&&!pdfSender(sender)&&!analysisSender(sender)&&!fabricationSender(sender)&&!bomSender(sender))throw new Error('Only extension viewers can inspect project files.');return projectInventory(message.repository,message.ref,message.file,undefined,message.analysisOnly===true);
+      case 'review-refs-list':
+      case 'review-refs-resolve':
+        if(!viewerSender(sender))throw Error('Only extension viewers can browse pull requests.');
+        return message.type==='review-refs-list'?KiCadReviewRefs.list(message,{githubSessionRead}):KiCadReviewRefs.resolve(message,{githubFiles});
       case 'repository-branches':
         if(!viewerSender(sender))throw Error('Only extension viewers can browse repository branches.');return repositoryBranches(message.repository,message.ref);
       case 'repository-tree':

@@ -4,6 +4,9 @@
  const params=new URLSearchParams(globalThis.KiCadVSCodeContext?.search??location.search),repository=params.get('repository'),rootFile=params.get('file');const provider=params.get('provider')||'github',providerContext=provider==='gitlab'?{provider,host:params.get('host')||'https://gitlab.com'}:{};const initialRef=params.get('ref')||params.get('head');let ref=initialRef,active=rootFile,inventory=[],settings=null,source='',tab='overview',canvas=null,epoch=0,disposed=false,totalGerberBytes=0,measure=false,start=null,end=null;
  const namedBranch=globalThis.KiCadProjectLaunch?.branchName(params.get('historyBranch')||initialRef)||'';
  const pullNumber=params.get('pullNumber'),pullRepository=params.get('pullRepository'),reviewContext=pullNumber?{headRepository:repository,pullNumber,pullRepository,...(params.get('base')?{base:params.get('base')}:{})}:{};
+ if(params.get('reviewNumber')&&params.get('reviewRepository')){
+  reviewContext.reviewNumber=params.get('reviewNumber');reviewContext.reviewRepository=params.get('reviewRepository');
+ }
  const comparisonWarning=pullNumber&&!params.get('base')?'PR head loaded; merge-base comparison unavailable. ':'';
  const $=id=>document.getElementById(id),node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;},layers=new Map(),colors=['#e67c6b','#6199ef','#e4c066','#78cbb0','#d599de','#b4cf78'];
  const drawing=path=>/\.(kicad_(sch|pcb)|sch|brd|schdoc|dsn|edf|pcbdoc|alg|mcm)$/i.test(path),gerber=path=>KiCadGerberRenderer.isFabricationPath(path);
@@ -36,6 +39,7 @@
   const retry=button(inventoryFailure?'Retry project':'Retry file',()=>retryLoad());
   retry.className='project-recovery-primary';
   actions.append(retry);
+  if(!local&&globalThis.chrome?.runtime?.openOptionsPage)actions.append(button('Sign in via Settings',()=>chrome.runtime.openOptionsPage()));
   const link=(label,href)=>{
    const anchor=node('a',label);
    anchor.href=href;anchor.target='_blank';anchor.rel='noopener noreferrer';

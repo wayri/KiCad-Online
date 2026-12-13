@@ -9,6 +9,8 @@
     file: params.get("file"), oldFile: params.get("oldFile") || params.get("file"),
     head: params.get("head") || params.get("ref"), base: params.get("base"), status: params.get("status") || "modified", pullNumber: Number(params.get("pullNumber")) || null, pullRepository: params.get("pullRepository") || params.get("repository")
   };
+  const reviewNumber=Number(params.get('reviewNumber')),reviewRepository=params.get('reviewRepository');
+  const hostedReview=!globalThis.KiCadLocalRuntime&&!globalThis.KiCadVSCodeContext&&!globalThis.KiCadAndroidRuntime;
   const namedBranch=globalThis.KiCadProjectLaunch?.branchName(params.get('historyBranch')||request.head)||'';
   const provider=params.get('provider')||'github',providerContext=provider==='gitlab'?{provider,host:params.get('host')||'https://gitlab.com'}:{};if(!['github','gitlab'].includes(provider))throw new Error('Unsupported Git host.');request.provider=provider;request.host=providerContext.host;
   const send=message=>runtimeSend({...message,...providerContext}).then(reply=>{if(reply?.accessIssue)globalThis.KiCadStartupHealth?.showAccessIssue(reply.accessIssue);return reply;});
@@ -60,12 +62,15 @@
       }catch(err){text.textContent='! '+(err?.message||String(err))+' ';connectSession.disabled=false;}
     });
     again.addEventListener('click',()=>{row.hidden=true;retry();});row.append(text,stop,connectSession,again);
+    const login=element('button','Sign in via Settings');
+    login.type='button';login.hidden=true;login.addEventListener('click',()=>chrome.runtime.openOptionsPage());row.append(login);
     let cancelled=false,rejectStop;const ids=new Set(),stopped=new Promise((resolve,reject)=>{rejectStop=reject;});
     const state={stop(message='Loading stopped.'){
       if(cancelled)return;cancelled=true;clearTimeout(timer);
       for(const loadId of ids)send({type:'load-cancel',loadId}).catch(()=>{});
       text.textContent=message+' ';stop.hidden=true;
       connectSession.hidden=!/website session|Keep this repository open|signed-in tab|Open the matching repository/i.test(message);
+      login.hidden=!hostedReview||!globalThis.chrome?.runtime?.openOptionsPage||!(/private|401|403|404|sign.in|access|permission|credential|auth|token|session|not found/i.test(message));
       connectSession.disabled=false;
       again.hidden=false;rejectStop(Error(message));
     }};
@@ -473,7 +478,7 @@
     trigger?.setAttribute('aria-pressed',String(open));
     trigger?.classList.toggle('active',open);
   }
-  function mountPicker(){if(pickerMounted||!isDrawing(request.file)||!globalThis.KiCadRevisionPicker)return;pickerMounted=true;revisionPicker=globalThis.KiCadRevisionPicker.mount({holder:$('projectTools'),workspaceHolder:$('historyWorkspace'),preloadHistory:true,trackBranchTip:true,branch:namedBranch,graphTrigger:()=>tabs.get('history'),onOpenGraph:()=>setHistoryOpen(true),onCloseGraph:()=>setHistoryOpen(false),request:{...request,pullNumber:undefined},openRevision:source=>location.assign(chrome.runtime.getURL('project-launcher.html')+'?'+new URLSearchParams({source})),getCurrentRef:()=>views.get('head')?.ref||request.head,send:message=>send(message),navigateComparison:query=>location.assign(`${chrome.runtime.getURL('browser-viewer.html')}?${query}`),navigate:query=>location.assign(`${chrome.runtime.getURL('browser-viewer.html')}?${query}`)});}
+  function mountPicker(){if(pickerMounted||!isDrawing(request.file)||!globalThis.KiCadRevisionPicker)return;pickerMounted=true;revisionPicker=globalThis.KiCadRevisionPicker.mount({reviewRefs:hostedReview,reviewRepository,holder:$('projectTools'),workspaceHolder:$('historyWorkspace'),preloadHistory:true,trackBranchTip:true,branch:namedBranch,graphTrigger:()=>tabs.get('history'),onOpenGraph:()=>setHistoryOpen(true),onCloseGraph:()=>setHistoryOpen(false),request:{...request,pullNumber:undefined},openRevision:source=>location.assign(chrome.runtime.getURL('project-launcher.html')+'?'+new URLSearchParams({source})),getCurrentRef:()=>views.get('head')?.ref||request.head,send:message=>send(message),navigateComparison:query=>location.assign(`${chrome.runtime.getURL('browser-viewer.html')}?${query}`),navigate:query=>location.assign(`${chrome.runtime.getURL('browser-viewer.html')}?${query}`)});}
   function projectWorkspace(){
     if(!$('projectWorkspace').children.length){const frame=element('iframe');frame.title='Project settings and constraints';frame.src=chrome.runtime.getURL('project-viewer.html')+'?'+new URLSearchParams({repository:request.headRepository,ref:request.head,file:entryFile,projectOnly:'1',...providerContext});$('projectWorkspace').append(frame);frames.set('project',frame);frame.addEventListener('load',()=>{if(workspaceTheme)postToFrame(frame,{type:'kicad-review:command',command:'set-theme',...workspaceTheme});});}
     markWorkspace('project');$('changesPanel').hidden=true;
@@ -558,6 +563,14 @@
     globalThis.KiCadProjectLaunch?.mountBranchPicker($('workspaceBranchHost'),{
       current:namedBranch,defaultBranch:params.get('defaultBranch')==='1',ref:request.head,load:()=>branchRequest('revision-branches',request.head),
       resolve:name=>branchRequest('revision-resolve',name),
+      onCompare:async(name,sha)=>{
+        const file=activeWorkspaceFile()||entryFile,base=views.get('head')?.ref||request.head;
+        if(!isDrawing(file))throw Error('Open a drawing before comparing branches.');
+        if(base===sha)throw Error('Both branches point to the same commit.');
+        const query=globalThis.KiCadRevisionPicker.comparisonQuery({...request,repository:request.headRepository,file,oldFile:file,pullNumber:null},base,sha);
+        query.set('historyBranch',name);query.set('comparisonView','diff');
+        location.assign(chrome.runtime.getURL('browser-viewer.html')+'?'+query);
+      },
       navigate(name,sha){
         const common={repository:request.headRepository,ref:sha,head:sha,historyBranch:name,...providerContext};
         if(params.get('projectShell')==='1'&&parent!==globalThis){
@@ -675,7 +688,7 @@
    }
    if(!['schematic','layout','3d'].includes(mode))return;globalThis.KiCadDetachedView?.chooser({mode,current:request.file,unavailable:Boolean(globalThis.KiCadVSCodeContext||globalThis.KiCadLocalRuntime&&!globalThis.KiCadLocalWorkspace?.openDetached||globalThis.KiCadAndroidRuntime),getEntries:async()=>(await inventory()).files,buildURL:file=>KiCadDetachedView.url({base:location.href,mode,file,repository:request.headRepository,ref:request.head,provider,host:providerContext.host,session:viewSession,allowLocal:Boolean(globalThis.KiCadLocalRuntime&&globalThis.KiCadLocalWorkspace?.openDetached)}),onError:message=>status(message,true)});});
   function status(message, error = false) {
-    if(request.pullNumber&&!request.base)message="PR head loaded; merge-base comparison unavailable. "+message;
+    if(request.pullNumber&&!request.base&&!reviewNumber)message="PR head loaded; merge-base comparison unavailable. "+message;
     $("status").textContent = message; $("status").classList.toggle("error", error);
     $("status").hidden=Boolean(pairedFile)&&!error;
     $("projectTools").title=pairedFile&&!error?message:"";
@@ -1215,6 +1228,8 @@
     if(isDrawing(request.file))showProject("head", request.status === "removed" ? "" : request.headRepository, request.head, request.file);
     status(params.get('comparisonReturn')==='head'?'Could not verify the branch tip. Showing the newer revision from the comparison.':'');workspaceTabs();pairTools();if(!isDrawing(entryFile))projectWorkspace();
     mountPicker();
+    if(hostedReview&&Number.isSafeInteger(reviewNumber)&&reviewNumber>0&&data.validRepository(reviewRepository,provider)&&!request.base)
+      void revisionPicker?.openGraph?.(reviewNumber);
     if(request.base&&!globalThis.KiCadVSCodeContext&&!globalThis.KiCadAndroidRuntime){
       const unified=projectControl("Unified compare",()=>{
         const query=new URLSearchParams({repository:request.repository,headRepository:request.headRepository,provider,host:providerContext.host||'https://github.com',head:request.head,file:request.file,...(request.base?{base:request.base,auto:'1'}:{}),...(request.oldFile?{oldFile:request.oldFile}:{})});

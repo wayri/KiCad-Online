@@ -1,11 +1,11 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 global.KiCadGitHub=require('../parsing.js');const launch=require('../project-launch.js');
 async function ui(response,search='?source=https%3A%2F%2Fgithub.com%2Fowner%2Frepo&ref=HEAD'){
- const nodes=new Map(),requests=[],replaced=[],events=new Map(),stages=[],warnings=[],diagnostics=[];let hidden=0;
+ const settings=[],nodes=new Map(),requests=[],replaced=[],events=new Map(),stages=[],warnings=[],diagnostics=[];let hidden=0;
  const node=()=>({textContent:'',hidden:false,className:'',children:[],setAttribute(name,value){this[name]=value;},replaceChildren(){this.children=[];},append(n){this.children.push(n);},addEventListener(type,fn){this[type]=fn;}});
  const document={getElementById:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);},createElement:node};
- vm.runInNewContext(fs.readFileSync(require.resolve('../project-launcher.js'),'utf8'),{document,console:{warn:(...args)=>warnings.push(args.join(' ')),debug:(...args)=>diagnostics.push(args.join(' '))},addEventListener:(name,fn)=>events.set(name,fn),KiCadLoading:{indicator:(host,options)=>{assert.equal(options.fullscreen,true);return{show:stage=>stages.push(stage),hide:()=>hidden++,dispose(){}};}},location:{search,replace:url=>replaced.push(url)},URLSearchParams,KiCadProjectLaunch:launch,chrome:{runtime:{getURL:p=>'moz-extension://test/'+p,sendMessage:async m=>{requests.push(m);return response;}}}});
- await new Promise(setImmediate);return{nodes,requests,replaced,stages,hidden,events,warnings,diagnostics};
+ vm.runInNewContext(fs.readFileSync(require.resolve('../project-launcher.js'),'utf8'),{document,console:{warn:(...args)=>warnings.push(args.join(' ')),debug:(...args)=>diagnostics.push(args.join(' '))},addEventListener:(name,fn)=>events.set(name,fn),KiCadLoading:{indicator:(host,options)=>{assert.equal(options.fullscreen,true);return{show:stage=>stages.push(stage),hide:()=>hidden++,dispose(){}};}},location:{search,replace:url=>replaced.push(url)},URLSearchParams,KiCadProjectLaunch:launch,chrome:{runtime:{openOptionsPage:()=>settings.push(true),getURL:p=>'moz-extension://test/'+p,sendMessage:async m=>{requests.push(m);return response;}}}});
+ await new Promise(setImmediate);return{nodes,requests,replaced,stages,hidden,events,warnings,diagnostics,settings};
 }
 test('single detected project replaces launcher with pinned standalone viewer',async()=>{
  const view=await ui({ok:true,result:{sha:'a'.repeat(40),projects:['design/board.kicad_pro']}});
@@ -21,6 +21,24 @@ test('default launch opens an existing requested drawing with the actual branch 
  const missing=await ui({ok:true,result:{sha:'a'.repeat(40),ref:'production/hardware',projects:['nested/board.kicad_pro']}},'?'+input);
  assert.equal(missing.replaced.length,0);assert.match(missing.nodes.get('launchStatus').textContent,/not found on the default branch/);
  assert.equal(new URL(missing.nodes.get('launchProjects').children[0].href).searchParams.get('historyBranch'),'production/hardware');
+});
+test('toolbar drawing opens at the discovered branch commit without switching to the default branch',async()=>{
+ for(const repo of ['https://github.com/owner/repo','https://gitlab.com/group/team/repo/-']){
+  const file='hw/board.kicad_pcb',ref='feature/design',source=repo+'/tree/'+ref,input=new URLSearchParams({source,ref,current:file});
+  const view=await ui({ok:true,result:{sha:'b'.repeat(40),ref,requestedFile:file,projects:['hw/board.kicad_pro']}},'?'+input);
+  assert.equal(view.requests[0].current,file);assert.equal(view.requests[0].ref,ref);
+  const url=new URL(view.replaced[0]);assert.equal(url.searchParams.get('historyBranch'),ref);assert.equal(url.searchParams.get('file'),file);assert.equal(url.searchParams.get('head'),'b'.repeat(40));
+ }
+});
+test('verified PR and MR launches pass review identity and pinned head to the changed drawing picker',async()=>{
+ for(const lab of [false,true]){
+  const repository=lab?'group/sub/repo':'owner/repo',headRepository=lab?'fork/team/repo':'fork/repo',source=lab?'https://gitlab.com/'+repository+'/-/merge_requests/6':'https://github.com/'+repository+'/pull/6';
+  const result={sha:'a'.repeat(40),reviewNumber:6,headRepository,...(!lab?{pullNumber:6,pullRepository:repository}:{}),projects:['board.kicad_sch','board.kicad_pcb']};
+  const view=await ui({ok:true,result},'?'+new URLSearchParams({source}));
+  assert.equal(view.requests[0].repository,repository);assert.equal(view.requests[0].ref,null);
+  const url=new URL(view.replaced[0]);assert.equal(url.searchParams.get('reviewNumber'),'6');assert.equal(url.searchParams.get('reviewRepository'),repository);
+  assert.equal(url.searchParams.get(lab?'repository':'headRepository'),headRepository);assert.equal(url.searchParams.get('head'),result.sha);
+ }
 });
 test('KERO website discovery keeps fallback diagnostics out of extension warnings',async()=>{
  const fallback='Read through the GitHub website. Saved file sizes and API history are unavailable.';
@@ -54,9 +72,10 @@ test('partial empty inventory is distinct from no project and offers a cache-ref
  const view=await ui({ok:true,result:{sha:'a'.repeat(40),projects:[],truncated:true,warnings:['Organization policy blocked an ancillary directory.']}});assert.equal(view.nodes.get('launchTitle').textContent,'Project discovery incomplete');assert.equal(view.nodes.get('launchRetry').hidden,false);assert.match(view.nodes.get('launchDetails').textContent,/Partial listing/);assert.doesNotMatch(view.nodes.get('launchDetails').textContent,/Organization policy/);assert.deepEqual(view.warnings,[]);assert.match(view.diagnostics[0],/Organization policy/);assert.equal(view.requests[0].refresh,false);await view.nodes.get('launchRetry').click();assert.equal(view.requests[1].refresh,true);
 });
 
-test('denied website reads offer local rendering without requesting account authorization',async()=>{
+test('denied website reads offer optional account settings and local rendering',async()=>{
  const view=await ui({ok:false,error:'Website access unavailable'});
  const children=view.nodes.get('launchDetails').children;
+ assert.equal(view.settings.length,0);children.find(n=>n.textContent==='Sign in via Settings').onclick();assert.equal(view.settings.length,1);
  assert.match(children.find(n=>n.className==='launch-access-help').textContent,/does not require GitHub\/GitLab app authorization/);
  assert.match(children.find(n=>n.className==='launch-access-help').textContent,/organization permits downloads/);
  assert.equal(children.find(n=>n.className==='launch-local-alternative').href,'moz-extension://test/local-viewer.html');
