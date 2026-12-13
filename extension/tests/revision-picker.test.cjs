@@ -258,3 +258,19 @@ test('design history uses ECAD actions and keeps the baseline and review commit 
   h.picker.dispose();
  }
 });
+
+test('direct review keeps the timeline out of the loading state and restores it on Back',async t=>{
+ const previous=globalThis.KiCadHistoryTimeline;
+ globalThis.KiCadHistoryTimeline={mount(){return{update(){},dispose(){}};}};
+ t.after(()=>{globalThis.KiCadHistoryTimeline=previous;});
+ const calls=[];
+ const h=harness(async m=>{calls.push(m.type);return {ok:false,error:'Network timeout'};},{reviewRefs:true});
+ await h.picker.openGraph(12);
+ const body=h.nodes.find(n=>n.className==='history-workspace-body');
+ assert.deepEqual(calls,['review-refs-resolve']);
+ assert.equal(body.hidden,true);
+ assert.ok(h.nodes.some(n=>n['aria-label']==='Try again'));
+ h.nodes.find(n=>n.textContent==='Back to history').listeners.click();
+ assert.equal(body.hidden,false);
+ h.picker.dispose();
+});

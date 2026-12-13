@@ -80,7 +80,7 @@
     const status=make('p');status.setAttribute('role','status');panel.append(status);options.holder.append(detail);
     const tell=text=>{
       status.textContent=text;
-      if(options.reviewRefs&&root.chrome?.runtime?.openOptionsPage&&/401|403|404|private|sign.in|credential|access|token|permission|session/i.test(text)){
+      if(options.reviewRefs&&root.chrome?.runtime?.openOptionsPage&&root.KiCadProjectLaunch?.accessDenied?.(text)){
         const login=make('button','Sign in via Settings');login.type='button';
         login.addEventListener('click',()=>root.chrome.runtime.openOptionsPage());status.append(login);
       }
@@ -301,8 +301,23 @@
       revisionStatus.append(revisionBadge,tipButton);
       const more=make('div'),done=make('button','Back to history');
       more.className='history-workspace-secondary';more.hidden=true;done.type='button';
-      const showTools=(section,focus)=>{for(const panel of [tools,discovery,advanced])panel.hidden=panel!==section;more.hidden=false;focus?.focus?.();};
-      const hideTools=()=>{more.hidden=true;searchHolder.firstChild?.focus?.();};
+      let historyDeferred=false;
+      const setReviewMode=active=>{
+        dialog.dataset.review=String(active);
+        title.textContent=active?reviewLabel:'History';
+        holder.hidden=status.hidden=revisionStatus.hidden=active;
+        searchGroup.hidden=controlsHolder.hidden=graphBranchSelect.hidden=active;
+        if(quick)quick.hidden=active;
+      };
+      const showTools=(section,focus)=>{
+        setReviewMode(section===discovery&&Boolean(options.reviewRefs));
+        for(const panel of [tools,discovery,advanced])panel.hidden=panel!==section;
+        more.hidden=false;more.scrollTop=0;focus?.focus?.();
+      };
+      const hideTools=()=>{
+        setReviewMode(false);more.hidden=true;searchHolder.firstChild?.focus?.();
+        if(historyDeferred){historyDeferred=false;void prepareHistory();}
+      };
       done.addEventListener('click',hideTools);
       const tools=make('div');tools.className='history-workspace-tools';graphBranchSelect=make('select');graphBranchSelect.setAttribute('aria-label','History branch');header.insertBefore?.(graphBranchSelect,controlsHolder);
       if(!header.insertBefore)header.append(graphBranchSelect);
@@ -364,12 +379,20 @@
           row.select.value=row.input.value;
         }
       }
+      let quick=null;
       async function showReviews(number=null,page=1){
-        showTools(discovery,pullsButton);
         const ticket=++discoveryTicket;
+        const id=number?(gitlab?'!':'#')+number:'';
+        const label=number?'All '+reviewLabel.toLowerCase():'Refresh';
+        pullsButton.textContent=label;
+        if(root.KiCadUIIcons)pullsButton.replaceChildren(root.KiCadUIIcons.icon(number?'back':'refresh'),make('span',label));
+        pullsButton.disabled=!number;
+        showTools(discovery,number?pullsButton:done);
+        title.textContent=reviewLabel+(id?' · '+id:'');
+        lookupStatus.dataset.state='loading';
+        pullList.setAttribute('aria-busy','true');
         lookupStatus.textContent=number?'Finding changed drawings…':'Loading '+reviewLabel.toLowerCase()+'…';
         pullList.replaceChildren();signIn.hidden=true;
-        pullsButton.textContent=number?'All '+reviewLabel.toLowerCase():'Refresh';
         try{
           const reply=await options.send({type:number?'review-refs-resolve':'review-refs-list',
             repository:reviewRepository,ref:displayedRef(),file:request.file,...(number?{number}:{page})});
@@ -391,9 +414,9 @@
           }
           if(result.number!==number)throw Error('Unexpected review number.');
           const files=result.files.filter(f=>data.validPath(f.file)&&data.validPath(f.oldFile||f.file)&&['modified','added','removed','renamed','changed'].includes(f.status));
-          lookupStatus.textContent=[(gitlab?'!':'#')+number+' · '+result.title,
-            files.length?files.length+' changed drawing'+(files.length===1?'':'s'):'No supported drawings in the returned changes.',
-            ...(result.warnings||[])].join('  ');
+          lookupStatus.replaceChildren(make('strong',result.title),make('span',
+            files.length?files.length+' changed drawing'+(files.length===1?'':'s'):'No supported drawings in the returned changes.'));
+          for(const warning of result.warnings||[])lookupStatus.append(make('span',warning));
           for(const f of files){
             const query=reviewQuery(request,result,f);
             const button=iconButton(f.file,'design-delta',()=>{if(!disposed&&ticket===discoveryTicket)(options.navigateComparison||options.navigate)(query);});
@@ -402,13 +425,22 @@
           }
         }catch(error){
           if(disposed||ticket!==discoveryTicket)return;
-          lookupStatus.textContent=error.message;signIn.hidden=!root.chrome?.runtime?.openOptionsPage;
+          lookupStatus.dataset.state='error';
+          const retry=iconButton('Try again','refresh',()=>showReviews(number,page));
+          pullList.append(retry);
+          lookupStatus.textContent=error.message;signIn.hidden=!root.chrome?.runtime?.openOptionsPage||!root.KiCadProjectLaunch?.accessDenied?.(error.message);
+        }finally{
+          if(ticket===discoveryTicket){
+            if(lookupStatus.dataset.state==='loading')lookupStatus.dataset.state='ready';
+            pullList.setAttribute('aria-busy','false');pullsButton.disabled=false;
+          }
         }
       }
       if(options.reviewRefs){
+        if(root.KiCadUIIcons)done.replaceChildren(root.KiCadUIIcons.icon('history'),make('span','Back to history'));
         discovery.setAttribute('aria-label',reviewLabel);pullsButton.hidden=false;
         discovery.append(signIn);
-        const quick=make('div');quick.className='history-review-tools';
+        quick=make('div');quick.className='history-review-tools';
         quick.append(iconButton('Compare branches','design-delta',showCompare),iconButton(reviewLabel,'review-request',()=>showReviews()));
         header.insertBefore?.(quick,searchGroup);
       }
@@ -438,7 +470,7 @@
       const closeGraph=({restoreFocus=true}={})=>{
         if(disposed||(embedded?dialog.hidden:!dialog.open))return;
         if(embedded)dialog.hidden=true;else dialog.close();
-        epoch++;busy(false);timeline?.closeMenu?.();hideGuide();more.hidden=true;options.onCloseGraph?.();
+        epoch++;busy(false);timeline?.closeMenu?.();hideGuide();setReviewMode(false);more.hidden=true;options.onCloseGraph?.();
         if(restoreFocus)(options.graphTrigger?.()||summary).focus?.();
       };
       graphDismiss=closeGraph;exit.addEventListener('click',()=>closeGraph());
@@ -457,7 +489,11 @@
         if(embedded){dialog.hidden=false;options.onOpenGraph?.();exit.focus?.();}
         else if(!dialog.open)dialog.showModal();
         busy(false);
-        if(options.reviewRefs&&Number.isSafeInteger(reviewNumber)&&reviewNumber>0)void showReviews(reviewNumber);
+        if(options.reviewRefs&&Number.isSafeInteger(reviewNumber)&&reviewNumber>0){
+          historyDeferred=true;
+          return showReviews(reviewNumber);
+        }
+        historyDeferred=false;
         return prepareHistory();
       };
       summary.addEventListener('click',event=>{event.preventDefault();openGraph();});

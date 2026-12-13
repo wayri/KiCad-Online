@@ -30,7 +30,7 @@
     else if(/^\/members\/all\/[1-9][0-9]{0,11}$/.test(endpoint))allowed=[];
     else if(endpoint==='/members/all')allowed=['query','per_page','page'];
     else if(/^\/merge_requests\/[1-9][0-9]{0,8}$/.test(endpoint))allowed=[];
-    else if(endpoint==='/issues')allowed=['state','scope','order_by','sort','per_page','page'];
+    else if(endpoint==='/issues'||endpoint==='/merge_requests')allowed=['state','scope','order_by','sort','per_page','page'];
     else if(/^\/issues\/[1-9][0-9]{0,8}$/.test(endpoint))allowed=[];
     else if(/^\/issues\/[1-9][0-9]{0,8}\/discussions$/.test(endpoint))allowed=['per_page','page'];
     else throw Error('GitLab session supports repository, merge-request and issue reads only.');

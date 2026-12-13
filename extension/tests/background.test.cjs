@@ -1572,3 +1572,14 @@ test('snapshot import is dashboard-only and requires policy and exact host permi
  assert.equal(reply.ok,true);assert.equal(readCount,1);
  assert.equal(JSON.stringify(reply).includes(request.driveKey),false);
 });
+
+test('busy website reads retry on the same tab without prompting for credentials',async t=>{
+ let reads=0;
+ withWebsite(t,'owner/busy',{}, {readSession:async()=>++reads===1?
+  {ok:false,code:'SESSION_BUSY',error:'Repository read budget is busy.'}:
+  {ok:true,result:{sha:sha('a'),items:[]}}});
+ const result=await message({type:'revision-resolve',repository:'owner/busy',ref:'main',file:'board.kicad_pcb'});
+ assert.equal(result.ok,true,result.error);
+ assert.equal(result.result.sha,sha('a'));
+ assert.equal(reads,2);
+});

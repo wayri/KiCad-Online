@@ -157,7 +157,16 @@ async function sessionLoadMessage(tabId,message,signal){
  checkLoad(signal);const requestId='load-'+crypto.randomUUID().replaceAll('-','');
  const abort=()=>{chrome.tabs.sendMessage(tabId,{type:'repository-session-cancel',requestId},{frameId:0}).catch(()=>{});};
  signal?.addEventListener('abort',abort,{once:true});
- try{const result=await chrome.tabs.sendMessage(tabId,{...message,...(signal?{requestId}:{})},{frameId:0});return await (globalThis.KiCadChunkedReplies||(typeof require==='function'?require('./chunked-replies.js'):null)).decode(result,async request=>{const reply=await chrome.tabs.sendMessage(tabId,{...request,action:request.type,type:'repository-session-chunk'},{frameId:0});if(!reply?.ok)throw Error(reply?.error||'Source transfer unavailable.');return reply.result;},{signal});}
+ try{
+   let result;
+   for(let attempt=0; ;attempt++){
+     checkLoad(signal);
+     result=await chrome.tabs.sendMessage(tabId,{...message,...(signal?{requestId}:{})},{frameId:0});
+     if(result?.code!=='SESSION_BUSY'||attempt>=12)break;
+     await new Promise(resolve=>setTimeout(resolve,Math.min(50*2**attempt,800)));
+     await globalThis.KiCadManagedPolicy?.assertNetwork();
+   }
+   return await (globalThis.KiCadChunkedReplies||(typeof require==='function'?require('./chunked-replies.js'):null)).decode(result,async request=>{const reply=await chrome.tabs.sendMessage(tabId,{...request,action:request.type,type:'repository-session-chunk'},{frameId:0});if(!reply?.ok)throw Error(reply?.error||'Source transfer unavailable.');return reply.result;},{signal});}
  finally{signal?.removeEventListener('abort',abort);}
 }
 async function githubSessionRead(repository,ref,action,path='',limit=8*1024*1024,signal) {
@@ -1492,7 +1501,7 @@ async function gitlabDispatch(message, sender,signal) {
   if (optionsSender(sender)) throw new Error('Options cannot load GitLab projects.');
   switch(message.type) {
     case 'repository-fork-revision': return auth.forkRevision({...message,host});
-    case 'review-refs-list': return KiCadReviewRefs.list({...message,host});
+    case 'review-refs-list': return KiCadReviewRefs.list({...message,host},{gitlab:api});
     case 'review-refs-resolve': return KiCadReviewRefs.resolve({...message,host},{gitlab:api});
     case 'gitlab-merge-request': {
       authorizeHostRead(message,sender);
@@ -1701,16 +1710,25 @@ async function repositoryDetection(message,sender){
       const metadata=await githubSessionRead(revision.repository,revision.ref,'commit');if(!metadata)throw Error('Keep the invoked repository tab open to resolve this commit.');head=metadata.sha;
     }else{
       if(message.ref!=null)throw Error('PR discovery cannot override its head revision.');
+      let metadata;
       if(launcher){
         const {repository,number}=revision;
         // A website session may have repository access even when the review
         // API cannot read the PR. In that case keep the head-only workflow.
-        const review=await KiCadReviewRefs.resolve({provider:'github',repository,number},{githubFiles}).catch(()=>null);
+        const review=await KiCadReviewRefs.resolve({provider:'github',repository,number},{
+          githubFiles,githubSessionRead:async(...args)=>{
+            metadata=await githubSessionRead(...args);
+            return metadata;
+          }
+        }).catch(error=>{
+          if(error.code==='MANAGED_POLICY'||error.name==='AbortError')throw error;
+          return null;
+        });
         if(review)return reviewLaunch(review,repository,number,false);
       }
-      const metadata=await githubSessionRead(revision.repository,'HEAD','pull',String(revision.number));if(!metadata)throw Error('Keep the invoked PR repository tab open.');
+      metadata??=await githubSessionRead(revision.repository,'HEAD','pull',String(revision.number));if(!metadata)throw Error('Keep the invoked PR repository tab open.');
       headRepository=metadata.headRepository;pullNumber=revision.number;
-      const resolved=await githubSessionRead(headRepository,metadata.headRef,'resolve');
+      const resolved=metadata.headSha&&headRepository===revision.repository?{sha:metadata.headSha}:await githubSessionRead(headRepository,metadata.headRef,'resolve');
       if(!resolved)throw Error('Open the PR head repository '+headRepository+' and click the extension there to authorize its website session, then retry this PR.');head=resolved.sha;
       warning=['PR head loaded; merge-base comparison is unavailable from this website metadata.'];
     }
@@ -2119,7 +2137,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'review-refs-list':
       case 'review-refs-resolve':
         if(!viewerSender(sender))throw Error('Only extension viewers can browse pull requests.');
-        return message.type==='review-refs-list'?KiCadReviewRefs.list(message,{githubSessionRead}):KiCadReviewRefs.resolve(message,{githubFiles});
+        return message.type==='review-refs-list'?KiCadReviewRefs.list(message,{githubSessionRead}):KiCadReviewRefs.resolve(message,{githubFiles,githubSessionRead});
       case 'repository-branches':
         if(!viewerSender(sender))throw Error('Only extension viewers can browse repository branches.');return repositoryBranches(message.repository,message.ref);
       case 'repository-tree':

@@ -71,16 +71,20 @@
   }
 
   const decode = result => JSON.parse(new TextDecoder().decode(result.bytes));
-  async function list(message, {githubSessionRead} = {}) {
+  async function list(message, {githubSessionRead, gitlab} = {}) {
     const {page = 1} = message;
     if (!validNumber(page) || page > 100) throw Error('Invalid review page.');
     const context = await scope(message), {repository, lab, endpoint} = context;
     const api = await connection(context);
     const query = lab ? 'state=opened&scope=all&order_by=updated_at&sort=desc' : 'state=open&sort=updated&direction=desc';
     let result;
-    try { result = await api.read(endpoint + '?' + query + '&per_page=25&page=' + page); }
+    const url=endpoint + '?' + query + '&per_page=25&page=' + page;
+    try {
+      if(lab&&gitlab&&!api.authenticated)result=await gitlab.response(url);
+      if(!result)result=await api.read(url);
+    }
     catch (error) {
-      if (lab || !githubSessionRead || api.authenticated || page !== 1 || ![401,403,404,429].includes(error.status)) throw error;
+      if (lab || !githubSessionRead || page !== 1 || ![401,403,404,429].includes(error.status)) throw error;
       const session = await githubSessionRead(repository, 'HEAD', 'pulls');
       if (!session) throw error;
       return {repository, items:session.pulls.map(row => ({...row, sourceBranch:'', targetBranch:'', draft:false})),
@@ -135,10 +139,25 @@
     return {...item, repository, ...result};
   }
 
-  async function resolve(message, {githubFiles, gitlab} = {}) {
+  async function resolve(message, {githubFiles, gitlab, githubSessionRead} = {}) {
     if (!validNumber(message.number)) throw Error('Invalid review number.');
     const context = await scope(message);
-    return context.lab ? gitlabReview(context, message.number, gitlab) : githubReview(context, message.number, githubFiles);
+    if(context.lab)return gitlabReview(context,message.number,gitlab);
+    const {repository}=context, {number}=message;
+    if(githubSessionRead){
+      const session=await githubSessionRead(repository,'HEAD','pull',String(number)).catch(error=>{
+        if(error.code==='MANAGED_POLICY'||error.name==='AbortError')throw error;
+        return null;
+      });
+      if(session?.comparison&&session.headRepository===repository&&session.pullNumber===number){
+        const {base,head,baseTip,paths}=session.comparison;
+        const files=paths.filter(file=>root.KiCadBrowserData.validPath(file)).map(file=>({file,oldFile:file,status:'modified'}));
+        if(files.length)return {repository,headRepository:repository,number,base,head,baseTip,files,
+          title:'Pull request #'+number,sourceBranch:session.headRef,targetBranch:'',url:session.url,
+          warnings:['Showing drawings visible in the GitHub files view.']};
+      }
+    }
+    return githubReview(context,number,githubFiles);
   }
 
   root.KiCadReviewRefs = {list, resolve};

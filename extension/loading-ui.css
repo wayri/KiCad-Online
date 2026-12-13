@@ -21,3 +21,20 @@
 .loading-fullscreen .loading-stop[hidden]{display:none}
 @keyframes kicad-project-loading{from{background-position:100% 0}to{background-position:-100% 0}}
 @media(prefers-reduced-motion:reduce){.loading-fullscreen .loading-bar:indeterminate{animation:none}}
+
+/* Match the surrounding workspace during navigation and previews. */
+body[data-ui-theme] .loading-surface {
+ --load-bg:#181a1d;--load-ink:#eaedf1;--load-muted:#abb5c1;--load-line:#393f47;--load-accent:#79d7c0;
+ background:var(--android-bg,var(--load-bg));color:var(--android-text,var(--load-ink));
+ border-color:var(--load-line);font-size:calc(14px * var(--ui-scale,1))
+}
+body[data-ui-theme=light] .loading-surface{
+ --load-bg:#f4f5f7;--load-ink:#1b222c;--load-muted:#546172;--load-line:#d4dae2;--load-accent:#216e5c
+}
+body[data-ui-theme] .loading-surface :is(p,small){color:var(--load-muted);font-size:.94em}
+body[data-ui-theme] .loading-fullscreen strong{font-size:1.35em}
+body[data-ui-theme] .loading-surface .loading-stop{border-color:var(--load-line);font-size:.94em}
+body[data-ui-theme] .loading-surface .loading-stop:hover{border-color:var(--load-accent)}
+body[data-ui-theme] .loading-bar:indeterminate{background-image:linear-gradient(90deg,transparent,var(--load-accent),transparent)}
+body[data-ui-theme] .loading-bar::-webkit-progress-value{background:var(--load-accent)}
+body[data-ui-theme] .loading-bar::-moz-progress-bar{background:var(--load-accent)}

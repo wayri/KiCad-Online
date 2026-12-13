@@ -39,7 +39,7 @@
   const retry=button(inventoryFailure?'Retry project':'Retry file',()=>retryLoad());
   retry.className='project-recovery-primary';
   actions.append(retry);
-  if(!local&&globalThis.chrome?.runtime?.openOptionsPage)actions.append(button('Sign in via Settings',()=>chrome.runtime.openOptionsPage()));
+  const denied=!local&&globalThis.KiCadProjectLaunch?.accessDenied?.(inventoryFailure?.message||error.message);
   const link=(label,href)=>{
    const anchor=node('a',label);
    anchor.href=href;anchor.target='_blank';anchor.rel='noopener noreferrer';
@@ -56,7 +56,9 @@
   details.append(node('summary','Error details'),node('p',error.accessIssue?.message||error.message));
   if(error.accessIssue?.action)details.append(node('p',error.accessIssue.action));
   if(inventoryFailure&&inventoryFailure.message!==error.message)details.append(node('p',inventoryFailure.accessIssue?.message||inventoryFailure.message));
-  card.replaceChildren(heading,summary,locationLabel,actions,...(help?[help]:[]),details);
+  if(help)details.append(help);
+  if(denied&&globalThis.chrome?.runtime?.openOptionsPage)details.append(button('Sign in via Settings',()=>chrome.runtime.openOptionsPage()));
+  card.replaceChildren(heading,summary,locationLabel,actions,details);
   card.hidden=false;
   document.body.classList.add('project-load-failed');
   status('');

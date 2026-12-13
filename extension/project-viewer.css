@@ -109,3 +109,10 @@ body[data-ui-theme=light] .project-warnings{color:#8c551b}
 #projectRecovery details p{margin:8px 0 0;overflow-wrap:anywhere}
 #projectRecovery summary{cursor:pointer;width:fit-content}
 #inventoryNote button{margin-top:6px}
+
+#projectRecovery details{padding-top:1em;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#projectRecovery details summary{cursor:pointer;color:var(--muted);font-weight:550}
+#projectRecovery details[open] summary{margin-bottom:.8em}
+#projectRecovery .project-recovery-primary{background:var(--accent);color:var(--panel);font-weight:600}
+#projectRecovery .project-recovery-primary:hover{filter:brightness(1.08)}
+@media(max-width:480px){.project-recovery-actions>*{width:100%;justify-content:center}}

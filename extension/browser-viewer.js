@@ -46,10 +46,12 @@
   const refreshCommentsCommand={type:'kicad-review:command',command:'refresh-comments'};
   let workspaceSelection=null;
   const outerLoads=new Map(),loadRows=new Map();
+  let recoveryTray;
   function loadOperation(key,label,work,retry){
     const previous=outerLoads.get(key);if(previous)previous.stop('Loading replaced.');
-    let row=loadRows.get(key);if(!row){row=element('span');row.className='outer-load-controls';row.setAttribute('role','status');row.setAttribute('aria-live','polite');row.setAttribute('style','order:-1;flex:0 0 auto');loadRows.set(key,row);$('projectTools').append(row);}row.replaceChildren();row.hidden=false;
-    const text=element('span',label+'… '),stop=element('button','Stop loading'),connectSession=element('button','Open & connect repo tab'),again=element('button','Retry');
+    let row=loadRows.get(key);if(!row){row=element('span');row.className='outer-load-controls';row.setAttribute('role','status');row.setAttribute('aria-live','polite');row.setAttribute('style','order:-1;flex:0 0 auto');loadRows.set(key,row);$('projectTools').append(row);}if(recoveryTray&&row.parentNode===recoveryTray)$('projectTools').append(row);
+    row.replaceChildren();row.hidden=false;
+    const text=element('span',label+'… '),stop=element('button','Stop loading'),connectSession=element('button','Reconnect repository'),again=element('button','Retry');
     stop.type=connectSession.type=again.type='button';stop.id='outerLoadStop-'+key;connectSession.id='outerLoadConnect-'+key;again.id='outerLoadRetry-'+key;connectSession.hidden=again.hidden=true;
     connectSession.addEventListener('click',async()=>{
       connectSession.disabled=true;
@@ -59,7 +61,7 @@
         const res=await runtimeSend({type:'connect-repository-session',provider,host:targetOrigin,repository:request.headRepository||request.repository,openTab:true});
         if(!res?.ok)throw Error(res?.error||'Could not connect repository session.');
         row.hidden=true;retry();
-      }catch(err){text.textContent='! '+(err?.message||String(err))+' ';connectSession.disabled=false;}
+      }catch(err){text.textContent=err?.message||String(err);connectSession.disabled=false;}
     });
     again.addEventListener('click',()=>{row.hidden=true;retry();});row.append(text,stop,connectSession,again);
     const login=element('button','Sign in via Settings');
@@ -68,9 +70,16 @@
     const state={stop(message='Loading stopped.'){
       if(cancelled)return;cancelled=true;clearTimeout(timer);
       for(const loadId of ids)send({type:'load-cancel',loadId}).catch(()=>{});
-      text.textContent=message+' ';stop.hidden=true;
+      text.textContent=message;stop.hidden=true;
+      if(!recoveryTray){
+        recoveryTray=element('div');recoveryTray.className='workspace-recovery-tray';
+        (document.body||$('projectTools')).append(recoveryTray);
+      }
+      const dismiss=element('button','Dismiss');dismiss.type='button';
+      dismiss.addEventListener('click',()=>{row.hidden=true;});
+      row.append(dismiss);recoveryTray.append(row);
       connectSession.hidden=!/website session|Keep this repository open|signed-in tab|Open the matching repository/i.test(message);
-      login.hidden=!hostedReview||!globalThis.chrome?.runtime?.openOptionsPage||!(/private|401|403|404|sign.in|access|permission|credential|auth|token|session|not found/i.test(message));
+      login.hidden=!hostedReview||!globalThis.chrome?.runtime?.openOptionsPage||!globalThis.KiCadProjectLaunch?.accessDenied?.(message);
       connectSession.disabled=false;
       again.hidden=false;rejectStop(Error(message));
     }};
@@ -478,7 +487,7 @@
     trigger?.setAttribute('aria-pressed',String(open));
     trigger?.classList.toggle('active',open);
   }
-  function mountPicker(){if(pickerMounted||!isDrawing(request.file)||!globalThis.KiCadRevisionPicker)return;pickerMounted=true;revisionPicker=globalThis.KiCadRevisionPicker.mount({reviewRefs:hostedReview,reviewRepository,holder:$('projectTools'),workspaceHolder:$('historyWorkspace'),preloadHistory:true,trackBranchTip:true,branch:namedBranch,graphTrigger:()=>tabs.get('history'),onOpenGraph:()=>setHistoryOpen(true),onCloseGraph:()=>setHistoryOpen(false),request:{...request,pullNumber:undefined},openRevision:source=>location.assign(chrome.runtime.getURL('project-launcher.html')+'?'+new URLSearchParams({source})),getCurrentRef:()=>views.get('head')?.ref||request.head,send:message=>send(message),navigateComparison:query=>location.assign(`${chrome.runtime.getURL('browser-viewer.html')}?${query}`),navigate:query=>location.assign(`${chrome.runtime.getURL('browser-viewer.html')}?${query}`)});}
+  function mountPicker(){if(pickerMounted||!isDrawing(request.file)||!globalThis.KiCadRevisionPicker)return;pickerMounted=true;revisionPicker=globalThis.KiCadRevisionPicker.mount({reviewRefs:hostedReview,reviewRepository,holder:$('projectTools'),workspaceHolder:$('historyWorkspace'),preloadHistory:!(hostedReview&&Number.isSafeInteger(reviewNumber)&&reviewNumber>0&&!request.base),trackBranchTip:true,branch:namedBranch,graphTrigger:()=>tabs.get('history'),onOpenGraph:()=>setHistoryOpen(true),onCloseGraph:()=>setHistoryOpen(false),request:{...request,pullNumber:undefined},openRevision:source=>location.assign(chrome.runtime.getURL('project-launcher.html')+'?'+new URLSearchParams({source})),getCurrentRef:()=>views.get('head')?.ref||request.head,send:message=>send(message),navigateComparison:query=>location.assign(`${chrome.runtime.getURL('browser-viewer.html')}?${query}`),navigate:query=>location.assign(`${chrome.runtime.getURL('browser-viewer.html')}?${query}`)});}
   function projectWorkspace(){
     if(!$('projectWorkspace').children.length){const frame=element('iframe');frame.title='Project settings and constraints';frame.src=chrome.runtime.getURL('project-viewer.html')+'?'+new URLSearchParams({repository:request.headRepository,ref:request.head,file:entryFile,projectOnly:'1',...providerContext});$('projectWorkspace').append(frame);frames.set('project',frame);frame.addEventListener('load',()=>{if(workspaceTheme)postToFrame(frame,{type:'kicad-review:command',command:'set-theme',...workspaceTheme});});}
     markWorkspace('project');$('changesPanel').hidden=true;

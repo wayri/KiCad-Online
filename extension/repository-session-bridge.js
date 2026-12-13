@@ -39,11 +39,10 @@
   if(message.type==='repository-session-cancel'){if(typeof message.requestId!=='string')return false;loads.get(message.requestId)?.abort();reply({ok:true});return false;}
   if(message.type==='projectLaunchContext'){
    const parse=root.KiCadGitHub,options={gitlabHosts:location.origin!=='https://github.com'?[location.origin]:[]},route=parse?.route(location.href,options),repo=parse?.repositoryRoute(location.href,options);
-   const scripts=[...document.querySelectorAll('script[type="application/json"]')].map(n=>n.textContent),app=document.querySelector('#js-view-blob-app,#js-repository-blob-header-app,#js-repository-tree');
-   if(route?.provider==='gitlab'&&route.kind==='blob'){
-    const data=app?.dataset;
-    reply(data?{repository:data.projectPath,file:data.blobPath,head:data.originalBranch||data.ref}:null);return false;
+   if(route?.provider==='gitlab'||repo?.provider==='gitlab'){
+    reply(parse.gitlabPageContext(route||repo,document));return false;
    }
+   const scripts=[...document.querySelectorAll('script[type="application/json"]')].map(n=>n.textContent);
    if(route?.kind==='blob'){
     const embedded=parse.embeddedBlobData(scripts,route);
     const ref=embedded?null:parse.repositoryRef({...route,kind:'repository'},scripts);
@@ -51,9 +50,9 @@
    }
    if(!repo&&location.href.includes('/blob/')){
     const tree=parse.repositoryRoute(location.href.replace('/blob/','/tree/'),options);
-    if(tree?.tail){reply({ref:parse.repositoryRef(tree,scripts,app?.dataset)});return false;}
+    if(tree?.tail){reply({ref:tree.provider==='gitlab'?parse.gitlabPageContext(tree,document)?.ref:parse.repositoryRef(tree,scripts)});return false;}
    }
-   reply(repo?{ref:parse.repositoryRef(repo,scripts,app?.dataset)}:null);return false;
+   reply(repo?{ref:parse.repositoryRef(repo,scripts)}:null);return false;
   }
   if(message.type==='github-session-review'&&location.origin==='https://github.com'){
    if(['prepare','verify','commit','prepare-create','verify-create','commit-create','update-prepared'].includes(message.action)&&![root.chrome.runtime.getURL('background.js'),root.chrome.runtime.getURL('_generated_background_page.html')].includes(sender.url))return false;
@@ -69,7 +68,8 @@
   }
   const reader=message.type==='github-session-read'&&location.origin==='https://github.com'?root.KiCadGitHubSessionReader:message.type==='gitlab-session-read'&&location.origin!=='https://github.com'?root.KiCadGitLabSessionReader:null;
   if(!reader)return false;const id=message.requestId,bytes=message.limit??8*1024*1024;
-  if(id!==undefined&&(typeof id!=='string'||!/^load-[a-f0-9]{32}$/.test(id)||loads.has(id))||loads.size>=4||!Number.isInteger(bytes)||bytes<1||bytes>256*1024*1024||(reservedBytes+bytes>128*1024*1024&&!(reservedBytes===0&&bytes<=256*1024*1024))){reply({ok:false,error:'Invalid repository read identifier or request budget.'});return false;}
+  if(id!==undefined&&(typeof id!=='string'||!/^load-[a-f0-9]{32}$/.test(id)||loads.has(id))||!Number.isInteger(bytes)||bytes<1||bytes>256*1024*1024){reply({ok:false,error:'Invalid repository read identifier or request budget.'});return false;}
+  if(loads.size>=4||(reservedBytes>0&&reservedBytes+bytes>128*1024*1024)){reply({ok:false,code:'SESSION_BUSY',error:'Repository read budget is busy. Retry shortly.'});return false;}
   const controller=new AbortController(),key=id||Symbol();loads.set(key,controller);reservedBytes+=bytes;
   Promise.resolve().then(()=>reader.create({signal:controller.signal}).read(message)).then(result=>{try{reply(root.KiCadChunkedReplies?chunks().encode({ok:true,result},owner(sender)):{ok:true,result});}catch(error){reply({ok:false,error:'Source response exceeds its transfer budget.'});}},error=>reply(failure(error))).finally(()=>{loads.delete(key);reservedBytes-=bytes;});return true;
  });

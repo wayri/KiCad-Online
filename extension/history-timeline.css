@@ -55,7 +55,7 @@
   border-bottom:1px solid var(--ht-border);
   background:var(--ht-card);
 }
-.history-workspace-dialog h2 {font-size:15px;line-height:1.2;margin:0 auto 0 0}
+.history-workspace-dialog h2 {font-size:1.15em;line-height:1.2;margin:0 auto 0 0}
 .history-search-group {display:flex;align-items:center;gap:4px;width:min(26rem,50%);min-width:0}
 .history-workspace-search {flex:1;min-width:0}
 .history-help {position:relative;flex:none}
@@ -344,3 +344,56 @@ body[data-ui-theme=dark] #workspaceTabs button[data-revision-state=historical]{c
 .history-current-revision [data-revision-state=historical]{color:#86520e}
 .history-workspace-dialog[data-theme=dark] .history-current-revision [data-revision-state=historical]{color:#ffd18b}
 .history-selection-status{background:color-mix(in srgb,var(--ht-accent) 8%,var(--ht-bg))}
+
+/* Keep request navigation and commit history in separate views. */
+.history-inset:has(.history-workspace-dialog[data-review=true]),
+dialog.history-workspace-dialog[data-review=true]{
+  width:min(46rem,calc(100% - 20px));height:auto;max-height:min(80dvh,46rem)
+}
+.history-workspace-dialog[data-review=true]{
+  height:auto;max-height:min(80dvh,46rem);background:var(--ht-card)
+}
+.history-workspace-dialog[data-review=true]>header{padding:.75em 1.15em}
+.history-workspace-dialog[data-review=true] .history-workspace-secondary{
+  flex:1 1 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;
+  max-height:none;min-height:0;gap:1em;padding:1em 1.15em 1.15em;border:0
+}
+.history-workspace-dialog[data-review=true] .revision-discovery{display:contents}
+.history-workspace-secondary>button,.revision-discovery>button{
+  display:inline-flex;align-items:center;justify-content:center;gap:.45em;
+  justify-self:start;min-height:2.35em;height:auto;border-radius:7px;
+  white-space:normal;text-align:start
+}
+.history-workspace-secondary>button svg,.revision-discovery>button svg{width:1.15em;height:1.15em;flex:none}
+.history-workspace-dialog[data-review=true] .revision-discovery>button:first-child{justify-self:end}
+.history-workspace-dialog[data-review=true] .revision-discovery>:not(:first-child){grid-column:1/-1}
+.revision-discovery p[role=status]{
+  box-sizing:border-box;overflow-wrap:anywhere;line-height:1.55;
+  background:var(--ht-bg);padding:.9em 1em;border-radius:8px
+}
+.revision-discovery p[data-state=loading]{display:flex;gap:.8em;align-items:center;justify-content:center;min-height:6em}
+.revision-discovery p[data-state=loading]::before{
+  content:"";width:1em;height:1em;border-radius:50%;border:2px solid var(--ht-border);
+  border-top-color:var(--ht-accent);animation:history-refresh-turn .8s linear infinite
+}
+.revision-discovery p[data-state=error]{border-inline-start:3px solid var(--ht-accent);color:var(--ht-text)}
+.history-workspace-secondary .revision-pull-list{gap:.5em;min-width:0}
+.history-workspace-secondary .revision-pull-list:empty{display:none}
+.history-workspace-secondary .revision-pull-list button{
+  padding:.8em 1em;gap:.2em .75em;white-space:normal;line-height:1.4;font-weight:550
+}
+.revision-pull-list button span{grid-column:2;min-width:0}
+.revision-pull-list button svg{color:var(--ht-accent)}
+.revision-pull-list small{font-size:.92em;color:var(--ht-muted);font-weight:400;opacity:1}
+@media(prefers-reduced-motion:reduce){.revision-discovery p[data-state=loading]::before{animation:none}}
+@media(max-width:500px){
+ .history-workspace-dialog[data-review=true] .history-workspace-secondary{gap:.6em;padding:.75em;grid-template-columns:1fr 1fr}
+ .history-workspace-dialog[data-review=true] .history-workspace-secondary button{font-size:.95em}
+ .history-workspace-dialog[data-review=false]>header{display:flex;flex-wrap:wrap}
+ .history-workspace-dialog[data-review=false] .history-search-group{order:1;flex-basis:100%}
+}
+
+.revision-discovery p[data-state=ready]>strong{color:var(--ht-text);font-weight:600}
+.revision-discovery p[data-state=ready]>span{display:block;font-size:.94em}
+.history-workspace-dialog[data-review=true]>header h2{overflow-wrap:anywhere}
+.history-workspace-dialog[data-review=true]>header .history-icon-button{font-size:1.3em}

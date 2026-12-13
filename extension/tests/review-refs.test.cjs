@@ -138,3 +138,13 @@ test('rejects oversized responses and revoked credentials', async t => {
   });
   await assert.rejects(refs.list(gh), /permission changed/);
 });
+
+test('GitLab open MR list works in the website session without a token',async t=>{
+ setup(t,null,'');
+ const gitlab={response:async url=>{
+  assert.equal(url,host+'/api/v4/projects/team%2Flab%2Fboard/merge_requests?state=opened&scope=all&order_by=updated_at&sort=desc&per_page=25&page=1');
+  return {bytes:new TextEncoder().encode(JSON.stringify([mr])),link:'',next:''};
+ }};
+ const result=await refs.list(gl,{gitlab});
+ assert.equal(result.items[0].number,7);
+});

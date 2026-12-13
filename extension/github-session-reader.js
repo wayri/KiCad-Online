@@ -267,7 +267,24 @@
           const response=await fetcher(url,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal});
           if(!response.ok)throw await responseError(response,controller.signal);
           if(!sameGitHubPageUrl(response.url,url,repository)||!/text\/html/i.test(response.headers.get('content-type')||''))throw Error('GitHub returned a different PR location or format.');
-          const doc=parsePullHTML(await bounded(response,8*1024*1024,controller.signal));return action==='pull'?parser.fromDocument(doc,{repository,number:Number(path),url}):parser.listFromDocument(doc,{repository});
+          const doc=parsePullHTML(await bounded(response,8*1024*1024,controller.signal));
+          if(action==='pulls')return parser.listFromDocument(doc,{repository});
+          const scope={repository,number:Number(path),url};
+          let overview;
+          try{overview=parser.fromDocument(doc,scope);}
+          catch(error){if(!/readable PR head/.test(error.message))throw error;}
+          if(overview&&!overview.headSha)return overview;
+          try{
+            const filesUrl=url+'/files';
+            const files=await fetcher(filesUrl,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal});
+            if(!files.ok||!sameGitHubPageUrl(files.url,filesUrl,repository)||!/text\/html/i.test(files.headers.get('content-type')||''))throw Error('GitHub files view unavailable.');
+            const detail=parser.fromDocument(parsePullHTML(await bounded(files,8*1024*1024,controller.signal)),scope);
+            if(overview&&(detail.headRepository!==overview.headRepository||detail.headRef!==overview.headRef||detail.comparison?.head!==overview.headSha))return overview;
+            return detail;
+          }catch(error){
+            if(!overview||controller.signal.aborted)throw error;
+            return overview;
+          }
         }
         if(action==='branches'||action==='commit'){
           const parser=root.KiCadGitHubWebsiteHistory||(typeof require==='function'?require('./github-website-history.js'):null);if(!parser)throw Error('Reload the repository session to enable branch history.');

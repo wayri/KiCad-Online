@@ -24,6 +24,7 @@
     else if(/^\/repository\/commits\/[^/]+$/.test(tail)){if(!validRef(decodeURIComponent(tail.split('/').at(-1))))throw Error('Invalid GitLab content revision.');keys=[];}
     else if(/^\/repository\/files\/[^/]+\/raw$/.test(tail)){if(!validPath(decodeURIComponent(tail.split('/')[3])))throw Error('Invalid GitLab content file.');keys=['ref'];}
     else if(/^\/merge_requests\/[1-9][0-9]{0,8}$/.test(tail))keys=[];
+    else if(tail==='/merge_requests'&&/^\?state=opened&scope=all&order_by=updated_at&sort=desc&per_page=25&page=(?:[1-9]\d?|100)$/.test(target.search))keys=['state','scope','order_by','sort','per_page','page'];
     else throw Error('GitLab content transport supports bounded read endpoints only.');
     const seen=new Set();for(const [key,value]of target.searchParams){
       if(!keys.includes(key)||seen.has(key)||value.length>500||/[\x00-\x1f\x7f]/.test(value))throw Error('Invalid GitLab content query.');seen.add(key);

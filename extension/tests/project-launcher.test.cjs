@@ -74,7 +74,12 @@ test('partial empty inventory is distinct from no project and offers a cache-ref
 
 test('denied website reads offer optional account settings and local rendering',async()=>{
  const view=await ui({ok:false,error:'Website access unavailable'});
- const children=view.nodes.get('launchDetails').children;
+ const [actions,info]=view.nodes.get('launchDetails').children;
+ const children=[...actions.children,...info.children];
+ assert.equal(view.nodes.get('launchContext').textContent,'owner/repo');
+ assert.equal(actions.children[0],view.nodes.get('launchRetry'));
+ assert.ok(info.children.some(n=>n.textContent==='Sign in via Settings'));
+ assert.equal(info.open,undefined);
  assert.equal(view.settings.length,0);children.find(n=>n.textContent==='Sign in via Settings').onclick();assert.equal(view.settings.length,1);
  assert.match(children.find(n=>n.className==='launch-access-help').textContent,/does not require GitHub\/GitLab app authorization/);
  assert.match(children.find(n=>n.className==='launch-access-help').textContent,/organization permits downloads/);
@@ -164,4 +169,12 @@ test('repository Projects retains a single card and supports nested GitLab names
  assert.equal(view.replaced.length,0);
  assert.equal(view.nodes.get('launchProjects').children.length,1);
  assert.equal(launch.repositoryProjectsURL({repository:'owner/../repo',ref:sha},String),null);
+});
+
+test('transient failures and ambiguous refs do not ask for login',async()=>{
+ for(const error of ['GitHub snapshot read timed out.','Ambiguous branch','Repository read budget is busy.','HTTP 403 rate limit']){
+  const view=await ui({ok:false,error});
+  assert.equal(view.nodes.get('launchDetails').children.flatMap(n=>n.children).some(n=>n.textContent==='Sign in via Settings'),false);
+  assert.equal(view.nodes.get('launchRetry').hidden,false);
+ }
 });

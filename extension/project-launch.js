@@ -176,7 +176,7 @@
     if(choices.value!==':manual'&&!switching)showBranches(listing.branches);
     loaded=choices.value!==':manual';
     status.textContent=listing.truncated?'Enter a branch name if it is outside this list.':'';
-   }catch(error){signIn.hidden=false;status.textContent='Branch list unavailable. Enter an exact branch name to try opening it.';}
+   }catch(error){signIn.hidden=!accessDenied(error.message);status.textContent='Branch list unavailable. Enter an exact branch name to try opening it.';}
   };
   let loaded=false,loading=false,switching=false;
   menu.addEventListener('toggle',async()=>{
@@ -211,5 +211,9 @@
   doc.addEventListener('pointerdown',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false;},true);
   menu.addEventListener('keydown',event=>{if(menu.open&&event.key==='Escape'){event.preventDefault();menu.open=false;trigger.focus();}});
  }
- const api={context,mergeRoute,viewableFile,firstOpenURL,viewerURL,fabricationURL,repositoryProjectsURL,folderURL,branchName,mountBranchPicker};root.KiCadProjectLaunch=api;if(typeof module==='object'&&module.exports)module.exports=api;
+ function accessDenied(message){
+  return !/timed? out|rate limit|request budget|network layer|ambiguous|managed policy|too large|exceeds/i.test(message)&&
+    /\b(?:401|403|404)\b|private repo|sign[ -]?in|credential|access (?:denied|unavailable|required|restricted)|permission (?:denied|required)|authentication required|repository not found|unauthorized|forbidden/i.test(message);
+ }
+ const api={accessDenied,context,mergeRoute,viewableFile,firstOpenURL,viewerURL,fabricationURL,repositoryProjectsURL,folderURL,branchName,mountBranchPicker};root.KiCadProjectLaunch=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

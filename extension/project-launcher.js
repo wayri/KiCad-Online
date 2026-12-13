@@ -11,10 +11,36 @@
  const getURL=path=>chrome.runtime.getURL(path);
  let busy=false,attempts=0;
  const loading=globalThis.KiCadLoading?.indicator(document.body,{fullscreen:true});
- function localAlternative(context){
-  if(context?.kind==='repository'&&typeof chrome?.runtime?.sendMessage==='function'){
+ const contextLine=document.getElementById('launchContext');
+ function appearance(){
+  const html=document.documentElement;
+  if(!html)return;
+  let saved,home;
+  try{home=localStorage.getItem('kiview:dashboard-theme:v1');saved=JSON.parse(localStorage.getItem('kicad:workspace-theme:v1')||'null');}catch{}
+  const theme=[query.get('uiTheme'),saved?.uiTheme,home].find(value=>['light','dark'].includes(value))||'dark';
+  html.dataset.uiTheme=document.body.dataset.uiTheme=theme;
+  html.style.setProperty('--ui-scale',['0.9','1','1.1','1.25'].includes(String(saved?.uiScale))?String(saved.uiScale):'1');
+ }
+ appearance();
+ addEventListener('storage',appearance);
+ function localAlternative(context,error){
+  const denied=KiCadProjectLaunch.accessDenied(error);
+  contextLine.hidden=!context?.repository;
+  const review=context?.reviewNumber||context?.pullNumber;
+  contextLine.textContent=(context?.repository||'')+(review?' · '+(context.provider==='gitlab'?'!':'#')+review:'');
+  details.replaceChildren();
+  const actions=document.createElement('div');actions.className='launch-actions';
+  const info=document.createElement('details'),summary=document.createElement('summary'),reason=document.createElement('p');
+  summary.textContent='Connection details';reason.textContent=error;
+  info.append(summary);info.append(reason);
+  details.append(actions);details.append(info);
+  actions.append(retry);
+  if(globalThis.KiCadUIIcons){
+   retry.replaceChildren(KiCadUIIcons.icon('refresh'),document.createTextNode('Try again'));
+  }
+  if((denied||/website session|repository tab|signed-in tab|website read failed/i.test(error))&&context?.kind==='repository'&&typeof chrome?.runtime?.sendMessage==='function'){
    const connect=document.createElement('button');connect.type='button';connect.className='launch-connect-session';
-   connect.textContent='Open & connect repository session';
+   connect.textContent='Reconnect repository';
    connect.onclick=async()=>{
     connect.disabled=true;
     try{
@@ -23,14 +49,14 @@
      const res=await chrome.runtime.sendMessage({type:'connect-repository-session',provider:context.provider||'github',host:origin,repository:context.repository,openTab:true});
      if(!res?.ok)throw Error(res?.error||'Could not connect repository session.');
      await load();
-    }catch(err){status.textContent='! '+(err?.message||String(err));connect.disabled=false;}
+    }catch(err){reason.textContent=err?.message||String(err);status.textContent='Couldn’t reconnect. Check the repository tab and try again.';connect.disabled=false;}
    };
    const signIn=document.createElement('button');signIn.type='button';signIn.className='launch-connect-session';
    signIn.textContent='Sign in via Settings';signIn.onclick=()=>chrome.runtime.openOptionsPage();
-   details.append(connect);details.append(signIn);
+   actions.append(connect);if(denied)info.append(signIn);
   }
   const help=document.createElement('span');help.className='launch-access-help';help.textContent='Viewing does not require GitHub/GitLab app authorization. If your organization permits downloads but blocks extension page access, download ZIP from the repository website, extract it, then open that folder here. Files are rendered on this device.';
-  const local=document.createElement('a');local.href=chrome.runtime.getURL('local-viewer.html');local.textContent='Open downloaded project folder';local.className='launch-local-alternative';details.append(help);details.append(local);
+  const local=document.createElement('a');local.href=chrome.runtime.getURL('local-viewer.html');local.textContent='Open local folder';local.className='launch-local-alternative';info.append(help);actions.append(local);
  }
  function fabricationCard(info,count){
   const link=document.createElement('a');link.className='project-choice fabrication-choice';
@@ -89,7 +115,9 @@
   render();
  }
  async function load(){
-  if(busy)return;busy=true;retry.hidden=true;browse.hidden=pages.hidden=folders.hidden=true;projects.replaceChildren();other.replaceChildren();other.hidden=true;details.textContent='';status.className='';
+  if(busy)return;busy=true;retry.hidden=true;contextLine.hidden=true;
+  if(details.contains?.(retry))document.querySelector('main').append(retry);
+  details.replaceChildren();browse.hidden=pages.hidden=folders.hidden=true;projects.replaceChildren();other.replaceChildren();other.hidden=true;details.textContent='';status.className='';
   try{
    const source=query.get('source');
    if(!source){title.textContent='No KiCad project detected';status.textContent=query.get('error')||'Open a GitHub or approved GitLab repository, then click the extension icon. You can also open local files or recent projects above.';return;}
@@ -140,7 +168,13 @@
    if(result.truncated){retry.hidden=false;details.textContent+=' · Partial listing; additional projects may exist.';}
    if(info.directory)details.textContent+=' / '+info.directory;
    populate(info,files,standalone,directories,repositoryProjects&&files.length?null:gerbers,Boolean(result.truncated));
-  }catch(error){let parsed=null;try{parsed=KiCadProjectLaunch.context(query.get('source')||'',{ref:query.get('ref'),allowUnresolved:true});}catch{}title.textContent='Project discovery unavailable';status.className='error';status.textContent='! '+error.message;localAlternative(parsed);retry.hidden=false;}
+  }catch(error){let parsed=null;try{parsed=KiCadProjectLaunch.context(query.get('source')||'',{ref:query.get('ref'),allowUnresolved:true});}catch{}const denied=KiCadProjectLaunch.accessDenied(error.message);
+   title.textContent=denied?'Check repository access':'Couldn’t open project';
+   status.className='error';
+   status.textContent=denied?'Keep the project open in a signed-in browser tab, then try again.':
+    /timed? out|network layer/i.test(error.message)?'The repository didn’t respond. Check your connection and try again.':error.message;
+   localAlternative(parsed,error.message);retry.hidden=false;
+  }
   finally{busy=false;loading?.hide();}
  }
  addEventListener('pagehide',()=>loading?.dispose());

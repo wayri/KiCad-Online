@@ -58,6 +58,37 @@
     return matches[0]||(parsedRoute.tail.length===1?parsedRoute.tail[0]:null);
   }
 
+  // GitLab can render the revision switcher independently of the blob/tree app.
+  // Only accept a complete ref at a segment boundary, never the first URL segment.
+  function gitlabPageContext(route, doc) {
+    if (route?.provider !== 'gitlab' || !['repository', 'blob'].includes(route.kind)) return null;
+    if (!route.tail) return {ref:'HEAD'};
+    const tail = route.tail.join('/'), blob = route.kind === 'blob', refs = new Set();
+    const add = (ref, path) => {
+      if (typeof ref !== 'string' || !ref || ref.length > 500 || ref.startsWith('-') ||
+          /[\x00-\x20\x7f~^:?*\[\\]/.test(ref) || ref.includes('..') || ref.includes('@{') ||
+          ref.endsWith('.') || ref === '@' || ref.split('/').some(p => !p || p.startsWith('.') || p.endsWith('.lock'))) return;
+      if (tail !== ref && !tail.startsWith(ref + '/')) return;
+      const file = tail.slice(ref.length + 1);
+      if (blob && (!filePath(file) || (path && path !== file))) return;
+      refs.add(ref);
+    };
+    const app = doc.querySelector('#js-view-blob-app,#js-repository-blob-header-app') || doc.querySelector('#js-repository-tree');
+    const data = app?.dataset;
+    if (data?.projectPath && data.projectPath !== route.repository) return null;
+    if (data?.projectPath === route.repository) add(data.originalBranch || data.ref, data.blobPath);
+    const selector = 'main button[id^="dropdown-toggle-btn-"], main button[data-testid="ref-selector-toggle"]';
+    for (const button of doc.querySelectorAll(selector)) {
+      if (!button.getClientRects().length || button.closest('[hidden], [aria-hidden="true"], .md, .blob-content')) continue;
+      const picker = button.closest('#js-repository-tree, #js-repository-blob-header-app, #js-view-blob-app, .tree-controls, .repo-breadcrumb, .ref-selector, [data-testid*="ref-selector"], [data-testid*="ref-switcher"]');
+      if (!picker && !button.querySelector('[data-testid="branch-icon"], [data-testid="tag-icon"], [data-testid="commit-icon"], use[href$="#branch"], use[href$="#tag"], use[href$="#commit"]')) continue;
+      add(button.innerText.trim(), data?.blobPath);
+    }
+    if (refs.size !== 1) return null;
+    const [ref] = refs;
+    return blob ? {repository:route.repository, file:tail.slice(ref.length + 1), head:ref} : {ref};
+  }
+
   function detectedProjects(entries){
     const files=[...new Set((Array.isArray(entries)?entries:[]).filter(item=>item?.type==='blob'&&item.mode!=='120000'&&/(?:\.kicad_(?:pro|sch|pcb)|\.(?:prjpcb|opj|schdoc|dsn|edf|pcbdoc|alg|mcm|sch|brd|pro))$/i.test(item.path||'')&&filePath(item.path)).map(item=>item.path))];
     const projects=files.filter(file=>/(?:\.kicad_pro|\.pro|\.prjpcb|\.opj)$/i.test(file));
@@ -189,6 +220,6 @@
     return params;
   }
 
-  root.KiCadGitHub = { route, revisionRoute, repositoryRoute, repositoryRef, detectedProjects, filePath, embeddedBlobData, blobRequest, viewerParams };
+  root.KiCadGitHub = { route, revisionRoute, repositoryRoute, repositoryRef, gitlabPageContext, detectedProjects, filePath, embeddedBlobData, blobRequest, viewerParams };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadGitHub;
 })(typeof globalThis === "object" ? globalThis : this);
