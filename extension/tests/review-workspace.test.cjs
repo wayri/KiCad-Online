@@ -75,6 +75,8 @@ function workspaceRuntime(respond=async()=>[], hooks={}){
   if(hooks.localRuntime)context.KiCadLocalRuntime=true;
   if(hooks.fileStore)Object.assign(context,{navigator:{locks:{}},showDirectoryPicker:hooks.directoryPicker,KiCadReviewFileStore:{forProject:()=>hooks.fileStore}});
   if(hooks.chatPanel)context.KiCadChatPanel=hooks.chatPanel;
+  if(hooks.annotateOverlay)context.KiCadAnnotateOverlay=hooks.annotateOverlay;
+  if(hooks.viewportImage)context.KiCadReviewTools={...context.KiCadReviewTools,currentViewportImage:hooks.viewportImage};
   if(hooks.quickView)context.KiCadNetQuickView=hooks.quickView;
   if(hooks.workspaceChrome)context.KiCadWorkspaceChrome=hooks.workspaceChrome;
   if(hooks.unifiedDock){
@@ -1467,7 +1469,11 @@ test('modified sheet clicks add groups without leaving the active sheet or repla
  const rows=view.get('sheetList').children.find(n=>n.classList.contains('sheet-tree')).children;
  rows[1].children.find(n=>n.classList.contains('sheet-open')).onclick({ctrlKey:true});
  rows[2].children.find(n=>n.classList.contains('sheet-open')).onclick({metaKey:true});
- assert.deepEqual(opened,[]);assert.deepEqual(Array.from(selections.at(-1).items).map(n=>n.reference).sort(),['R1','R2']);assert.equal(states.at(-1).objectCount,2,'off-sheet highlights remain visible in the bar');assert.equal(states.at(-1).canFit,false);states.at(-1).clear();assert.equal(states.at(-1).objectCount,0);
+ assert.deepEqual(opened,[]);assert.deepEqual(Array.from(selections.at(-1).items).map(n=>n.reference).sort(),['R1','R2']);assert.equal(states.at(-1).objectCount,2,'off-sheet highlights remain visible in the bar');
+ assert.deepEqual(Array.from(states.at(-1).parts).sort(),['R1','R2']);
+ assert.deepEqual(Array.from(view.workspace.overviewSelection(files[1].path).partNames),['R1']);
+ assert.deepEqual(Array.from(view.workspace.overviewSelection(files[2].path).partNames),['R2']);
+ assert.equal(states.at(-1).canFit,false);states.at(-1).clear();assert.equal(states.at(-1).objectCount,0);
 });
 
 test('overview fit availability switches independently and restores local state without rebuilding selection',()=>{
@@ -1845,6 +1851,60 @@ test('a rejected send stays in the Comments panel with its draft and never opens
   assert.match(view.get('commentStatus').textContent,/Nothing sent/);
   assert.equal(view.get('postComment').parentElement.querySelector('.publication-recovery'),null);
  }finally{view.workspace.dispose();}
+});
+
+test('annotated views open the full composer, keep drafts and send only to the chosen issue destination',async()=>{
+ for(const mode of ['new','draft','thread','switch']){
+  const reply=mode==='draft'||mode==='thread';
+  let overlay;
+  const calls=[],layer={},canvas={width:800,height:600};
+  const capture={mime:'image/png',dataUrl:'data:image/png;base64,iVBORw0KGgo=',width:800,height:600};
+  const view=workspaceRuntime(async message=>{
+   calls.push(message);
+   if(message.type==='github-thread-read')return{kind:'issue',number:27,title:'Thread',url:'https://github.com/wayri/fixture/issues/27',author:'alex',body:'Starter',createdAt:'2026-10-01T00:00:00Z',comments:[]};
+   if(message.type==='github-publish-comment')return{remoteRef:{kind:'issue',repository:'wayri/fixture',number:27,url:'https://github.com/wayri/fixture/issues/27',publishedAt:'2026-10-10T12:00:00Z'}};
+   return [];
+  },{unifiedDock:true,annotateOverlay:{mount(options){overlay=options;return {isActive:()=>true};}},
+     viewportImage:async(_,options)=>{assert.equal(options.annotationLayer,layer);return {canvas};},
+     compose:{normalizeImage:image=>{assert.equal(image,canvas);return capture;}}});
+  try{
+   view.load();
+   if(mode==='thread'||mode==='switch'){
+    view.get('commentThreadNumber').value='27';
+    await view.get('commentThreadLoad').click();
+   }
+   if(mode==='draft'){
+    view.get('newComment').click();
+    view.get('commentText').value='Keep this draft';
+    chooseInlineDestination(view,'existing-issue');
+    const number=view.get('inlineThreadNumber');number.value='27';number.oninput();
+   }
+   assert.equal(await overlay.onComment(layer),true);
+   assert.equal(view.get('commentEditor').hidden,false);
+   assert.equal(view.get('commentInlinePublishBar').parentElement,view.get('commentEditor'));
+   assert.equal(view.get('inlineDestinationSelect').value,mode==='new'?'issue':'existing-issue');
+   if(mode==='switch')chooseInlineDestination(view,'issue');
+   assert.equal(view.get('commentText').value,mode==='draft'?'Keep this draft':'');
+   assert.equal(view.get('capturePreview').src,capture.dataUrl);
+   view.get('capturePreview').click();
+   const dialog=view.document.querySelectorAll('dialog[open]')[0];
+   const [photo,controls]=dialog.children;
+   photo.clientWidth=800;photo.clientHeight=600;
+   controls.children[1].click();assert.match(photo.style.transform,/scale\(1.5\)/);
+   photo.setPointerCapture=()=>{};
+   photo.onpointerdown({pointerId:1,button:0,clientX:2,clientY:3});
+   photo.onpointermove({pointerId:1,clientX:12,clientY:13});
+   assert.match(photo.style.transform,/translate\(10px,10px\)/);
+   if(reply)dialog.onclick({target:dialog});else controls.children[3].click();
+   assert.equal(dialog.open,false);
+   assert.equal(calls.some(m=>m.type==='github-publish-comment'||m.type==='comment-save'),false);
+   await view.get('postComment').click();
+   const sent=calls.find(m=>m.type==='github-publish-comment');
+   assert.equal(sent?.destination,reply?'issue':'new-issue',view.get('commentStatus').textContent);
+   assert.equal(sent.number,reply?27:undefined);
+   assert.equal(sent.comment.capture.dataUrl,capture.dataUrl);
+  }finally{view.workspace.dispose();}
+ }
 });
 
 test('an existing GitHub discussion can be selected and sent in the composer',async()=>{

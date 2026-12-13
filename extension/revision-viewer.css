@@ -355,10 +355,12 @@ body[data-workspace="true"] #projectButton,body[data-workspace="true"] #viewOppo
 .sheet-tree-miniature-node text{fill:var(--text,#eaedf1);font:500 18px system-ui,sans-serif;text-anchor:middle;dominant-baseline:middle;pointer-events:none}
 .sheet-tree-miniature{--mini-net-fill:#60440d;--mini-net-border:#efc556;--mini-net-text:#fff3c6;--mini-current-fill:#ffdb66;--mini-current-border:#ffe591;--mini-current-text:#2b1b00}
 body[data-ui-theme=light] .sheet-tree-miniature,[data-theme=light] .sheet-tree-miniature{--mini-net-fill:#ffe9a1;--mini-net-border:#9b6200;--mini-net-text:#3c2600;--mini-current-fill:#ffc940;--mini-current-border:#8a5100}
+.sheet-tree-miniature-node.highlighted rect,.sheet-tree-folded-level.highlighted rect{fill-opacity:.24}
 .sheet-tree-miniature-node.highlighted rect{fill:var(--mini-net-fill);stroke:var(--mini-net-border);stroke-width:3}
 .sheet-tree-miniature-node.highlighted text{fill:var(--mini-net-text);font-weight:750}
-.sheet-tree-miniature-node.current rect{fill:var(--mini-current-fill);stroke:var(--mini-current-border);stroke-width:4}
-.sheet-tree-miniature-node.current text{fill:var(--mini-current-text);font-weight:750}
+.sheet-tree-miniature-node.current:not(.highlighted) rect{fill:var(--mini-current-fill);stroke:var(--mini-current-border);stroke-width:4}
+.sheet-tree-miniature-node.current.highlighted rect{stroke-width:4;stroke-dasharray:9 3}
+.sheet-tree-miniature-node.current:not(.highlighted) text{fill:var(--mini-current-text);font-weight:750}
 .sheet-tree-miniature-node:not(.current,.highlighted):is(:focus,:hover) rect{stroke:var(--accent,#79d7c0);stroke-width:2.5}
 .sheet-tree-miniature-node:focus-visible rect{stroke-dasharray:7 3}
 .sheet-tree-stack-layer{fill:var(--raised,#282c31);stroke:var(--line,#363b42);stroke-width:1.25;vector-effect:non-scaling-stroke;pointer-events:none;opacity:.88}
@@ -789,6 +791,12 @@ body[data-drawing-theme=light] .schematic-exclusion-outline{stroke:#7f718b}
 #filesPane .project-file-tree-row[data-kind=board]::before{background:#6aa9d4;opacity:1}
 #filesPane .project-file-tree-row[data-kind=report]::before{background:#e0b56e;opacity:1}
 
+#boardSideToggle{display:inline-flex;align-items:center;justify-content:center;gap:2px;font-weight:750}
+#boardSideToggle span:is(:first-child,:last-child){padding:1px 3px;border-radius:3px;background:color-mix(in srgb,currentColor 18%,transparent)}
+#boardSideToggle span:first-child{color:#ff8585}
+#boardSideToggle span:last-child{color:#71c2ff}
+body[data-ui-theme=light] #boardSideToggle span:first-child{color:#b11c1c}
+body[data-ui-theme=light] #boardSideToggle span:last-child{color:#105da1}
 #boardSideToggle[aria-pressed="true"] {
   border-color: #d92626;
   background: linear-gradient(135deg, rgba(217, 38, 38, 0.16) 50%, rgba(25, 113, 194, 0.16) 50%);

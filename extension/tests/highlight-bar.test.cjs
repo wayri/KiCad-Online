@@ -4,6 +4,16 @@ function fixture(){
  class Node{constructor(tag){this.tag=tag;this.children=[];this.attributes={};this.hidden=false;}append(...nodes){this.children.push(...nodes);}replaceChildren(...nodes){this.children=nodes;}setAttribute(key,value){this.attributes[key]=value;}click(){this.onclick?.();}}
  const holder=new Node('main'),doc={createElement:tag=>new Node(tag),getElementById:id=>id==='reviewWorkspace'?holder:null};return {doc,holder};
 }
+test('highlight bar retains part identities on same-count replacements and limits bulk selection',()=>{
+ const {doc}=fixture(),view=updateHighlights(doc,{parts:['R1','R1','Q2'],objectCount:4});
+ assert.deepEqual(view.chips.children.map(c=>c.textContent),['R1','Q2','1 object']);
+ updateHighlights(doc,{parts:['C3','R4']});
+ assert.deepEqual(view.chips.children.map(c=>c.textContent),['C3','R4']);
+ updateHighlights(doc,{parts:Array.from({length:20},(_,i)=>'R'+i)});
+ assert.equal(view.chips.children.at(-1).textContent,'+8 parts');
+ assert.equal(view.bar.hidden,false);
+});
+
 test('highlight bar derives names, safely displays text, routes actions and hides after clear',()=>{
  const {doc,holder}=fixture();let fitted=0,cleared=0;
  const state={nets:[{id:'a',name:'<VBUS>'},{id:'b',name:'GND'}],objectCount:1,canFit:true,fit:()=>fitted++,clear:()=>cleared++};

@@ -91,7 +91,7 @@
   }
   function designSnapshot(record) {
     if (!record) return null;
-    const metadata = record.metadata || {};
+    const metadata = design.comparisonMetadata(record) || {};
     const snapshot = { uuid: metadata.uuid || null, position: metadata.position || null,
       properties: { ...metadata.properties } };
     if (record.kind === 'footprint' || record.kind === 'module') {

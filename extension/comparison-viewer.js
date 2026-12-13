@@ -14,7 +14,31 @@ function table(headers,rows){const t=node('table'),h=node('tr');headers.forEach(
 function current(){return result?.files.find(f=>f.path===$('file').value);}
 function entries(){return result?.entries.filter(e=>e.path===$('file').value)||[];}
 function send(frame,command){frame?.contentWindow?.postMessage({type:'kicad-review:command',...command},location.origin);}
-function applyHighlights(){for(const [side,frame]of frames){const file=current();const key=JSON.stringify([file?.path,view,$('highlight').checked,selected?.id]);if(frame.dataset.highlightKey===key||!frame.dataset.ready)continue;frame.dataset.highlightKey=key;const focusUuid=$('highlight').checked?(selected?.[side==='base'?'before':'after']?.uuid||null):null;const uuids=$('highlight').checked?[...new Set([focusUuid,...entries().map(e=>e[side==='base'?'before':'after']?.uuid)].filter(Boolean))].slice(0,200):[];send(frame,{command:'comparison-highlight',file:file?.[side==='base'?'basePath':'headPath'],uuids,focusUuid});}}
+function applyHighlights(){
+ for(const [side,frame] of frames){
+  const file=current(),enabled=$('highlight').checked;
+  const key=JSON.stringify([file?.path,view,enabled,selected?.id]);
+  if(frame.dataset.highlightKey===key||!frame.dataset.ready)continue;
+  frame.dataset.highlightKey=key;
+  const prop=side==='base'?'before':'after',changeKind=side==='base'?'removed':'added';
+  const focusUuid=enabled&&selected?.path===file?.path?selected[prop]?.uuid||null:null;
+  const list=enabled?entries():[];
+  const uuids=[...new Set([focusUuid,...list.map(e=>e[prop]?.uuid)].filter(Boolean))].slice(0,200);
+  const modified=new Set(list.filter(e=>e.status==='modified').map(e=>e[prop]?.uuid).filter(id=>id&&uuids.includes(id)));
+  send(frame,{command:'comparison-highlight',file:file?.[side==='base'?'basePath':'headPath'],uuids,focusUuid,
+   comparisonColor:true,colorDiffMode:true,changeKind,modifiedUuids:[...modified],moves:KiCadDesignDiff.movementArrows(list,modified)});
+ }
+}
+function deltaTable(headers,rows,statuses){
+ const t=table(headers,rows);
+ [...t.rows].slice(1).forEach((row,i)=>{
+  row.className=statuses[i];
+  const [before,after]=[...row.children].slice(-2);
+  if(statuses[i]!=='added')before.className='old-field';
+  if(statuses[i]!=='removed')after.className='new-field';
+ });
+ return t;
+}
 async function importFiles(side,list,token){
  const files=[],assets=[];let bytes=0,skipped=0;
  const folder=[...list].some(f=>f.webkitRelativePath);
@@ -78,10 +102,10 @@ function render(){
  }else{
  const source=view==='properties'&&selected?.path===f.path?[selected]:list;
  const rows=source.flatMap(e=>e.fields.length?e.fields.map(v=>[e.status,e.label,v.name,v.before,v.after]):[[e.status,e.label,e.kind,e.before,e.after]]);
- $('tableHost').append(table(['Change','Object / reference','Field','Base','Head'],rows));
+ $('tableHost').append(deltaTable(['Change','Object / reference','Field','Base','Head'],rows,rows.map(r=>r[0])));
  }
  $('detail').replaceChildren();
- if(selected){$('detail').append(node('strong',selected.label+' · '+selected.status));if(selected.delta)$('detail').append(node('p','Position delta: '+JSON.stringify(selected.delta)));$('detail').append(table(['Field','Base','Head'],selected.fields.map(f=>[f.name,f.before,f.after])));}
+ if(selected){$('detail').append(node('strong',selected.label+' · '+selected.status));if(selected.delta)$('detail').append(node('p','Position delta: '+JSON.stringify(selected.delta)));$('detail').append(deltaTable(['Field','Base','Head'],selected.fields.map(f=>[f.name,f.before,f.after]),selected.fields.map(()=>selected.status)));}
  applyHighlights();
 }
 function listChanges(){

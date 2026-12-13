@@ -188,7 +188,7 @@
   }
   return svg.childNodes.length?new win.XMLSerializer().serializeToString(svg):null;
  }
- async function currentViewportImage(view,{host,scene}={}){
+ async function currentViewportImage(view,{host,scene,annotationLayer}={}){
   const doc=host?.ownerDocument||root.document,win=doc?.defaultView;
   if(!win||!host)throw Error('Open a drawing viewport to export.');
   const commit=(surface,layers,extraOverlays=[])=>{
@@ -225,7 +225,7 @@
    const overview=host.querySelector('#sheetOverview:not([hidden]) .owned-canvas');
    const surface=overview||view?.canvas;
    const layers=overview?[overview]:(view?.viewportCaptureLayers?.()||[surface]);
-   frame=commit(surface,layers);
+   frame=commit(surface,layers,annotationLayer?[annotationLayer]:[]);
   }
   if(frame.markup){
    const image=new win.Image();

@@ -926,27 +926,44 @@
         return out;
       }
 
+      const miniGradients=new WeakMap();
+      let gradientIndex=0;
       function miniPathHighlighted(path){
-        const selection=workspace.overviewSelection?.(path);
-        return Boolean(selection?.netIds?.length||selection?.uuids?.length);
-      }
-      function miniHighlightColor(paths){
-        const palette=globalThis.KiCadSheetHierarchyLinks?.netColor;
-        if(!palette)return null;
-        const isDark=preferences.uiTheme!=='light';
-        for(const p of paths){
-          const sel=workspace.overviewSelection?.(p);
-          const name=sel?.netNames?.[0];
-          if(name)return palette(name,isDark);
-        }
-        return null;
+        const s=workspace.overviewSelection?.(path);
+        return Boolean(s?.netIds?.length||s?.uuids?.length||s?.partNames?.length);
       }
       function applyMiniNodeHighlight(node,paths,highlighted){
         if(!node?.style?.setProperty)return;
-        const color=highlighted?miniHighlightColor(paths):null;
-        if(color){
-          node.style.setProperty('--mini-net-border',color);
-          node.style.setProperty('--mini-net-fill',`color-mix(in srgb, ${color} 22%, var(--panel, #202327))`);
+        const names=new Set(),palette=globalThis.KiCadSheetHierarchyLinks?.netColor;
+        if(highlighted&&palette)for(const path of paths){
+          const selection=workspace.overviewSelection?.(path);
+          for(const name of selection?.netNames||[])names.add('net:'+name);
+          for(const ref of selection?.partNames||[])names.add('part:'+ref);
+        }
+        const colors=Array.from(names,key=>palette(key.slice(key.indexOf(':')+1),preferences.uiTheme!=='light'));
+        let gradient=miniGradients.get(node),paint=colors[0];
+        if(colors.length>1){
+          if(!gradient){
+            gradient=document.createElementNS('http://www.w3.org/2000/svg','linearGradient');
+            gradient.setAttribute('id','sheetHighlight'+(++gradientIndex));
+            miniDefs.append(gradient);miniGradients.set(node,gradient);
+          }
+          // Paired stops give each selected item an equally wide, solid band.
+          const stops=[];
+          colors.forEach((color,index)=>{
+            for(const offset of [index,index+1]){
+              const stop=document.createElementNS('http://www.w3.org/2000/svg','stop');
+              stop.setAttribute('offset',offset/colors.length);stop.setAttribute('stop-color',color);stops.push(stop);
+            }
+          });
+          gradient.replaceChildren(...stops);
+          paint='url(#'+gradient.getAttribute('id')+')';
+        }else if(gradient){
+          gradient.remove();miniGradients.delete(node);
+        }
+        if(paint){
+          node.style.setProperty('--mini-net-border',paint);
+          node.style.setProperty('--mini-net-fill',paint);
           node.style.setProperty('--mini-net-text','var(--text, #eaedf1)');
         }else{
           node.style.removeProperty?.('--mini-net-border');
@@ -954,6 +971,7 @@
           node.style.removeProperty?.('--mini-net-text');
         }
       }
+      let miniDefs;
       const renderMiniature=(opts={})=>{
         const focusAfterFold=path=>miniView&&miniFitBox&&miniView.w<miniFitBox.w
           ?{focusPath:path}
@@ -1148,7 +1166,7 @@
         for(const type of ['pointerup','pointercancel','lostpointercapture'])svg.addEventListener(type,endPan);
         svg.addEventListener('keydown',event=>{if(event.altKey||event.ctrlKey||event.metaKey||!['+','=','-','0','Home','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();event.stopPropagation();if(event.key==='Home'||event.key==='0')miniFit.onclick();else if(event.key==='+'||event.key==='=')zoomMini(1.25);else if(event.key==='-')zoomMini(1/1.25);else{miniView={...miniView,x:miniView.x+({'ArrowLeft':-.1,'ArrowRight':.1}[event.key]||0)*miniView.w,y:miniView.y+({'ArrowUp':-.1,'ArrowDown':.1}[event.key]||0)*miniView.h};paintMiniView();}});
         const graph=globalThis.KiCadSheetHierarchyLinks?.build(mini.pages,{headingGap:0});
-        const defs=document.createElementNS('http://www.w3.org/2000/svg','defs'),arrow=document.createElementNS('http://www.w3.org/2000/svg','marker'),tip=document.createElementNS('http://www.w3.org/2000/svg','path');arrow.setAttribute('id','sheetTreeArrow');arrow.setAttribute('viewBox','0 0 6 6');arrow.setAttribute('refX','6');arrow.setAttribute('refY','3');arrow.setAttribute('markerUnits','userSpaceOnUse');arrow.setAttribute('markerWidth','14');arrow.setAttribute('markerHeight','14');arrow.setAttribute('orient','auto');tip.setAttribute('d','M 0 0 L 6 3 L 0 6 Z');tip.setAttribute('fill','#58a89f');arrow.append(tip);defs.append(arrow);svg.append(defs);
+        const defs=document.createElementNS('http://www.w3.org/2000/svg','defs'),arrow=document.createElementNS('http://www.w3.org/2000/svg','marker'),tip=document.createElementNS('http://www.w3.org/2000/svg','path');arrow.setAttribute('id','sheetTreeArrow');arrow.setAttribute('viewBox','0 0 6 6');arrow.setAttribute('refX','6');arrow.setAttribute('refY','3');arrow.setAttribute('markerUnits','userSpaceOnUse');arrow.setAttribute('markerWidth','14');arrow.setAttribute('markerHeight','14');arrow.setAttribute('orient','auto');tip.setAttribute('d','M 0 0 L 6 3 L 0 6 Z');tip.setAttribute('fill','#58a89f');arrow.append(tip);defs.append(arrow);svg.append(defs);miniDefs=defs;
 
         if(hasLevelRail){
           const levelSpans=new Map();
@@ -1310,7 +1328,7 @@
 
           const node=document.createElementNS('http://www.w3.org/2000/svg','g'),rect=document.createElementNS('http://www.w3.org/2000/svg','rect'),label=document.createElementNS('http://www.w3.org/2000/svg','text'),tooltip=document.createElementNS('http://www.w3.org/2000/svg','title'),selection=workspace.overviewSelection?.(page.path);
           const isCardCurrent=page.path===selectedBlockPath;
-          const isCardHighlighted=Boolean(selection?.netIds?.length||selection?.uuids?.length);
+          const isCardHighlighted=Boolean(selection?.netIds?.length||selection?.uuids?.length||selection?.partNames?.length);
           miniNodes.set(page.path,node);node.setAttribute('role','button');node.setAttribute('tabindex','0');
           node.setAttribute('aria-label',pcb?`Highlight components in ${page.label}`:occurrences.length>1?`${page.label}: ${occurrences.length} occurrences. ${isExp?'Collapse':'Expand'} listed sheets`:`Go to ${page.label}`);
           if(occurrences.length>1)node.setAttribute('aria-expanded',String(isExp));
@@ -1769,7 +1787,7 @@
       if(msg.command==='refresh-comments'){workspace.refreshComments?.();return;}
       if(msg.command==='hover-bom-part'&&bomCompanion){workspace.hoverBomPart?.(msg.selection);return;}
       if(msg.command==='highlight-related'){related(msg.selection);return;}
-      if(msg.command==='comparison-highlight'){if(msg.file===currentFile()&&Array.isArray(msg.uuids)&&msg.uuids.length<=200&&msg.uuids.every(v=>typeof v==='string'&&v.length<=128)&&(!msg.focusUuid||typeof msg.focusUuid==='string'&&msg.focusUuid.length<=128)){const modUuids=Array.isArray(msg.modifiedUuids)&&msg.modifiedUuids.length<=200&&msg.modifiedUuids.every(v=>typeof v==='string'&&v.length<=128)?msg.modifiedUuids:[];workspace.highlightComparison?.(msg.file,msg.uuids,msg.focusUuid,msg.comparisonColor===true,Array.isArray(msg.variantLabels)?msg.variantLabels.slice(0,200):[],msg.changeKind==='added'?'added':'removed',modUuids,msg.colorDiffMode===true);}return;}
+      if(msg.command==='comparison-highlight'){if(msg.file===currentFile()&&Array.isArray(msg.uuids)&&msg.uuids.length<=200&&msg.uuids.every(v=>typeof v==='string'&&v.length<=128)&&(!msg.focusUuid||typeof msg.focusUuid==='string'&&msg.focusUuid.length<=128)){const modUuids=Array.isArray(msg.modifiedUuids)&&msg.modifiedUuids.length<=200&&msg.modifiedUuids.every(v=>typeof v==='string'&&v.length<=128)?msg.modifiedUuids:[];workspace.highlightComparison?.(msg.file,msg.uuids,msg.focusUuid,msg.comparisonColor===true,Array.isArray(msg.variantLabels)?msg.variantLabels.slice(0,200):[],msg.changeKind==='added'?'added':'removed',modUuids,msg.colorDiffMode===true,Array.isArray(msg.moves)?msg.moves.slice(0,200):[]);}return;}
       if(msg.command==='fit-drawing'&&scene){scene.fit?.();return;}
       if(scene)return;
 

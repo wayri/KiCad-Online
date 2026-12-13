@@ -5,7 +5,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve)),plain=value=>JSON.par
 async function revision(query='',extraFiles=[],options={}){
  const captureFits=options.captureFits;
  const listeners=new Map(),canvasListeners=new Map(),controls=new Map(),reports=[],calls={board:0,page:0,draw:0,disposed:0,attach:0};
- class Element{constructor(){this.attributes={};this.children=[];this.listeners=new Map();this.hidden=false;this.dataset={viewer:'auto'};this.isConnected=true;const classes=new Set();this.classList={add:n=>classes.add(n),remove:n=>classes.delete(n),contains:n=>classes.has(n),toggle(n,on){const next=on??!classes.has(n);if(next)classes.add(n);else classes.delete(n);return next;}};this.style={};}setAttribute(k,v){this.attributes[k]=String(v);}getAttribute(k){return this.attributes[k]??null;}append(...children){this.children.push(...children);}contains(node){return node===this||this.children.some(child=>child===node||child.contains?.(node));}addEventListener(type,fn){if(!this.listeners.has(type))this.listeners.set(type,new Set());this.listeners.get(type).add(fn);}removeEventListener(type,fn){this.listeners.get(type)?.delete(fn);}remove(){}replaceChildren(...children){this.children=[...children];}click(){const result=this.onclick?.();for(const listener of this.listeners.get('click')||[])listener();return result;}}
+ class Element{constructor(){this.attributes={};this.children=[];this.listeners=new Map();this.hidden=false;this.dataset={viewer:'auto'};this.isConnected=true;const classes=new Set();this.classList={add:n=>classes.add(n),remove:n=>classes.delete(n),contains:n=>classes.has(n),toggle(n,on){const next=on??!classes.has(n);if(next)classes.add(n);else classes.delete(n);return next;}};this.style={setProperty(k,v){this[k]=v;},removeProperty(k){delete this[k];}};}setAttribute(k,v){this.attributes[k]=String(v);}getAttribute(k){return this.attributes[k]??null;}append(...children){this.children.push(...children);}contains(node){return node===this||this.children.some(child=>child===node||child.contains?.(node));}addEventListener(type,fn){if(!this.listeners.has(type))this.listeners.set(type,new Set());this.listeners.get(type).add(fn);}removeEventListener(type,fn){this.listeners.get(type)?.delete(fn);}remove(){}replaceChildren(...children){this.children=[...children];}click(){const result=this.onclick?.();for(const listener of this.listeners.get('click')||[])listener();return result;}}
  Element.prototype.insertBefore=function(child,before){const index=this.children.indexOf(before);if(index<0)this.children.push(child);else this.children.splice(index,0,child);};
  const get=id=>{if(!controls.has(id)){const element=new Element();if(id==='viewerSettings')element.hidden=true;controls.set(id,element);}return controls.get(id);};
  const camera=new core.Camera(800,600),parent={origin:options.parentOrigin??'chrome-extension://ours',postMessage:(data,origin)=>reports.push({data,origin})};
@@ -548,6 +548,25 @@ test('a newly selected unnamed schematic net opens the correct layout/3D probe a
 });
 
 function miniatureEntries(count=5){return Array.from({length:count},(_,index)=>{const path=index?'sheets/child-'+index+'.kicad_sch':'root.kicad_sch';return {sheet:{path,label:index<3?'Communication_controller_channel_shared_prefix_'+(index?'B':'A'):index<5?'Power conversion stage':'Temperature sensing 温度計測'},placements:[{id:'instance-'+index,path,parentId:index?'instance-0':null}]};});}
+
+test('minimap gives popup net and part colors equal shares and updates retained blocks',async()=>{
+ const miniEntries=miniatureEntries(1);
+ let selection={netIds:['a','b'],netNames:['VBUS','D+'],partNames:['R17']};
+ const v=await revision('',[],{android:true,miniEntries,overviewSelection:()=>selection});
+ const svg=v.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature').children[1].children[0];
+ const node=svg.children.find(child=>child.attributes.role==='button');
+ const defs=svg.children.find(child=>child.children.some(c=>c.attributes.id==='sheetTreeArrow'));
+ const gradient=defs.children.find(child=>child.attributes.id?.startsWith('sheetHighlight'));
+ assert.equal(node.style['--mini-net-fill'],'url(#'+gradient.attributes.id+')');
+ assert.deepEqual(gradient.children.map(stop=>Number(stop.attributes.offset)),[0,1/3,1/3,2/3,2/3,1]);
+ const palette=v.context.KiCadSheetHierarchyLinks.netColor;
+ const dark=gradient.children[0].attributes['stop-color']===palette('VBUS',true);
+ assert.deepEqual(gradient.children.map(s=>s.attributes['stop-color']),['VBUS','D+','R17'].flatMap(name=>[palette(name,dark),palette(name,dark)]));
+ selection={partNames:['C1']};v.context.KiCadSheetOverview.refreshTree();
+ assert.equal(node.style['--mini-net-fill'],palette('C1',dark));
+ selection={};v.context.KiCadSheetOverview.refreshTree();
+ assert.equal(node.style['--mini-net-fill'],undefined);v.hide();
+});
 
 test('small sheet trees fit every card with bounded distinct two-line labels and curved separated branches',async()=>{
  const miniEntries=miniatureEntries(),v=await revision('',miniEntries.slice(1).map(entry=>({path:entry.sheet.path,content:'(kicad_sch)'})),{android:true,miniEntries}),mini=v.get('drawingHost').children.find(node=>node.className==='sheet-tree-miniature'),svg=mini.children[1].children[0],nodes=svg.children.filter(node=>node.attributes.role==='button'),[x,y,w,h]=svg.attributes.viewBox.split(' ').map(Number),defs=svg.children.find(node=>node.children.some(child=>child.attributes.id==='sheetTreeArrow'));

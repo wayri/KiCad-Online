@@ -31,7 +31,7 @@ function fixture(domain = 'schematic', remote = false) {
       posted.push(message);
       const entry = { id: 'one', path: fileName, domain, status: 'modified', label: 'R1', kind: 'symbol',
         fields: [{ name: 'Value', before: '1k', after: '2k' }],
-        before: { uuid: 'u1' }, after: { uuid: 'u1' } };
+        before: { uuid: 'u1', position:{x:0,y:1} }, after: { uuid: 'u1', position:{x:2,y:1} } };
       this.onmessage({ data: { ok: true, result: { entries: [entry], counts: { added: 0, removed: 0, modified: 1 },
         warnings: [], files: [{ path: fileName, basePath: fileName, headPath: fileName, domain }] } } });
       assert.equal(message.type, 'compare');
@@ -63,7 +63,7 @@ function fixture(domain = 'schematic', remote = false) {
     KiCadLocalProject: { pathOK: () => true, textFile: () => true,
       drawing: file => /\.kicad_(?:sch|pcb)$/.test(file), validate: value => value,
       transport: (project, storage, options) => ({ scope: 'local/' + project.id, ref: options.ref, send: async () => ({}) }) },
-    KiCadUnifiedComparison: { diffText: () => ({ rows: [], warnings: [] }) },
+    KiCadDesignDiff:require("../design-diff.js"), KiCadUnifiedComparison: { diffText: () => ({ rows: [], warnings: [] }) },
     URLSearchParams, URL: TestURL, Blob, TextEncoder, Worker, setTimeout, clearTimeout, console };
   context.globalThis = context;
   vm.runInNewContext(source, context, { filename: 'comparison-viewer.js' });
@@ -88,7 +88,10 @@ test('comparison highlight waits for explicit ready and follows a non-root schem
   assert.equal(f.sent[0].file, f.fileName);
   assert.equal(f.sent.some(message => message.command === 'comparison-highlight'), false);
   receive('kicad-review:view', f.fileName);
-  assert.equal(f.sent.some(message => message.command === 'comparison-highlight' && message.uuids.includes('u1')), true);
+  const mark=f.sent.find(message=>message.command==='comparison-highlight');
+  assert.ok(mark.uuids.includes('u1') && mark.modifiedUuids.includes('u1'));
+  assert.equal(mark.moves[0].to.x,2);
+  assert.equal(mark.comparisonColor,true);
 });
 
 test('text view renders at most 2,000 changed/context rows', async () => {

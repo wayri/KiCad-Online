@@ -108,9 +108,15 @@ const KiCadCommentCompose = (() => {
       !Number.isSafeInteger(blob.size) || blob.size < 1 || blob.size > 8 * 1024 * 1024 || typeof blob.arrayBuffer !== 'function') {
       throw new Error('Paste a PNG, JPEG or WebP screenshot no larger than 8 MiB.');
     }
-    let image, canvas;
+    let image;
     try {
       image = await decode(blob);
+      return normalizeImage(image, createCanvas);
+    } finally { image?.close?.(); }
+  }
+  function normalizeImage(image, createCanvas = () => globalThis.document.createElement('canvas')) {
+    let canvas;
+    try {
       if (!image || ![image.width,image.height].every(value => Number.isSafeInteger(value) && value >= 1) || image.width * image.height > 40000000) {
         throw new Error('Screenshot dimensions exceed the 40 megapixel limit.');
       }
@@ -131,9 +137,73 @@ const KiCadCommentCompose = (() => {
       }
       throw new Error('Screenshot is too large to attach. Paste a smaller area.');
     } finally {
-      try { if (image && typeof image.close === 'function') image.close(); }
-      finally { if (canvas) { canvas.width=0; canvas.height=0; } }
+      if (canvas) { canvas.width=0; canvas.height=0; }
     }
+  }
+  function bindImageViewer(doc, thumbnail, link = null) {
+    const trigger = link || thumbnail;
+    if (!link) {
+      thumbnail.tabIndex = 0;
+      thumbnail.setAttribute('role','button');
+      thumbnail.setAttribute('aria-label','View attached screenshot');
+      thumbnail.onkeydown = event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          thumbnail.click();
+        }
+      };
+    }
+    trigger.onclick = event => {
+      if (!thumbnail.src || thumbnail.hidden || event?.ctrlKey || event?.metaKey || event?.shiftKey || event?.altKey) return;
+      const dialog = doc.createElement('dialog');
+      if (!dialog.showModal) return;
+      event?.preventDefault();
+      dialog.className = 'comment-image-viewer';
+      dialog.setAttribute('aria-label','Attached screenshot');
+      const tools = doc.createElement('div'), image = doc.createElement('img');
+      image.alt = thumbnail.alt || 'Attached screenshot';
+      image.referrerPolicy = 'no-referrer';
+      image.src = thumbnail.src;
+      image.draggable = false;
+      let zoom = 1, x = 0, y = 0, drag = null;
+      function paint(next = zoom) {
+        zoom = Math.max(1,Math.min(12,next));
+        const dx = image.clientWidth * (zoom-1)/2, dy = image.clientHeight * (zoom-1)/2;
+        x = Math.max(-dx,Math.min(dx,x));
+        y = Math.max(-dy,Math.min(dy,y));
+        image.style.transform = 'translate('+x+'px,'+y+'px) scale('+zoom+')';
+      }
+      function control(label, action) {
+        const button = doc.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.onclick = action;
+        tools.append(button);
+      }
+      control('Zoom out',()=>paint(zoom/1.5));
+      control('Zoom in',()=>paint(zoom*1.5));
+      control('Fit',()=>paint(1));
+      control('Close',()=>dialog.close());
+      dialog.onwheel = event => { event.preventDefault(); paint(zoom*(event.deltaY<0?1.2:1/1.2)); };
+      image.onpointerdown = event => {
+        if (event.button !== 0 || drag) return;
+        image.setPointerCapture(event.pointerId);
+        drag = {id:event.pointerId,x:event.clientX-x,y:event.clientY-y};
+      };
+      image.onpointermove = event => {
+        if (drag?.id !== event.pointerId) return;
+        x = event.clientX-drag.x;
+        y = event.clientY-drag.y;
+        paint();
+      };
+      image.onlostpointercapture = () => { drag = null; };
+      dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+      dialog.onkeydown = event => event.stopPropagation();
+      dialog.addEventListener('close',()=>{ dialog.remove(); trigger.focus?.(); });
+      dialog.append(image,tools);
+      doc.body.append(dialog);
+      dialog.showModal();
+    };
   }
   const markdownActions=[
     ['H','Heading','### ','','line'],['B','Bold','**','**'],['I','Italic','_','_'],
@@ -188,7 +258,7 @@ const KiCadCommentCompose = (() => {
     const current=()=>({...routes[index]});
     return {current,push(route){const value=clean(route);if(JSON.stringify(value)===JSON.stringify(routes[index]))return current();routes=routes.slice(0,index+1);routes.push(value);if(routes.length>limit)routes.shift();index=routes.length-1;return current();},back(){if(index>0)index--;return current();},forward(){if(index<routes.length-1)index++;return current();},canBack:()=>index>0,canForward:()=>index<routes.length-1,reset(){routes=[clean({page:'catalog'})];index=0;return current();}};
   }
-  return {titleFromText,mentionAt,insertMention,extractMentions,tagAt,autocompleteAt,insertTag,rankSuggestions,clipboardImage,insertClipboardText,normalizeCapture,createNavigation,addMarkdownActions,addWritePreview};
+  return {titleFromText,mentionAt,insertMention,extractMentions,tagAt,autocompleteAt,insertTag,rankSuggestions,clipboardImage,insertClipboardText,normalizeCapture,normalizeImage,bindImageViewer,createNavigation,addMarkdownActions,addWritePreview};
 })();
 if (typeof globalThis === 'object') globalThis.KiCadCommentCompose=KiCadCommentCompose;
 if (typeof module === 'object' && module.exports) module.exports=KiCadCommentCompose;

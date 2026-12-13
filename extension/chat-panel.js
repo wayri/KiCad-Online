@@ -95,6 +95,7 @@
   }
   metadata.ontoggle=refreshMetadata;
   const capturePreview=make('img','chat-capture-preview');capturePreview.id='chatCapturePreview';capturePreview.alt='Attached screenshot preview';capturePreview.hidden=true;
+  composeApi.bindImageViewer(d,capturePreview);
   const removeCapture=button('×',()=>{const state=currentDraft();releaseCapturePreview(state);state.capture=null;state.capturePending=false;state.captureTicket=(state.captureTicket||0)+1;changed();syncComposer();input.focus();},'chat-remove-capture comment-attachment-remove');removeCapture.hidden=true;
   removeCapture.title='Remove attached image';removeCapture.setAttribute('aria-label',removeCapture.title);
   append(contextRow,attach,remove);const annotationLevels=make('div','chat-annotation-level');append(annotationLevels,stateSelect,severity);
@@ -665,6 +666,7 @@
       const image=make('img');image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';
       const fallback=make('span','comment-attachment-fallback','Open screenshot');fallback.hidden=true;
       image.onerror=()=>{image.hidden=true;fallback.hidden=false;};
+      composeApi.bindImageViewer(d,image,link);
       image.src=url;append(link,image,fallback);thumbnails.append(link);
      }
      if(thumbnails.children.length)body.append(thumbnails);

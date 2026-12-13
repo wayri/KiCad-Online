@@ -977,10 +977,11 @@
       else if(change.status==='modified'&&modIds.size<200)modIds.add(change[key].uuid);
     }
     const variantLabels=variantChanges.filter(change=>change[key]).map(change=>[change.label,change.status]);
+    const moves=KiCadDesignDiff.movementArrows(changes.changes.filter(c=>c.path===file),modIds);
     const colorDiffMode=comparisonMode==='diff';
-    const signature=JSON.stringify([view.file,changeKind,[...ids],[...modIds],variantLabels,colorDiffMode]);
+    const signature=JSON.stringify([view.file,changeKind,[...ids],[...modIds],variantLabels,colorDiffMode,moves]);
     if(frame.dataset.comparisonHighlights===signature)return;
-    if(postToFrame(frame,{type:'kicad-review:command',command:'comparison-highlight',file:view.file,uuids:[...ids],modifiedUuids:[...modIds],comparisonColor:true,colorDiffMode,changeKind,variantLabels}))frame.dataset.comparisonHighlights=signature;
+    if(postToFrame(frame,{type:'kicad-review:command',command:'comparison-highlight',file:view.file,uuids:[...ids],modifiedUuids:[...modIds],comparisonColor:true,colorDiffMode,moves,changeKind,variantLabels}))frame.dataset.comparisonHighlights=signature;
   }
   function focusChange(change) {
     if (comparisonMode!=='slider'&&change.before && !change.after) setMode("base");
@@ -1028,6 +1029,7 @@
       const hadValue=before[key]!==undefined, hasValue=after[key]!==undefined;
       const left=hadValue?String(before[key]):"—", right=hasValue?String(after[key]):"—";
       const changed=hadValue!==hasValue||left!==right;
+      if(changed)row.className=hadValue&&hasValue?'changed-property':hadValue?'removed-property':'added-property';
       row.append(element("th",key));
       if(inline){
         const cell=element("td",changed?undefined:right);

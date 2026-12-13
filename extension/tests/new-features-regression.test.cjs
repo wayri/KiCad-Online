@@ -201,6 +201,11 @@ test('extractPartSymbol and extractPartFootprint extract standalone KiCad librar
   assert.match(fp.text, /^\(footprint "Resistor_SMD:R_0603_1608Metric"/);
 });
 
+test('board side leaders meet nearby parts from the badge edge, including at high zoom',()=>{
+  assert.deepEqual(ws.boardSideLeader({cx:12,cy:14,vl:23,vr:40,vt:0,vb:24},7),{x1:19,y1:14,x2:23,y2:14});
+  assert.deepEqual(ws.boardSideLeader({cx:12,cy:12,vl:0,vr:100,vt:0,vb:100},7),{x1:19,y1:19,x2:50,y2:50});
+});
+
 test('extractBoardPartSides maps F.Cu footprints to T and B.Cu footprints to B', () => {
   const pcb = `(kicad_pcb (version 20240108)
     (footprint "Resistor_SMD:R_0603" (layer "F.Cu") (path "/root/sym-r1")

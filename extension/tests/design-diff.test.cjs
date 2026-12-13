@@ -189,3 +189,19 @@ test('BoM snapshots preserve saved part records while omitting unrelated drawabl
  assert.deepEqual(bom.variants,full.variants);
  assert.ok(!diff.preparedFile(snapshot,files[0].path).some(form=>Array.isArray(form)&&form[0]==='zone'));
 });
+
+test('arrows follow old to new origins only for unique moved parts',()=>{
+  const {movementArrows}=require('../design-diff.js');
+  const compare=(a,b)=>compareProjects([file('x.kicad_sch',schematic(a))],[file('x.kicad_sch',schematic(b))]).changes;
+  const ids=new Set(['symbol-1']);
+  const moved=compare(symbol('1k',-1),symbol('2k',0));
+  assert.deepEqual(movementArrows(moved,ids),[{uuid:'symbol-1',from:{x:-1,y:20,side:'front'},to:{x:0,y:20,side:'front'}}]);
+  assert.deepEqual(movementArrows(compare(symbol('1k'),symbol('2k')),ids),[]);
+  assert.deepEqual(movementArrows([...moved,...moved],ids),[]);
+  assert.deepEqual(movementArrows(moved,new Set()),[]);
+  const change={...moved[0],kind:'footprint'};
+  change.after.properties.layer='B.Cu';
+  assert.equal(movementArrows([change],ids)[0].to.side,'back');
+  change.after.position.x=Infinity;
+  assert.deepEqual(movementArrows([change],ids),[]);
+});

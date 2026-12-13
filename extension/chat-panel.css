@@ -989,6 +989,12 @@ body[data-unified-dock=true] #commentsSidebar .comment-send-menu>button:hover:no
 .people-tracker-item .people-tracker-remove:hover{color:var(--text);background:var(--hover)}
 
 .comment-attachment-thumbnails{display:flex;flex-wrap:wrap;gap:6px;min-width:0;max-width:100%}
+.comment-attachment-thumbnail img,.chat-capture-preview{cursor:zoom-in}
+dialog.comment-image-viewer[open]{display:grid;place-items:center;width:94vw;height:90dvh;max-width:94vw;max-height:90dvh;padding:0;border:0;overflow:hidden;background:transparent}
+dialog.comment-image-viewer::backdrop{background:#05090ee0}
+dialog.comment-image-viewer img{max-width:100%;max-height:100%;min-width:0;min-height:0;object-fit:contain;touch-action:none;cursor:grab;user-select:none}
+dialog.comment-image-viewer img:active{cursor:grabbing}
+dialog.comment-image-viewer div{position:absolute;top:4px;display:flex;flex-wrap:wrap;justify-content:center;gap:4px;padding:4px;border-radius:8px;background:var(--surface)}
 .comment-attachment-thumbnail:is(div,a){position:relative;display:grid;place-items:center;flex:0 0 auto;inline-size:104px;max-inline-size:100%;block-size:68px;margin:0;padding:0;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;background:var(--surface);overflow:hidden}
 .comment-attachment-thumbnail:is(div,a) > img{display:block;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;border-radius:0;object-fit:contain}
 .comment-attachment-thumbnail > .comment-attachment-fallback{text-align:center;font-size:10px;padding:4px}

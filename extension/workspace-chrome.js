@@ -124,14 +124,18 @@
    const slot=doc.getElementById('highlightBarSlot');
    if(slot&&view.bar.parentNode!==slot)slot.append(view.bar);
   }
-  const nets=state.nets||[],count=state.objectCount||0,results=state.resultsOffer||null;
-  view.bar.hidden=!(nets.length||count||results);
-  view.label.textContent=nets.length>1?nets.length+' nets':(nets.length||count)?'Highlights':'Results';
+  const nets=state.nets||[],parts=[...new Set(state.parts||[])],count=Math.max(0,(state.objectCount||0)-(state.parts?.length||0)),results=state.resultsOffer||null;
+  view.bar.hidden=!(nets.length||parts.length||count||results);
+  view.label.textContent=nets.length>1?nets.length+' nets':(nets.length||parts.length||count)?'Highlights':'Results';
   view.syncMulti();
-  const signature=JSON.stringify([nets.map(n=>[n.id,n.name,n.badges]),count,results?.chip||null]);
+  const signature=JSON.stringify([nets.map(n=>[n.id,n.name,n.badges]),parts,count,results?.chip||null]);
   if(signature!==view.signature){
    view.signature=signature;view.chips.replaceChildren();
-   for(const net of nets){const chip=doc.createElement('span');chip.className='workspace-highlight-chip';chip.textContent=net.name;chip.title=[net.name,...(net.badges||[]).map(badge=>badge.title)].join('\n');for(const badge of net.badges||[]){const marker=doc.createElement('span');marker.className='net-popup-badge net-popup-badge-'+badge.kind;marker.textContent=badge.label;marker.setAttribute('aria-label',badge.title);chip.append(marker);}const palette=root.KiCadSheetHierarchyLinks?.netColor;if(palette){chip.style?.setProperty('--highlight-chip-dark',palette(net.name,true));chip.style?.setProperty('--highlight-chip-light',palette(net.name,false));}view.chips.append(chip);}
+   for(const net of [...nets,...parts.slice(0,12).map(name=>({name}))]){const chip=doc.createElement('span');chip.className='workspace-highlight-chip';chip.textContent=net.name;chip.title=[net.name,...(net.badges||[]).map(badge=>badge.title)].join('\n');for(const badge of net.badges||[]){const marker=doc.createElement('span');marker.className='net-popup-badge net-popup-badge-'+badge.kind;marker.textContent=badge.label;marker.setAttribute('aria-label',badge.title);chip.append(marker);}const palette=root.KiCadSheetHierarchyLinks?.netColor;if(palette){chip.style?.setProperty('--highlight-chip-dark',palette(net.name,true));chip.style?.setProperty('--highlight-chip-light',palette(net.name,false));}view.chips.append(chip);}
+   if(parts.length>12){
+    const more=doc.createElement('span');more.className='workspace-highlight-chip';
+    more.textContent='+'+(parts.length-12)+' parts';more.title=parts.slice(12).join(', ');view.chips.append(more);
+   }
    if(count){const chip=doc.createElement('span');chip.className='workspace-highlight-chip';chip.textContent=count+' object'+(count===1?'':'s');view.chips.append(chip);}
    if(results?.chip){const chip=doc.createElement('span');chip.className='workspace-highlight-chip workspace-highlight-chip-result';chip.textContent=results.chip;chip.title=results.title||'Active analysis results overlay';view.chips.append(chip);}
   }
@@ -923,12 +927,13 @@
      const compactTopIcons=[
       ['allSheetPagesButton','all-sheets','All sheets'],
       ['schematicVariablesButton','variables','Schematic variables'],
-      ['boardSideToggle','board-side','Toggle board side (Top / Bottom)'],
       ['selectAreaButton','select-area','Area select'],
       ['copySchematicButton','copy-schematic','Copy schematic region'],
       ['ratsnestToggle','ratsnest','Toggle ratsnest']
      ];
      if(contextGroup){
+      const boardSide=doc.getElementById('boardSideToggle');
+      if(boardSide)move(boardSide,contextGroup);
       for(const [id,iconName,fallbackLabel] of compactTopIcons){
        const ctrl=doc.getElementById(id);
        if(!ctrl)continue;

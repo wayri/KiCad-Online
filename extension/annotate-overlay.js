@@ -129,7 +129,7 @@
 
   function mount({
     document, host, getFileKey, worldToScreen, screenToWorld,
-    onChange, onCapture, onStatus, is3D = () => false
+    onChange, onCapture, onComment, onStatus, is3D = () => false
   }) {
     if (!document || !host) throw new Error("Annotate overlay requires a document and host element.");
     let active = false, visible = true, tool = "arrow", color = COLORS[0].hex, size = SIZES[1].px;
@@ -226,7 +226,29 @@
     doneBtn.type = "button"; doneBtn.title = "Exit Annotate mode (Esc)"; doneBtn.setAttribute("aria-label", "Exit Annotate mode");
     doneBtn.onclick = () => setActive(false);
 
-    utilGroup.append(undoBtn, redoBtn, deleteBtn, visBtn, clearBtn, snapBtn, doneBtn);
+    utilGroup.append(undoBtn, redoBtn, deleteBtn, visBtn, clearBtn, snapBtn);
+    if (onComment) {
+      const comment = mk("button", "Comment", "ann-util-btn ann-text-btn");
+      comment.type = "button";
+      comment.title = "Attach this annotated view to a comment";
+      comment.onclick = async () => {
+        if (comment.disabled || !active) return;
+        closeInlineText(true);
+        if (!visible) setVisible(true);
+        selectedId = null;
+        render();
+        comment.disabled = true;
+        try {
+          if (await onComment(layer)) setActive(false);
+        } catch (error) {
+          onStatus?.(error?.message || "Could not attach annotated view.");
+        } finally {
+          comment.disabled = false;
+        }
+      };
+      utilGroup.append(comment);
+    }
+    utilGroup.append(doneBtn);
     pill.append(toolsGroup, colorsGroup, sizesGroup, utilGroup);
 
     host.append(layer, stage, pill);
