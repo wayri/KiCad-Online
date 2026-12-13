@@ -1,12 +1,12 @@
 # Install KiCad Online
 
-Release package for browser extensions and VS Code is **0.68.50**. Store
+Release package for browser extensions and VS Code is **0.68.51**. Store
 submission and approval are separate from GitHub downloads. See [release status](RELEASE-STATUS.md).
 
-Download `kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.68.50.zip`,
-or `kicad-visual-review-firefox-0.68.50.zip` / `kicad-visual-review-vscode-0.68.50.vsix`
-from [the 0.68.50 GitHub release](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.50).
-Android 1.126 is available as a [development APK](https://github.com/wayri/KiCad-Online/releases/download/v0.68.50/pocket-kivi-android-phone-tablet-1.126-development.apk).
+Download `kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.68.51.zip`,
+or `kicad-visual-review-firefox-0.68.51.zip` / `kicad-visual-review-vscode-0.68.51.vsix`
+from [the 0.68.51 GitHub release](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.51).
+Android 1.127 is available as a [development APK](https://github.com/wayri/KiCad-Online/releases/download/v0.68.51/pocket-kivi-android-phone-tablet-1.127-development.apk).
 GitHub's automatic Source code archives are source checkouts, not installable extensions.
 
 The browser and VS Code editions support Windows, Linux and macOS. Ordinary
@@ -42,7 +42,7 @@ code --install-extension wayri.kicad-visual-review
 For a downloaded VSIX, replace the filename with the actual package:
 
 ```sh
-code --install-extension ./kicad-visual-review-vscode-0.68.50.vsix
+code --install-extension ./kicad-visual-review-vscode-0.68.51.vsix
 ```
 
 On macOS, VS Code's **Shell Command: Install 'code' command in PATH** enables this optional terminal route. The Extensions UI does not need it.
@@ -93,7 +93,7 @@ Safari cannot load the Chromium ZIP as a normal extension. The Safari developmen
 3. Open **KiCad Online**. Import a project folder/ZIP through the app's file picker, or browse a supported repository.
 4. Updates are manual: download and install the newer APK over the existing app when its package and signing identity match.
 
-The GitHub 1.126 APK is a **development-signed preview**. It is not a Play Store release. Development and future distribution/Play signing identities may differ. If Android reports a signature conflict, preserve/export projects and review state before deciding how to migrate; do not immediately uninstall or clear app data. Installing an older version over a newer version may also be rejected.
+The GitHub 1.127 APK is a **development-signed preview**. It is not a Play Store release. Development and future distribution/Play signing identities may differ. If Android reports a signature conflict, preserve/export projects and review state before deciding how to migrate; do not immediately uninstall or clear app data. Installing an older version over a newer version may also be rejected.
 
 Android Chrome does not provide the desktop **Load unpacked** workflow. Use the Android app rather than trying to install the desktop extension in mobile Chrome.
 
@@ -155,4 +155,4 @@ A matching hash verifies bytes against the published checksum; it is not a publi
 
 If the error says **“extension-created tab was blocked before presentation”**, the browser refused to display the workspace. The extension cannot override that restriction. Keep browser security protections enabled and ask the browser administrator or vendor whether extension-page presentation is supported. Granting broader repository permissions does not resolve a blocked viewer tab.
 
-Continue with the [user guide](USER-GUIDE.md). Report reproducible problems to [support.kivi@sigharmonic.com](mailto:support.kivi@sigharmonic.com), including version, operating system, steps and a non-confidential sample. Do not send credentials or private designs without authorization.
+Continue with the [user guide](USER-GUIDE.md). Report reproducible problems to [the support team](https://wayri.github.io/#contact), including version, operating system, steps and a non-confidential sample. Do not send credentials or private designs without authorization.

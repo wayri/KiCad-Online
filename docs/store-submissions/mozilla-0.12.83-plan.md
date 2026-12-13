@@ -30,7 +30,7 @@ not proof that the new notice is invalid or that submission is currently blocked
    **Do not submit the old 0.12.66 source archive unchanged.** The reviewer archive
    must stay within Mozilla's 200 MB source-upload limit.
 5. Review the existing listing's permissions/data disclosures and reachable
-   privacy policy. Preserve support `support.kivi@sigharmonic.com`. Explain the
+   privacy policy. Preserve support https://wayri.github.io/#contact. Explain the
    independent viewer, explicit review actions, experimental DC limits and
    imported-report workflow accurately. New version features add no manifest
    permissions. Use genuine Firefox captures after the installed-browser test.

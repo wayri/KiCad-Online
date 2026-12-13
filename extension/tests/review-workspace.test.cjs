@@ -2084,7 +2084,7 @@ test('blocking a thread author hides their messages until unblocked',async()=>{
 });
 
 test('report requires a reason and never claims an unsent report was submitted',async()=>{
- const view=workspaceRuntime(async m=>m.type==='github-thread-read'?{kind:'issue',number:3,title:'Thread',url:'https://github.com/wayri/fixture/issues/3',author:'alex',body:'Body',createdAt:'2026-10-01T00:00:00Z',comments:[]}:[]);view.load();await new Promise(r=>setImmediate(r));view.get('commentThreadNumber').value='3';await view.get('commentThreadLoad').click();view.get('commentThreadMessages').children[1].children.at(-1).children.find(e=>e.textContent==='Report content').click();const body=view.document.body.children.at(-1).children[1];assert.match(body.textContent,/support.kivi@sigharmonic.com/);body.children.find(e=>e.textContent==='Review report in email').click();assert.match(body.textContent,/Describe the concern first/);body.children.find(e=>e.tagName==='TEXTAREA').value='Harassment';body.children.find(e=>e.textContent==='Review report in email').click();assert.match(body.textContent,/Send it in your email app/);assert.doesNotMatch(body.textContent,/Report submitted/);
+ const view=workspaceRuntime(async m=>m.type==='github-thread-read'?{kind:'issue',number:3,title:'Thread',url:'https://github.com/wayri/fixture/issues/3',author:'alex',body:'Body',createdAt:'2026-10-01T00:00:00Z',comments:[]}:[]);view.load();await new Promise(r=>setImmediate(r));view.get('commentThreadNumber').value='3';await view.get('commentThreadLoad').click();view.get('commentThreadMessages').children[1].children.at(-1).children.find(e=>e.textContent==='Report content').click();const body=view.document.body.children.at(-1).children[1];assert.equal(body.children.find(e=>e.textContent==='Contact page').href,'https://wayri.github.io/#contact');assert.doesNotMatch(body.textContent,/\S+@\S+\.com/);body.children.find(e=>e.textContent==='Review report in email').click();assert.match(body.textContent,/Describe the concern first/);body.children.find(e=>e.tagName==='TEXTAREA').value='Harassment';body.children.find(e=>e.textContent==='Review report in email').click();assert.match(body.textContent,/send it in your email app/i);assert.doesNotMatch(body.textContent,/Report submitted/);
 });
 
 
@@ -3595,4 +3595,25 @@ test('comment comparison opens the History slider at the saved area and exact co
   assert.equal(opened[0][1],'_blank');
   assert.throws(()=>chat.options.onCompareRevision({anchor:{...note.anchor,repository:'other/project'}}),/same|this repository/);
  }finally{view.workspace.dispose();}
+});
+
+test('colour comparison focuses a modified footprint without shadowing camera focus',()=>{
+ const points=[],view=workspaceRuntime(undefined,{focus:p=>points.push([p.x,p.y])});
+ view.load();
+ try{
+  view.workspace.highlightComparison('board.kicad_pcb',['fp'],'fp',true,[],'modified',['fp'],true);
+  assert.deepEqual(points.at(-1),[30,40]);
+ }finally{view.workspace.dispose();}
+});
+
+test('annotation storage distinguishes same-name replacements and revisions',()=>{
+ function key(content,ref){
+  let overlay;
+  const view=workspaceRuntime(undefined,{files:[{path:'board.kicad_pcb',content}],ref,annotateOverlay:{mount(options){overlay=options;return {};}}});
+  try{view.load();return overlay.getFileKey();}finally{view.workspace.dispose();}
+ }
+ const a='(kicad_pcb (net 1 "A"))',b='(kicad_pcb (net 1 "B"))';
+ assert.equal(key(a,'main'),key(a,'main'));
+ assert.notEqual(key(a,'main'),key(b,'main'));
+ assert.notEqual(key(a,'main'),key(a,'other'));
 });

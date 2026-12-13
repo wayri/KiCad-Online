@@ -40,5 +40,5 @@ Local viewing needs no connected provider account. Private access and publicatio
 Rendering coverage and host capabilities vary. Validate engineering decisions in native tools. This independent product is not affiliated with KiCad, GitHub or GitLab. Some screenshots show earlier UI versions.
 
 User guide: https://github.com/wayri/KiCad-Github-View/blob/v0.12.76/USER-GUIDE.md
-Support: support.kivi@sigharmonic.com
+Support: https://wayri.github.io/#contact
 Privacy: https://wayri.github.io/KiCad-Github-View/chrome-privacy.html

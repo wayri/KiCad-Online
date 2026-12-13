@@ -81,7 +81,7 @@ GitLab.com and approved self-hosted HTTPS GitLab servers support repository prev
 
 ## License
 
-Copyright (c) 2026 Yawar B (wayri). Licensed under the Mozilla Public License 2.0 (MPL-2.0) for owner-authored code and the included owner-authored SPIKE subset. Third-party components retain their own licenses. See the packaged `LICENSE.txt`; support and inquiries: support.kivi@sigharmonic.com.
+Copyright (c) 2026 Yawar B (wayri). Licensed under the Mozilla Public License 2.0 (MPL-2.0) for owner-authored code and the included owner-authored SPIKE subset. Third-party components retain their own licenses. See the packaged `LICENSE.txt`; support and inquiries: https://wayri.github.io/#contact.
 
 ## Demo board acknowledgements
 

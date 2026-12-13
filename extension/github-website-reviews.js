@@ -121,6 +121,7 @@
       if(current.status==='complete'&&i>=30){tab=current;break;}
       await delay(100);
      }
+     if(!tab.url)throw Error('The browser could not verify the GitHub tab. Open this repository in a clean tab and click KiCad Online to reconnect, then retry here. Nothing sent.');
      if(tab.status!=='complete'||!matching(tab,message.repository,message.number,newIssue,kind,message.category)){throw Error('GitHub requires sign-in, SSO or another action in the connected repository tab. No comment was sent.');}
      await sessions.remember(tab,{provider:'github',host,repository:message.repository});
     }

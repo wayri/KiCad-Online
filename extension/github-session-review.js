@@ -292,7 +292,7 @@
     const owner=repository.split('/')[0],m=typeof message.boardId==='string'?message.boardId.match(/^web:(orgs|users)\/([A-Za-z0-9-]+)\/projects\/([1-9][0-9]*)$/):null;
     if(!m||m[2].toLowerCase()!==owner.toLowerCase())throw problem('Invalid website project board identifier.');
     const url='https://github.com/'+m[1]+'/'+m[2]+'/projects/'+m[3],doc=await pageUrl(repository,url,'Project board');
-    const pageTitle=String(doc.querySelector?.('h1')?.textContent||doc.querySelector?.('title')?.textContent||'Project #'+m[3]).replace(/\s*·.*$/,'').trim().slice(0,200);
+    const pageTitle=String(doc.querySelector?.('h1')?.textContent||doc.querySelector?.('title')?.textContent||'Project #'+m[3]).replace(/\s*Ã‚Â·.*$/,'').trim().slice(0,200);
     const columns=new Map(),items=[],seenItems=new Set();
     for(const obj of objects(doc)){
      if((obj.dataType==='SINGLE_SELECT'||obj.name==='Status')&&Array.isArray(obj.options)){
@@ -363,11 +363,32 @@
     currentPage();const account=login(document);if(!account)throw problem('Sign in to GitHub in this repository before creating an issue.');
     if(action==='prepare-create'){
      if(typeof message.title!=='string'||!message.title.trim()||message.title.length>256||typeof message.body!=='string'||!message.body.trim()||new TextEncoder().encode(message.body).length>60000)throw problem('Enter a valid issue title and message.');
+     // The initial HTML can be replaced as GitHub hydrates the issue form.
+     await delay(650);currentPage();
+     if(login(document)!==account)throw problem('GitHub account changed. Nothing sent.');
      const fields=fieldsFor();if(fields.title.value.trim()&&fields.title.value!==message.title||fields.box.value.trim()&&fields.box.value!==message.body)throw problem('The new-conversation helper already contains another draft. Nothing was overwritten.');
-     Object.getOwnPropertyDescriptor(root.HTMLInputElement.prototype,'value').set.call(fields.title,message.title);
-     Object.getOwnPropertyDescriptor(root.HTMLTextAreaElement.prototype,'value').set.call(fields.box,message.body);
-     for(const item of [fields.title,fields.box]){item.dispatchEvent(new Event('input',{bubbles:true}));item.dispatchEvent(new Event('change',{bubbles:true}));}await delay(150);
-     const next=fieldsFor();if(next.title!==fields.title||next.box!==fields.box||next.title.value!==message.title||next.box.value!==message.body||next.button.disabled)throw problem('GitHub has not enabled Create for this draft. Nothing sent.');
+     // A controlled title update can restore the previous textarea value.
+     // Let the page reconcile each field before preparing the next one.
+     const originalBody=fields.box.value;
+     const fill=(item,prototype,value)=>{
+      item.focus?.({preventScroll:true});
+      Object.getOwnPropertyDescriptor(prototype,'value').set.call(item,value);
+      item.dispatchEvent(root.InputEvent?new root.InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:value}):new Event('input',{bubbles:true}));
+      item.dispatchEvent(new Event('change',{bubbles:true}));
+     };
+     fill(fields.title,root.HTMLInputElement.prototype,message.title);
+     await delay(80);currentPage();
+     const ready=fieldsFor();
+     if(login(document)!==account||ready.title!==fields.title||ready.title.value!==message.title||ready.box!==fields.box||ready.box.value!==originalBody)throw problem('GitHub draft changed while setting the title. Nothing sent. Checks: '+newDraftChecks(ready,{fields,title:message.title,body:originalBody}).join(', ')+'.');
+     fill(fields.box,root.HTMLTextAreaElement.prototype,message.body);
+     let next;
+     for(let i=0;i<20;i++){
+      await delay(100);currentPage();next=fieldsFor();
+      if(login(document)!==account)throw problem('GitHub account changed. Nothing sent.');
+      const checks=newDraftChecks(next,{fields,title:message.title,body:message.body});
+      if(!checks.length)break;
+      if(checks.some(c=>c!=='button-disabled')||i===19)throw problem('GitHub could not prepare Create. Nothing sent. Checks: '+checks.join(', ')+'.');
+     }
      if(message.capture){const fresh=await page(repository,newPath);if(login(fresh)!==account)throw problem('GitHub account changed before image upload. Nothing posted.');currentPage();}
      const attachment=message.capture?await pasteScreenshot(next.box,message.capture,repository):null;currentPage();const after=fieldsFor();if(after.title!==fields.title||after.box!==fields.box||after.title.value!==message.title||login(document)!==account)throw problem('GitHub new-conversation draft changed during preparation. Nothing posted.');
      const ticket=root.crypto.randomUUID();while(pending.size>=8)pending.delete(pending.keys().next().value);pending.set(ticket,{repository,account,kind,category,newIssue:true,title:message.title,body:next.box.value,fields,expires:Date.now()+30000});return {ticket,account,repository,body:next.box.value,...(attachment?{attachment}:{})};

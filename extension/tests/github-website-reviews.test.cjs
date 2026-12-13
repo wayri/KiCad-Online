@@ -394,3 +394,10 @@ test('policy revocation during preparation blocks both comment and new-conversat
   await assert.rejects(h.publish(),/policy revoked/);assert.equal(checks,2);assert.equal(h.calls.some(value=>value.action.startsWith('commit')),false);assert.deepEqual(h.data,{});
  }
 });
+
+test('missing tab URL directs users to reconnect without sending or claiming sign-out',async()=>{
+ const h=tabHarness();
+ const get=h.api.tabs.get;h.api.tabs.get=async id=>id===1?get(id):{id,status:'complete'};
+ await assert.rejects(h.transport.invoke({repository:'owner/repo',action:'prepare',number:2,body:'QA',excludeTabId:1}),/clean tab and click KiCad Online/);
+ assert.equal(h.calls.some(call=>call[0]==='message'&&call[2]==='prepare'),false);
+});

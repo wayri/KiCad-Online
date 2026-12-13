@@ -38,7 +38,7 @@ Large-board label optimizations reduce redundant work. Results vary by board siz
 Public repository viewing can work without an account, subject to provider access and rate limits. Private access and publishing require provider authorization and sufficient rights. Organization policies can restrict these features. Local drawings remain available without remote authentication. This extension is not affiliated with KiCad, GitHub or GitLab.
 
 SUPPORT AND PRIVACY
-support.kivi@sigharmonic.com
+https://wayri.github.io/#contact
 https://github.com/wayri/KiCad-Github-View/issues
 https://wayri.github.io/KiCad-Github-View/privacy.html
 

@@ -520,21 +520,30 @@
     }
 
     async function exportPng() {
+      if (snapBtn.disabled) return;
       try {
-        const dataUrl = await onCapture?.(layer);
-        if (!dataUrl) {
+        closeInlineText(true);
+        if (!visible) setVisible(true);
+        selectedId = null;
+        render();
+        snapBtn.disabled = true;
+        const blob = await onCapture?.(layer);
+        if (!blob) {
           onStatus?.("Annotated PNG export requires an active 2D drawing canvas.");
           return;
         }
         const a = mk("a");
-        a.href = dataUrl;
+        const url = URL.createObjectURL(blob);
+        a.href = url;
+        root.setTimeout(() => URL.revokeObjectURL(url), 60000);
         a.download = "kicad-annotated-" + Date.now() + ".png";
         document.body.append(a);
-        a.click();
-        a.remove();
-        onStatus?.("Downloaded annotated PNG snapshot.");
+        try { a.click(); } finally { a.remove(); }
+        onStatus?.("Annotated PNG download requested.");
       } catch (err) {
         onStatus?.(err?.message || "Could not export annotated PNG.");
+      } finally {
+        snapBtn.disabled = false;
       }
     }
 

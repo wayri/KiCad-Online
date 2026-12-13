@@ -34,7 +34,7 @@ KiCad Online does not create a separate KiCad Online service account. Connecting
 
 ## Privacy inquiries and changes
 
-Project maintainers can be contacted through the [KiCad Online project support page](https://github.com/wayri/KiCad-Online/issues). GitHub issues are public: do not post credentials, private designs or other sensitive data there. For private support, privacy inquiries and content/user reports, email support.kivi@sigharmonic.com. The mailbox is monitored by the publisher, responding as KiCad Online team; report drafts are only sent when you send them in your email app. Do not include credentials or private project files. Blocking hides a user’s comments in the current app profile; it does not block the provider account.
+Project maintainers can be contacted through the [KiCad Online project support page](https://github.com/wayri/KiCad-Online/issues). GitHub issues are public: do not post credentials, private designs or other sensitive data there. For private support, privacy inquiries and content/user reports, use the address listed at https://wayri.github.io/#contact. Add the recipient and send the draft in your email app. Do not include credentials or private project files. Blocking hides a user’s comments in the current app profile; it does not block the provider account.
 
 This policy should be updated when the app's data handling changes. The policy date above identifies this source version.
 

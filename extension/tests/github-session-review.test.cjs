@@ -122,7 +122,10 @@ test('new-Issue React controls require matching title/body and explicit verified
  global.HTMLInputElement=Input;global.HTMLTextAreaElement=Textarea;
  const title=new Input(),box=new Textarea();let clicks=0,account='reviewer',freshAccount='reviewer';const button={...new Input(),textContent:'Create (CtrlEnter)',getClientRects:()=>[{}],closest:()=>null,click:()=>{clicks++;}};
  const doc={querySelector:()=>({getAttribute:()=>account}),querySelectorAll:query=>query.includes('input[')?[title]:query.includes('textarea[')?[box]:query==='main button'?[button]:[]};
- const reader=api.create({location:{href:'https://github.com/owner/repo/issues/new'},document:doc,delay:async()=>{},parseHTML:()=>({querySelector:()=>({getAttribute:()=>freshAccount})}),fetch:async()=>new Response('<html></html>',{headers:{'content-type':'text/html'}})}),message={repository:'owner/repo',title:'Review title',body:'Review body'};
+ // Simulate controlled-field reconciliation and deferred title validation.
+ title.dispatchEvent=()=>{box.value='';button.disabled=true;};
+ let ticks=0;
+ const reader=api.create({location:{href:'https://github.com/owner/repo/issues/new'},document:doc,delay:async()=>{if(++ticks%4===0)button.disabled=false;},parseHTML:()=>({querySelector:()=>({getAttribute:()=>freshAccount})}),fetch:async()=>new Response('<html></html>',{headers:{'content-type':'text/html'}})}),message={repository:'owner/repo',title:'Review title',body:'Review body'};
  const draft=await reader.dispatch({...message,action:'prepare-create'});assert.equal(title.value,message.title);assert.equal(box.value,message.body);
  await assert.rejects(reader.dispatch({repository:message.repository,action:'commit-create',ticket:draft.ticket}),/verification expired/);assert.equal(clicks,0);
  title.value='';box.value='';const next=await reader.dispatch({...message,action:'prepare-create'});

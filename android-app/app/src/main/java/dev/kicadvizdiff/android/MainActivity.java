@@ -671,13 +671,13 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (!trustedPage()) return;
                 if(!ManagedPolicy.read(MainActivity.this).network){sendError("Network access is disabled by managed application policy.");return;}
-                Intent draft = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:support@sigharmonic.com?subject="
+                Intent draft = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:?subject="
                         + Uri.encode("KiCad Online content/user report") + "&body=" + Uri.encode(body)));
                 draft.putExtra(Intent.EXTRA_SUBJECT, "KiCad Online content/user report");
                 draft.putExtra(Intent.EXTRA_TEXT, body);
                 try { startActivity(draft); }
                 catch (android.content.ActivityNotFoundException error) {
-                    android.widget.Toast.makeText(MainActivity.this, "Email support@sigharmonic.com to report this concern.", android.widget.Toast.LENGTH_LONG).show();
+                    android.widget.Toast.makeText(MainActivity.this, "Use Contact on the KiCad Online website to report this concern.", android.widget.Toast.LENGTH_LONG).show();
                 }
             });
         }

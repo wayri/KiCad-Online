@@ -71,6 +71,6 @@ Install separately in each browser profile. Keep privacy and signature protectio
 | Sheets or models are missing | Import the complete project folder and inspect unresolved-path and format warnings. Desktop KiCad libraries are not automatically available in the browser. |
 | Comments fail to load or send | Check the destination, source tab and account state. Confirm an ambiguous send on the provider before retrying. |
 
-For more help, see [viewer troubleshooting](VIEWER-RELIABILITY.md) or [contact support](mailto:support.kivi@sigharmonic.com). Include a version and a non-confidential example; never include credentials.
+For more help, see [viewer troubleshooting](VIEWER-RELIABILITY.md) or [contact support](https://wayri.github.io/#contact). Include a version and a non-confidential example; never include credentials.
 
 Maintainers: [Firefox packaging and Mozilla submission](maintainers/FIREFOX.md).

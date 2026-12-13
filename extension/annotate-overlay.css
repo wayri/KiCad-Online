@@ -47,8 +47,11 @@
   -webkit-backdrop-filter: blur(12px);
   color: #e8edf5;
   max-width: calc(100% - 20px);
-  flex-wrap: wrap;
-  justify-content: center;
+  box-sizing: border-box;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  flex-wrap: nowrap;
+  justify-content: safe center;
 }
 
 .kicad-annotate-pill[hidden] {
@@ -57,6 +60,7 @@
 
 .kicad-annotate-pill .ann-group {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 3px;
   padding-right: 8px;
