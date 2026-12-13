@@ -667,7 +667,33 @@
     changes.sort((a, b) => a.path.localeCompare(b.path) || a.id.localeCompare(b.id) || a.status.localeCompare(b.status));
     return { changes, counts };
   }
-  root.KiCadDesignDiff = { compareProjects, projectObjects, parse, parseMetadata, prepareProject, preparedFile, MAX_FILES, MAX_PROJECT, MAX_RENDER_PRIMITIVES, sourceByteLimit, sourceByteLength, ruleAreaPoints };
+  // Draw from the saved old origin to the new one, in either revision's camera.
+  function movement(change) {
+    if (!['symbol','footprint','module'].includes(change.kind) || change.status !== 'modified') return null;
+    const {before,after} = change;
+    if (!before?.uuid || before.uuid !== after?.uuid) return null;
+    const endpoint = item => {
+      const {x,y} = item.position || {};
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      return {x,y,side:String(item.side || item.properties?.layer || '').startsWith('B.')?'back':'front'};
+    };
+    const from=endpoint(before),to=endpoint(after);
+    if (!from || !to || Math.hypot(to.x-from.x,to.y-from.y)<1e-7) return null;
+    return {uuid:before.uuid,from,to};
+  }
+
+  function movementArrows(changes, ids) {
+    const moves = new Map();
+    for (const change of changes) {
+      const id=change.before?.uuid;
+      if (!ids.has(id)) continue;
+      // Ambiguous duplicate identities must never imply an invented direction.
+      moves.set(id,moves.has(id)?null:movement(change));
+    }
+    return [...moves.values()].filter(Boolean);
+  }
+
+  root.KiCadDesignDiff = { comparisonMetadata, movementArrows, compareProjects, projectObjects, parse, parseMetadata, prepareProject, preparedFile, MAX_FILES, MAX_PROJECT, MAX_RENDER_PRIMITIVES, sourceByteLimit, sourceByteLength, ruleAreaPoints };
   if (typeof module === "object" && module.exports) module.exports = root.KiCadDesignDiff;
 })(typeof globalThis === "object" ? globalThis : this);
 
