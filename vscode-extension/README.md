@@ -69,7 +69,7 @@ Inspect 3D board assemblies (STEP/VRML) and pinned review threads across Dark an
 - **KiCad versions:** Supports KiCad **8, 9, and 10** `.kicad_sch` and `.kicad_pcb` files (reference fixtures use KiCad 10; newer formats open with a preview warning). [Compatibility details](https://github.com/wayri/kiview-marketplace-assets/blob/main/COMPATIBILITY.md).
 - **Read-only by default:** Drawings are read-only during inspection; conflict replacement is an explicit write. Saved ERC/DRC reports are displayed rather than recomputed by native KiCad engines. Validate sign-off decisions in native tools.
 - **Browser companions:** Also available for [Chrome / Edge](https://github.com/wayri/kiview-marketplace-assets/blob/main/CHROME-HOME.md) and [Firefox](https://github.com/wayri/KiCad-Online/blob/main/docs/FIREFOX.md) (separate packages; this VSIX is for VS Code).
-- **Guides & Support:** [Full VS Code Guide](https://github.com/wayri/kiview-marketplace-assets/blob/main/VSCODE-GUIDE.md) · [GitHub Project](https://github.com/wayri/KiCad-Online) · [Support](mailto:support.kivi@sigharmonic.com)
+- **Guides:** [Full VS Code Guide](https://github.com/wayri/kiview-marketplace-assets/blob/main/VSCODE-GUIDE.md) · [GitHub Project](https://github.com/wayri/KiCad-Online)
 
 ## Demo Board Acknowledgements & License
 
