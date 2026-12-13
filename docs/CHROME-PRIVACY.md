@@ -3,7 +3,7 @@
 **KiCad Online**
 Effective date: 29 October 2026  
 Publisher: Yawar B (wayri)  
-Contact: support.kivi@sigharmonic.com
+Contact: https://wayri.github.io/#contact
 
 This policy covers the Chrome extension, including its local project workspace and supported GitHub/GitLab integrations. It is separate from companion-app policies.
 
@@ -49,4 +49,4 @@ The optional downloads and nativeMessaging permissions are requested for the use
 
 ## Changes
 
-Material changes will be reflected in a dated policy update. Review the current policy before sharing confidential information. Questions or privacy requests: support.kivi@sigharmonic.com. Do not send credentials or private project files with a request.
+Material changes will be reflected in a dated policy update. Review the current policy before sharing confidential information. Questions or privacy requests: https://wayri.github.io/#contact. Do not send credentials or private project files with a request.

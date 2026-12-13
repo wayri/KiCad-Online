@@ -13,7 +13,7 @@ This guide covers the shared tools in **0.12.90 / Android 1.92**. Menus and avai
 Start with the [installation guide](docs/INSTALL.md) for Android, Windows, Linux and macOS. Check the [KiCad compatibility matrix](docs/KICAD-COMPATIBILITY.md) before reviewing a new file format. Recognized KiCad 8, 9 and 10 constructs use the shared viewer; coverage is narrower for 8/9, and newer constructs may display warnings or incomplete previews.
 
 
-[Download packages](README.md#downloads) | [Published releases](https://github.com/wayri/KiCad-Online/releases) | [Support](mailto:support.kivi@sigharmonic.com)
+[Download packages](README.md#downloads) | [Published releases](https://github.com/wayri/KiCad-Online/releases) | [Support](https://wayri.github.io/#contact)
 
 ## Your first five minutes
 
@@ -454,7 +454,7 @@ Drawing views in exported sheets are raster previews; dimensions, notes and tabl
 - **Drafts missing on another device:** export/import their metadata. Local storage is separate for each app/browser profile, and loopback ports have separate browser storage.
 - **Large project is incomplete:** inspect truncation and parser diagnostics; reduce the imported set rather than assuming a partial view is complete.
 
-Contact [support.kivi@sigharmonic.com](mailto:support.kivi@sigharmonic.com) with the app/extension version, operating system, exact steps and a non-confidential minimal example. Do not include account tokens or private project data without authorization.
+Contact [the support team](https://wayri.github.io/#contact) with the app/extension version, operating system, exact steps and a non-confidential minimal example. Do not include account tokens or private project data without authorization.
 
 
 ### Selection appearance and BoM cross-selection

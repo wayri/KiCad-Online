@@ -42,7 +42,7 @@ KiCad Online is an independent project and is not an official KiCad, GitHub, Git
 - Suggested category: Tools. The owner selects final category, audience, countries, pricing and content rating.
 - Support website: https://github.com/wayri/KiCad-Online
 - Issue support: https://github.com/wayri/KiCad-Online/issues
-- Support and private privacy/report contact: **support.kivi@sigharmonic.com** (supplied by the owner; verify mailbox operation and monitoring before submission).
+- Support and private privacy/report contact: https://wayri.github.io/#contact (supplied by the owner; verify mailbox operation and monitoring before submission).
 - Privacy URL: https://wayri.github.io/pocket-kivi-policies/privacy.html (deployed; verify response/copy parity and enter in Console).
 
 ## Preview assets

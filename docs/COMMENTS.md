@@ -81,4 +81,4 @@ For access errors, check the matching source tab, account permissions, destinati
 
 Local browser notes are limited to 100 per drawing and revision. Review JSON import/export supports up to 100 notes and 1 MiB; a connected sidecar supports up to 1,000 notes and 4 MiB. Note text is limited to 4,000 characters. Captures count toward storage limits, so keep large evidence separately.
 
-For schema, policy, provider-specific limits and implementation history, see the [technical comment reference](maintainers/COMMENTS-REFERENCE.md). [Contact support](mailto:support.kivi@sigharmonic.com) with a non-confidential example if a problem persists.
+For schema, policy, provider-specific limits and implementation history, see the [technical comment reference](maintainers/COMMENTS-REFERENCE.md). [Contact support](https://wayri.github.io/#contact) with a non-confidential example if a problem persists.

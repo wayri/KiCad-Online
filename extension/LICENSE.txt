@@ -2,7 +2,7 @@ KiCad Online Source-Available License 1.0
 Effective date: 23 October 2026
 Product naming updated: 4 November 2026 (permissions and restrictions unchanged)
 Copyright (c) 2026 Yawar B (wayri). All rights reserved except as granted below.
-Licensing contact: support.kivi@sigharmonic.com
+Licensing contact: https://wayri.github.io/#contact
 
 1. Scope and ownership
 This license applies to the original KiCad Online code (formerly Pocket KiView

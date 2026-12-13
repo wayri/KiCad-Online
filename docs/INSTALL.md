@@ -155,4 +155,4 @@ A matching hash verifies bytes against the published checksum; it is not a publi
 
 If the error says **“extension-created tab was blocked before presentation”**, the browser refused to display the workspace. The extension cannot override that restriction. Keep browser security protections enabled and ask the browser administrator or vendor whether extension-page presentation is supported. Granting broader repository permissions does not resolve a blocked viewer tab.
 
-Continue with the [user guide](USER-GUIDE.md). Report reproducible problems to [support.kivi@sigharmonic.com](mailto:support.kivi@sigharmonic.com), including version, operating system, steps and a non-confidential sample. Do not send credentials or private designs without authorization.
+Continue with the [user guide](USER-GUIDE.md). Report reproducible problems to [the support team](https://wayri.github.io/#contact), including version, operating system, steps and a non-confidential sample. Do not send credentials or private designs without authorization.

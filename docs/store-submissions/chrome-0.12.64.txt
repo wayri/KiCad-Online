@@ -37,7 +37,7 @@ Visually inspect and review saved KiCad project files locally and on supported r
 
 SUPPORT
 https://github.com/wayri/KiCad-Github-View/issues
-support.kivi@sigharmonic.com
+https://wayri.github.io/#contact
 
 PRIVACY POLICY
 https://wayri.github.io/KiCad-Github-View/privacy.html

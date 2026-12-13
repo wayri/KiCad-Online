@@ -31,7 +31,7 @@ GUIDES AND SUPPORT
 User guide: https://github.com/wayri/KiCad-Online/blob/main/USER-GUIDE.md
 Downloads and compatibility: https://github.com/wayri/KiCad-Online
 Support: https://github.com/wayri/KiCad-Online/issues
-Private support: support.kivi@sigharmonic.com
+Private support: https://wayri.github.io/#contact
 VS Code: https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review
 Firefox: https://addons.mozilla.org/addon/pocket-kiview-kicad-review/
 

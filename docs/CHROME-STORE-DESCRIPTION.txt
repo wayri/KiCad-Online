@@ -27,7 +27,7 @@ LINKS & SUPPORT
 Website: https://wayri.github.io/kicad-online/
 GitHub & Releases: https://github.com/wayri/KiCad-Online
 User Guide: https://github.com/wayri/KiCad-Online/blob/main/USER-GUIDE.md
-Support: support.kivi@sigharmonic.com
+Support: https://wayri.github.io/#contact
 VS Code: https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review
 Firefox: https://addons.mozilla.org/addon/pocket-kiview-kicad-review/
 

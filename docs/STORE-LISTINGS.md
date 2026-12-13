@@ -6,7 +6,7 @@ project is not affiliated with KiCad, GitHub, GitLab or the platform vendors.
 
 Repository: https://github.com/wayri/KiCad-Online
 
-Support: https://github.com/wayri/KiCad-Online/issues or support.kivi@sigharmonic.com
+Support: https://github.com/wayri/KiCad-Online/issues or https://wayri.github.io/#contact
 
 Use [the complete browser description](CHROME-STORE-DESCRIPTION.txt),
 [Chrome fields](CHROME-STORE-FIELDS.md), [Firefox guide](FIREFOX.md),

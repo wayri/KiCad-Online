@@ -157,7 +157,7 @@ See the illustrated [VS Code conflict guide](../vscode-extension/GUIDE.md#resolv
 - **Drafts missing on another device:** export/import their metadata. Local storage is separate for each app/browser profile, and loopback ports have separate browser storage.
 - **Large project is incomplete:** inspect truncation and parser diagnostics; reduce the imported set rather than assuming a partial view is complete.
 
-Contact [support.kivi@sigharmonic.com](mailto:support.kivi@sigharmonic.com) with the app/extension version, operating system, exact steps and a non-confidential minimal example. Do not include account tokens or private project data without authorization.
+Contact [the support team](https://wayri.github.io/#contact) with the app/extension version, operating system, exact steps and a non-confidential minimal example. Do not include account tokens or private project data without authorization.
 
 
 Review cards distinguish **Review: open / skipped / resolved / wont-fix** from
