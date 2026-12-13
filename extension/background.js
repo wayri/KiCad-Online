@@ -591,7 +591,7 @@ async function repositoryTree(repository,ref,{page=1,directory,catalogue=false}=
     const entries=new Map();
     function collect(items){
       for(const item of items){
-        if(item.type==='tree'&&!item.path.slice(prefix.length).includes('/')||item.type==='blob'&&item.mode!=='120000'&&(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|brd|prjpcb|schdoc|pcbdoc)$/i.test(item.path)||KiCadGerberRenderer.isFabricationPath(item.path))){
+        if(item.type==='tree'&&!item.path.slice(prefix.length).includes('/')||item.type==='blob'&&item.mode!=='120000'&&(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|brd|prjpcb|opj|schdoc|pcbdoc|dsn|edf|alg|mcm)$/i.test(item.path)||KiCadGerberRenderer.isFabricationPath(item.path))){
           if(!entries.has(item.path)&&entries.size>=24000)return false;
           entries.set(item.path,item);
         }

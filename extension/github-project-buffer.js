@@ -139,7 +139,7 @@
       const items=[...result.items].sort((a,b)=>(Number(designDirectory(b))-Number(designDirectory(a)))||(Number(lowPriorityDirectory(a))-Number(lowPriorityDirectory(b))));
       const priorityDirectories=[];
       for(const item of items){
-       const skipLibFile=catalogue&&item.type==='file'&&/(?:\.pretty|\.3dshapes)\//i.test(item.path)&&!/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|brd|prjpcb|schdoc|pcbdoc)$/i.test(item.path);
+       const skipLibFile=catalogue&&item.type==='file'&&/(?:\.pretty|\.3dshapes)\//i.test(item.path)&&!/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|brd|prjpcb|schdoc|dsn|edf|pcbdoc|alg|mcm)$/i.test(item.path);
        if(!analysisOnly&&!skipLibFile){
         if(entries++>=entryLimit)break;
         treeEntries.push({...item});

@@ -55,3 +55,28 @@ test('Capture block ports stay on the saved block and out of preceding parts', (
     assert.ok(render.build(diff.parse(doc.content),doc.path).primitives.length);
   }finally{globalThis.KiCadAltiumImporter=saved;}
 });
+
+test('OrCAD repository links reach both provider adapters with all pages',async t=>{
+  const paths=require('../parsing.js'),launch=require('../project-launch.js');
+  const repository='org/board',ref='a'.repeat(40),file='design/Power.DSN';
+  const project='design/Power.OPJ';
+  assert.deepEqual(paths.detectedProjects([file,project].map(path=>({type:'blob',path}))),[project]);
+  for(const base of ['https://github.com/org/board/blob/','https://gitlab.com/org/board/-/blob/']){
+    for(const path of [file,project,'test.edf','test.alg','test.mcm']){
+      const info=launch.context(base+ref+'/'+path,base.includes('gitlab.com') ? {repository,head:ref,file:path} : undefined);
+      assert.equal(info.file,path);
+      assert.ok(launch.viewerURL(info,path,p=>p).startsWith(path===project?'project-viewer.html':'browser-viewer.html'));
+    }
+  }
+  const api=require('../github-project-view.js').create({data:browser,paths,buffer:{
+    asset:async()=>({base64:Buffer.from(edif).toString('base64')})
+  }});
+  const github=await api.read({type:'project',repository,ref,file});
+  assert.equal(github.length,3);
+  const gitlab=require('../gitlab-provider.js');
+  const previous=global.fetch;
+  t.after(()=>{global.fetch=previous;});
+  global.fetch=async()=>new Response(edif);
+  const files=await browser.loadProject(repository,ref,file,(repo,sha,path)=>gitlab.file(repo,sha,path,Infinity,false,true),null,'gitlab');
+  assert.deepEqual(files.map(f=>f.content),github.map(f=>f.content));
+});

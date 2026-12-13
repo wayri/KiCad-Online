@@ -23,7 +23,7 @@
     if(parse.filePath(file)&&(!hint.file||hint.file===file))embedded={...hint,file,head};
    }
    const info=parse.blobRequest(blob,embedded);
-   if(info&&(/(?:\.kicad_(?:pro|sch|pcb)|\.(?:prjpcb|schdoc|pcbdoc|sch|brd|pro))$/i.test(info.file)||fabrication(info.file)))return{kind:'drawing',...info};
+   if(info&&(/(?:\.kicad_(?:pro|sch|pcb)|\.(?:prjpcb|opj|schdoc|dsn|edf|pcbdoc|alg|mcm|sch|brd|pro))$/i.test(info.file)||fabrication(info.file)))return{kind:'drawing',...info};
   }
   if(repo){
    if(hint?.preferDefault===true){
@@ -42,7 +42,7 @@
   const repository=names.join('/');return{kind:'repository',source:url.origin+'/'+repository,repository,ref:'HEAD',...(url.origin!=='https://github.com'?{provider:'gitlab',host:url.origin}:{})};
  }
  function viewableFile(file){
-  return typeof file==='string'&&Boolean(root.KiCadGitHub?.filePath(file))&&(/(?:\.kicad_(?:pro|sch|pcb)|\.(?:prjpcb|schdoc|pcbdoc|sch|brd|pro))$/i.test(file)||fabrication(file));
+  return typeof file==='string'&&Boolean(root.KiCadGitHub?.filePath(file))&&(/(?:\.kicad_(?:pro|sch|pcb)|\.(?:prjpcb|opj|schdoc|dsn|edf|pcbdoc|alg|mcm|sch|brd|pro))$/i.test(file)||fabrication(file));
  }
  function firstOpenURL(info,getURL){
   const historicalDrawing=info.kind==='drawing'&&!info.branch&&shaPattern.test(info.head||'');
@@ -55,7 +55,7 @@
  }
  function viewerURL(info,file,getURL){
   if(!viewableFile(file))throw Error('Invalid KiCad project path.');
-  const project=/(?:\.kicad_pro|\.pro|\.prjpcb)$/i.test(file),head=info.sha||info.head,params=new URLSearchParams({repository:project?info.headRepository||info.repository:info.repository,ref:head,head,file});
+  const project=/(?:\.kicad_pro|\.pro|\.prjpcb|\.opj)$/i.test(file),head=info.sha||info.head,params=new URLSearchParams({repository:project?info.headRepository||info.repository:info.repository,ref:head,head,file});
   const branch=!info.revisionKind&&branchName(info.branch||info.ref||info.head);
   if(branch&&info.pullNumber===undefined)params.set('historyBranch',branch);
   else if(info.defaultBranch===true)params.set('defaultBranch','1');
@@ -64,7 +64,7 @@
    for(const key of ['headRepository','base','pullNumber','pullRepository'])if(review.has(key))params.set(key,review.get(key));
   }
   if(info.provider==='gitlab'){params.set('provider','gitlab');params.set('host',info.host||'https://gitlab.com');}
-  return getURL(fabrication(file)?'gerber-viewer.html':/(?:\.kicad_pro|\.pro|\.prjpcb)$/i.test(file)?'project-viewer.html':'browser-viewer.html')+'?'+params;
+  return getURL(fabrication(file)?'gerber-viewer.html':/(?:\.kicad_pro|\.pro|\.prjpcb|\.opj)$/i.test(file)?'project-viewer.html':'browser-viewer.html')+'?'+params;
  }
  function fabricationURL(info,getURL){
   const ref=info.sha||info.head,repository=info.headRepository||info.repository;
