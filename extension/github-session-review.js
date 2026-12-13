@@ -292,7 +292,7 @@
     const owner=repository.split('/')[0],m=typeof message.boardId==='string'?message.boardId.match(/^web:(orgs|users)\/([A-Za-z0-9-]+)\/projects\/([1-9][0-9]*)$/):null;
     if(!m||m[2].toLowerCase()!==owner.toLowerCase())throw problem('Invalid website project board identifier.');
     const url='https://github.com/'+m[1]+'/'+m[2]+'/projects/'+m[3],doc=await pageUrl(repository,url,'Project board');
-    const pageTitle=String(doc.querySelector?.('h1')?.textContent||doc.querySelector?.('title')?.textContent||'Project #'+m[3]).replace(/\s*Ã‚Â·.*$/,'').trim().slice(0,200);
+    const pageTitle=String(doc.querySelector?.('h1')?.textContent||doc.querySelector?.('title')?.textContent||'Project #'+m[3]).replace(/\s*·.*$/,'').trim().slice(0,200);
     const columns=new Map(),items=[],seenItems=new Set();
     for(const obj of objects(doc)){
      if((obj.dataType==='SINGLE_SELECT'||obj.name==='Status')&&Array.isArray(obj.options)){

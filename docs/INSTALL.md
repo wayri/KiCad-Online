@@ -1,12 +1,12 @@
 # Install KiCad Online
 
-Release package for browser extensions and VS Code is **0.68.51**. Store
+Release package for browser extensions and VS Code is **0.68.52**. Store
 submission and approval are separate from GitHub downloads. See [release status](RELEASE-STATUS.md).
 
-Download `kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.68.51.zip`,
-or `kicad-visual-review-firefox-0.68.51.zip` / `kicad-visual-review-vscode-0.68.51.vsix`
-from [the 0.68.51 GitHub release](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.51).
-Android 1.127 is available as a [development APK](https://github.com/wayri/KiCad-Online/releases/download/v0.68.51/pocket-kivi-android-phone-tablet-1.127-development.apk).
+Download `kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.68.52.zip`,
+or `kicad-visual-review-firefox-0.68.52.zip` / `kicad-visual-review-vscode-0.68.52.vsix`
+from [the 0.68.52 GitHub release](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.52).
+Android 1.127 is available as a [development APK](https://github.com/wayri/KiCad-Online/releases/download/v0.68.52/pocket-kivi-android-phone-tablet-1.127-development.apk).
 GitHub's automatic Source code archives are source checkouts, not installable extensions.
 
 The browser and VS Code editions support Windows, Linux and macOS. Ordinary
@@ -42,7 +42,7 @@ code --install-extension wayri.kicad-visual-review
 For a downloaded VSIX, replace the filename with the actual package:
 
 ```sh
-code --install-extension ./kicad-visual-review-vscode-0.68.51.vsix
+code --install-extension ./kicad-visual-review-vscode-0.68.52.vsix
 ```
 
 On macOS, VS Code's **Shell Command: Install 'code' command in PATH** enables this optional terminal route. The Extensions UI does not need it.
