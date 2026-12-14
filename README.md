@@ -58,6 +58,13 @@ Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), A
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
 | **Android & Safari** | [GitHub Releases (`v0.68.54`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.54) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
 
+## [Feature demos and guides](https://wayri.github.io/kicad-online/#demos)
+
+- **Analysis** [Fast DC Drop](https://wayri.github.io/kicad-online/fast-dc-drop/) · [Fast Interference Check](https://wayri.github.io/kicad-online/fast-interference-check/) · [Trace impedance](https://wayri.github.io/kicad-online/trace-impedance/) · [Board analytics](https://wayri.github.io/kicad-online/board-analytics/)
+- **Design review** [Comments & annotations](https://wayri.github.io/kicad-online/commenting/) · [Visual diff](https://wayri.github.io/kicad-online/visual-diff/) · [Open from GitHub](https://wayri.github.io/kicad-online/open-from-github/) · [Altium projects](https://wayri.github.io/kicad-online/altium-viewer/)
+- **Navigation** [PCB layers](https://wayri.github.io/kicad-online/pcb-layers/) · [3D X-ray](https://wayri.github.io/kicad-online/3d-xray/) · [Interactive BoM](https://wayri.github.io/kicad-online/interactive-bom/) · [Embedded viewer](https://wayri.github.io/kicad-online/embedded-viewer/)
+- **Tools** [Simulation results](https://wayri.github.io/kicad-online/simulation/) · [Gerber viewer](https://wayri.github.io/kicad-online/gerber-viewer/) · [PCB calculators](https://wayri.github.io/kicad-online/pcb-calculators/)
+
 ## Fold a rigid-flex PCB in 3D
 
 [![Ribbon board folding through 180 degrees in KiCad Online. Watch the 13-second demo.](https://wayri.github.io/assets/kicad-tour/rigid-flex.jpg)](https://wayri.github.io/kicad-online/rigid-flex/)
