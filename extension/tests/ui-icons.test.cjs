@@ -94,6 +94,10 @@ test('all icons and brand silhouettes render monochrome using currentColor',()=>
   assert.ok(svg.children.length>=1);
   for(const path of svg.children)assert.equal(path.getAttribute('fill'),'currentColor');
  }
+ const dots=api.icon('more').children[0];
+ assert.equal(dots.getAttribute('stroke'),'currentColor');
+ assert.equal(dots.getAttribute('stroke-linecap'),'round');
+ assert.equal(dots.getAttribute('stroke-width'),'5.5');
  const strokeIcon=api.icon('search');
  assert.equal(strokeIcon.children[0].getAttribute('fill'),'none');
  assert.equal(strokeIcon.children[0].getAttribute('stroke'),'currentColor');

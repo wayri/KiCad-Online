@@ -51,8 +51,8 @@ body[data-ui-theme=light] #commentAnchor,body[data-ui-theme=light] #commentStatu
 
 .layer-panel-controls{display:grid;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 .layer-presets,.layer-mounting-controls{display:grid;gap:2px;padding:3px;background:var(--control);border:1px solid var(--line);border-radius:8px}
-.layer-presets{grid-template-columns:minmax(0,1fr) minmax(max-content,1.8fr) minmax(0,1fr)}
-.layer-mounting-controls{grid-template-columns:repeat(3,minmax(0,1fr))}
+.layer-presets{grid-template-columns:auto auto minmax(max-content,1fr) auto}
+.layer-mounting-controls{grid-template-columns:repeat(2,minmax(0,1fr))}
 .layer-presets>button,.layer-mounting-controls>button{min-width:0;min-height:28px;padding:3px 6px;border-color:transparent;background:transparent}
 .layer-presets>button[aria-pressed="true"],.layer-mounting-controls>button[aria-pressed="true"]{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:var(--selected)}
 #layerMounting:not(:empty){display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;color:var(--muted)}
@@ -63,7 +63,8 @@ body[data-ui-theme=light] #commentAnchor,body[data-ui-theme=light] #commentStatu
 #layerFocusStatus{min-height:16px;margin:0}
 #layerList{display:grid;gap:8px;padding-block:8px}
 .layer-group{min-width:0}
-.layer-group h4{margin:0 0 3px;padding:0 5px;color:var(--muted);font-size:11px;font-weight:600}
+.layer-group h4{display:flex;justify-content:space-between;margin:0 0 3px;padding:3px 5px;color:var(--muted);font-size:11px;font-weight:600}
+.layer-group h4::after{content:attr(data-count);font-variant-numeric:tabular-nums}
 .layer-group+.layer-group{padding-top:5px;border-top:1px solid var(--line)}
 .compact-layer-options>.layer-mounting-controls{grid-column:1/-1}
 @media(pointer:coarse){.layer-row>input{width:20px;height:20px}.layer-presets>button,.layer-mounting-controls>button{min-height:36px}}

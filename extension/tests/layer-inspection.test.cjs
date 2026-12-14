@@ -36,3 +36,12 @@ test('Copper + Silk exposes selected stack geometry, preserves part visibility a
  view.focus(null);assert.equal(view.setPreset(null),true);assert.equal(view.inspecting(),false);
  assert.equal(view.substrateOpacity(),1);assert.equal(view.partsVisible(),true);
 });
+
+test('Board keeps the opaque PCB and hides models without overwriting Parts',async()=>{
+ const {createLayerInspection}=await import('../spike/layerInspection.mjs');
+ const view=createLayerInspection(['F.Cu','B.Cu']);
+ view.setPreset('board');assert.equal(view.partsVisible(),false);assert.equal(view.substrateOpacity(),1);
+ assert.equal(view.visible('F.SilkS'),true);assert.equal(view.visible('B.Cu'),true);
+ view.setPreset('all');assert.equal(view.partsVisible(),true);
+ view.setParts(false);view.setPreset('board');view.setPreset('all');assert.equal(view.partsVisible(),false);
+});

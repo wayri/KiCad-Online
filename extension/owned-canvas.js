@@ -9,7 +9,7 @@ const CAT_IDS = Object.freeze({
 const MOUNTING_BITS = Object.freeze({__proto__:null, smd:1, tht:2, mixed:3, unknown:4});
 const MOUNTING_SHIFT = 12;
 const ALL_MOUNTING_BITS = 7;
-const mountingMask = mode => mode === 'smd' ? 1 : mode === 'tht' ? 2 : ALL_MOUNTING_BITS;
+const mountingMask = mode => mode === 'none' ? 0 : mode === 'smd' ? 1 : mode === 'tht' ? 2 : ALL_MOUNTING_BITS;
 const mountingVisible = (primitive, mode) => (
   !primitive.footprintMounting || Boolean((MOUNTING_BITS[primitive.footprintMounting] || MOUNTING_BITS.unknown) & mountingMask(mode))
 );
@@ -1060,7 +1060,7 @@ class WebGL2Scene {
     const footprintMask = mountingMask(viewport.objectVisibility?.mounting);
     const zoneMask = (viewport.showFilledCopper !== false ? 1 : 0) |
       (viewport.showZoneOutlines !== false ? 2 : 0) |
-      (viewport.paperVisible ? 4 : 0);
+      (viewport.paperVisible && viewport.layerPresetName!=='board' ? 4 : 0);
 
     const bgRGBA = parseRGBA(viewport.background(), 1);
     const paperRGBA = parseRGBA(viewport.paperColor(), 1);
@@ -1105,7 +1105,7 @@ class WebGL2Scene {
       gl.uniform1i(u.u_selTex, 0);
     };
 
-    if (viewport.paperVisible) {
+    if (viewport.paperVisible && viewport.layerPresetName!=='board') {
       const page = viewport.design?.page || { width: 297, height: 210 };
       const pAB = new ArrayBuffer(40), pf = new Float32Array(pAB), pu8 = new Uint8Array(pAB), pu16 = new Uint16Array(pAB);
       pf[0] = page.width * 0.5; pf[1] = page.height * 0.5; pf[2] = page.width * 0.5; pf[3] = page.height * 0.5;
@@ -1841,12 +1841,12 @@ root.KiCadWebGL2 = KiCadWebGL2;
       if(!this.spatialIndex||this.spatialIndex.length!==this.primitives.length)this.spatialIndex=new SpatialIndex(this.primitives,this.geometryBounds);
       return this.spatialIndex.query(box);
     }
-    geometryVisible(p){if(p.kind==='pin-number'&&this.showTerminalNumbers===false)return false;if(p.hidden||!objectVisible(p,this.objectVisibility)||(p.kind==='zone'&&this.showFilledCopper===false)||(p.kind==='zone-outline'&&this.showZoneOutlines===false))return false;if(p.kind==='footprint-hit'){const children=this.ownedGeometry?.get(p.ownerUuid||p.uuid);if(children?.length)return children.some(child=>this.geometryVisible(child)&&(!child.layer||this.visibleLayers.has(child.layer)));}return true;}
+    geometryVisible(p){if(this.layerPresetName==='board'&&(p.frame||p.property||p.kind==='pin-number'||p.kind==='zone-outline'))return false;if(p.kind==='pin-number'&&this.showTerminalNumbers===false)return false;if(p.hidden||!objectVisible(p,this.objectVisibility)||(p.kind==='zone'&&this.showFilledCopper===false)||(p.kind==='zone-outline'&&this.showZoneOutlines===false))return false;if(p.kind==='footprint-hit'){const children=this.ownedGeometry?.get(p.ownerUuid||p.uuid);if(children?.length)return children.some(child=>this.geometryVisible(child)&&(!child.layer||this.visibleLayers.has(child.layer)));}return true;}
     setObjectVisibility({hiddenTypes=[],side='all',mounting='all'}={}){
       this.objectVisibility={
         hiddenTypes:new Set(hiddenTypes.filter(id=>objectTypes.some(type=>type.id===id))),
         side:['all','top','bottom'].includes(side)?side:'all',
-        mounting:['all','smd','tht'].includes(mounting)?mounting:'all'
+        mounting:['all','smd','tht','none'].includes(mounting)?mounting:'all'
       };
       if(this.selected&&!this.geometryVisible(this.selected))this.selected=null;
       if(this._primitives?.length)this.finishMotion();
@@ -1854,7 +1854,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
     setZoneVisibility({filled=this.showFilledCopper!==false,outlines=this.showZoneOutlines!==false}={}){this.showFilledCopper=Boolean(filled);this.showZoneOutlines=Boolean(outlines);this.finishMotion();}
     setNetNames(nets){this.netNames=new Map();for(const net of nets||[])for(const p of net.primitives||[])this.netNames.set(p,net.name);}
     drawNetNames(){
-      if(!this.pcb||(!this.showNetNames&&!this.showTerminalNumbers)||!this.netNames||this.objectVisibility?.hiddenTypes.has('texts'))return;
+      if(this.layerPresetName==='board'||!this.pcb||(!this.showNetNames&&!this.showTerminalNumbers)||!this.netNames||this.objectVisibility?.hiddenTypes.has('texts'))return;
       if(!this.showNetNames&&this.maxPadExtent*this.viewport.camera.zoom<13)return;
       const viewport=this;
       // Consume in saved draw order, stopping visibility/name work at the cap.
@@ -1970,11 +1970,11 @@ root.KiCadWebGL2 = KiCadWebGL2;
 
     layerPreset(preset){
 
-      const all=this.design?.layers||[];if(!['all','none','front','back','copper','overview'].includes(preset))return false;
+      const all=this.design?.layers||[];if(!['all','none','front','back','copper','overview','board'].includes(preset))return false;
 
       if(!this.layerSnapshot)this.layerSnapshot=new Set(this.visibleLayers);
 
-      this.focusedLayer=null;this.layerPresetName=preset;this.visibleLayers=new Set(all.filter(layer=>preset==='all'||preset!=='none'&&(layer==='Edge.Cuts'||preset==='copper'&&layer.endsWith('.Cu')||preset==='front'&&layer.startsWith('F.')||preset==='back'&&layer.startsWith('B.')||preset==='overview'&&(layer.endsWith('.Cu')||layer.endsWith('.SilkS')))));return true;
+      this.focusedLayer=null;this.layerPresetName=preset;this.visibleLayers=new Set(all.filter(layer=>preset==='all'||preset!=='none'&&(layer==='Edge.Cuts'||preset==='board'&&/\.(Cu|SilkS|Mask)$/.test(layer)||preset==='copper'&&layer.endsWith('.Cu')||preset==='front'&&layer.startsWith('F.')||preset==='back'&&layer.startsWith('B.')||preset==='overview'&&(layer.endsWith('.Cu')||layer.endsWith('.SilkS')))));return true;
 
     }
 
@@ -2195,11 +2195,12 @@ root.KiCadWebGL2 = KiCadWebGL2;
             this.wheelMotion=false;
             this.setHoverNet(null);
             if(this.hoverCanvas)this.hoverCanvas.hidden=true;
-            const fastWheel=this.primitives.length>=40000;
+            // Text-heavy boards can be expensive even with few copper primitives.
+            const fastWheel=this.primitives.length>=40000||this.webgl.overlays?.length>500;
             if(this.drawWebGL(fastWheel,false)){
               // A viewframe is a preview. Even a single wheel tick needs a
               // matching draw to restore pins, labels and other drawing aids.
-              this.wheelSettleTimer=setTimeout(()=>this.finishMotion(),100);
+              this.wheelSettleTimer=setTimeout(()=>this.finishMotion(),72);
               this.dispatchEvent(new CustomEvent('kicad:viewframe'));
               return;
             }
@@ -2377,7 +2378,7 @@ root.KiCadWebGL2 = KiCadWebGL2;
       const started=root.performance?.now?.();
       const c=this.viewport.camera,ctx=this.ctx;ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle=this.background();ctx.fillRect(0,0,this.canvas.width,this.canvas.height);ctx.setTransform(dpr,0,0,dpr,0,0);
 
-      if(this.paperVisible){const page=this.design?.page||{width:297,height:210},a=c.world_to_screen({x:0,y:0}),b=c.world_to_screen({x:page.width,y:page.height});ctx.save();ctx.shadowColor='#00000055';ctx.shadowBlur=18;ctx.shadowOffsetY=4;ctx.fillStyle=this.paperColor();if(Number.isInteger(c.quarterTurns))ctx.fillRect(Math.min(a.x,b.x),Math.min(a.y,b.y),Math.abs(b.x-a.x),Math.abs(b.y-a.y));else{const corners=[{x:0,y:0},{x:page.width,y:0},{x:page.width,y:page.height},{x:0,y:page.height}].map(p=>c.world_to_screen(p));ctx.beginPath();ctx.moveTo(corners[0].x,corners[0].y);for(const p of corners.slice(1))ctx.lineTo(p.x,p.y);ctx.closePath();ctx.fill();}ctx.restore();}
+      if(this.paperVisible&&this.layerPresetName!=='board'){const page=this.design?.page||{width:297,height:210},a=c.world_to_screen({x:0,y:0}),b=c.world_to_screen({x:page.width,y:page.height});ctx.save();ctx.shadowColor='#00000055';ctx.shadowBlur=18;ctx.shadowOffsetY=4;ctx.fillStyle=this.paperColor();if(Number.isInteger(c.quarterTurns))ctx.fillRect(Math.min(a.x,b.x),Math.min(a.y,b.y),Math.abs(b.x-a.x),Math.abs(b.y-a.y));else{const corners=[{x:0,y:0},{x:page.width,y:0},{x:page.width,y:page.height},{x:0,y:page.height}].map(p=>c.world_to_screen(p));ctx.beginPath();ctx.moveTo(corners[0].x,corners[0].y);for(const p of corners.slice(1))ctx.lineTo(p.x,p.y);ctx.closePath();ctx.fill();}ctx.restore();}
 
       if(!this.pcb)this.drawGrid();
       const view=c.bbox;

@@ -654,8 +654,8 @@ test('direct GPU wheel zoom restores overlays after the last tick without anothe
   requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame:()=>{frame=null;},
   setTimeout:fn=>{timers.set(++next,fn);return next;},clearTimeout:id=>timers.delete(id)
  });
- canvas.pcb=true;canvas.webgl={compileKeyIsCurrent:()=>true,dispose(){}};
- canvas.drawWebGL=()=>true;canvas.draw=()=>draws++;
+ canvas.pcb=true;canvas.webgl={compileKeyIsCurrent:()=>true,overlays:Array(501),dispose(){}};
+ canvas.drawWebGL=moving=>{assert.equal(moving,true);return true;};canvas.draw=()=>draws++;
  canvas.addEventListener('kicad:viewframe',()=>previews++);
  const wheel=deltaY=>{
   listeners.get('wheel')({deltaY,clientX:200,clientY:100,preventDefault(){}});
@@ -1000,5 +1000,17 @@ test('2D footprint focus dims unrelated copper lightly while retaining its sourc
  canvas.setNetHighlights([]);
  paints.clear();canvas.drawGeometry();
  assert.equal(paints.get(track).opacity,1);
+ canvas.dispose();
+});
+
+test('Board keeps physical artwork and hides floating fields until restore',()=>{
+ const {canvas}=runtime(),layers=['F.Cu','B.Cu','F.Mask','B.SilkS','B.Fab','Edge.Cuts','User.1'];
+ canvas.setDocument({layers,primitives:[]},'board.kicad_pcb');
+ canvas.layerPreset('board');
+ assert.deepEqual([...canvas.visibleLayers],['F.Cu','B.Cu','F.Mask','B.SilkS','Edge.Cuts']);
+ const field={type:'text',property:'Reference',layer:'B.SilkS'};
+ assert.equal(canvas.geometryVisible(field),false);
+ assert.equal(canvas.geometryVisible({type:'text',layer:'B.SilkS'}),true);
+ canvas.restoreLayers();assert.equal(canvas.geometryVisible(field),true);
  canvas.dispose();
 });

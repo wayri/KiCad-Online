@@ -175,3 +175,16 @@ test('a capped inventory cannot establish unique model recovery', () => {
   assert.equal(result.models.length, 0);
   assert.ok(result.diagnostics.some(message => message.includes('discovery is incomplete')));
 });
+
+test('3D discovery matches legacy module and footprint identities after projection',async()=>{
+ const {savedObjectId}=await import('../spike/sourceIdentity.mjs');
+ const {modelSource,collectParsed}=require('../repo-models.js');
+ const ast=globalThis.KiCadDesignDiff.parse(`(kicad_pcb
+   (module "R" (layer F.Cu) (at 2 3) (tstamp 0) (model "r.wrl" (at (xyz 1 0 0))))
+   (footprint "U" (layer "B.Cu") (at 4 5) (tstamp "old-id") (model "u.step"))
+   (footprint "J" (layer "F.Cu") (at 6 7) (uuid "new-id") (tstamp "legacy") (model "j.glb")))`);
+ const projected=collectParsed(modelSource(ast),'pcb.kicad_pcb');
+ assert.deepEqual(projected,collectParsed(ast,'pcb.kicad_pcb'));
+ assert.deepEqual(projected.models.map(m=>m.footprintId),ast.slice(1).map(savedObjectId));
+ assert.deepEqual(projected.models[0].offset,[25.4,0,0]);
+});

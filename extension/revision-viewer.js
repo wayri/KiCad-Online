@@ -293,9 +293,9 @@
         const mountingGroup=document.createElement('div');
         mountingGroup.className='layer-mounting-controls';
         mountingGroup.setAttribute('role','group');mountingGroup.setAttribute('aria-label','Component mounting');
-        for(const [mounting,label]of [['all','Both'],['smd','SMD'],['tht','THT']]){
+        for(const [mounting,label]of [['smd','SMD'],['tht','THT']]){
           const filter=document.createElement('button');filter.type='button';filter.textContent=label;
-          filter.onclick=()=>{workspace?.setMountingFilter?.(mounting);syncFloatingLayers();};
+          filter.onclick=()=>{workspace?.toggleMounting?.(mounting);syncFloatingLayers();};
           floatingMountingButtons.set(mounting,filter);mountingGroup.append(filter);
         }
         (compactLayerBar?layerOptions:floatingLayers).append(mountingGroup);
@@ -308,6 +308,7 @@
           item.append(eye);(compactLayerBar?layerRows:floatingLayers).append(item);floatingEyes.set(layer,eye);
         }
         add('All','Show all saved board layers',()=>canvas.layerPreset('all'),null,compactLayerBar?layerPresets:null);
+        add('Board','Show the bare board with copper, mask and silkscreen',()=>canvas.layerPreset('board'),null,compactLayerBar?layerPresets:null);
         add('Copper + Silk','Show all copper layers, both silkscreens and the board outline',()=>canvas.layerPreset('overview'),null,compactLayerBar?layerPresets:null);
         add('Filled copper','Toggle saved filled copper zones',()=>canvas.setZoneVisibility({filled:canvas.showFilledCopper===false}));
         add('Zone outlines','Toggle saved zone boundary outlines',()=>canvas.setZoneVisibility({outlines:canvas.showZoneOutlines===false}));
@@ -316,13 +317,13 @@
         add('Net names','Show copper net names in 2D and 3D',()=>{preferences.showNetNames=!canvas.showNetNames;applyTheme();savePreferences();});
       }
       for(const [name,button] of floatingButtons){
-        const selected=name==='Worksheet'?canvas.paperVisible:name==='Numbers'?canvas.showTerminalNumbers!==false:name==='Net names'?canvas.showNetNames===true:name==='Filled copper'?canvas.showFilledCopper!==false:name==='Zone outlines'?canvas.showZoneOutlines!==false:name==='All'?canvas.layerPresetName!=='overview'&&!canvas.focusedLayer&&(canvas.design.layers||[]).every(layer=>canvas.visibleLayers.has(layer)):name==='Copper + Silk'?canvas.layerPresetName==='overview':canvas.focusedLayer===name;
+        const selected=name==='Worksheet'?canvas.paperVisible:name==='Numbers'?canvas.showTerminalNumbers!==false:name==='Net names'?canvas.showNetNames===true:name==='Filled copper'?canvas.showFilledCopper!==false:name==='Zone outlines'?canvas.showZoneOutlines!==false:name==='All'?!['overview','board'].includes(canvas.layerPresetName)&&!canvas.focusedLayer&&(canvas.design.layers||[]).every(layer=>canvas.visibleLayers.has(layer)):name==='Board'?canvas.layerPresetName==='board':name==='Copper + Silk'?canvas.layerPresetName==='overview':canvas.focusedLayer===name;
         if(button.getAttribute('aria-pressed')!==String(selected))button.setAttribute('aria-pressed',String(selected));
       }
       for(const [layer,eye]of floatingEyes){const visible=canvas.visibleLayers.has(layer),label=(visible?'Hide ':'Show ')+layer,icon=visible?'eye':'eye-off';if(eye.getAttribute('aria-label')===label)continue;eye.setAttribute('aria-pressed',String(visible));eye.setAttribute('aria-label',label);eye.title=label;eye.setAttribute('data-icon',icon);if(globalThis.KiCadUIIcons)KiCadUIIcons.decorate(eye);else eye.textContent=visible?'Visible':'Hidden';}
       const mounting=workspace?.getMountingFilter?.()||'all';
       for(const [kind,control]of floatingMountingButtons){
-        if(control.getAttribute('aria-pressed')!==String(kind===mounting))control.setAttribute('aria-pressed',String(kind===mounting));
+        if(control.getAttribute('aria-pressed')!==String(mounting==='all'||kind===mounting))control.setAttribute('aria-pressed',String(mounting==='all'||kind===mounting));
       }
       if(floatingFocusMode)floatingFocusMode.value=$('layerFocusMode').value==='isolate'?'isolate':'dim';
       if(floatingToggle&&floatingToggle.textContent!==(canvas.focusedLayer||'Layers'))floatingToggle.textContent=canvas.focusedLayer||'Layers';
@@ -351,15 +352,20 @@
       const query=($('layerSearch').value||'').trim().toLowerCase(),fallbackColors=layerColorMap(canvas.design);
 
       const saved=canvas.design.layers||[];
-      const categories=[['Copper stack',[]],['Silk and fabrication',[]],['Mechanical and user',[]]];
-      for(const layer of saved)if(layer.toLowerCase().includes(query)){
-        const index=layer.endsWith('.Cu')?0:/\.(SilkS|Mask|Paste|Adhes|Fab|CrtYd)$/.test(layer)?1:2;
-        categories[index][1].push(layer);
+      const categories=[
+        ['Copper stack',/\.Cu$/],['Silkscreen',/\.SilkS$/],['Solder mask',/\.Mask$/],
+        ['Paste & adhesive',/\.(Paste|Adhes)$/],['Courtyards',/\.CrtYd$/],
+        ['Fabrication',/\.Fab$/],['Board outline',/^(Edge\.Cuts|Margin)$/],
+        ['Drawings & notes',/^(Dwgs|Cmts|Eco[12])\.User$/],['User layers',/^User\./],['Other',/.*/]
+      ];
+      for(const layer of saved){
+        const group=categories.find(([,pattern])=>pattern.test(layer));
+        if((group[0]+' '+layer).toLowerCase().includes(query))(group[2]??=[]).push(layer);
       }
-      for(const [title,entries] of categories){
+      for(const [title,,entries=[]] of categories){
         if(!entries.length)continue;
         const group=document.createElement('section'),heading=document.createElement('h4');
-        group.className='layer-group';heading.textContent=title;group.append(heading);layerList.append(group);
+        group.className='layer-group';heading.textContent=title;heading.dataset.count=String(entries.length);group.append(heading);layerList.append(group);
         for(const layer of entries){
 
           const row=document.createElement('div'),input=document.createElement('input'),button=document.createElement('button');
@@ -411,8 +417,9 @@
       }
       const available=sceneLayers?saved.filter(layer=>sceneLayers.visibility.includes(layer)):saved;
       const visible=available.filter(layer=>canvas.visibleLayers.has(layer)).length;
-      $('layersAll').setAttribute('aria-pressed',String(!canvas.focusedLayer&&canvas.layerPresetName!=='overview'&&available.length>0&&visible===available.length));
+      $('layersAll').setAttribute('aria-pressed',String(!canvas.focusedLayer&&!['overview','board'].includes(canvas.layerPresetName)&&available.length>0&&visible===available.length));
       $('layersNone').setAttribute('aria-pressed',String(visible===0));
+      $('layersBoard').setAttribute('aria-pressed',String(!canvas.focusedLayer&&canvas.layerPresetName==='board'));
       $('layersCopper').setAttribute('aria-pressed',String(!canvas.focusedLayer&&canvas.layerPresetName==='overview'));
 
       $('layerFocusStatus').textContent=canvas.focusedLayer?`${canvas.focusedLayer} · ${scene||canvas.layerFocusMode==='isolate'?'isolated':'other visible layers dimmed'}`:visible+' of '+available.length+' visible';
@@ -425,7 +432,7 @@
 
     $('layerFocusMode').onchange=()=>{if(canvas.focusedLayer)canvas.focusLayer(canvas.focusedLayer,$('layerFocusMode').value);layers();canvas.draw();};
 
-    for(const [id,preset] of [['layersAll','all'],['layersNone','none'],['layersCopper','overview']])$(id).onclick=()=>{if(scene&&!dockedLayerBrowser)return;canvas.layerPreset(preset);layers();if(!scene)canvas.draw();};
+    for(const [id,preset] of [['layersAll','all'],['layersNone','none'],['layersBoard','board'],['layersCopper','overview']])$(id).onclick=()=>{if(scene&&!dockedLayerBrowser)return;canvas.layerPreset(preset);layers();if(!scene)canvas.draw();};
 
     $('layersRestore').onclick=()=>{canvas.restoreLayers();layers();if(!scene)canvas.draw();};
 
@@ -1659,7 +1666,7 @@
 
       const mode=$('mode3d'),pane=$('threePane');mode.hidden=false;let busy=false;
       let modelIndex=null,assetWarnings=[];
-      const safeModelPath=path=>typeof path==='string'&&path.length<=500&&/\.(?:wrl|vrml|glb|step|stp)$/i.test(path)&&!/[\\:\x00-\x1f\x7f?#%]/.test(path)&&path.split('/').every(part=>part&&part!=='.'&&part!=='..');
+      const safeModelPath=path=>typeof path==='string'&&path.length<=500&&/\.(?:wrl|vrml|glb|step|stp)$/i.test(path)&&!/[\\:\x00-\x1f\x7f?%]/.test(path)&&path.split('/').every(part=>part&&part!=='.'&&part!=='..');
       const assetPaths=()=>modelIndex||=send({type:'repo-model-index',repository,ref,file:rootFile}).then(result=>{
         if(!result?.ok||!Array.isArray(result.result?.paths)){assetWarnings.splice(0,assetWarnings.length,'Project model inventory is unavailable; explicit relative model paths can still be loaded.');return [];}
         assetWarnings.splice(0,assetWarnings.length,...(Array.isArray(result.result.warnings)?result.result.warnings.filter(w=>typeof w==='string').slice(0,48).map(w=>w.slice(0,500)):[]));

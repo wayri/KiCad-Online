@@ -127,8 +127,8 @@ export function objectVisibilityPolicy(input = {}) {
   const supportedTypes = ['arcs','pads','vias','tracks','fills','polygons','bodies','silkscreen'];
   const hiddenTypes = [...new Set((Array.isArray(input.hiddenTypes)?input.hiddenTypes:[]).filter(type=>typeof type==='string'&&type.length<=40).slice(0,64))];
   const side = ['top','bottom'].includes(input.side)?input.side:'all';
-  const mounting = ['smd','tht'].includes(input.mounting)?input.mounting:'all';
-  const mountingVisible=type=>mounting==='all'||type===mounting||type==='mixed';
+  const mounting = ['smd','tht','none'].includes(input.mounting)?input.mounting:'all';
+  const mountingVisible=type=>mounting==='all'||(mounting!=='none'&&(type===mounting||type==='mixed'));
   return {hiddenTypes,side,mounting,mountingVisible,supportedTypes,unsupportedTypes:hiddenTypes.filter(type=>!supportedTypes.includes(type)),
     visible(type,layer,footprintMounting){return !hiddenTypes.includes(type)&&!(side==='top'&&layer?.startsWith('B.'))&&!(side==='bottom'&&layer?.startsWith('F.'))&&(footprintMounting===undefined||mountingVisible(footprintMounting));}};
 }
@@ -390,7 +390,7 @@ export function mountBoard3D(container, source, options = {}) {
   const visibilityRecords=[],measurementCategories=new WeakMap();
   const visibilityRecord=(mesh,type,layer,mounting)=>{visibilityRecords.push({mesh,type,layer,mounting});measurementCategories.set(mesh,type==='arcs'?'tracks':type);mesh.visible=!mechanical&&objectVisibility.visible(type,layer,mounting);return mesh;};
   const padMountingVisible=pad=>objectVisibility.mountingVisible(pad.footprintMounting);
-  const silkMountingVisible=primitive=>primitive.footprintMounting===undefined||objectVisibility.mountingVisible(primitive.footprintMounting);
+  const silkMountingVisible=primitive=>!(layerInspection.board()&&primitive.property)&&(primitive.footprintMounting===undefined||objectVisibility.mountingVisible(primitive.footprintMounting));
   const arcIds=new Set(sourceAST.filter(node=>Array.isArray(node)&&node[0]==='arc').map(node=>{const id=node.find(value=>Array.isArray(value)&&['uuid','tstamp'].includes(value[0]))?.[1];return typeof id==='object'?id?.quoted:id;}).filter(Boolean));
   const isArc=track=>arcIds.has(track.id)||arcIds.has(track.id?.replace(/:\d+$/,''))||/^track-\d+:\d+$/.test(track.id||'');
   const appearanceRecords=[];let realistic=true,selectionAppearanceReady=false;
@@ -506,7 +506,7 @@ export function mountBoard3D(container, source, options = {}) {
         try{
           silkscreen=makeSilkscreen(THREE,silk.primitives,board.bounds,copperPlan.byLayer,thickness,modelDiagnostics,renderer.capabilities.getMaxAnisotropy());
           for(const {mesh,layer,setArtworkFilter} of silkscreen){
-            if(objectVisibility.mounting!=='all')setArtworkFilter(silkMountingVisible);
+            if(layerInspection.board()||objectVisibility.mounting!=='all')setArtworkFilter(silkMountingVisible);
             groupFor(layer).add(mesh);visibilityRecord(mesh,"silkscreen",layer);rememberProbeResources(mesh);probeRegistry.sourceAdded(mesh);
           }
           if(silkscreen.length){graphicsHealth.invalidate();invalidate();}
@@ -1035,17 +1035,22 @@ export function mountBoard3D(container, source, options = {}) {
       mesh.visible=!mechanical&&objectVisibility.visible('vias',layer)&&visibleCopper.some(copper=>copper.z>=span.zMin&&copper.z<=span.zMax);
     }
   }
+  let lastBareBoard=false;
   function applyLayerInspection(){
     const focused=layerInspection.get();
     if(focused||layerInspection.overview())flushPendingZones(entry=>layerInspection.visible(entry.layer));
     userAdjustedCamera=true;
     for(const [name,group]of copperGroups)group.visible=!mechanical&&layerInspection.visible(name);
     syncViaLayerVisibility();
+    if(lastBareBoard!==layerInspection.board()){
+      lastBareBoard=layerInspection.board();
+      for(const face of silkscreen)face.setArtworkFilter(lastBareBoard||objectVisibility.mounting!=='all'?silkMountingVisible:null);
+    }
     parts.visible=layerInspection.partsVisible();syncTraceResistance();
     syncLayerContext();if(selectionAppearanceReady)applyAppearance();renderer.shadowMap.needsUpdate=true;invalidate();
   }
   const inspectLabel=document.createElement('label'),inspectLayer=document.createElement('select');inspectLabel.append(document.createTextNode('Inspect layer'));inspectLayer.setAttribute('aria-label','Inspect saved copper layer');inspectLayer.title='Choose Copper + Silk to see the layer stack, or choose one copper layer to isolate it. Assembled board restores the opaque substrate.';
-  for(const [value,label]of [['','Assembled board'],['overview','Copper + Silk'],...copperPlan.layers.map(layer=>[layer.name,layer.name])]){const option=document.createElement('option');option.value=value;option.textContent=label;inspectLayer.append(option);}inspectLabel.append(inspectLayer);inspectLabel.hidden=mechanical;layerOptions.append(inspectLabel);inspectLayer.onchange=()=>{const overview=inspectLayer.value==='overview';layerInspection.setPreset(overview?'overview':null);layerInspection.focus(overview?null:inspectLayer.value);applyLayerInspection();};
+  for(const [value,label]of [['','Assembled board'],['board','Board'],['overview','Copper + Silk'],...copperPlan.layers.map(layer=>[layer.name,layer.name])]){const option=document.createElement('option');option.value=value;option.textContent=label;inspectLayer.append(option);}inspectLabel.append(inspectLayer);inspectLabel.hidden=mechanical;layerOptions.append(inspectLabel);inspectLayer.onchange=()=>{const preset=['overview','board'].includes(inspectLayer.value);layerInspection.setPreset(preset?inspectLayer.value:null);layerInspection.focus(preset?null:inspectLayer.value);applyLayerInspection();};
   const sidebarLayers=new Set([...copperPlan.byLayer.keys(),...copperGroups.keys(),'Edge.Cuts']);
   const internalLayerControls=[inspectLabel];
   function layerToggle(layer,label){
@@ -1064,15 +1069,16 @@ export function mountBoard3D(container, source, options = {}) {
     const presetChanged=layerInspection.setPreset(preset);
     if(focusChanged||visibilityChanged||presetChanged)applyLayerInspection();
   }
-  const mountingSelect=typeof options.onMountingChange==='function'?document.createElement('select'):null;
-  if(mountingSelect&&!mechanical){
-    const label=document.createElement('label');label.append(document.createTextNode('Component mounting'));
-    mountingSelect.setAttribute('aria-label','Component mounting');
-    for(const [value,text] of [['all','Both'],['smd','SMD'],['tht','THT']]){
-      const option=document.createElement('option');option.value=value;option.textContent=text;mountingSelect.append(option);
+  const mountingToggles=new Map();
+  if(typeof options.onMountingChange==='function'&&!mechanical){
+    for(const kind of ['smd','tht']){
+      const control=toggle(kind.toUpperCase(),true,checked=>{
+        const other=kind==='smd'?'tht':'smd';
+        const otherVisible=mountingToggles.get(other).checked;
+        options.onMountingChange(checked?(otherVisible?'all':kind):(otherVisible?other:'none'));
+      });
+      mountingToggles.set(kind,control);
     }
-    mountingSelect.onchange=()=>options.onMountingChange(mountingSelect.value);
-    label.append(mountingSelect);layerOptions.append(label);
   }
   toggle('Parts',true,visible=>{layerInspection.setParts(visible);applyLayerInspection();});
   toggle("Full net 3D", true, (enabled) => { fullNet3D=enabled;setSelection(externalSelection); });
@@ -2918,7 +2924,7 @@ export function mountBoard3D(container, source, options = {}) {
     const renderRatio=quickZoom?Math.min(fullPixelRatio,.72):fullPixelRatio;
     if(renderer.getPixelRatio()!==renderRatio)renderer.setPixelRatio(renderRatio);
     if(measuring)updateMeasurementGraphics();
-    if(motionPreview||moving||flex?.enabled)terminalLabels.visible=false;
+    if(layerInspection.board()||motionPreview||moving||flex?.enabled)terminalLabels.visible=false;
     else terminalLabelController.update();
     const silkMaps=motionPreview||moving?[]:applySilkscreenDetail();
     const deferShadow=moving&&renderer.shadowMap.needsUpdate;
@@ -3027,10 +3033,10 @@ export function mountBoard3D(container, source, options = {}) {
       const mountingChanged=next.mounting!==objectVisibility.mounting;
       if(mountingChanged||next.side!==objectVisibility.side||JSON.stringify(next.hiddenTypes)!==JSON.stringify(objectVisibility.hiddenTypes))userAdjustedCamera=true;
       objectVisibility=next;
-      if(mountingSelect)mountingSelect.value=next.mounting;
+      for(const [kind,control] of mountingToggles)control.checked=next.mounting==='all'||next.mounting===kind;
       if(mountingChanged){
         clearTimeout(silkRefreshTimer);silkRefreshTimer=null;
-        for(const face of silkscreen)face.setArtworkFilter(next.mounting==='all'?null:silkMountingVisible);
+        for(const face of silkscreen)face.setArtworkFilter(!layerInspection.board()&&next.mounting==='all'?null:silkMountingVisible);
       }
       for(const {mesh,type,layer,mounting}of visibilityRecords)mesh.visible=!mechanical&&objectVisibility.visible(type,layer,mounting);
       syncViaLayerVisibility();

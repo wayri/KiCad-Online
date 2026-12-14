@@ -7044,23 +7044,27 @@
     objectFilter.id='objectVisibilityFilter';objectFilter.className='object-visibility-filter';objectFilter.hidden=!pcb;
     const objectHeading=make('summary','Objects'),objectPanel=make('section'),mountingControls=make('div'),allObjects=make('label'),objectRows=make('div'),objectHint=make('small','Dimmed types are unavailable in this view. Object filters combine with layer visibility.');
     objectPanel.setAttribute('aria-label','Object visibility');objectMaster.type='checkbox';objectMaster.id='objectVisibilityAll';objectMaster.checked=true;objectMaster.setAttribute('aria-label','Show all supported objects');allObjects.append(objectMaster,make('span','All objects'));mountingControls.className='layer-mounting-controls';mountingControls.setAttribute('role','group');mountingControls.setAttribute('aria-label','Component mounting');
-    const normalizeObjectVisibility=value=>({hiddenTypes:Array.isArray(value?.hiddenTypes)?[...new Set(value.hiddenTypes.filter(id=>objectTypes.some(type=>type.id===id)))]:[],side:'all',mounting:['smd','tht'].includes(value?.mounting)?value.mounting:'all'});
+    const normalizeObjectVisibility=value=>({hiddenTypes:Array.isArray(value?.hiddenTypes)?[...new Set(value.hiddenTypes.filter(id=>objectTypes.some(type=>type.id===id)))]:[],side:'all',mounting:['smd','tht','none'].includes(value?.mounting)?value.mounting:'all'});
     function applyObjectVisibility(save=false){
       if(!pcb)return;getCanvas()?.setObjectVisibility?.(objectVisibility);const result=scene?.setObjectVisibility?.(objectVisibility),supported=new Set(scene?(result?.supportedTypes||['arcs','pads','vias','tracks','fills','polygons','bodies']):['arcs','pads','vias','tracks','texts','fills','polygons','regions','graphics']);
       for(const [id,{check,row}]of objectChecks){check.checked=!objectVisibility.hiddenTypes.includes(id);check.disabled=!supported.has(id);row.classList.toggle('unsupported',check.disabled);row.title=supported.has(id)?'Show or hide '+objectTypes.find(type=>type.id===id).label:id==='bodies'?'Available in 3D view':id==='rooms'?'Rooms are not a KiCad object type':id==='dimensions'?'Saved dimensions are not rendered by this viewer':'Not rendered in this view';}
       const enabled=[...objectChecks].filter(([id])=>supported.has(id));objectMaster.checked=enabled.every(([,value])=>value.check.checked);objectMaster.indeterminate=!objectMaster.checked&&enabled.some(([,value])=>value.check.checked);
-      for(const [mounting,node]of mountingButtons)node.setAttribute('aria-pressed',String(objectVisibility.mounting===mounting));
+      for(const [mounting,node]of mountingButtons)node.setAttribute('aria-pressed',String(objectVisibility.mounting==='all'||objectVisibility.mounting===mounting));
       if(save){objectVisibilityEdited=true;chrome.storage?.local?.set({[objectVisibilityKey]:objectVisibility}).catch(error=>notice(error.message));}
     }
     function setMountingFilter(mounting){
-      if(!pcb||!['all','smd','tht'].includes(mounting)||objectVisibility.mounting===mounting)return;
+      if(!pcb||!['all','smd','tht','none'].includes(mounting)||objectVisibility.mounting===mounting)return;
       objectVisibility={...objectVisibility,mounting};
       applyObjectVisibility(true);
     }
-    for(const [mounting,label,title]of [['all','Both','Show all footprints'],['smd','SMD','Show surface-mount footprints'],['tht','THT','Show through-hole footprints']]){
-      const control=button(label,()=>setMountingFilter(mounting));
+    function toggleMounting(kind){
+      const current=objectVisibility.mounting,other=kind==='smd'?'tht':'smd';
+      setMountingFilter(current==='all'?other:current===kind?'none':current==='none'?kind:'all');
+    }
+    for(const [mounting,label,title]of [['smd','SMD','Show surface-mount footprints'],['tht','THT','Show through-hole footprints']]){
+      const control=button(label,()=>toggleMounting(mounting));
       control.id='objectMounting-'+mounting;control.title=title;
-      control.setAttribute('aria-pressed',String(mounting==='all'));
+      control.setAttribute('aria-pressed','true');
       mountingButtons.set(mounting,control);mountingControls.append(control);
     }
     if(pcb){
@@ -8186,7 +8190,7 @@
       drawTraceResistance(overlay,getCanvas());
       return true;
     }
-    return {drawAnalysisFrame,commentingEnabled,revealProjectComment,setMountingFilter,getMountingFilter:()=>objectVisibility.mounting,openRightTab(tab,sub){if(tab!=='comments'||commentingEnabled)rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,open3DContextMenu,downloadPartAsset,highlightComparison(path,uuids,focusUuid,comparisonColor=false,variantLabels=[],changeKind='removed',modifiedUuids=[],colorDiffMode=false,moves=[]){const ids=new Set(uuids),modIds=new Set(modifiedUuids||[]);comparisonMoves=moves.filter(m=>modIds.has(m?.uuid)&&[m.from,m.to].every(p=>p&&['front','back'].includes(p.side)&&[p.x,p.y].every(v=>Number.isFinite(v)&&Math.abs(v)<=1e6)));
+    return {drawAnalysisFrame,commentingEnabled,revealProjectComment,setMountingFilter,toggleMounting,getMountingFilter:()=>objectVisibility.mounting,openRightTab(tab,sub){if(tab!=='comments'||commentingEnabled)rightDockApi?.activate?.(tab,sub);},setCompanionSchematic,getBlockInventory,selectBlockItems,renderPowerTree,syncHighlightFitAvailability,fitSelection,open3DContextMenu,downloadPartAsset,highlightComparison(path,uuids,focusUuid,comparisonColor=false,variantLabels=[],changeKind='removed',modifiedUuids=[],colorDiffMode=false,moves=[]){const ids=new Set(uuids),modIds=new Set(modifiedUuids||[]);comparisonMoves=moves.filter(m=>modIds.has(m?.uuid)&&[m.from,m.to].every(p=>p&&['front','back'].includes(p.side)&&[p.x,p.y].every(v=>Number.isFinite(v)&&Math.abs(v)<=1e6)));
       if(comparisonColor){comparisonChangeKind=changeKind;comparisonDiffOverlay=Boolean(colorDiffMode);comparisonObjects=objects.filter(object=>object.path===path&&ids.has(object.uuid)&&!modIds.has(object.uuid));comparisonModifiedObjects=objects.filter(object=>object.path===path&&modIds.has(object.uuid));comparisonVariantLabels=new Map(variantLabels.filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&['added','removed'].includes(entry[1])));variants();updateHighlights();draw();
       if(focusUuid){const target=[...comparisonObjects,...comparisonModifiedObjects].find(o=>o.uuid===focusUuid);if(target?.position)focus(target.position);}
       return;}comparisonModifiedObjects=[];comparisonDiffOverlay=false;pinnedNets.clear();pinnedClasses.clear();selectedNet=null;selectedPin=null;highlightObjects=objects.filter(o=>o.path===path&&ids.has(o.uuid)&&!o.parentId);const focusedObject=highlightObjects.find(o=>o.uuid===focusUuid);if(focusedObject)selectObject(focusedObject,true,false,false,true,true,false);else selected=null;updateHighlights();draw();},syncTerminalVisibility(){netQuickView?.setTerminalVisibility?.();},openWorkspaceSearchResult,selectOverviewObject(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid);let object=matches.find(o=>!o.parentId)||matches[0];if(!object)return false;if(object.parentId)object=objects.find(o=>o.path===path&&o.id===object.parentId);if(!object)return false;selectObject(object,true,false);return true;},positionSimulation(point){simulationView?.move?.(point);},sceneViewChanged(){if(scene)draw();},focusSignalNet,focusSaved(path,uuid){const matches=objects.filter(o=>o.path===path&&o.uuid===uuid&&!o.parentId);if(matches.length===1)selectObject(matches[0],true,true);},restoreFocusView,applyAssemblyVariant,refreshVariantInstance(){if(!pcb&&KiCadDesignModel.isNativeVariantId(variant)){updateVariantObjects(variant);variants();}},enableSimulationProbes,attachCanvas,clearDrawingHover:()=>attach?.clearHover(),draw,refreshNets,refreshComments,highlightRelated,applyWindowSelection,followSheet,clearSelection,clearHighlights,

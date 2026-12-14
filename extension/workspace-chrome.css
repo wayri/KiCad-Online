@@ -312,7 +312,9 @@ body[data-workspace-chrome] #sourceLink,body[data-workspace-chrome] #projectTool
 .workspace-project-search:is(:focus-within,:has(input:not(:placeholder-shown)))::after{opacity:0}
 .workspace-project-search>.ui-icon{position:absolute;left:calc(9px * var(--ui-scale,1));top:50%;transform:translateY(-50%);width:calc(15px * var(--ui-scale,1));height:calc(15px * var(--ui-scale,1));color:var(--muted);pointer-events:none}
 .workspace-project-search>.ui-icon+input{padding-inline-start:calc(30px * var(--ui-scale,1))}
-#workspaceHelpers{position:relative;order:8}#workspaceHelpers>summary{cursor:pointer;border-radius:6px;list-style:none;color:var(--muted)}#workspaceHelpers>summary::-webkit-details-marker{display:none}#workspaceHelpers>summary:hover{background:var(--hover);color:var(--text);border-color:var(--line)}
+#workspaceHelpers{position:relative;order:8}#workspaceHelpers>summary{cursor:pointer;border-radius:6px;list-style:none;color:var(--muted)}#workspaceHelpers>summary.workspace-header-icon{color:var(--text)}
+#workspaceHelpers>summary.workspace-header-icon svg{width:20px;height:20px}
+#workspaceHelpers>summary::-webkit-details-marker{display:none}#workspaceHelpers>summary:hover{background:var(--hover);color:var(--text);border-color:var(--line)}
 #workspaceHelpers[open]>summary{color:var(--selected-ink,var(--text));border-color:var(--accent);background:var(--selected)}
 #workspaceHelpers>div{position:absolute;right:0;top:calc(100% + 6px);z-index:1500;width:240px;max-height:calc(100dvh - 60px);overflow:auto;display:grid;gap:2px;padding:6px;background:var(--panel,#202327);border:1px solid var(--line,#363b42);border-radius:8px;box-shadow:0 10px 30px #0005}
 #workspaceHelpers button,#workspaceHelpers summary{font:500 12px/1.4 var(--kiview-font,system-ui)}
