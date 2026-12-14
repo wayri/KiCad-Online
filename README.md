@@ -45,18 +45,28 @@ Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), A
 - [KiCad WebView](https://github.com/wayri/kicad-webview) provides a JavaScript SDK and standalone HTML export for publishing interactive designs on a website.
 - The [KiCad viewer guide](https://wayri.github.io/kicad-viewer/) explains both workflows.
 
-## Install (`v0.68.52`)
+## Install (`v0.68.54`)
 
-[Download 0.68.52 and read the release notes](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.52). Store updates roll out separately. Android 1.127 is a development preview.
+[Download 0.68.54 and read the release notes](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.54). Store updates roll out separately. Android 1.128 is a development preview.
 
 **Annotate > Comment** sends a marked view to a new GitHub issue or an existing thread. This release improves GitHub form handling, keeps marks with the correct revision and fixes annotated PNG export. GitLab browser sessions support text and drawing anchors. Screenshot uploads require a connected account and protected media on private projects.
 
 | Platform | Install | Notes |
 | --- | --- | --- |
-| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.52`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.52) also available |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.54`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.54) also available |
 | **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
-| **Android & Safari** | [GitHub Releases (`v0.68.52`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.52) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+| **Android & Safari** | [GitHub Releases (`v0.68.54`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.54) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+
+## Fold a rigid-flex PCB in 3D
+
+[![Ribbon board folding through 180 degrees in KiCad Online. Watch the 13-second demo.](https://wayri.github.io/assets/kicad-tour/rigid-flex.jpg)](https://wayri.github.io/kicad-online/rigid-flex/)
+
+[Watch the fold and read the bend check](https://wayri.github.io/kicad-online/rigid-flex/) · [Download Ribbon.kicad_pcb](https://wayri.github.io/assets/kicad-tour/Ribbon.kicad_pcb) · [MP4](https://wayri.github.io/assets/kicad-tour/rigid-flex.mp4)
+
+Open the example in **3D → Flex**. Select the **User.1** bend line and adjust the angle and inner radius. The **User.2** lines mark the ends of the flexible section. At 180°, the 26 mm span fits an inner radius of up to 8.17 mm for the example stack.
+
+**Preview** · The maximum radius and copper strain at that radius shown in the video are experimental and are not included in v0.68.54.
 
 ## Key Capabilities
 
