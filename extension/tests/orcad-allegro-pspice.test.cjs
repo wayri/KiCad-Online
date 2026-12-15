@@ -127,10 +127,44 @@ test('Allegro binary .BRD detection distinguishes Cadence Allegro from EAGLE XML
   const label = Buffer.from('Allegro 17.4\x00TOP\x00BOTTOM\x00GND\x00VBUS\x00R1\x00R_0603\x00U1\x00QFN16\x00');
   allegroBin.set(label, 64);
   assert.equal(orcad.isAllegroBoard('power.brd', allegroBin), true);
-  const conv = orcad.convertAllegroBoard(allegroBin, 'power.brd');
+  assert.throws(() => orcad.convertAllegroBoard(allegroBin, 'power.brd'), /incomplete Allegro/);
+});
+
+test('Allegro placement, rotated pin, net and route follow linked records exactly once', () => {
+  const board = Buffer.alloc(0x1800);
+  const words = (offset, ...values) => values.forEach((v, i) => board.writeUInt32LE(v >>> 0, offset + i * 4));
+  words(0, 0x140900, 0, 1);
+  words(0x180, 3);
+  words(0x26c, 10000);
+  words(0x194, 4);
+  let cursor = 0x1200;
+  ['J1', 'SCL', '1', 'FPC'].forEach((name, i) => {
+    words(cursor, 101 + i);
+    board.write(name, cursor + 4);
+    cursor = (cursor + 8 + name.length) & ~3;
+  });
+  words(0x1300, 0x2d,10,0,60,0,0,0,90000,200000,75000,11,0,12);
+  words(0x1380, 7,11,0,0,0,0,10,101);
+  words(0x1400, 0xc0032,12,0,31,0,0,10,10,0,13,0,0,0,0,0,0,0,195000,85000,205000,95000);
+  words(0x1480, 13,13,103,60,0,0,0,0);
+  words(0x1500, 43,60,104);
+  words(0x1580, 27,30,0,102);
+  words(0x1600, 4,31,0,30,12);
+  words(0x1680, 0x060005,32,0,31,0,0,0,0,0,0,0,0,0,0,33);
+  words(0x1700, 0x215,33,33,32,0,0,1500,200000,90000,300000,90000); // cyclic next link
+  words(0x1780, 0xea010024,40,0,0,0,0,0,0,400000,200000);
+  const conv = orcad.convertAllegroBoard(board, 'power.brd');
   assert.equal(conv.sourceFormat, 'allegro-brd');
-  assert.ok(conv.stats.footprints >= 2);
-  assert.ok(conv.content.includes('(kicad_pcb'));
+  assert.equal(conv.stats.footprints, 1);
+  assert.ok(conv.content.includes('(at 20 -7.5 90)'));
+  assert.ok(conv.content.includes('(pad "1" smd rect (at 1.5 0)'));
+  assert.ok(conv.content.includes('(net 1 "SCL")'));
+  assert.ok(conv.content.includes('(segment (start 20 -9) (end 30 -9) (width 0.15)'));
+  assert.equal(conv.content.split('(segment ').length, 2);
+  const drawing = pcbRenderer.build(diff.parse(conv.content), conv.path);
+  assert.equal(drawing.primitives.filter(p => p.layer === 'Edge.Cuts').length, 4);
+  words(0x170c, 999);
+  assert.ok(!orcad.convertAllegroBoard(board, 'power.brd').content.includes('(segment '));
 });
 
 test('PSpice CSDF (.csd), simulation output (.out), and profile (.sim) parse into waveforms and tables', () => {

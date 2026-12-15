@@ -26,6 +26,13 @@ export function availableSpan(line,outline,lines){
   return Number.isFinite(space)?Math.max(0,2*space):0;
 }
 
+// Round down to the same 0.01 mm steps as the cylinder control.
+export function maxInnerRadius(space,angle,half){
+  if(![space,angle,half].every(Number.isFinite)||space<=0||half<0||!angle||Math.abs(angle)>180)return null;
+  const steps=Math.floor((space/(Math.abs(angle)*Math.PI/180)-half)*100+eps);
+  return steps>=1?steps/100:null;
+}
+
 export function bendPlan(lines){
   const first=lines[0],origin=first.mid.map((x,i)=>x-eps*first.n[i]);
   return lines.filter(l=>l.angle).map(l=>{

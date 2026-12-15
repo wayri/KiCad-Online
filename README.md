@@ -5,19 +5,20 @@
 <h1 align="center">KiCad Online</h1>
 
 <p align="center">
-  Inspect KiCad, Altium Designer, Autodesk EAGLE, and OrCAD/Allegro &amp; PSpice schematics, PCB layouts, 3D boards, Gerbers, Bills of Materials, and PrintView mechanical drawings directly in your browser, VS Code, or Android — on GitHub, GitLab, Google Drive, or locally, with no desktop CAD installation or rendering server required.
+  KiCad Online is a KiCad schematic, PCB and 3D viewer for the browser and VS Code. Open a local design or review a GitHub or GitLab repository with cross-probing, visual revision diffs and drawing-linked comments.
 </p>
 
 <p align="center">
   <a href="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/wayri/KiCad-Online/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/wayri/KiCad-Online?color=2a7b68"></a>
   <a href="docs/DOWNLOAD-STATS.md"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=downloads&color=2ea44f"></a>
-  <a href="LICENSE"><img alt="License: MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue"></a>
+  <a href="LICENSE"><img alt="KiCad Online Source-Available License" src="https://img.shields.io/badge/license-Source--Available-blue"></a>
 </p>
 
 <p align="center">
-  <a href="https://wayri.github.io/kicad-online/">Website</a> ·
+  <a href="https://wayri.github.io/kicad-online/">KiCad Online viewer</a> ·
   <a href="https://wayri.github.io/kicad-viewer/">Viewer Guide</a> ·
+  <a href="https://wayri.github.io/review-kicad-pull-requests/">Review KiCad pull requests</a> ·
   <a href="USER-GUIDE.md">User Guide</a> ·
   <a href="docs/INSTALL.md">Install</a> ·
   <a href="docs/COMPARISON.md">Detailed Comparison</a> ·
@@ -44,18 +45,35 @@ Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), A
 - [KiCad WebView](https://github.com/wayri/kicad-webview) provides a JavaScript SDK and standalone HTML export for publishing interactive designs on a website.
 - The [KiCad viewer guide](https://wayri.github.io/kicad-viewer/) explains both workflows.
 
-## Install (`v0.68.54`)
+## Install (`v0.68.55`)
 
-[Release notes and downloads](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.54) cover linked 3D models, bare-board inspection and independent SMD and THT filters. Store versions can lag behind GitHub.
+[Download 0.68.55 and read the release notes](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.55). Store updates roll out separately. Android 1.129 is a development preview.
 
-Use **Annotate > Comment** to send a marked view to a new GitHub issue or an existing thread. GitLab browser sessions support text and drawing anchors. Screenshot uploads require a connected GitLab account and protected media on private projects.
+**Annotate > Comment** sends a marked view to a new GitHub issue or an existing thread. This release improves GitHub form handling, keeps marks with the correct revision and fixes annotated PNG export. GitLab browser sessions support text and drawing anchors. Screenshot uploads require a connected account and protected media on private projects.
 
 | Platform | Install | Notes |
 | --- | --- | --- |
-| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.54`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.54) also available |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.55`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.55) also available |
 | **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
-| **Android & Safari** | [GitHub Releases (`v0.68.54`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.54) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+| **Android & Safari** | [GitHub Releases (`v0.68.55`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.55) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+
+## [Feature demos and guides](https://wayri.github.io/kicad-online/#demos)
+
+- **Analysis** [Fast DC Drop](https://wayri.github.io/kicad-online/fast-dc-drop/) · [Fast Interference Check](https://wayri.github.io/kicad-online/fast-interference-check/) · [Trace impedance](https://wayri.github.io/kicad-online/trace-impedance/) · [Board analytics](https://wayri.github.io/kicad-online/board-analytics/)
+- **Design review** [Comments & annotations](https://wayri.github.io/kicad-online/commenting/) · [Visual diff](https://wayri.github.io/kicad-online/visual-diff/) · [Open from GitHub](https://wayri.github.io/kicad-online/open-from-github/) · [Altium projects](https://wayri.github.io/kicad-online/altium-viewer/)
+- **Navigation** [PCB layers](https://wayri.github.io/kicad-online/pcb-layers/) · [3D X-ray](https://wayri.github.io/kicad-online/3d-xray/) · [Interactive BoM](https://wayri.github.io/kicad-online/interactive-bom/) · [Embedded viewer](https://wayri.github.io/kicad-online/embedded-viewer/)
+- **Tools** [Simulation results](https://wayri.github.io/kicad-online/simulation/) · [Gerber viewer](https://wayri.github.io/kicad-online/gerber-viewer/) · [PCB calculators](https://wayri.github.io/kicad-online/pcb-calculators/)
+
+## Fold a rigid-flex PCB in 3D
+
+[![Ribbon board folding through 180 degrees in KiCad Online. Watch the 13-second demo.](https://wayri.github.io/assets/kicad-tour/rigid-flex.jpg)](https://wayri.github.io/kicad-online/rigid-flex/)
+
+[Watch the fold and read the bend check](https://wayri.github.io/kicad-online/rigid-flex/) · [Download Ribbon.kicad_pcb](https://wayri.github.io/assets/kicad-tour/Ribbon.kicad_pcb) · [MP4](https://wayri.github.io/assets/kicad-tour/rigid-flex.mp4)
+
+Open the example in **3D → Flex**. Select the **User.1** bend line and adjust the angle and inner radius. The **User.2** lines mark the ends of the flexible section. At 180°, the 26 mm span fits an inner radius of up to 8.17 mm for the example stack.
+
+**Preview** · The maximum radius and copper strain at that radius shown in the video are experimental in v0.68.55. Verify the flex stack and bend limits with your fabricator.
 
 ## Key Capabilities
 
@@ -77,26 +95,35 @@ Use **Annotate > Comment** to send a marked view to a new GitHub issue or an exi
 - **Bus & Subsheet Tracing on Dense Boards:** Search `DATA[0..7]`, `SPI{MOSI MISO SCK CS}`, `${VAR}` variables, or component properties and highlight entire buses or groups in one click.
 - **Assembly, Manufacturing & PrintView Packages:** Filter fitted/DNP BoM variants, inspect Gerbers/Excellon drills, and export revision-pinned PrintView mechanical drawing packages (PDF/SVG/JSON) without modifying source CAD files.
 
-## Layout performance benchmarks (`v0.68.20` Chrome 159)
+## Layout performance benchmarks (Chrome 159, 9 December 2026)
 
-[![KiCad Online v0.68.20 5-Viewer Chrome 159 Benchmark](docs/images/0.68.20/benchmark-0.68.20-5viewer.svg)](docs/BENCHMARKS.md)
+[![Five-viewer PCB Layout benchmark on Marble and KERO](docs/images/0.68.20/benchmark-0.68.20-5viewer.svg)](docs/BENCHMARKS.md)
 
-Measured on Chrome 159 (`1280×760`, DPR 1, ANGLE D3D11, Intel Arc 140T WebGL2) across five browser PCB viewers on the pinned public **Berkeley Lab Marble** (42.02 MiB, ~205k primitives, cold trial 0) and **KERO Encoder** (0.69 MiB, warm trial 1 / cold heap trial 0) fixtures:
+KiCad Online recorded the lowest viewport-ready time on cold Marble at **2,547 ms**. HuaQiu recorded the lowest Marble wheel p95 at **9.9 ms** and final draw at **4 ms**. On warm KERO, KiCad Online recorded the lowest wheel p95 at **11.5 ms** and HuaQiu reached the viewport first at **85 ms**.
 
-| Board | Viewer | Viewport Ready | Wheel Median | Wheel p95 | Final Draw | JS Heap |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **Marble (42 MiB)** | **KiCad Online 0.68.20** | **2,547 ms** | **5.7 ms** | 11.9 ms | 6 ms | **240.1 MiB** |
-| **Marble (42 MiB)** | KiCAD Prism | 2,701 ms | 9.2 ms | 51.3 ms | 15 ms | 682.1 MiB |
-| **Marble (42 MiB)** | KiCad WebView (baseline) | 2,910 ms | 6.8 ms | 13.1 ms | 93 ms | 700.3 MiB |
-| **Marble (42 MiB)** | HuaQiu / ECAD Viewer | 7,987 ms | 5.9 ms | **9.9 ms** | **4 ms** | 928.5 MiB |
-| **Marble (42 MiB)** | KiCanvas | 9,370 ms | 7.2 ms | 19.4 ms | 5 ms | 840.4 MiB |
-| **KERO (0.69 MiB)** | **KiCad Online 0.68.20** | 136 ms | **5.4 ms** | **11.5 ms** | 8 ms | **4.3 MiB** |
-| **KERO (0.69 MiB)** | HuaQiu / ECAD Viewer | **85 ms** | 6.8 ms | 14.1 ms | 10 ms | 26.6 MiB |
-| **KERO (0.69 MiB)** | KiCad WebView (baseline) | 110 ms | 9.3 ms | 15.2 ms | 109 ms | 10.3 MiB |
-| **KERO (0.69 MiB)** | KiCanvas | 160 ms | 5.9 ms | 15.5 ms | **5 ms** | 11.0 MiB |
-| **KERO (0.69 MiB)** | KiCAD Prism | 161 ms | 8.4 ms | 57.0 ms | **5 ms** | 24.6 MiB |
+### Berkeley Lab Marble (42.02 MiB, ~205k primitives, cold trial t0)
 
-Bold values indicate the lowest observed figure per metric on each board. See the full [benchmark report](docs/BENCHMARKS.md) for measurement scope, the historical 90-trial 6-board portfolio, and selected-net 3D results. KiRI and ECAD Forge are listed for workflow comparison and have no timings in this run.
+| Viewer | Viewport ready | Wheel median | Wheel p95 | Final draw | Sampled JS heap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **KiCad Online 0.68.20** | **2,547 ms** | **5.7 ms** | 11.9 ms | 6 ms | **240.1 MiB** |
+| KiCAD Prism | 2,701 ms | 9.2 ms | 51.3 ms | 15 ms | 682.1 MiB |
+| KiCad WebView (baseline) | 2,910 ms | 6.8 ms | 13.1 ms | 93 ms | 700.3 MiB |
+| HuaQiu / ECAD Viewer | 7,987 ms | 5.9 ms | **9.9 ms** | **4 ms** | 928.5 MiB |
+| KiCanvas | 9,370 ms | 7.2 ms | 19.4 ms | 5 ms | 840.4 MiB |
+
+### KERO Encoder (0.69 MiB, warm trial t1 / cold heap t0)
+
+| Viewer | Viewport ready | Wheel median | Wheel p95 | Final draw | Sampled JS heap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **KiCad Online 0.68.20** | 136 ms | **5.4 ms** | **11.5 ms** | 8 ms | **4.3 MiB** |
+| HuaQiu / ECAD Viewer | **85 ms** | 6.8 ms | 14.1 ms | 10 ms | 26.6 MiB |
+| KiCad WebView (baseline) | 110 ms | 9.3 ms | 15.2 ms | 109 ms | 10.3 MiB |
+| KiCanvas | 160 ms | 5.9 ms | 15.5 ms | **5 ms** | 11.0 MiB |
+| KiCAD Prism | 161 ms | 8.4 ms | 57.0 ms | **5 ms** | 24.6 MiB |
+
+The Chrome 159 run reports specific trials. Marble uses cold trial t0. KERO uses warm trial t1 for timing and cold trial t0 for heap. Bold marks the lowest observed sample per board and metric, including ties. Wheel p95 summarizes events within the recorded trial. Sampled JavaScript heap excludes GPU and native allocations and can vary with garbage collection.
+
+[Benchmark method and historical six-board matrix](docs/BENCHMARKS.md#historical-0504-90-trial-portfolio) · [Product site benchmark](https://wayri.github.io/kicad-online/#benchmarks)
 
 ## Feature comparison
 
@@ -147,6 +174,6 @@ Primary sources for the feature descriptions are the [KiCAD Prism project](https
 
 ## License & Acknowledgements
 
-Copyright © 2026 **Yawar B (wayri)**. Licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE) ([details](LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
+Copyright © 2026 **Yawar B (wayri)**. Licensed under the [KiCad Online Source-Available License 1.0](LICENSE) ([details](LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
 
-Built with **Three.js, PDF.js, fzstd, Open CASCADE, occt-import-js, and Emscripten** ([notices](THIRD-PARTY-NOTICES.md)). Public demo boards credited in [docs/DEMO-BOARD-CREDITS.md](docs/DEMO-BOARD-CREDITS.md). Support & commercial inquiries: https://wayri.github.io/#contact.
+Built with **Three.js, PDF.js, fzstd, Open CASCADE, occt-import-js, and Emscripten** ([notices](THIRD-PARTY-NOTICES.md)). Public demo boards credited in [docs/DEMO-BOARD-CREDITS.md](docs/DEMO-BOARD-CREDITS.md).

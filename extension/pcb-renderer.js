@@ -412,6 +412,8 @@
   function build(ast, path = "", options = {}) {
     const warnings = [], primitives = [];
     if (kind(ast) !== "kicad_pcb") throw new Error("Expected a KiCad PCB AST.");
+    if (field(ast,"generator")==="kicad-online-allegro-binary")
+      warnings.push("Partial Allegro preview. Pad shapes and via sizes use saved bounds. Pours, mask, text, stackup and unsupported records are omitted. Verify in the original design.");
     const compatibility=Compatibility?.inspect(ast);
     warnings.push(...(compatibility?.warnings||[]));
     const variableText=Compatibility?.textResolver(ast,{...options,path},message=>{if(!warnings.includes(message))warnings.push(message);}),variableFields=new Map();

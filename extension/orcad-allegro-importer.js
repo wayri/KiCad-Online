@@ -593,7 +593,32 @@
     return map;
   }
 
-  function parseDsnPageStream(data, pageTitle, cacheSymbols = null) {
+  // Capture's Library string table starts with an empty slot, the title
+  // block name and Page Count. Validate its declared size and end sentinel
+  // before using any placed-instance value index.
+  function captureValues(data) {
+    if (!data || data.length < 24) return [];
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const pageCount = new TextDecoder("latin1").decode(data).indexOf("Page Count") - 2;
+    if (pageCount < 10 || dv.getUint16(pageCount, true) !== 10) return [];
+    for (let start = pageCount - 4; start >= Math.max(7, pageCount - 123); start--) {
+      if (start + 3 + dv.getUint16(start, true) !== pageCount || data[pageCount - 1] !== 0) continue;
+      const count = dv.getUint32(start - 7, true);
+      if (count < 2 || count > 65535 || dv.getUint16(start - 3, true) || data[start - 1]) continue;
+      const values = [""];
+      let off = start;
+      while (values.length < count && off + 2 < data.length) {
+        const len = dv.getUint16(off, true);
+        if (!len || data[off + 2 + len] !== 0) break;
+        values.push(readLenStr(data, dv, off)?.text || "");
+        off += 3 + len;
+      }
+      if (values.length === count && off + 3 <= data.length && !dv.getUint16(off, true) && !data[off + 2]) return values;
+    }
+    return [];
+  }
+
+  function parseDsnPageStream(data, pageTitle, cacheSymbols = null, values = []) {
     const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
     const markers = [];
     for (let i = 4; i < data.length - 8; i++) {
@@ -602,6 +627,25 @@
       }
     }
     if (!markers.length) return null;
+    // Optional property overrides precede the two IDs and part name.
+    // Reject lengths that would consume a subsequent marker.
+    const placedName = (idx) => {
+      const mk = markers[idx];
+      const end = markers[idx + 1]?.off ?? data.length;
+      const offset = mk.off + 16 + dv.getUint32(mk.off + 4, true);
+      if (offset >= end) return null;
+      const sn = readLenStr(data, dv, offset);
+      return sn && sn.end + 16 <= end && /\.(?:Normal|Convert)$/i.test(sn.text) ? sn : null;
+    };
+    // The byte preceding a placement can coincide with a wire, child pin
+    // or hierarchy tag. Classify by the bounded placement payload first.
+    for (let idx = 0; idx < markers.length; idx++) {
+      const name = placedName(idx);
+      if (name) {
+        markers[idx].placement = name;
+        markers[idx].type = -1;
+      }
+    }
 
     // 1. Parse net-name table ([u16 len][ASCII][\0][u32 netId]) before the first wire record
     const firstWireOff = markers.find((m) => m.type === 0x14 || m.type === 0x15)?.off ?? Math.min(data.length, 4096);
@@ -641,7 +685,7 @@
       for (const [wx, wy] of [[x1, y1], [x2, y2]]) {
         const k = ptKey(wx, wy);
         wirePtCounts.set(k, (wirePtCounts.get(k) || 0) + 1);
-        if (netName && !wirePointToNet.has(k)) wirePointToNet.set(k, netName);
+        if (m.type === 0x14 && !wirePointToNet.get(k)) wirePointToNet.set(k, netName);
       }
       if (netName) {
         const len = Math.hypot(x2 - x1, y2 - y1);
@@ -660,14 +704,8 @@
 
     // 3. Parse ALL PlacedInstances (any marker whose +16 string ends in .Normal / .Convert)
     //    plus immediately following 0x10 PortInst pins, 0x25 Global/Power, and 0x26 OffPage.
-    const refRe = /^([A-Z]{1,4}\d{1,5}[A-Z]?)$/;
+    const refRe = /^[A-Z]{1,4}(?:\d{1,5}[A-Z]?|\?)$/;
     const powerSymbols = [];
-    const isPlacedInst = (idx) => {
-      const mk = markers[idx];
-      if (!mk || mk.type === 0x14 || mk.type === 0x15 || mk.type === 0x10 || mk.type === 0x25 || mk.type === 0x26 || mk.type === 0x27) return false;
-      const sn = readLenStr(data, dv, mk.off + 16);
-      return Boolean(sn && /\.(?:Normal|Convert)$/i.test(sn.text));
-    };
     let symSeq = 0;
     for (let mi = 0; mi < markers.length; mi++) {
       const m = markers[mi];
@@ -704,8 +742,8 @@
         }
         continue;
       }
-      if (isPlacedInst(mi)) {
-        const sName = readLenStr(data, dv, m.off + 16);
+      const sName = m.placement;
+      if (sName) {
         const base = sName.end;
         if (base + 16 > data.length) continue;
         // OrCAD Capture PlacedInstance: bbox (y1, x1, y2, x2) + origin (locX, locY) + rotMirror at base+17
@@ -727,6 +765,15 @@
         let ref = "", value = cellName;
         while (endMi < markers.length && [0x27, 0x10].includes(markers[endMi].type)) {
           const cm = markers[endMi];
+          // A reference display record stores its value index directly
+          // after the reference, which can also be a nonnumeric identifier.
+          if (cm.type === 0x27 && data[cm.off + 22] === 0x18) {
+            const saved = readLenStr(data, dv, cm.off + 23);
+            if (saved && saved.end + 2 <= (markers[endMi + 1]?.off ?? data.length)) {
+              ref = saved.text;
+              value = values[dv.getUint16(saved.end, true)] || cellName;
+            }
+          }
           if (cm.type === 0x10 && cm.off + 14 <= data.length) {
             const pNum = dv.getUint16(cm.off + 8, true);
             const pxu = dv.getInt16(cm.off + 10, true);
@@ -908,26 +955,33 @@
           });
         }
       } else if (m.type === 0x25 || m.type === 0x26) {
-        // Global Power (0x25) or Off-Page Connector (0x26) — exact StructGraphicInst layout:
-        // base+0: u32 dbId, base+4: i16 locY, base+6: i16 locX, base+8: i16 y2, base+10: i16 x2, base+12: i16 x1, base+14: i16 y1
+        // Global power and off-page graphics store bounds followed by the graphic origin.
         const sName = readLenStr(data, dv, m.off + 16);
         if (!sName) continue;
         const base = sName.end;
         if (base + 16 > data.length) continue;
-        const locYu = dv.getInt16(base + 4, true);
-        const locXu = dv.getInt16(base + 6, true);
-        const y2u = dv.getInt16(base + 8, true);
-        const x2u = dv.getInt16(base + 10, true);
-        const x1u = dv.getInt16(base + 12, true);
-        const y1u = dv.getInt16(base + 14, true);
-        if (locXu < 0 || locXu > 20000 || locYu < 0 || locYu > 20000) continue;
+        const top = dv.getInt16(base + 4, true), left = dv.getInt16(base + 6, true);
+        const bottom = dv.getInt16(base + 8, true), right = dv.getInt16(base + 10, true);
+        let locXu = left, locYu = top;
+        if (left < 0 || left > 20000 || top < 0 || top > 20000) continue;
+        // Power graphics can include asymmetric text margins. Use a unique
+        // scalar wire endpoint on the boundary, never a nearby passing wire.
+        if (m.type === 0x25 && right > left && bottom > top && right - left <= 120 && bottom - top <= 120) {
+          const hits = [];
+          const check = (x, y) => {
+            if (wirePointToNet.has(ptKey(x * ORCAD_UNIT_TO_MM, y * ORCAD_UNIT_TO_MM))) hits.push([x, y]);
+          };
+          for (let x = left; x <= right; x++) { check(x, top); check(x, bottom); }
+          for (let y = top + 1; y < bottom; y++) { check(left, y); check(right, y); }
+          if (hits.length === 1) [locXu, locYu] = hits[0];
+        }
         const px = locXu * ORCAD_UNIT_TO_MM;
         const py = locYu * ORCAD_UNIT_TO_MM;
         const touchedNet = wirePointToNet.get(ptKey(px, py));
         const fallbackName = sName.text.replace(/_BAR$/i, "").replace(/^OFFPAGE.*$/i, "").trim();
         const labelName = touchedNet || fallbackName;
         if (!labelName) continue;
-        const midX = (x1u + x2u) * 0.5, midY = (y1u + y2u) * 0.5;
+        const midX = (left + right) * 0.5, midY = (top + bottom) * 0.5;
         const dx = midX - locXu, dy = midY - locYu;
         if (m.type === 0x25) {
           const isGnd = /GND|VSS|EARTH/i.test(labelName) || /GND|EARTH/i.test(sName.text);
@@ -967,10 +1021,11 @@
     pageStreams.sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
 
     const cacheSymbols = parseDsnCacheSymbols(cfb.streams.get("Cache") || [...cfb.streams].find(([key]) => /^cache$/i.test(key))?.[1]);
+    const values = captureValues(cfb.streams.get("Library"));
     const parsedPages = [];
     for (const [streamName, data] of pageStreams) {
       const pageTitle = streamName.split("/").pop() || baseTitle;
-      const parsed = parseDsnPageStream(data, pageTitle, cacheSymbols);
+      const parsed = parseDsnPageStream(data, pageTitle, cacheSymbols, values);
       if (parsed && (parsed.symbols.length || parsed.wires.length || parsed.labels.length || parsed.powerSymbols.length)) {
         parsedPages.push({ streamName, pageTitle, ...parsed });
       }
@@ -1048,39 +1103,41 @@
     }
 
     const libDefs = new Map();
+    // Keep the hidden power pin and the displayed rail name in agreement.
+    const powerId = (ps) => "power:" + encodeURIComponent(ps.name);
     let maxX = 297, maxY = 210;
     for (const w of data.wires) { maxX = Math.max(maxX, w.x1 + 20, w.x2 + 20); maxY = Math.max(maxY, w.y1 + 20, w.y2 + 20); }
     for (const ps of data.powerSymbols || []) {
       maxX = Math.max(maxX, ps.x + 15); maxY = Math.max(maxY, ps.y + 15);
-      const pid = ps.isGnd ? "power:GND" : "power:VCC";
+      const pid = powerId(ps);
       if (!libDefs.has(pid)) {
         if (ps.isGnd) {
           libDefs.set(pid, [
-            `    (symbol "power:GND" (power) (pin_numbers hide) (pin_names (offset 0) hide) (in_bom no) (on_board yes)`,
+            `    (symbol "${pid}" (power) (pin_numbers hide) (pin_names (offset 0) hide) (in_bom no) (on_board yes)`,
             `      (property "Reference" "#PWR" (at 0 -5.08 0) (effects (font (size 1.016 1.016)) hide))`,
-            `      (property "Value" "GND" (at 0 -4.8 0) (effects (font (size 1.016 1.016))))`,
-            `      (symbol "power:GND_0_1"`,
+            `      (property "Value" ${q(ps.name)} (at 0 -4.8 0) (effects (font (size 1.016 1.016))))`,
+            `      (symbol "${pid}_0_1"`,
             `        (polyline (pts (xy 0 0) (xy 0 -1.905)) (stroke (width 0.254) (type default)) (fill (type none)))`,
             `        (polyline (pts (xy -1.905 -1.905) (xy 1.905 -1.905)) (stroke (width 0.254) (type default)) (fill (type none)))`,
             `        (polyline (pts (xy -1.27 -2.54) (xy 1.27 -2.54)) (stroke (width 0.254) (type default)) (fill (type none)))`,
             `        (polyline (pts (xy -0.635 -3.175) (xy 0.635 -3.175)) (stroke (width 0.254) (type default)) (fill (type none)))`,
             `      )`,
-            `      (symbol "power:GND_1_1"`,
-            `        (pin power_in line (at 0 0 270) (length 0) hide (name "GND" (effects (font (size 1.016 1.016)))) (number "1" (effects (font (size 1.016 1.016)))))`,
+            `      (symbol "${pid}_1_1"`,
+            `        (pin power_in line (at 0 0 270) (length 0) hide (name ${q(ps.name)} (effects (font (size 1.016 1.016)))) (number "1" (effects (font (size 1.016 1.016)))))`,
             `      )`,
             `    )`
           ].join("\n"));
         } else {
           libDefs.set(pid, [
-            `    (symbol "power:VCC" (power) (pin_numbers hide) (pin_names (offset 0) hide) (in_bom no) (on_board yes)`,
+            `    (symbol "${pid}" (power) (pin_numbers hide) (pin_names (offset 0) hide) (in_bom no) (on_board yes)`,
             `      (property "Reference" "#PWR" (at 0 4.5 0) (effects (font (size 1.016 1.016)) hide))`,
-            `      (property "Value" "VCC" (at 0 3.2 0) (effects (font (size 1.016 1.016))))`,
-            `      (symbol "power:VCC_0_1"`,
+            `      (property "Value" ${q(ps.name)} (at 0 3.2 0) (effects (font (size 1.016 1.016))))`,
+            `      (symbol "${pid}_0_1"`,
             `        (polyline (pts (xy 0 0) (xy 0 1.905)) (stroke (width 0.254) (type default)) (fill (type none)))`,
             `        (polyline (pts (xy -1.524 1.905) (xy 1.524 1.905)) (stroke (width 0.3048) (type default)) (fill (type none)))`,
             `      )`,
-            `      (symbol "power:VCC_1_1"`,
-            `        (pin power_in line (at 0 0 90) (length 0) hide (name "VCC" (effects (font (size 1.016 1.016)))) (number "1" (effects (font (size 1.016 1.016)))))`,
+            `      (symbol "${pid}_1_1"`,
+            `        (pin power_in line (at 0 0 90) (length 0) hide (name ${q(ps.name)} (effects (font (size 1.016 1.016)))) (number "1" (effects (font (size 1.016 1.016)))))`,
             `      )`,
             `    )`
           ].join("\n"));
@@ -1180,7 +1237,7 @@
     }
     let pwrIdx = 0;
     for (const ps of data.powerSymbols || []) {
-      const pid = ps.isGnd ? "power:GND" : "power:VCC";
+      const pid = powerId(ps);
       const pref = `#PWR${String(++pwrIdx).padStart(3, "0")}`;
       const puuid = detUuid(`pwr:${outPath}:${pwrIdx}:${ps.name}:${ps.x}:${ps.y}`);
       const pang = ps.angle || 0;
@@ -1400,8 +1457,9 @@
       }
       // Convert absolute pad coordinates to footprint-local coordinates
       for (const p of fp.pads) {
-        p.lx = p.x - fp.x;
-        p.ly = p.y - fp.y;
+        const angle=(fp.rot||0)*Math.PI/180,dx=p.x-fp.x,dy=p.y-fp.y;
+        p.lx=dx*Math.cos(angle)-dy*Math.sin(angle);
+        p.ly=dx*Math.sin(angle)+dy*Math.cos(angle);
       }
     }
 
@@ -1416,115 +1474,179 @@
     };
   }
 
+  // Partial reader for linked 16.6 / 17.x / 18.x Allegro records. Field layout
+  // reference: KiCad pcbnew/pcb_io/allegro/FORMAT.md. Only follow verified
+  // owner/child links. Unrelated printable strings are never placements.
   function parseAllegroBinary(bytes, filePath) {
-    const u8 = toU8(bytes);
-    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-    const magic = dv.getUint32(0, true);
-    const warnings = [];
-    const versionStr = new TextDecoder("latin1").decode(u8.subarray(0, Math.min(256, u8.length))).match(/(?:Allegro|OrCAD)[^\x00]{0,60}/i)?.[0]?.trim() || `0x${magic.toString(16)}`;
-    const nets = new Map([["", 0]]);
-    const getNet = (name) => {
-      const clean = String(name || "").trim();
-      if (!clean) return 0;
-      if (!nets.has(clean)) nets.set(clean, nets.size);
-      return nets.get(clean);
-    };
-    const segments = [], arcs = [], vias = [], zones = [], outline = [], graphics = [];
-    const footprints = [];
-    const copperLayers = new Set(["F.Cu", "B.Cu"]);
-
-    // Extract strings from Allegro binary database string table
-    const strs = extractCfbStrings(u8);
-    const refRe = /^([A-Z]{1,3}\d{1,5})$/;
-    const layerRe = /^(TOP|BOTTOM|IN\d+|INNER\d+|GND\d*|PWR\d*|VCC\d*|SIGNAL\d*|L\d+)$/i;
-    const netRe = /^(GND|AGND|DGND|PGND|VCC|VDD|VSS|VBUS|VBAT|\+\d+V\d*|-\d+V\d*|CLK\w*|SDA\w*|SCL\w*|SPI_\w+|UART_\w+|USB_\w+|NET_\w+|N\d{4,8})$/i;
-
-    const seenRefs = new Set();
-    let fpX = 20, fpY = 20;
-    for (let i = 0; i < strs.length; i++) {
-      const s = strs[i].text.trim();
-      if (layerRe.test(s)) {
-        const mapped = mapAllegroLayer("ETCH", s);
-        if (mapped.endsWith(".Cu")) copperLayers.add(mapped);
-      } else if (netRe.test(s) && nets.size < 512) {
-        getNet(s);
-      } else if (refRe.test(s) && !seenRefs.has(s) && footprints.length < 2000 && !/^(L\d+|IN\d+|T\d+|B\d+)$/i.test(s)) {
-        seenRefs.add(s);
-        // Check nearby string for package/footprint name
-        const nextStr = strs[i + 1]?.text?.trim() || "";
-        const pkg = /^[A-Z0-9][A-Z0-9_.-]{2,32}$/i.test(nextStr) && !refRe.test(nextStr) ? nextStr : "Allegro_FP";
-        const x = fpX, y = fpY;
-        fpX += 10;
-        if (fpX > 140) { fpX = 20; fpY += 10; }
-        footprints.push({
-          ref: s, pkg, value: pkg, x, y, rot: 0, layer: "F.Cu",
-          pads: [
-            { num: "1", lx: -1.0, ly: 0, sx: 0.9, sy: 0.9, drill: 0, shape: "rect", layer: "F.Cu", net: 0 },
-            { num: "2", lx: 1.0, ly: 0, sx: 0.9, sy: 0.9, drill: 0, shape: "rect", layer: "F.Cu", net: 0 }
-          ],
-          lines: []
-        });
-      }
+    const raw = toU8(bytes), dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    const u = i => dv.getUint32(i, true), s = i => dv.getInt32(i, true);
+    const magic = u(0) >>> 8, modern = magic >= 0x1404, newer = magic >= 0x1500;
+    const unsupported = () => { throw Error("Unsupported or incomplete Allegro BRD. Open a KiCad conversion or an Allegro ASCII export instead."); };
+    if (raw.length < 0x1200 || magic < 0x1315 || magic > 0x15ff || u(8) !== 1) unsupported();
+    const divisor = u(newer ? 0x28c : 0x26c), units = raw[newer ? 0x1ac : 0x180];
+    if (!divisor || divisor > 1e7 || ![1, 3].includes(units)) unsupported();
+    const scale = (units === 1 ? MIL_TO_MM : 1) / divisor;
+    const count = u(newer ? 0x34 : 0x194), strings = new Map(), decoder = new TextDecoder("windows-1252");
+    if (count > 500000) unsupported();
+    let start = 0x1200;
+    for (let n = 0; n < count; n++) {
+      if (start + 4 >= raw.length) unsupported();
+      const end = raw.indexOf(0, start + 4);
+      if (end < 0 || end - start > 65540) unsupported();
+      strings.set(u(start), decoder.decode(raw.subarray(start + 4, end)).trim());
+      start = (end + 4) & ~3;
     }
-
-    // Parse binary Allegro 16.x–17.4 segment records (type 0x01 / 0x15 / 0x16 headers) if present in structured block
-    // Allegro internal units are typically 1/100 mil (0.000254 mm) or 1/10000 mm.
-    const internalScale = 0.000254;
-    for (let off = 64; off + 36 < Math.min(u8.length, 4 * 1024 * 1024); off += 4) {
-      const recType = dv.getUint16(off, true);
-      const subType = dv.getUint16(off + 2, true);
-      // Allegro 0x0015 / 0x0001 line segment record signature: [type, layerIdx, width, x1, y1, x2, y2]
-      if (recType === 0x0015 && subType < 32 && segments.length < 20000) {
-        const wRaw = dv.getInt32(off + 8, true);
-        const x1Raw = dv.getInt32(off + 12, true), y1Raw = dv.getInt32(off + 16, true);
-        const x2Raw = dv.getInt32(off + 20, true), y2Raw = dv.getInt32(off + 24, true);
-        const w = wRaw * internalScale;
-        const x1 = x1Raw * internalScale, y1 = -y1Raw * internalScale;
-        const x2 = x2Raw * internalScale, y2 = -y2Raw * internalScale;
-        const len = Math.hypot(x2 - x1, y2 - y1);
-        if (w >= 0.05 && w <= 5 && len >= 0.05 && len <= 300 && Math.abs(x1) < 500 && Math.abs(y1) < 500 && Math.abs(x2) < 500 && Math.abs(y2) < 500) {
-          const layer = subType === 0 ? "F.Cu" : subType === 1 ? "B.Cu" : `In${Math.min(30, subType - 1)}.Cu`;
-          copperLayers.add(layer);
-          segments.push({ x1, y1, x2, y2, w, layer, net: 0 });
-          off += 28;
+    const records = new Map(), owners = [], placements = [], holes = [];
+    const text = i => strings.get(u(i)) || "";
+    let layerCount = 2;
+    // Block lengths vary. Index word-aligned candidates by type and key,
+    // then validate back-pointers rather than guessing the next block size.
+    const id = (tag, key) => tag * 4294967296 + key;
+    const find = (tag, key) => key && records.get(id(tag,key));
+    for (let i = start; i + 48 <= raw.length; i += 4) {
+      const tag = raw[i], cls = raw[i+2], sub = raw[i+3];
+      if (!tag || !u(i+4)) continue;
+      switch (tag) {
+        case 5:
+          if (cls !== 6 || sub >= 32 || raw[i+1] !== 0 || i+68 > raw.length) continue;
+          owners.push(i); break;
+        case 20: case 36: case 40:
+          if (![1,4].includes(cls) || ![234,253].includes(sub)) continue;
+          owners.push(i); break;
+        case 45:
+          if (cls > 1 || raw[i+1] || sub || i+72 > raw.length) continue;
+          placements.push(i); break;
+        case 51:
+          if (cls !== 18 || i+80 > raw.length) continue;
+          holes.push(i); break;
+        case 28: {
+          if (u(i)!==28 || !text(i+12) || i+72 > raw.length) continue;
+          const layers = modern ? u(i+44) : u(i+48) >>> 16;
+          if (layers >= 2 && layers <= 32) layerCount = Math.max(layerCount,layers);
+          break;
         }
+        case 7: case 27:
+          if (u(i)!==tag || !text(i+(tag===7 ? (modern ? 28 : 20) : 12))) continue;
+          break;
+        case 13: case 43:
+          if (!text(i+8)) continue;
+          break;
+        case 50:
+          if (cls!==12 || i+84>raw.length) continue;
+          break;
+        case 1:
+          if (raw[i+1] || ![0,64].includes(sub) || i+84>raw.length) continue;
+          break;
+        case 4:
+          if (u(i)!==tag) continue;
+          break;
+        case 21: case 22: case 23:
+          if (cls || sub || raw[i+1]>2) continue;
+          break;
+        default: continue;
+      }
+      if (records.size >= 1000000 || placements.length+owners.length+holes.length>300000) unsupported();
+      records.set(id(tag,u(i+4)),i);
+    }
+    const nets = new Map([["",0]]), segments = [], outline = [], footprints = [], vias = [];
+    function netOf(i) {
+      const assignment = find(4,u(i+12)), net = assignment && find(27,u(assignment+12));
+      if (!net) return 0;
+      const name = text(net+12);
+      if (name.length>512) return 0;
+      if (!nets.has(name)) nets.set(name,nets.size);
+      return nets.get(name);
+    }
+    const seen = new Set(), temp = new DataView(new ArrayBuffer(8));
+    function floating(i) {
+      temp.setUint32(0,u(i)); temp.setUint32(4,u(i+4));
+      return temp.getFloat64(0)*scale;
+    }
+    for (const owner of owners) {
+      const tag=raw[owner], track=tag===5, index=raw[owner+3];
+      if (tag===36) {
+        const a=owner+(modern?24:20);
+        const x1=s(a)*scale,y1=-s(a+4)*scale,x2=s(a+8)*scale,y2=-s(a+12)*scale;
+        if (x1!==x2 && y1!==y2 && Math.max(Math.abs(x1),Math.abs(y1),Math.abs(x2),Math.abs(y2))<50000) {
+          outline.push({x1,y1,x2,y2:y1,w:0},{x1:x2,y1,x2,y2,w:0},
+            {x1:x2,y1:y2,x2:x1,y2,w:0},{x1,y1:y2,x2:x1,y2:y1,w:0});
+        }
+        continue;
+      }
+      let key=u(owner+(track ? (modern?56:48) : tag===40 ? (modern?40:32) : (modern?24:20)));
+      const net=track ? netOf(owner) : 0;
+      while (key && key!==u(owner+4)) {
+        const i=[21,22,23,1].map(t=>find(t,key)).find(j=>j && u(j+12)===u(owner+4));
+        if (!i || seen.has(i)) break;
+        seen.add(i);
+        key=u(i+8);
+        const a=i+(modern?24:20), w=u(a)*scale, x1=s(a+4)*scale,y1=-s(a+8)*scale,x2=s(a+12)*scale,y2=-s(a+16)*scale;
+        if (Math.max(Math.abs(x1),Math.abs(y1),Math.abs(x2),Math.abs(y2))>50000 || w>100 || track&&!w) continue;
+        if (track) layerCount=Math.max(layerCount,index+1);
+        const line={x1,y1,x2,y2,w,net,index};
+        if (raw[i]===1) {
+          const cx=floating(a+20),cy=-floating(a+28),r=Math.hypot(x1-cx,y1-cy);
+          if (!(r>0 && r<50000 && Math.abs(Math.hypot(x2-cx,y2-cy)-r)<0.005)) continue;
+          const from=Math.atan2(y1-cy,x1-cx), to=Math.atan2(y2-cy,x2-cx);
+          let sweep=to-from;
+          if (raw[i+3]===64) {if (sweep<=0) sweep+=2*Math.PI;}
+          else if (sweep>=0) sweep-=2*Math.PI;
+          line.mid={x:cx+r*Math.cos(from+sweep/2),y:cy+r*Math.sin(from+sweep/2)};
+        }
+        (track?segments:outline).push(line);
       }
     }
-
-    warnings.push(`Native Allegro binary database (${versionStr}) opened in experimental mode. For 100% copper/padstack fidelity across Allegro 16–24, export ASCII (.ALG via extracta) alongside the .BRD.`);
-
-    return {
-      title: normPath(filePath).split("/").pop().replace(/\.(?:brd|mcm|dra)$/i, ""),
-      boardThickness: 1.6,
-      copperLayers: [...copperLayers],
-      nets, segments, arcs, vias, zones, outline, graphics, footprints,
-      warnings,
-      sourceFormat: "allegro-brd"
-    };
+    const copperLayers=Array.from({length:layerCount},(_,i)=>!i?"F.Cu":i===layerCount-1?"B.Cu":"In"+i+".Cu");
+    for (const line of segments) line.layer=copperLayers[line.index];
+    function bounds(i) {
+      const x1=s(i)*scale,y1=-s(i+4)*scale,x2=s(i+8)*scale,y2=-s(i+12)*scale;
+      return {x:(x1+x2)/2,y:(y1+y2)/2,sx:Math.abs(x2-x1),sy:Math.abs(y2-y1)};
+    }
+    const drillOf = stack => stack ? u(stack+(modern?64:16))*scale : 0;
+    for (const i of holes) {
+      const at=i+(modern?32:24),stack=find(28,u(at+12));
+      if (!stack || !find(4,u(i+12))) continue;
+      const drill=drillOf(stack), x=s(at)*scale,y=-s(at+4)*scale;
+      const box=bounds(at+32);
+      if (drill>0 && drill<box.sx && box.sx<25 && Math.abs(box.sx-box.sy)<0.001 && Math.hypot(box.x-x,box.y-y)<0.001)
+        vias.push({x,y,drill,size:box.sx,net:netOf(i)});
+    }
+    for (const i of placements) {
+      const instance=find(7,u(i+(modern?40:12)));
+      if (!instance || u(instance+(modern?24:12))!==u(i+4)) continue;
+      const ref=text(instance+(modern?28:20)),at=i+(modern?32:28);
+      const x=s(at)*scale,y=-s(at+4)*scale,rot=s(at-4)/1000,layer=raw[i+2]?"B.Cu":"F.Cu";
+      if (!ref || ref.length>128 || Math.abs(rot)>360 || Math.max(Math.abs(x),Math.abs(y))>50000) continue;
+      const pads=[],angle=rot*Math.PI/180,cos=Math.cos(angle),sin=Math.sin(angle);
+      let key=u(i+(modern?48:40)),pkg="";
+      while(key) {
+        const pad=find(50,key);
+        if (!pad || seen.has(pad) || u(pad+(modern?28:24))!==u(i+4)) break;
+        seen.add(pad);
+        key=u(pad+(modern?24:20));
+        const pin=find(13,u(pad+(modern?36:32)));
+        if (!pin) continue;
+        const def=find(43,u(pin+12));
+        if (def) pkg=text(def+8).slice(0,256);
+        const box=bounds(pad+(modern?68:60)),dx=box.x-x,dy=box.y-y;
+        if (!(box.sx>0 && box.sy>0 && Math.max(box.sx,box.sy)<100 && Math.hypot(dx,dy)<1000)) continue;
+        const drill=drillOf(find(28,u(pin+(modern?28:24))));
+        pads.push({num:text(pin+8).slice(0,128),lx:dx*cos-dy*sin,ly:dx*sin+dy*cos,sx:box.sx,sy:box.sy,
+          layer,net:netOf(pad),drill:drill<Math.min(box.sx,box.sy)?drill:0,
+          shape:drill && Math.abs(box.sx-box.sy)<0.001?"circle":"rect"});
+      }
+      footprints.push({ref,pkg,value:"",x,y,rot,layer,pads});
+    }
+    if (!footprints.length && !segments.length && !outline.length) unsupported();
+    const warnings=["Experimental Allegro preview. Pad shapes and via diameters use saved bounds. Pours, text, mask, stackup, blind spans and unsupported records are omitted. Verify against the original before fabrication."];
+    return {title:normPath(filePath).split("/").pop(),nets,copperLayers,segments,outline,footprints,vias,
+      zones:[],graphics:[],warnings,sourceFormat:"allegro-brd"};
   }
 
   function buildKiCadPcb(data, filePath, options = {}) {
     const outPath = virtualOutPath(filePath, ".kicad_pcb", Boolean(options.preservePaths));
-    // Compute board bounding box for default Edge.Cuts if none present
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    const grow = (x, y) => {
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-      if (x < minX) minX = x; if (x > maxX) maxX = x;
-      if (y < minY) minY = y; if (y > maxY) maxY = y;
-    };
-    for (const s of data.segments) { grow(s.x1, s.y1); grow(s.x2, s.y2); }
-    for (const v of data.vias) grow(v.x, v.y);
-    for (const o of data.outline) { grow(o.x1, o.y1); grow(o.x2, o.y2); }
-    for (const fp of data.footprints) { grow(fp.x, fp.y); for (const p of fp.pads) grow(fp.x + p.lx, fp.y + p.ly); }
-    for (const z of data.zones) for (const pt of z.pts) grow(pt.x, pt.y);
-    if (!Number.isFinite(minX)) { minX = 0; minY = 0; maxX = 100; maxY = 80; }
-    const padMm = 4;
-    const outlineSegs = data.outline.length ? data.outline : [
-      { x1: minX - padMm, y1: minY - padMm, x2: maxX + padMm, y2: minY - padMm, w: 0.15 },
-      { x1: maxX + padMm, y1: minY - padMm, x2: maxX + padMm, y2: maxY + padMm, w: 0.15 },
-      { x1: maxX + padMm, y1: maxY + padMm, x2: minX - padMm, y2: maxY + padMm, w: 0.15 },
-      { x1: minX - padMm, y1: maxY + padMm, x2: minX - padMm, y2: minY - padMm, w: 0.15 }
-    ];
+    const binary = data.sourceFormat === "allegro-brd";
+    const outlineSegs = data.outline;
 
     // Order copper layers: F.Cu, In1.Cu..InN.Cu, B.Cu
     const inners = data.copperLayers.filter((l) => /^In\d+\.Cu$/.test(l)).sort((a, b) => Number(a.slice(2, -3)) - Number(b.slice(2, -3)));
@@ -1547,7 +1669,7 @@
       `    (49 "F.Fab" user)`
     ];
 
-    const stackupLayers = [
+    const stackupLayers = binary ? [] : [
       `      (layer "F.Mask" (type "Top Solder Mask") (thickness 0.01))`,
       `      (layer "F.Cu" (type "copper") (thickness 0.035))`,
       ...inners.flatMap((l) => [
@@ -1563,8 +1685,8 @@
     for (const [name, id] of data.nets) netNamesById.set(id, name);
 
     const lines = [
-      `(kicad_pcb (version 20240108) (generator "kicad-online-allegro-importer")`,
-      `  (general (thickness ${fmt(data.boardThickness)}))`,
+      `(kicad_pcb (version 20240108) (generator "${binary?"kicad-online-allegro-binary":"kicad-online-allegro-importer"}")`,
+      binary ? `  (general)` : `  (general (thickness ${fmt(data.boardThickness)}))`,
       `  (paper "A4")`,
       `  (title_block`,
       `    (title ${q(data.title || "Allegro PCB")})`,
@@ -1573,12 +1695,12 @@
       `  (layers`,
       ...layerDefs,
       `  )`,
-      `  (setup`,
+      ...(binary ? [] : [`  (setup`,
       `    (stackup`,
       ...stackupLayers,
       `      (copper_finish "ENIG")`,
       `    )`,
-      `  )`
+      `  )`])
     ];
 
     for (const [name, id] of data.nets) {
@@ -1586,7 +1708,7 @@
     }
 
     for (const o of outlineSegs) {
-      lines.push(`  (gr_line (start ${fmt(o.x1)} ${fmt(o.y1)}) (end ${fmt(o.x2)} ${fmt(o.y2)}) (stroke (width ${fmt(o.w)}) (type solid)) (layer "Edge.Cuts") (uuid ${q(detUuid(`edge:${o.x1},${o.y1},${o.x2},${o.y2}`))}))`);
+      lines.push(`  (${o.mid?"gr_arc":"gr_line"} (start ${fmt(o.x1)} ${fmt(o.y1)}) ${o.mid?`(mid ${fmt(o.mid.x)} ${fmt(o.mid.y)}) `:""}(end ${fmt(o.x2)} ${fmt(o.y2)}) (stroke (width ${fmt(o.w)}) (type solid)) (layer "Edge.Cuts") (uuid ${q(detUuid(`edge:${o.x1},${o.y1},${o.x2},${o.y2}`))}))`);
     }
     for (const g of data.graphics) {
       lines.push(`  (gr_line (start ${fmt(g.x1)} ${fmt(g.y1)}) (end ${fmt(g.x2)} ${fmt(g.y2)}) (stroke (width ${fmt(g.w)}) (type solid)) (layer ${q(g.layer)}) (uuid ${q(detUuid(`gr:${g.layer}:${g.x1},${g.y1},${g.x2},${g.y2}`))}))`);
@@ -1598,16 +1720,16 @@
       const fabLayer = fp.layer === "B.Cu" ? "B.Fab" : "F.Fab";
       lines.push(`  (footprint ${q(`Allegro:${fp.pkg}`)} (layer ${q(fp.layer)}) (at ${fmt(fp.x)} ${fmt(fp.y)} ${fmt(fp.rot || 0)}) (uuid ${q(fpuuid)})`);
       lines.push(`    (property "Reference" ${q(fp.ref)} (at 0 -2.0 0) (layer ${q(silkLayer)}) (uuid ${q(detUuid(`ref:${fpuuid}`))}) (effects (font (size 1 1) (thickness 0.15))))`);
-      lines.push(`    (property "Value" ${q(fp.value || fp.pkg)} (at 0 2.0 0) (layer ${q(fabLayer)}) (uuid ${q(detUuid(`val:${fpuuid}`))}) (effects (font (size 1 1) (thickness 0.15))))`);
-      // Draw silkscreen body outline around pads so 2D & 3D views show clear component bodies
-      let bx0 = -1.2, by0 = -0.8, bx1 = 1.2, by1 = 0.8;
-      if (fp.pads.length) {
-        bx0 = Math.min(...fp.pads.map((p) => p.lx - p.sx / 2)) - 0.3;
-        by0 = Math.min(...fp.pads.map((p) => p.ly - p.sy / 2)) - 0.3;
-        bx1 = Math.max(...fp.pads.map((p) => p.lx + p.sx / 2)) + 0.3;
-        by1 = Math.max(...fp.pads.map((p) => p.ly + p.sy / 2)) + 0.3;
+      lines.push(`    (property "Value" ${q(binary ? "" : fp.value || fp.pkg)} (at 0 2.0 0) (layer ${q(fabLayer)}) (uuid ${q(detUuid(`val:${fpuuid}`))}) (effects (font (size 1 1) (thickness 0.15))))`);
+      // ASCII previews use approximate pad envelopes for missing package artwork.
+      if (!binary && fp.pads.length) {
+        let bx0=Infinity,by0=Infinity,bx1=-Infinity,by1=-Infinity;
+        for (const p of fp.pads) {
+          bx0=Math.min(bx0,p.lx-p.sx/2-0.3); by0=Math.min(by0,p.ly-p.sy/2-0.3);
+          bx1=Math.max(bx1,p.lx+p.sx/2+0.3); by1=Math.max(by1,p.ly+p.sy/2+0.3);
+        }
+        lines.push(`    (fp_rect (start ${fmt(bx0)} ${fmt(by0)}) (end ${fmt(bx1)} ${fmt(by1)}) (stroke (width 0.12) (type solid)) (fill none) (layer ${q(silkLayer)}))`);
       }
-      lines.push(`    (fp_rect (start ${fmt(bx0)} ${fmt(by0)}) (end ${fmt(bx1)} ${fmt(by1)}) (stroke (width 0.12) (type solid)) (fill none) (layer ${q(silkLayer)}))`);
       for (const p of fp.pads) {
         const type = p.drill > 0 ? "thru_hole" : "smd";
         const layers = p.drill > 0 ? '"*.Cu" "*.Mask"' : (p.layer === "B.Cu" ? '"B.Cu" "B.Paste" "B.Mask"' : '"F.Cu" "F.Paste" "F.Mask"');
@@ -1619,7 +1741,7 @@
     }
 
     for (const s of data.segments) {
-      lines.push(`  (segment (start ${fmt(s.x1)} ${fmt(s.y1)}) (end ${fmt(s.x2)} ${fmt(s.y2)}) (width ${fmt(s.w)}) (layer ${q(s.layer)}) (net ${s.net}) (uuid ${q(detUuid(`seg:${s.layer}:${s.x1},${s.y1},${s.x2},${s.y2}`))}))`);
+      lines.push(`  (${s.mid?"arc":"segment"} (start ${fmt(s.x1)} ${fmt(s.y1)}) ${s.mid?`(mid ${fmt(s.mid.x)} ${fmt(s.mid.y)}) `:""}(end ${fmt(s.x2)} ${fmt(s.y2)}) (width ${fmt(s.w)}) (layer ${q(s.layer)}) (net ${s.net}) (uuid ${q(detUuid(`seg:${s.layer}:${s.x1},${s.y1},${s.x2},${s.y2}`))}))`);
     }
     for (const v of data.vias) {
       lines.push(`  (via (at ${fmt(v.x)} ${fmt(v.y)}) (size ${fmt(v.size)}) (drill ${fmt(v.drill)}) (layers "F.Cu" "B.Cu") (net ${v.net}) (uuid ${q(detUuid(`via:${v.x},${v.y}`))}))`);
@@ -1640,6 +1762,8 @@
       warnings: data.warnings || [],
       sourceFormat: data.sourceFormat || "allegro-pcb",
       stats: {
+        pads: data.footprints.reduce((n,fp)=>n+fp.pads.length,0),
+        outline: outlineSegs.length,
         footprints: data.footprints.length,
         segments: data.segments.length,
         vias: data.vias.length,
@@ -1655,7 +1779,7 @@
       throw Error("This .brd file is EAGLE XML, not Cadence Allegro.");
     }
     const headText = new TextDecoder("latin1").decode(u8.subarray(0, Math.min(4096, u8.length)));
-    if (/\.alg$/i.test(filePath) || isAllegroAsciiText(headText)) {
+    if (/\.alg$/i.test(filePath) || (!headText.includes("\0") && isAllegroAsciiText(headText))) {
       const text = new TextDecoder("utf-8").decode(u8);
       return buildKiCadPcb(parseAllegroAscii(text, filePath), filePath, options);
     }

@@ -1,5 +1,5 @@
 import {constrainBends} from './flexFinish.mjs';
-import {midRadius,arcLength,availableSpan,bendPlan,bendRenderer,bendTransform} from './bendSurface.mjs';
+import {midRadius,arcLength,availableSpan,maxInnerRadius,bendPlan,bendRenderer,bendTransform} from './bendSurface.mjs';
 import {screenBend,sampleBend,stiffenerRegions} from './flexMaterials.mjs';
 // User.1 has no native bend semantics. Only accept straight board-level
 // strokes spanning a single unambiguous chord of the exterior outline.
@@ -144,7 +144,7 @@ export function mountFlex(T,{ast,outline,world,half,host,toolbar,invalidate,ente
   more.append(modulus.parentNode);
   const cu=input('Copper modulus (GPa)','117');
   more.append(cu.parentNode);
-  make(more,'p','','Elastic estimate using the board stack as a uniform film with copper inlays. Samples 65 sections across the developed bend or a 2 mm inspection band when flat. Strain assumes constant curvature. Pad shapes approximated. Unfilled zones, artwork, cutouts, adhesive layers, stiffener stiffness and local stack transitions excluded. Inner R is the cylinder radius. The mid-plane radius adds half the board thickness. No fatigue, yield or clearance qualification.');
+  make(more,'p','','Elastic estimate using the board stack as a uniform film with copper inlays. Samples 65 sections across the developed bend or a 2 mm inspection band when flat. Strain assumes constant curvature. Pad shapes approximated. Unfilled zones, artwork, cutouts, adhesive layers, stiffener stiffness and local stack transitions excluded. Inner R is the cylinder radius. The mid-plane radius adds half the board thickness. The maximum inner radius fits the free strip at this angle. Its strain check samples the entire free strip, conservatively including any rounding margin. The minimum uses the current band. Recheck after changing radius. No fatigue, yield or clearance qualification.');
   make(more,'p','','Two parallel User.2 lines across the outline mark the flex limits. Draw a parallel User.1 bend between them. User.2 rectangles and polygons mark stiffeners. Keep plates, pads and vias outside bend zones.');
   const cache=new Map();
   function report(){
@@ -152,7 +152,7 @@ export function mountFlex(T,{ast,outline,world,half,host,toolbar,invalidate,ente
     const width=arcLength(selected)||2;
     if(cache.get(selected)?.width!==width){
       if(cache.size>=8)cache.delete(cache.keys().next().value);
-      cache.set(selected,{width,...sampleBend(selected,width,{...context,world,regions})});
+      cache.set(selected,{...cache.get(selected),width,...sampleBend(selected,width,{...context,world,regions})});
     }
     const {layers,span,stiff,vias,pads}=cache.get(selected);
     const r=midRadius(selected);
@@ -163,6 +163,9 @@ export function mountFlex(T,{ast,outline,world,half,host,toolbar,invalidate,ente
     };
     const warn=text=>make(out,'div','fold-flag',text);
     metric('Bend '+(lines.indexOf(selected)+1)+' · '+selected.angle+'°',layers.length+' Cu layers');
+    const space=availableSpan(selected,outline,lines);
+    const maxR=maxInnerRadius(space,selected.angle,half);
+    metric('Max inner R by span',maxR!==null?maxR.toFixed(2)+' mm':selected.angle?'No fit':'Set angle');
     const stack=context.board.stackup||[];
     const assumed=!stack.length||layers.some(l=>!stack.some(s=>s.name===l.name&&s.thickness>0))||
       context.plan.warnings.some(w=>/depths|thickness/.test(w));
@@ -172,6 +175,27 @@ export function mountFlex(T,{ast,outline,world,half,host,toolbar,invalidate,ente
     if(vias||pads)warn(vias+' vias · '+pads+' pads near hinge');
     const stats=context.zones.stats();
     if(stats.unfilled||stats.invalid||stats.omitted)warn('Zone fill data incomplete');
+    if(maxR!==null&&!assumed){
+      // Reuse the full strip across radius edits. Coverage outside the
+      // current arc can change the neutral axis at the widest fold.
+      const entry=cache.get(selected);
+      if(entry.freeWidth!==space){
+        entry.free=space===width?{layers,span,stiff,vias,pads}:sampleBend(selected,space,{...context,world,regions});
+        entry.freeWidth=space;
+      }
+      const band=entry.free;
+      const wide=screenBend(band.layers,2*half,maxR+half,band.span,modulus.valueAsNumber*1000,cu.valueAsNumber*1000);
+      if(band.stiff&&!stiff)warn('Stiffener at maximum radius');
+      if((band.vias||band.pads)&&!(vias||pads))warn('Pads or vias at maximum radius');
+      if(wide?.peak){
+        metric('Cu strain at max R',wide.strain.toPrecision(3)+'%');
+        if(limit.valueAsNumber>0){
+          if(wide.strain>limit.valueAsNumber)warn('Max radius exceeds Cu strain limit');
+          else if(!band.stiff&&!band.vias&&!band.pads&&!stats.unfilled&&!stats.invalid&&!stats.omitted)
+            metric('Max R within Cu limit',maxR.toFixed(2)+' mm');
+        }
+      }else warn('Cu check unavailable at maximum radius');
+    }
     if(result&&!assumed){
       const arc=arcLength(selected);
       metric('Arc length',arc.toFixed(2)+' mm');
@@ -208,7 +232,7 @@ export function mountFlex(T,{ast,outline,world,half,host,toolbar,invalidate,ente
     const space=availableSpan(l,outline,lines);
     slider.disabled=(!l.angle&&plan.length>=8)||space<(minRadius+half)*Math.PI/180;
     label.textContent='Bend '+index+' · '+l.angle+'°';
-    radius.max=String(Math.max(minRadius,Math.floor((space/(Math.abs(l.angle)*Math.PI/180||Math.PI/4)-half)*100+eps)/100,l.radius));
+    radius.max=String(Math.max(minRadius,maxInnerRadius(space,l.angle||45,half)??0,l.radius));
     radius.value=String(l.radius);radius.disabled=slider.disabled;
     readout.value=l.radius.toFixed(2);readout.max=radius.max;readout.disabled=radius.disabled;
     warning.textContent=slider.disabled?(plan.length>=8?'8 bends active':l.flexSpan===0?'Place User.1 between parallel User.2 lines':'No free bend span'):'';

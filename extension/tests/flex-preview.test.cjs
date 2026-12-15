@@ -11,6 +11,21 @@ test('saved User.1 lines require a distinct complete interior chord',async()=>{
   const ast=parse('(kicad_pcb '+line(20)+line(20)+line(50,40)+line(30,15)+line(0)+line(90)+line(35,35,'User.2')+')');
   assert.deepEqual(bendLines(ast,outline).map(l=>l.mid),[[20,17.5],[50,17.5]]);
 });
+test('maximum inner radius fits the free strip and checks copper beyond the current arc',async()=>{
+  const {maxInnerRadius}=await import('../spike/bendSurface.mjs');
+  const {screenBend}=await import('../spike/flexMaterials.mjs');
+  const max=maxInnerRadius(18,90,.1);
+  near(max,11.35);near(maxInnerRadius(18,-90,.1),max);
+  assert.ok((max+.1)*Math.PI/2<=18&&(max+.11)*Math.PI/2>18);
+  for(const angle of [-180,180])near(maxInnerRadius(18,angle,.1),5.62);
+  for(const angle of [0,181,NaN])assert.equal(maxInnerRadius(18,angle,.1),null);
+  assert.equal(maxInnerRadius(.2,180,.1),null);
+  const layers=[{z:.09,thickness:.02,fill:[1,1]},{z:-.09,thickness:.02,fill:[0,1]}];
+  const wide=screenBend(layers,.2,max+.1,10);
+  near(wide.strain,10/(max+.1));
+  assert.ok(wide.strain>screenBend(layers.map(l=>({...l,fill:l.fill.slice(0,1)})),.2,max+.1,10).strain);
+});
+
 test('only User.2 contributes stiffener outlines',async()=>{
   const {stiffenerRegions}=await import('../spike/flexMaterials.mjs');
   const ast=parse('(kicad_pcb(gr_rect(start 1 2)(end 4 5)(layer "User.2"))(gr_poly(pts(xy 0 0)(xy 1 1)(xy 2 0))(layer "User.3")))');

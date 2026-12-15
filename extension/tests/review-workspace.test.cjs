@@ -3253,6 +3253,15 @@ test('schematic context menu shows saved alternate functions for a symbol and na
  view.workspace.dispose();
 });
 
+test('quick BoM keeps custom fields, DNP and CSV protection',()=>{
+ const {bomDownload}=require('../project-download.js'),api=require('../bom-manager.js');
+ const part={kind:'symbol',reference:'U1',path:'main.sch',populated:false,properties:{MPN:'=formula',Value:'IC'}};
+ const {name,text}=bomDownload({objects:[part,part,{...part,reference:'C2',excludeFromBom:true}],kind:'symbol',file:'dir/main.sch'},api);
+ assert.equal(name,'main-bom.csv');assert.equal(text.trim().split('\n').length,2);
+ assert.match(text,/MPN/);assert.match(text,/'=formula/);assert.match(text,/DNP/);assert.doesNotMatch(text,/C2/);
+ assert.throws(()=>bomDownload({objects:[],kind:'symbol'},api),/No eligible/);
+});
+
 test('drawing download opens one compact modal without replacing the drawing',()=>{
  const view=workspaceRuntime();view.load();
  const trigger=view.get('downloadDrawing'),host=view.get('drawingHost'),design=view.canvas.design;
@@ -3267,7 +3276,7 @@ test('drawing download opens one compact modal without replacing the drawing',()
  assert.equal(format.focused,true);
  assert.deepEqual(format.children.map(option=>option.value),['project','files','pdf','png']);
  assert.deepEqual(extent.children.map(option=>option.value),['project','schematic','selected','loaded','current']);
- assert.deepEqual(footer.children.map(button=>button.textContent),['BoM CSV…','Download']);
+ assert.deepEqual(footer.children.map(button=>button.textContent),['Download BoM CSV','Download']);
  assert.equal(host.hidden,false);
  dialog.children[0].children[1].click();
  assert.equal(view.document.body.contains(dialog),false);

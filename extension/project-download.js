@@ -31,8 +31,15 @@
     }
     return out;
   }
+  function bomDownload({objects,kind,file},api=root.KiCadBomManager){
+    if(!api)throw Error('BoM manager could not load.');
+    const parts=api.model(objects,kind).filter(part=>!part.excluded);
+    if(!parts.length)throw Error('No eligible parts in the loaded drawings.');
+    const stem=String(file||'project').split('/').pop().replace(/\.[^.]+$/,'').replace(/[^\w.-]+/g,'_');
+    return {name:stem+'-bom.csv',text:api.csv(parts)};
+  }
   function open(options){
-    const {request,scope,getCanvas,captureViewport,onBom,focus}=options,doc=root.document;
+    const {request,scope,getCanvas,captureViewport,bomSource,focus}=options,doc=root.document;
     const existing=doc.querySelector('dialog.project-download');if(existing?.open)return existing;
     const el=(tag,text)=>{const n=doc.createElement(tag);if(text)n.textContent=text;return n;};
     const dialog=el('dialog'),header=el('header'),body=el('section'),footer=el('footer'),status=el('p'),format=el('select'),extent=el('select'),pngExtent=el('select'),list=el('div'),details=el('details'),notes=el('p');
@@ -197,8 +204,22 @@
       finally{busy=false;generate.disabled=false;format.disabled=false;extent.disabled=false;pngExtent.disabled=false;}
     });
     generate.setAttribute('data-icon','download');
-    footer.append(button('BoM CSV…',()=>{dialog.close();onBom();}),generate);dialog.append(header,body,footer);
+    const quickBom=button('Download BoM CSV',()=>{
+      if(busy)return;
+      try{
+        const {name,text}=bomDownload(bomSource());
+        let bridge;
+        try{bridge=root.top?.AndroidKiCad||root.top?.KiViewIOS;}catch{}
+        if(bridge?.exportText){
+          if(new TextEncoder().encode(text).length>4*1024*1024)throw Error('BoM exceeds the mobile 4 MiB limit.');
+          bridge.exportText(name,text,'text/csv');
+        }else save(new Blob([text],{type:'text/csv;charset=utf-8'}),name);
+        dialog.close();
+      }catch(error){status.textContent=error.message;}
+    });
+    quickBom.title='Loaded drawings and active variant, including DNP parts. BoM exclusions are omitted.';
+    footer.append(quickBom,generate);dialog.append(header,body,footer);
     dialog.addEventListener('close',()=>{dialog.remove();focus?.();},{once:true});doc.body.append(dialog);root.KiCadUIIcons?.decorate(dialog);dialog.showModal();format.focus?.();update();return dialog;
   }
-  const api={open,inventory,sources};root.KiCadProjectDownload=api;if(typeof module==='object'&&module.exports)module.exports=api;
+  const api={open,inventory,sources,bomDownload};root.KiCadProjectDownload=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

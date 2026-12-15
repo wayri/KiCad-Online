@@ -7549,7 +7549,7 @@
         drawingDownloadDialog=root.KiCadProjectDownload.open({request,scope:{repository,ref,file:currentFile(),...providerContext},remote:remoteAvailable,rootFile,
           cachedFiles:async()=>[...(await common?.files||[]),...(exportSettings?[exportSettings]:[]),...files],
           cachedInventory:()=>exportInventory||common?.inventory,
-          getCanvas,captureViewport:()=>root.KiCadReviewTools.currentViewportImage(getCanvas(),{host:$('drawingHost'),scene}),onBom:openBomManager,focus:()=>downloadDrawingButton.focus()});
+          getCanvas,captureViewport:()=>root.KiCadReviewTools.currentViewportImage(getCanvas(),{host:$('drawingHost'),scene}),bomSource:()=>({objects,kind:pcb?'footprint':'symbol',file:rootFile}),focus:()=>downloadDrawingButton.focus()});
       }catch(error){notice(error.message);}
     }
     fastPISession=pcb?root.KiCadFastPIWorkspace?.mount({files,currentFile,getCanvas,getScene:()=>scene,getNets:()=>netModel.nets,getSelectedNet:()=>selectedNet}):null;
