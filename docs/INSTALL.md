@@ -1,12 +1,12 @@
 # Install KiCad Online
 
-Release package for browser extensions and VS Code is **0.30.0**. Store
+Release package for browser extensions and VS Code is **0.68.56**. Store
 submission and approval are separate from GitHub downloads. See [release status](RELEASE-STATUS.md).
 
-Download `kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.30.0.zip`,
-or `kicad-visual-review-firefox-0.30.0.zip` / `kicad-visual-review-vscode-0.30.0.vsix`
-from [the 0.30.0 GitHub release](https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0).
-Android 1.113 uses the separate [development APK](https://github.com/wayri/KiCad-Online/releases/tag/v0.30.0).
+Download `kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.68.56.zip`,
+or `kicad-visual-review-firefox-0.68.56.zip` / `kicad-visual-review-vscode-0.68.56.vsix`
+from [the 0.68.56 GitHub release](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.56).
+Android 1.129 is available as a [development APK](https://github.com/wayri/KiCad-Online/releases/download/v0.68.56/pocket-kivi-android-phone-tablet-1.129-development.apk).
 GitHub's automatic Source code archives are source checkouts, not installable extensions.
 
 The browser and VS Code editions support Windows, Linux and macOS. Ordinary
@@ -42,7 +42,7 @@ code --install-extension wayri.kicad-visual-review
 For a downloaded VSIX, replace the filename with the actual package:
 
 ```sh
-code --install-extension ./kicad-visual-review-vscode-0.30.0.vsix
+code --install-extension ./kicad-visual-review-vscode-0.68.56.vsix
 ```
 
 On macOS, VS Code's **Shell Command: Install 'code' command in PATH** enables this optional terminal route. The Extensions UI does not need it.
@@ -51,7 +51,7 @@ On macOS, VS Code's **Shell Command: Install 'code' command in PATH** enables th
 
 For the store version, open the [Chrome Web Store listing](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) and choose **Add to Chrome**. Review permissions and pin the icon if desired. Managed browsers may require IT approval.
 
-For a newer GitHub preview, install the unpacked package:
+For the GitHub build, install the unpacked package:
 
 1. Download the Chromium extension ZIP and extract it into a permanent folder. On Windows use **Extract All**; on macOS double-click the ZIP; on Linux use the archive manager or `unzip <downloaded-file.zip>`.
 2. Check that `manifest.json` is directly inside the selected folder.
@@ -78,7 +78,7 @@ For online projects, open a normal repository file page for `.kicad_sch` or `.ki
 
 Install the signed store version from [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/). The store lists the version currently available; it may differ from GitHub while an update is under review.
 
-To try the unsigned [Firefox 0.20.4 ZIP](https://github.com/wayri/KiCad-Online/releases/download/v0.20.4/kicad-visual-review-firefox-0.20.4.zip), use desktop Firefox 140+, extract it, open `about:debugging#/runtime/this-firefox`, and select **Load Temporary Add-on → manifest.json**. Temporary installations end at browser restart.
+To try the unsigned [Firefox ZIP from the latest GitHub release](https://github.com/wayri/KiCad-Online/releases/latest), use desktop Firefox 140+, extract it, open `about:debugging#/runtime/this-firefox`, and select **Load Temporary Add-on → manifest.json**. Temporary installations end at browser restart.
 
 The [Firefox guide](FIREFOX.md) covers updates, local projects, Firefox-based browsers and mobile limits. Firefox Android 142+ is declared by the package; physical-device extension testing is not complete. The separate Android APK is available below. Keep signature checks and organization policies enabled.
 
@@ -93,7 +93,7 @@ Safari cannot load the Chromium ZIP as a normal extension. The Safari developmen
 3. Open **KiCad Online**. Import a project folder/ZIP through the app's file picker, or browse a supported repository.
 4. Updates are manual: download and install the newer APK over the existing app when its package and signing identity match.
 
-The GitHub 1.104 APK is a **development-signed preview**. It is not a Play Store release. Development and future distribution/Play signing identities may differ. If Android reports a signature conflict, preserve/export projects and review state before deciding how to migrate; do not immediately uninstall or clear app data. Installing an older version over a newer version may also be rejected.
+The GitHub 1.129 APK is a **development-signed preview**. It is not a Play Store release. Development and future distribution/Play signing identities may differ. If Android reports a signature conflict, preserve/export projects and review state before deciding how to migrate; do not immediately uninstall or clear app data. Installing an older version over a newer version may also be rejected.
 
 Android Chrome does not provide the desktop **Load unpacked** workflow. Use the Android app rather than trying to install the desktop extension in mobile Chrome.
 
