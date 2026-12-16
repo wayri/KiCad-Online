@@ -12,7 +12,7 @@
   <a href="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/wayri/KiCad-Online/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/wayri/KiCad-Online?color=2a7b68"></a>
   <a href="docs/DOWNLOAD-STATS.md"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=downloads&color=2ea44f"></a>
-  <a href="LICENSE"><img alt="KiCad Online Source-Available License" src="https://img.shields.io/badge/license-Source--Available-blue"></a>
+  <a href="https://github.com/wayri/KiCad-Online/blob/v0.68.56/LICENSE"><img alt="License: MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue"></a>
 </p>
 
 <p align="center">
@@ -174,6 +174,6 @@ Primary sources for the feature descriptions are the [KiCAD Prism project](https
 
 ## License & Acknowledgements
 
-Copyright © 2026 **Yawar B (wayri)**. Licensed under the [KiCad Online Source-Available License 1.0](LICENSE) ([details](LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
+Copyright © 2026 **Yawar B (wayri)**. KiCad Online v0.68.56 is licensed under the [Mozilla Public License 2.0 (MPL-2.0)](https://github.com/wayri/KiCad-Online/blob/v0.68.56/LICENSE) ([details](https://github.com/wayri/KiCad-Online/blob/v0.68.56/LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
 
 Built with **Three.js, PDF.js, fzstd, Open CASCADE, occt-import-js, and Emscripten** ([notices](THIRD-PARTY-NOTICES.md)). Public demo boards credited in [docs/DEMO-BOARD-CREDITS.md](docs/DEMO-BOARD-CREDITS.md).
