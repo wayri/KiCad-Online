@@ -15,6 +15,15 @@ desktop installer or Google Play installation is included in this preview.
 
 For manual installation, use the ZIP or VSIX that matches this release. Store versions can differ.
 
+## Building from source
+
+For the same code as the downloads above, check out the [v0.68.56 tag](https://github.com/wayri/KiCad-Online/tree/v0.68.56).
+The `main` branch currently builds version 0.30.0. Its **Test and package** workflow produces these files for developers testing that branch.
+
+- Chromium browsers (`kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.30.0.zip`)
+- Firefox (`kicad-visual-review-firefox-0.30.0.zip`)
+- VS Code (`kicad-visual-review-vscode-0.30.0.vsix`)
+
 ## Choose your platform
 
 | Platform | Recommended route | Other options |
