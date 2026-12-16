@@ -56,4 +56,4 @@ Tagged publication also requires a clean, committed source tree and a matching t
 
 ## Licensing
 
-The [project license](../LICENSE) is source-available with paid distribution and monetized hosted access requiring permission. Third-party licenses continue to apply. Contributions do not automatically transfer copyright or grant commercial relicensing rights; read [licensing policy](../LICENSING.md) before accepting external code.
+The [project license](../LICENSE) is MPL-2.0. Third-party licenses continue to apply. Contributions do not automatically transfer copyright or grant commercial relicensing rights; read [licensing policy](../LICENSING.md) before accepting external code.

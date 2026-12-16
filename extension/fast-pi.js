@@ -107,7 +107,31 @@ function geometry(ast,net,layers){
  const boxes=[...bounds.values()],box=[Math.min(...boxes.map(b=>b[0])),Math.min(...boxes.map(b=>b[1])),Math.max(...boxes.map(b=>b[2])),Math.max(...boxes.map(b=>b[3]))];
  return {shapes,vias,holes,polygonPoints,zoneWork,box,featureMm,activeLayers:bounds.size};
 }
+// Solve the two conductors independently. Only the supply field is retained
+// for display, so a large return plane is never copied across the worker boundary.
+function solveLoop(solve,ast,options){
+ const {returnPath,...supply}=options;
+ if(options.loadPowerW!==undefined||options.sinks?.length)fail('Return path requires one constant-current load.');
+ if(!returnPath?.source||!returnPath.sink)fail('Choose both source-side and load-side return pads.');
+ if(returnPath.net===supply.net)fail('Choose a return net different from the supply net.');
+ let back;
+ try{
+  // Current flows from load back to source on the return conductor.
+  const {dropV,resistanceOhm,lossW,cellSizeMm,residualA,meshAttempts}=solve(ast,{
+   ...supply,net:returnPath.net,source:returnPath.sink,sink:returnPath.source,sourceVoltageV:0
+  });
+  back={net:returnPath.net,dropV,resistanceOhm,lossW,cellSizeMm,residualA,meshAttempts};
+ }catch(error){fail('Return path unavailable. '+error.message);}
+ const forward=solve(ast,supply);
+ const loop={dropV:forward.dropV+back.dropV,resistanceOhm:forward.resistanceOhm+back.resistanceOhm,
+  lossW:forward.lossW+back.lossW,voltageV:forward.voltageV-back.dropV};
+ if(!Object.values(loop).every(Number.isFinite))fail('Loop results exceed numerical range.');
+ return {...forward,returnPath:back,loop,warnings:forward.warnings.map(warning=>warning===singleNetWarning?
+  'Loop totals include the selected return path. The field, via and thermal results describe the supply net only.':warning)};
+}
+const singleNetWarning='Single-net voltage is relative to the supplied ideal source; return-network impedance is not included.';
 function solveBoard(ast,options){
+ if(options?.returnPath!==undefined)return solveLoop(solveBoard,ast,options);
  if(options?.loadPowerW!==undefined)fail('Use solveAdaptive with loadPowerW and omit currentA for a constant-power load');
  const step=positive(options?.cellSizeMm,'cell size (mm)');
  return solveMesh(prepareBoard(ast,options),step);
@@ -222,7 +246,7 @@ function solveMesh(prepared,step){
   const tempRiseC=10*Math.pow(absI/Math.max(1e-6,ipc2152LimitA),2);
   return {...v,absCurrentA:absI,ipc2152LimitA,utilizationPct:(absI/Math.max(1e-6,ipc2152LimitA))*100,tempRiseC};
  }).sort((a,b)=>b.absCurrentA-a.absCurrentA);
- return {experimental:true,method:thermalCoupling?'thermally-coupled 2.5D finite-volume DC':'fixed-temperature 2.5D finite-volume DC',nodes:solved,edges:flows,sourceIndex:s,sinkIndex:t,sinkResults,viaSummary,thermalCoupled:thermalCoupling,peakTempC,voltageV:solved[t].voltageV,dropV:drop,resistanceOhm:drop/current,currentA:current,lossW:loss,residualA:residual,iterations,cellSizeMm:step,unconnectedCells:nodes.length-connected.size,warnings:['Screening approximation: extrema depend on the mesh. Cell-center sampling can miss narrow gaps, thin traces and thermal-relief spokes. Verify critical results with the full PI workflow.','Single-net voltage is relative to the supplied ideal source; return-network impedance is not included.','Via barrels use lumped resistance attached to one nearby mesh cell; pad spreading is mesh dependent.',thermalCoupling?'Hot-copper resistivity feedback uses approximate convective cooling (22 W/m²·K); verify critical thermals with full 3D thermal FEA.':'No AC, temperature feedback, dielectric, or physical qualification is provided.']};
+ return {experimental:true,method:thermalCoupling?'thermally-coupled 2.5D finite-volume DC':'fixed-temperature 2.5D finite-volume DC',nodes:solved,edges:flows,sourceIndex:s,sinkIndex:t,sinkResults,viaSummary,thermalCoupled:thermalCoupling,peakTempC,voltageV:solved[t].voltageV,dropV:drop,resistanceOhm:drop/current,currentA:current,lossW:loss,residualA:residual,iterations,cellSizeMm:step,unconnectedCells:nodes.length-connected.size,warnings:['Screening approximation: extrema depend on the mesh. Cell-center sampling can miss narrow gaps, thin traces and thermal-relief spokes. Verify critical results with the full PI workflow.',singleNetWarning,'Via barrels use lumped resistance attached to one nearby mesh cell; pad spreading is mesh dependent.',thermalCoupling?'Hot-copper resistivity feedback uses approximate convective cooling (22 W/m²·K); verify critical thermals with full 3D thermal FEA.':'No AC, temperature feedback, dielectric, or physical qualification is provided.']};
 }
 // A passive fixed-temperature network is linear. One unit-current solve supplies
 // its Thevenin resistance and the complete field; no nonlinear mesh solves are
@@ -246,6 +270,7 @@ function constantPowerResult(reference,sourceVoltageV,loadPowerW){
 }
 // Keep the saved geometry and physical inputs fixed while adjusting the grid.
 function solveAdaptive(ast,options){
+ if(options?.returnPath!==undefined)return solveLoop(solveAdaptive,ast,options);
  const powerMode=options?.loadPowerW!==undefined;
  if(powerMode&&options.currentA!==undefined)fail('Supply either currentA or loadPowerW, not both');
  if(powerMode){positive(options.loadPowerW,'load power (W)');positive(options.sourceVoltageV,'constant-power source voltage (V)');}

@@ -37,7 +37,7 @@ FILES.update({'engineering-launcher.js', 'review-handoff.js', 'local-project.js'
 FILES.update({'power-tree.js', 'altium-importer.js', 'orcad-allegro-importer.js', 'cloud-import.js'})
 FILES.update({'analysis-spatial.js', 'analysis-overlay.js'})
 FILES.update({'project-analytics.html', 'project-analytics.css', 'project-analytics.js', 'project-analytics-session.js', 'project-analytics-stackup.js', 'project-analytics-stackup.css', 'copper-coverage.js'})
-FILES.update({'variant-manager.js', 'bom-import.js', 'bom-browser.js', 'bom-browser.css', 'bom-viewer.html', 'bom-viewer.js','bom-workspace.js', 'bom-field-table.js', 'bom-viewer.css', 'calculator-tools.js', 'calculator-viewer.html', 'calculator-viewer.js', 'calculator-viewer.css', 'analysis-bom-link.js', 'gerber-analysis.js', 'gerber-viewer.html', 'gerber-viewer.js', 'gerber-viewer.css'})
+FILES.update({'variant-manager.js', 'bom-import.js', 'bom-browser.js', 'bom-browser.css', 'bom-viewer.html', 'bom-viewer.js','bom-workspace.js', 'bom-field-table.js', 'bom-viewer.css', 'calculator-tools.js', 'calculator-viewer.html', 'calculator-viewer.js', 'calculator-viewer.css', 'analysis-bom-link.js', 'gerber-analysis.js', 'gerber-viewer.html', 'gerber-viewer.js', 'odb-reader.js', 'odb-panel.js', 'odb-stack.js', 'odb-inspector.js', 'odb-compare.js', 'gerber-viewer.css'})
 FILES.update({'calculator-catalog.js','calculator-visuals.js'})
 FILES.update({'tool-header.css','tool-header.js'})
 FILES.update({'startup-health.js','environment-diagnostics.js','environment-options.js'})

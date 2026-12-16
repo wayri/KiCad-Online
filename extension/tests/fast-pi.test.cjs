@@ -148,3 +148,22 @@ test('SMD pads with zero or offset-only drill metadata do not fail contact valid
  const badPth=board(copper('F.Cu')+' (footprint "bad" (at 5 5) (pad "1" thru_hole circle (at 0 0) (size 2 2) (drill -0.5) (layers "*.Cu") (net 2)))');
  assert.throws(()=>createContactValidator(badPth,1,options().layers),/pad drill/);
 });
+
+test('two independent strips add their DC drops and losses without merging the displayed field',()=>{
+ const {solveAdaptive}=require('../fast-pi.js'),o=options(),R=.009/(58000000*.001*.000035);
+ const ast=board(copper('F.Cu')+copper('F.Cu',2).replace('(net 1)','(net 2)'));
+ const returnPath={net:2,source:{...o.source,y:2.5},sink:{...o.sink,x:6.5,y:2.5}};
+ for(const solve of [solveBoard,solveAdaptive]){
+  const single=solve(ast,o),r=solve(ast,{...o,returnPath});
+  assert.equal(single.loop,undefined);assert.deepEqual(r.nodes,single.nodes);assert.equal(r.returnPath.nodes,undefined);
+  near(r.returnPath.dropV,2*R*6/9);near(r.loop.resistanceOhm,R*15/9);
+  near(r.loop.dropV,2*R*15/9);near(r.loop.voltageV,5-2*R*15/9);near(r.loop.lossW,4*R*15/9);
+  assert.ok(!r.warnings.join(' ').includes('return-network impedance is not included'));
+  assert.throws(()=>solve(ast,{...o,returnPath:{...returnPath,net:1}}),/different/);
+  assert.throws(()=>solve(ast,{...o,returnPath:{net:2}}),/both/);
+  assert.throws(()=>solve(ast,{...o,returnPath,loadPowerW:1,currentA:undefined}),/constant-current/);
+  assert.throws(()=>solve(ast,{...o,returnPath:{...returnPath,net:3}}),/Return path unavailable/);
+ }
+ const broken=board(copper('F.Cu')+(copper('F.Cu',2)+copper('F.Cu',4)).replaceAll('(net 1)','(net 2)'));
+ assert.throws(()=>solveAdaptive(broken,{...o,returnPath:{...returnPath,sink:{...o.sink,y:4.5}}}),/Return path unavailable/);
+});

@@ -636,6 +636,71 @@
     return result;
   }
 
+  // Deliberately opt-in. Reuse the SI extraction and spatial fill tests, never
+  // the rectangular zone proxies used for neighbor discovery.
+  function screenEMI(ast, result, radiusMm = 2) {
+    if (!positive(radiusMm) || radiusMm > 50) throw Error("Choose a via search radius above 0 and up to 50 mm.");
+    const { tracks, vias, zones, stackup } = extractTracksAndStackup(ast);
+    const layers = (stackup?.layers || []).map(l => l.name);
+    const signals = new Set([result.net, result.pair?.mate].filter(Boolean));
+    const ground = name => !signals.has(name) && /^(?:[ADP]?GND|VSS)(?:$|[_0-9-])/i.test(name.split("/").pop());
+    const fills = new Map(), grid = new Map();
+    function add(index,key,item) {
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push(item);
+    }
+    for (const z of zones) if (ground(z.netName)) add(fills,z.layer,z);
+    const cell = x => Math.floor(x / radiusMm);
+    for (const v of vias) if (ground(v.netName)) add(grid,cell(v.x)+","+cell(v.y),v);
+    const findings = [];
+    let viaCount = 0, missingVias = 0, unknownVias = 0;
+    for (const v of vias) {
+      if (!signals.has(v.netName)) continue;
+      viaCount++;
+      const a = layers.indexOf(v.fromLayer), b = layers.indexOf(v.toLayer);
+      if (a < 0 || b < 0 || a === b) { unknownVias++; continue; }
+      let found = false;
+      for (let i=-1; i<=1 && !found; i++) for (let j=-1; j<=1 && !found; j++) {
+        const bin = grid.get((cell(v.x)+i)+","+(cell(v.y)+j));
+        found = bin?.some(g => {
+          const c = layers.indexOf(g.fromLayer), d = layers.indexOf(g.toLayer);
+          return c>=0 && d>=0 && Math.min(c,d)<=Math.min(a,b) && Math.max(c,d)>=Math.max(a,b)
+            && Math.hypot(g.x-v.x,g.y-v.y)<=radiusMm;
+        });
+      }
+      if (!found) {
+        missingVias++;
+        if (findings.length < 12) findings.push({kind:"via",net:v.netName,x:v.x,y:v.y,layer:v.fromLayer,to:v.toLayer});
+      }
+    }
+
+    let unknownMm = 0, checkedMm = 0, exposedMm = 0, samples = 0;
+    const gaps = [];
+    const adjacent = layers.map((_,i) => [layers[i-1],layers[i+1]].flatMap(l => fills.get(l) || []));
+    for (const t of tracks) {
+      if (t.isZone || !signals.has(t.netName)) continue;
+      const planes = adjacent[layers.indexOf(t.layer)];
+      const n = Math.min(64, Math.max(1, Math.ceil(t.len / 0.5)));
+      if (!planes?.length || samples+n > 8192) { unknownMm += t.len; continue; }
+      samples += n;
+      checkedMm += t.len;
+      let start = 0;
+      for (let k=0; k<=n; k++) {
+        const s = t.len*(k+0.5)/n;
+        if (k<n && !planes.some(z=>coversPoint(z,t.x1+t.ux*s,t.y1+t.uy*s))) continue;
+        if (k>start) {
+          const mm = t.len*(k-start)/n, mid = t.len*(k+start)/(2*n);
+          exposedMm += mm;
+          gaps.push({kind:"gap",net:t.netName,layer:t.layer,mm,x:t.x1+t.ux*mid,y:t.y1+t.uy*mid});
+        }
+        start=k+1;
+      }
+    }
+    gaps.sort((a,b)=>b.mm-a.mm);
+    return {radiusMm,viaCount,missingVias,unknownVias,checkedMm,unknownMm,exposedMm,samples,
+      findings:[...gaps.slice(0,12),...findings]};
+  }
+
   function analyzeLeg(ast, options) {
     if (!Array.isArray(ast)) throw new Error("A parsed KiCad PCB AST is required for Fast SI.");
     const { tracks, vias, zones, stackup, ti } = extractTracksAndStackup(ast);
@@ -1268,6 +1333,7 @@
     scanCoupledNeighbors,
     computeCrosstalkWaveform,
     analyze,
+    screenEMI,
     buildOverlayRoute
   };
 

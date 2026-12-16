@@ -129,3 +129,21 @@ test('remote rename loads immutable base/head arrays and same-stem companions', 
 
 test('turning off difference highlights clears both group and focus selection',async()=>{const f=fixture();await f.change('base');await f.change('head');f.get('compare').onclick();f.tabs.find(t=>t.dataset.view==='schematic').onclick();const frame=f.get('baseDrawing').children[0];f.listeners.get('message')({origin:'chrome-extension://test',source:frame.contentWindow,data:{type:'kicad-review:comparison-ready',file:f.fileName}});f.get('highlight').checked=false;f.get('highlight').onchange();const m=f.sent.at(-1);assert.equal(m.command,'comparison-highlight');assert.equal(m.uuids.length,0);assert.equal(m.focusUuid,null);});
 test('importing replacement files invalidates old comparison and export',async()=>{const f=fixture();await f.change('base');await f.change('head');f.get('compare').onclick();assert.equal(f.get('export').disabled,false);await f.change('base');assert.equal(f.get('export').disabled,true);assert.equal(f.get('file').children.length,0);});
+
+test('comparison collapses sources, keeps the chosen row marked and allows restoring sources', async () => {
+  const f=fixture();
+  f.get('domain').value='all';
+  f.get('statusFilter').value='all';
+  await f.change('base');
+  await f.change('head');
+  f.get('compare').onclick();
+  assert.equal(f.get('sources').hidden,true);
+  assert.equal(f.get('totals').children[2].textContent,'1 modified');
+  assert.equal(f.get('changes').children[0]['aria-pressed'],'true');
+  f.get('sourcesButton').click();
+  assert.equal(f.get('sources').hidden,false);
+  f.get('focusChange').click();
+  assert.equal(f.get('focusChange')['aria-pressed'],'true');
+  f.get('showChanges').click();
+  assert.equal(f.get('sidebar').hidden,true);
+});

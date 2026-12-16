@@ -12,7 +12,7 @@
   <a href="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wayri/KiCad-Online/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/wayri/KiCad-Online/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/wayri/KiCad-Online?color=2a7b68"></a>
   <a href="docs/DOWNLOAD-STATS.md"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/wayri/KiCad-Online/total?label=downloads&color=2ea44f"></a>
-  <a href="LICENSE"><img alt="KiCad Online Source-Available License" src="https://img.shields.io/badge/license-Source--Available-blue"></a>
+  <a href="LICENSE"><img alt="License: MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue"></a>
 </p>
 
 <p align="center">
@@ -45,18 +45,18 @@ Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), A
 - [KiCad WebView](https://github.com/wayri/kicad-webview) provides a JavaScript SDK and standalone HTML export for publishing interactive designs on a website.
 - The [KiCad viewer guide](https://wayri.github.io/kicad-viewer/) explains both workflows.
 
-## Install (`v0.68.56`)
+## Install (`v0.68.57`)
 
-[Download 0.68.56 and read the release notes](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.56). Store updates roll out separately. Android 1.129 is a development preview.
+[Download 0.68.57 and read the release notes](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.57). Store updates roll out separately. Android 1.130 is a development preview.
 
 **Annotate > Comment** sends a marked view to a new GitHub issue or an existing thread. This release improves GitHub form handling, keeps marks with the correct revision and fixes annotated PNG export. GitLab browser sessions support text and drawing anchors. Screenshot uploads require a connected account and protected media on private projects.
 
 | Platform | Install | Notes |
 | --- | --- | --- |
-| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.56`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.56) also available |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.57`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.57) also available |
 | **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
-| **Android & Safari** | [GitHub Releases (`v0.68.56`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.56) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+| **Android & Safari** | [GitHub Releases (`v0.68.57`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.57) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
 
 ## [Feature demos and guides](https://wayri.github.io/kicad-online/#demos)
 
@@ -73,7 +73,7 @@ Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), A
 
 Open the example in **3D → Flex**. Select the **User.1** bend line and adjust the angle and inner radius. The **User.2** lines mark the ends of the flexible section. At 180°, the 26 mm span fits an inner radius of up to 8.17 mm for the example stack.
 
-**Preview** · The maximum radius and copper strain at that radius shown in the video are experimental in v0.68.56. Verify the flex stack and bend limits with your fabricator.
+**Preview** · The maximum radius and copper strain at that radius shown in the video are experimental in v0.68.57. Verify the flex stack and bend limits with your fabricator.
 
 ## Key Capabilities
 
@@ -174,6 +174,6 @@ Primary sources for the feature descriptions are the [KiCAD Prism project](https
 
 ## License & Acknowledgements
 
-Copyright © 2026 **Yawar B (wayri)**. Licensed under the [KiCad Online Source-Available License 1.0](LICENSE) ([details](LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
+Copyright © 2026 **Yawar B (wayri)**. Licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE) ([details](LICENSING.md)). Independent project — not affiliated with KiCad, GitHub, GitLab, Google, Apple, or Microsoft.
 
 Built with **Three.js, PDF.js, fzstd, Open CASCADE, occt-import-js, and Emscripten** ([notices](THIRD-PARTY-NOTICES.md)). Public demo boards credited in [docs/DEMO-BOARD-CREDITS.md](docs/DEMO-BOARD-CREDITS.md).

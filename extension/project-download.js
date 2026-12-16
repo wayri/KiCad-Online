@@ -31,9 +31,9 @@
     }
     return out;
   }
-  function bomDownload({objects,kind,file},api=root.KiCadBomManager){
+  function bomDownload({objects,kind,file,metadata},api=root.KiCadBomManager){
     if(!api)throw Error('BoM manager could not load.');
-    const parts=api.model(objects,kind).filter(part=>!part.excluded);
+    const parts=api.model(objects,kind,metadata).filter(part=>!part.excluded);
     if(!parts.length)throw Error('No eligible parts in the loaded drawings.');
     const stem=String(file||'project').split('/').pop().replace(/\.[^.]+$/,'').replace(/[^\w.-]+/g,'_');
     return {name:stem+'-bom.csv',text:api.csv(parts)};

@@ -83,7 +83,7 @@ test('mounted Fast PI picks contacts, passes named nets and reviewed stackup to 
  let click,keydown,posted,terminated=0,parses=0,validators=0;const handlers=new Map(),doc={body,currentScript:{src:'http://localhost:8123/fast-pi-workspace.js'},createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),createTextNode:text=>{const n=new Element('text');n.textContent=text;return n;},addEventListener:(name,handler)=>{handlers.set(name,handler);if(name==='click')click=handler;else if(name==='keydown')keydown=handler;},removeEventListener:name=>{handlers.delete(name);if(name==='click')click=null;else if(name==='keydown')keydown=null;}};
  const fastPI=require('../fast-pi.js'),context={URL,document:doc,setTimeout,clearTimeout,AbortController,Worker:class{postMessage(data){posted=data;queueMicrotask(()=>this.onmessage({data:{ok:true,result:fastPI.solveAdaptive(data.ast,data.options)}}));}terminate(){terminated++;}},KiCadDesignDiff:{parse(value){parses++;return parse(value);}},KiCadFastPI:{...fastPI,createContactValidator(...args){validators++;return fastPI.createContactValidator(...args);}}};
  vm.runInNewContext(fs.readFileSync(require.resolve('../fast-pi-workspace.js'),'utf8'),context);
- const source=fs.readFileSync(require.resolve('./fixtures/fast-pi/dc-strip.kicad_pcb'),'utf8'),view={canvas,viewport:{camera:{zoom:1,world_to_screen:p=>p,screen_to_world:p=>p}}},session=context.KiCadFastPIWorkspace.mount({files:[{path:'strip.kicad_pcb',content:source}],currentFile:()=> 'strip.kicad_pcb',getCanvas:()=>view}),holder=new Element('section'),panel=session.open(holder);
+ const source=fs.readFileSync(require.resolve('./fixtures/fast-pi/dc-strip.kicad_pcb'),'utf8'),view={canvas,viewport:{camera:{zoom:1,world_to_screen:p=>p,screen_to_world:p=>p}}},session=context.KiCadFastPIWorkspace.mount({experimentalPI:true,files:[{path:'strip.kicad_pcb',content:source}],currentFile:()=> 'strip.kicad_pcb',getCanvas:()=>view}),holder=new Element('section'),panel=session.open(holder);
  body.append(holder);assert.equal(panel.parentElement,holder);assert.ok(panel.classList.contains('fast-pi-docked'));assert.equal(panel.querySelector('.fast-pi-heading-close'),undefined);
  assert.equal(panel.querySelector('[name=conductivity]').value,'58000000','visible nominal copper preset avoids a manual material entry');
  assert.equal(session.open(),panel);assert.equal(parses,1);
@@ -98,6 +98,20 @@ test('mounted Fast PI picks contacts, passes named nets and reviewed stackup to 
  panel.querySelector('.fast-pi-inputs').handlers.input({target:panel.querySelector('[name=current]')});assert.match(panel.querySelector('.fast-pi-status').textContent,/Contacts retained/);
  await buttons.find(b=>b.textContent==='Run').onclick();await Promise.resolve();
  assert.equal(posted.options.net,'VCC');assert.equal(posted.options.layers.length,2);assert.equal(posted.options.source.x,.5);assert.equal(posted.options.sink.x,9.5);assert.ok(panel.querySelector('.fast-pi-output').textContent.includes('Voltage drop'));assert.ok(panel.querySelector('.fast-pi-legend').textContent.includes('V drop'));
+ const pulse=panel.querySelector('.thermal-pulse');
+ assert.ok(pulse,'DC strip solve exposes a thermal pulse based on its solved copper loss');
+ assert.ok(!pulse.open);
+ pulse.open=true;pulse.ontoggle();
+ assert.match(pulse.textContent,/Complete the inputs/);
+ const thermalInputs=pulse.querySelectorAll('input');
+ assert.equal(thermalInputs[1].value,'');
+ assert.equal(thermalInputs[2].value,'');
+ thermalInputs[1].value='10';thermalInputs[2].value='3';
+ Element.prototype.getContext=()=>null;
+ thermalInputs[1].parentElement.parentElement.oninput();
+ assert.match(pulse.textContent,/Time constant 30 s/);
+ assert.ok(pulse.querySelector('canvas'));
+ pulse.open=false;
  const retainedResult=panel.querySelector('.fast-pi-output').textContent;
  assert.equal(session.getPalette(),'wayricad');assert.throws(()=>session.setPalette('__proto__'),/palette/);assert.equal(session.getPalette(),'wayricad');
  assert.throws(()=>session.setPalette('viridis'),/Reload/,'unavailable palette cannot silently render legacy colours');
@@ -112,6 +126,28 @@ test('mounted Fast PI picks contacts, passes named nets and reviewed stackup to 
  panel.querySelector('.fast-pi-inputs').handlers.input({target:panel.querySelector('[name=current]')});assert.equal(panel.querySelector('.fast-pi-output').textContent,'');assert.equal(panel.querySelector('.fast-pi-inputs').hidden,false);assert.equal(panel.querySelector('.fast-pi-edit-inputs').hidden,true);
  session.close();assert.equal(panel.hidden,true);assert.equal(session.open(),panel);assert.equal(parses,1);assert.equal(panel.querySelector('[name=voltage]').value,'5');assert.equal(panel.querySelector('.fast-pi-inputs').hidden,false);session.close();assert.equal(panel.querySelector('.fast-pi-output').textContent,'');session.dispose();assert.equal(click,null);assert.equal(keydown,null);assert.equal(handlers.size,0);assert.ok(terminated>0);
  const withPads=source.slice(0,source.lastIndexOf(')'))+'(footprint "source" (at .5 .5) (property "Reference" "U1") (pad "A1" smd rect (at 0 0) (size .4 .4) (layers "F.Cu") (net "VCC"))) (footprint "load" (at 9.5 .5) (property "Reference" "J1") (pad "2" smd rect (at 0 0) (size .4 .4) (layers "F.Cu") (net "VCC"))))';
+ const withReturn=withPads.slice(0,-1)+'(segment (net "GND") (start .5 1.5) (end 9.5 1.5) (width .6) (layer "F.Cu"))'+
+  [0,1].map(i=>'(footprint "pad" (at '+(.5+i*9)+' 1.5) (property "Reference" "J'+i+'") (pad "1" smd rect (at 0 0) (size .4 .4) (layers "F.Cu") (net "GND")))').join('')+')';
+ const loopSession=context.KiCadFastPIWorkspace.mount({experimentalPI:true,files:[{path:'loop.kicad_pcb',content:withReturn}],currentFile:()=> 'loop.kicad_pcb',getCanvas:()=>view});
+ const loop=loopSession.open(),returnNet=loop.querySelector('[name=returnNet]');
+ assert.equal(returnNet.value,'');assert.equal(panel.querySelector('[name=returnNet]').disabled,true);
+ for(const [name,value]of Object.entries({voltage:5,current:2}))loop.querySelector('[name='+name+']').value=value;
+ for(const [i,name] of ['source','load'].entries()){
+  loop.querySelector('.fast-pi-'+name).onclick();body.querySelectorAll('.fast-pi-contact-option')[1-i].onclick();
+ }
+ returnNet.value='1';returnNet.onchange();
+ await loop.querySelector('.fast-pi-solve').onclick();assert.match(loop.querySelector('.fast-pi-status').textContent,/both return pads/);
+ for(const [i,name] of ['source','load'].entries()){
+  loop.querySelector('.fast-pi-return-'+name).onclick();body.querySelectorAll('.fast-pi-contact-option')[i].onclick();
+ }
+ await loop.querySelector('.fast-pi-solve').onclick();await Promise.resolve();
+ assert.equal(posted.options.returnPath.net,'GND');assert.equal(posted.options.returnPath.source.x,.5);assert.equal(posted.options.returnPath.sink.x,9.5);
+ assert.match(loop.querySelector('.fast-pi-output').textContent,/Return rise.*Loop drop.*Voltage across load.*Loop resistance.*Loop loss.*Supply only/);
+ returnNet.value='';returnNet.onchange();assert.equal(loop.querySelector('.fast-pi-output').textContent,'');
+ loopSession.dispose();
+ const standard=context.KiCadFastPIWorkspace.mount({files:[{path:'loop.kicad_pcb',content:withReturn}],currentFile:()=> 'loop.kicad_pcb',getCanvas:()=>view});
+ assert.ok(!standard.open().querySelector('[name=returnNet]'));
+ standard.dispose();
  const chooseSession=context.KiCadFastPIWorkspace.mount({files:[{path:'contacts.kicad_pcb',content:withPads}],currentFile:()=> 'contacts.kicad_pcb',getCanvas:()=>view}),choose=chooseSession.open(),parseCount=parses,validatorCount=validators;
  context.matchMedia=()=>({matches:true});choose.querySelector('.fast-pi-source').onclick();let picker=body.querySelector('.fast-pi-contact-picker');assert.equal(picker.open,true);let search=picker.querySelector('input');assert.equal(search.focused,undefined,'coarse-pointer chooser does not open a software keyboard automatically');assert.equal(picker.querySelector('header').querySelector('button').focused,true);search.value='U1';search.oninput();assert.equal(picker.querySelectorAll('.fast-pi-contact-option').length,1);picker.querySelector('.fast-pi-contact-option').onclick();assert.equal(body.querySelector('.fast-pi-contact-picker'),undefined);assert.ok(choose.querySelector('.fast-pi-source').textContent.includes('U1 · pad A1 · F.Cu'));
  context.matchMedia=()=>({matches:false});choose.querySelector('.fast-pi-load').onclick();picker=body.querySelector('.fast-pi-contact-picker');search=picker.querySelector('input');assert.equal(search.focused,true,'fine pointers retain immediate keyboard search');search.value='J1';search.oninput();const layerChoice=picker.querySelector('select');layerChoice.value='B.Cu';layerChoice.onchange();assert.equal(picker.querySelectorAll('.fast-pi-contact-option').length,0,'the explicit layer filter never substitutes another layer');layerChoice.value='F.Cu';layerChoice.onchange();picker.querySelector('.fast-pi-contact-option').onclick();assert.ok(choose.querySelector('.fast-pi-load').textContent.includes('J1 · pad 2 · F.Cu'));assert.equal(parses,parseCount,'opening/searching contact suggestions reuses the parsed source');assert.equal(validators,validatorCount+1,'the selected-net geometry validator is cached across contact changes');

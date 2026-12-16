@@ -73,7 +73,7 @@ Limited-use certifications: the extension is intended not to sell user data, use
 
 ## Distribution and submission
 
-Keep as draft until the genuine Chrome screenshots and remaining dashboard requirements are complete. Select Public distribution when ready for the intended public release. Trader/non-trader status must reflect your actual activity; it is not determined by the source-available software license.
+Keep as draft until the genuine Chrome screenshots and remaining dashboard requirements are complete. Select Public distribution when ready for the intended public release. Trader/non-trader status must reflect your actual activity; it is not determined by the software license (MPL-2.0).
 
 Google reference: https://developer.chrome.com/docs/webstore/cws-dashboard-privacy
 Google local-data disclosure FAQ: https://developer.chrome.com/docs/webstore/program-policies/user-data-faq

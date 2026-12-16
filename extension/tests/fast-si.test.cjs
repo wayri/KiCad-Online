@@ -252,3 +252,45 @@ test('unsupported and ambiguous pairs do not fabricate impedance',()=>{
   assert.equal(fastSI.autoPartner(['USB_DP','USB_DM','USB_DN'],'USB_DP'),'');
   assert.throws(()=>fastSI.analyze(usbPairBoard(),{net:'CLK',pairNet:'CLK'}),/distinct/);
 });
+
+test('Fast EMI samples both legs, excludes zone proxies and checks stitching spans only on demand',()=>{
+  const ast=parse('(kicad_pcb (layers (0 "F.Cu" signal) (1 "In1.Cu" power) (31 "B.Cu" signal)) '+
+    '(setup (stackup (layer "F.Cu" (type "copper")) (layer "In1.Cu" (type "copper")) (layer "B.Cu" (type "copper")))) '+
+    '(net 1 "D_P") (net 2 "D_N") (net 3 "/IO/GND") '+
+    '(segment (start -5 0) (end 5 0) (width 0.2) (layer "F.Cu") (net 1)) '+
+    '(segment (start -5 1) (end 5 1) (width 0.2) (layer "F.Cu") (net 2)) '+
+    '(via (at -5 0) (layers "F.Cu" "B.Cu") (net 1)) '+
+    '(via (at -5 0.2) (layers "F.Cu" "In1.Cu") (net 3)) '+
+    '(via (at -5 -1) (layers "B.Cu" "F.Cu") (net 3)) '+
+    '(zone (net 3) (layer "In1.Cu") (filled_polygon (layer "In1.Cu") (pts (xy -6 -1) (xy 0 -1) (xy 0 2) (xy -6 2)))))');
+  const result=fastSI.analyze(ast,{net:'D_P',pairNet:'D_N'});
+  assert.equal(result.emi,undefined);
+  const emi=fastSI.screenEMI(ast,result,0.5);
+  assert.equal(emi.checkedMm,20);
+  assert.equal(emi.exposedMm,10);
+  assert.equal(emi.missingVias,1);
+  assert.equal(emi.findings[0].x,2.5);
+  assert.equal(fastSI.screenEMI(ast,result,1).missingVias,0);
+  assert.throws(()=>fastSI.screenEMI(ast,result,0),/radius/);
+  const missing=fastSI.screenEMI(ast.filter(n=>n[0]!=='zone'),result);
+  assert.equal(missing.unknownMm,20);
+  assert.equal(missing.checkedMm,0);
+});
+
+test('Fast Interference Check only mounts EMI controls with a development opt-in', () => {
+  const panel = require('../fast-si-panel.js');
+  class Element {
+    children = [];
+    get options() { return this.children; }
+    setAttribute(key, value) { this[key] = value; }
+    append(...items) { this.children.push(...items); }
+    replaceChildren(...items) { this.children = items; }
+  }
+  for (const flags of [{}, {experimentalSI: true}]) {
+    const host = new Element();
+    panel.open({createElement: () => new Element()}, {host, ast: parse('(kicad_pcb)'), ...flags});
+    const [surface] = host.children;
+    assert.equal(surface['aria-label'], 'Fast Interference Check');
+    assert.equal(surface.children.some(el => el.className === 'fast-si-sections'), flags.experimentalSI === true);
+  }
+});

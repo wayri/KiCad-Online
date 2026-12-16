@@ -9,5 +9,3 @@ Under MPL-2.0, you may use, copy, modify, and distribute KiCad Online for person
 ## Scope and third-party notices
 
 MPL-2.0 covers owner-authored KiCad Online code and the owner-authored SPIKE subset supplied with KiCad Online. It does not relicense the rest of SPIKE or independently licensed third-party dependencies. Earlier published copies retain the license supplied with them. See [third-party notices](THIRD-PARTY-NOTICES.md) and component notices.
-
-## Support and commercial inquiries

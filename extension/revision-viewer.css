@@ -804,3 +804,12 @@ body[data-ui-theme=light] #boardSideToggle span:last-child{color:#105da1}
   background: linear-gradient(135deg, rgba(217, 38, 38, 0.16) 50%, rgba(25, 113, 194, 0.16) 50%);
   font-weight: 700;
 }
+
+/* In the paired comparison the parent owns navigation and the view tools. */
+body[data-compare-base] [data-diff-kind=moved],
+html body[data-compare-canvas][data-workspace-chrome][data-unified-dock] #frameControls,
+body[data-compare-canvas] :is(#standaloneTopBar,#frameControls,#drawingLegend,.workspace-panel-rail,.highlight-controls,.highlight-summary){display:none!important}
+body[data-compare-canvas] #reviewWorkspace{flex:1 1 auto!important;min-height:0!important;height:100%!important}
+body[data-compare-canvas] #drawingHost{flex:1 1 auto!important}
+body[data-compare-canvas] [data-diff-kind]:not([data-diff-kind=moved]) rect:first-child{fill-opacity:.065;stroke-width:1.3}
+body[data-compare-canvas] [data-diff-kind]:not([data-diff-kind=moved]) :is(text,rect:not(:first-child)){display:none}

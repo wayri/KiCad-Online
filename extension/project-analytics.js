@@ -195,8 +195,55 @@
     group.append(track,make('span',number(percent)+'%'));
     return group;
   }
-  function insightsView(data){
-    const {board,bom,stackup,copper}=data;
+  // Use only the bounded summaries already sent to this report.
+  function screenProduction({board,bom,stackup}){
+    const dfm=[],dfa=[];
+    if(board){
+      const {minDrillMm:drill,minAnnularRingMm:ring,viaKinds,sideCounts:sides}=board;
+      const below=(mm,limit)=>Number.isFinite(mm)&&mm<limit-1e-9;
+      if(below(drill,0.2))dfm.push(['Small drill',fine(drill)+' mm (< 0.2 mm)','Confirm drill size and plating tolerance with the fabricator.','#fabrication']);
+      if(below(ring,0.1))dfm.push(['Narrow via ring',fine(ring)+' mm (< 0.1 mm)','Check registration tolerance and via diameter.','#fabrication']);
+      const invalid=(board.viaSpecs||[]).reduce((sum,v)=>sum+(v.drillMm<=0||v.annularRingMm==null?v.count:0),0);
+      if(invalid)dfm.push(['Via dimensions','Vias without a positive drill or ring · '+number(invalid),'Verify pad and drill diameters in KiCad.','#fabrication']);
+      if(viaKinds?.micro||viaKinds?.blind)dfm.push(['Special vias',number(viaKinds.micro)+' micro / '+number(viaKinds.blind)+' blind','Confirm layer spans and lamination process.','#fabrication']);
+      for(const trace of board.narrowestTracks||[]){
+        if(below(trace.widthMm,0.1))dfm.push(['Fine trace',trace.layer+' · '+trace.net+' · '+fine(trace.widthMm)+' mm (< 0.1 mm)','Check minimum trace width for this copper weight.','#copper']);
+      }
+      if(board.omittedTracks)dfm.push(['Incomplete routing data','Omitted tracks · '+number(board.omittedTracks),'Inspect the original geometry in KiCad.','#copper']);
+      if(board.unfilledZoneCount)dfm.push(['Missing saved fill','Zones · '+number(board.unfilledZoneCount),'Refill in KiCad and review the resulting copper.','#unfilled-zones']);
+      if(!stackup?.layers?.length)dfm.push(['Stackup unavailable','No physical layers in report','Confirm the layer build and thickness with the fabricator.','#stackup']);
+      if(sides?.frontSmd&&sides.backSmd)dfa.push(['Two-sided SMT',number(sides.frontSmd)+' top / '+number(sides.backSmd)+' bottom','Confirm second-side reflow and component retention.','#fabrication']);
+      if(board.smdPads&&board.drillTable?.some(d=>d.source==='Pad'&&d.plated))dfa.push(['Mixed pad types','SMT and plated drilled pads','Identify leads requiring a separate soldering step.','#fabrication']);
+      if(board.placementCount){
+        const examples=board.placementCandidates.slice(0,4).map(p=>p.reference||p.uuid).filter(Boolean);
+        dfa.push(['Footprint origins',['Candidates · '+number(board.placementCount),...examples].join(' · '),'Verify placement and intentional overhangs in Layout.','#placement-candidates']);
+      }
+      if(!board.edgeBounds)dfa.push(['Outline unavailable','No supported edge envelope','Check footprint positions against the actual board outline.','#overview']);
+    }
+    if(bom){
+      if(bom.dnp||bom.excluded)dfa.push(['Population exceptions',number(bom.dnp)+' DNP / '+number(bom.excluded)+' excluded','Reconcile the selected variant with the placement file and assembly drawing.','#bom']);
+      const missing=bom.groups.filter(g=>g.populated&&(!g.value.trim()||!g.footprint.trim()));
+      if(missing.length)dfa.push(['Incomplete fitted groups','Displayed groups missing a value or footprint · '+number(missing.length),'Resolve empty fields before generating the assembly package.','#bom']);
+    }
+    return {dfm,dfa};
+  }
+  if(typeof module==='object'&&module.exports&&typeof document==='undefined'){module.exports={screenProduction};return;}
+  function productionView(data,{dfm,dfa}){
+    function show(id,title,rows,scope){
+      const group=section(id,title),{panel}=group;
+      addInfo(group,[scope]);
+      if(!data.board)panel.append(make('p',data.boardError||'Open the associated PCB for board checks.','muted'));
+      if(id==='dfa'&&!data.bom)panel.append(make('p',data.bomError||'BoM checks unavailable.','muted'));
+      if(rows.length)table(panel,['Review','Saved evidence','Next step'],rows.map(([label,evidence,action,target])=>{
+        const link=make('a',label);link.href=target;return [link,evidence,action];
+      }));
+      else if(data.board||(id==='dfa'&&data.bom))panel.append(make('p','No prompts from the available checks.','muted'));
+    }
+    show('dfm','Fast DFM · Manufacturing',dfm,'Screening thresholds in mm — drill < 0.2, via ring and trace width < 0.1. Confirm actual limits and slot dimensions with your fabricator. Run KiCad DRC for clearances and full geometry.');
+    show('dfa','Fast DFA · Assembly',dfa,'SMT counts include DNP and omit footprints with drilled pads. Origin checks use a bounding box. Verify courtyards, height and polarity separately. BoM field checks cover displayed groups only.');
+  }
+  function insightsView(data,{dfm,dfa}){
+    const {board,bom,copper}=data;
     const {panel}=section('insights','Review priorities');
     const grid=make('div',undefined,'insight-grid');
     function card(role,message,target,label){
@@ -218,17 +265,8 @@
     card('Assembly planning',bom?
       number(bom.fitted)+' fitted parts and '+number(bom.dnp)+' DNP in '+data.variantName+'. The fitted BoM has '+number(bom.fittedGroups)+' groups to plan and source.':
       'Open a PCB or schematic with saved parts to review assembly quantities.','#bom','Open BoM and CSV');
-    const checks=[];
-    if(board?.unfilledZoneCount)checks.push(number(board.unfilledZoneCount)+' copper zones without saved fill');
-    if(board?.placementCount)checks.push(number(board.placementCount)+' footprint origins to verify');
-    if(board&&!stackup?.layers.length)checks.push('no saved physical stackup');
-    if(Number.isFinite(board?.minDrillMm)&&board.minDrillMm<0.2)checks.push('minimum drill '+fine(board.minDrillMm)+' mm (< 0.2 mm standard fab)');
-    if(Number.isFinite(board?.minAnnularRingMm)&&board.minAnnularRingMm<0.1)checks.push('minimum via annular ring '+fine(board.minAnnularRingMm)+' mm (< 0.1 mm)');
-    if(board?.sideCounts?.backSmd>0&&board?.sideCounts?.frontSmd>0)checks.push('double-sided SMT ('+number(board.sideCounts.frontSmd)+' Top / '+number(board.sideCounts.backSmd)+' Bottom)');
-    card('Design review',checks.length?'Review '+checks.join(', ')+'.':
-      board?'Review the saved geometry alongside the project’s KiCad DRC report.':'Open the associated PCB to check saved fill, placement, and stackup.',
-      board?.unfilledZoneCount?'#unfilled-zones':board?.placementCount?'#placement-candidates':(Number.isFinite(board?.minDrillMm)&&board.minDrillMm<0.2)?'#fabrication':stackup?.layers.length?'#stackup':'#overview',
-      board?.unfilledZoneCount?'Inspect unfilled zones':board?.placementCount?'Inspect footprint origins':(Number.isFinite(board?.minDrillMm)&&board.minDrillMm<0.2)?'Inspect drills & vias':stackup?.layers.length?'Inspect stackup':'Open board overview');
+    card('Production review',board?'Manufacturing prompts · '+number(dfm.length)+' / Assembly prompts · '+number(dfa.length):
+      'Open the associated PCB to include manufacturing and placement checks.',dfm.length||!dfa.length?'#dfm':'#dfa','Review Fast DFM & DFA');
     panel.append(grid);
   }
   function fabricationView(data){
@@ -462,7 +500,8 @@
     document.title=design+' analytics · KiCad Online';
     $('source').textContent=[data.activePath,data.boardPath&&data.boardPath!==data.activePath?data.boardPath:null,data.ref?.slice(0,12),data.variantName].filter(Boolean).join(' · ');
     $('sections').hidden=false;status('');
-    overview(data);insightsView(data);stackupView(data);fabricationView(data);copperView(data.board,data.boardError,data.copper);bomView(data.bom,data.bomError);
+    const screens=screenProduction(data);
+    overview(data);insightsView(data,screens);productionView(data,screens);stackupView(data);fabricationView(data);copperView(data.board,data.boardError,data.copper);bomView(data.bom,data.bomError);
     updateSearchIndex();
     $('reportSearch').hidden=false;findInReport();updateOffset();
   }

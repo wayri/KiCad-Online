@@ -1004,6 +1004,7 @@
       }
     };
     let config = null, model = options.initialModel||KiCadDesignModel.buildProject(files), objects = KiCadDesignModel.applyVariant(model, "default");
+    const inlineMetadata={enabled:false};
     let pointerWorld=null,bomManager=null,bomSelectedId=null;
     const bomReferenceButtons=new Map();
     const netHighlightColorKey='kicad:net-highlight-color:v1';let netHighlightColor='layer';
@@ -2685,6 +2686,9 @@
       const copyPartBtn=button('Copy part',()=>copySelectedPart(selected));copyPartBtn.title='Copy selected part KiCad S-expression / details to clipboard (Ctrl+C)';
       const copyCircuitBtn=button('Copy circuit',()=>copySelectedCircuit());copyCircuitBtn.title='Copy selected part/highlights and connected circuit as KiCad S-expression';
       copyActions.append(copyPartBtn,copyCircuitBtn);$('propertyList').append(copyActions);
+      if(root.KiCadBomManager?.inlineEditor&&['symbol','footprint'].includes(selected.kind)&&selected.reference&&!selected.reference.startsWith('#')){
+        $('propertyList').append(root.KiCadBomManager.inlineEditor(selected,managementScope(),inlineMetadata,()=>bomManager?.open,root));
+      }
       const used=new Set();const take=keys=>Object.fromEntries(keys.filter(k=>entries[k]!==undefined&&(used.add(k),true)).map(k=>[k,entries[k]]));
       propertySection("Identity",take(["Reference","Value","Description","Library ID","lib_id","Number","Type","Shape"]));
       propertySection("Electrical",take(["Net","Sim.Device","Sim.Pins"]));
@@ -5601,7 +5605,7 @@
             setTraceResistance(null,path);
             if(rightDockApi)rightDockApi.activate('si');
             else openFastSI();
-            if(netName)fastSIView?.followNet?.(netName,mate,protocol);
+            if(netName)fastSIView?.checkInterference?.(netName,mate,protocol);
           },
           ast:traceImpedanceSource.ast,routeIndex:traceImpedanceSource.routeIndex,file:path,netName:name,tracks,highlighted,
           host:rightDockApi?traceImpedancePane:null,onPickMode:rightDockApi?tracePickMode:undefined,
@@ -7411,13 +7415,14 @@
         for(const note of imported){await request("comment-save",{comment:note});saved++;}await refreshComments();if(saved)options.onCommentsChanged?.();commentStatus(`Imported ${saved} comments.`);
       }catch(error){await refreshComments();if(saved)options.onCommentsChanged?.();commentStatus(`${error.message}${saved?` ${saved} comments were saved before the error.`:""}`,true);}finally{$("commentFile").value="";}
     };
+    function managementScope(){return JSON.stringify([provider,host,repository,ref,rootFile,...(variant==='default'?[]:[variant])]);}
     function openBomManager(){
       if(!root.KiCadBomManager){notice('BoM manager could not load.');return;}
       $('androidToolsSheet')?.close?.();
       if(bomManager?.open){bomManager.focus?.();return;}
       let manager;const onLocate=object=>{pinnedNets.clear();pinnedClasses.clear();highlightObjects=[];selectObject(object,true,true);highlightObjects=[object];updateHighlights();};
       let onEdit,onExport;try{if(root.top.KiCadAndroidPartEditor?.canEdit(root.top.KiCadAndroidProject))onEdit=object=>root.top.KiCadAndroidPartEditor.open(object);if((root.top.AndroidKiCad||root.top.KiViewIOS)?.exportText)onExport=(name,text,mime)=>{if(new TextEncoder().encode(text).length>4*1024*1024)throw Error('BoM export exceeds 4 MiB; narrow the filters.');(root.top.AndroidKiCad||root.top.KiViewIOS).exportText(name,text,mime.split(';')[0]);};}catch{}
-      manager=root.KiCadBomManager.open({objects,modal:false,selectedId:selected?.id,scope:JSON.stringify([provider,host,repository,ref,rootFile,...(variant==='default'?[]:[variant])]),variants:model.variants,variant,onComment:commentingEnabled?(object,field,value,references)=>{manager?.close();commentOnField('bom',field,value,object,references);}:undefined,onVariant:id=>{manager?.close();$('variantSelect').value=id;$('variantSelect').onchange();openBomManager();},storage:root.localStorage,onLocate,...(onEdit?{onEdit}:{}),...(onExport?{onExport}:{})});
+      manager=root.KiCadBomManager.open({objects,modal:false,selectedId:selected?.id,scope:managementScope(),variants:model.variants,variant,onComment:commentingEnabled?(object,field,value,references)=>{manager?.close();commentOnField('bom',field,value,object,references);}:undefined,onVariant:id=>{manager?.close();$('variantSelect').value=id;$('variantSelect').onchange();openBomManager();},storage:root.localStorage,onLocate,...(onEdit?{onEdit}:{}),...(onExport?{onExport}:{})});
       bomManager=manager;manager.addEventListener('close',()=>{if(bomManager===manager)bomManager=null;},{once:true});
     }
     function openReviewHandoff(){
@@ -7549,7 +7554,7 @@
         drawingDownloadDialog=root.KiCadProjectDownload.open({request,scope:{repository,ref,file:currentFile(),...providerContext},remote:remoteAvailable,rootFile,
           cachedFiles:async()=>[...(await common?.files||[]),...(exportSettings?[exportSettings]:[]),...files],
           cachedInventory:()=>exportInventory||common?.inventory,
-          getCanvas,captureViewport:()=>root.KiCadReviewTools.currentViewportImage(getCanvas(),{host:$('drawingHost'),scene}),bomSource:()=>({objects,kind:pcb?'footprint':'symbol',file:rootFile}),focus:()=>downloadDrawingButton.focus()});
+          getCanvas,captureViewport:()=>root.KiCadReviewTools.currentViewportImage(getCanvas(),{host:$('drawingHost'),scene}),bomSource:()=>({objects,kind:pcb?'footprint':'symbol',file:rootFile,metadata:inlineMetadata.enabled?root.KiCadBomManager?.draftParts?.(root.localStorage,managementScope()):undefined}),focus:()=>downloadDrawingButton.focus()});
       }catch(error){notice(error.message);}
     }
     fastPISession=pcb?root.KiCadFastPIWorkspace?.mount({files,currentFile,getCanvas,getScene:()=>scene,getNets:()=>netModel.nets,getSelectedNet:()=>selectedNet}):null;

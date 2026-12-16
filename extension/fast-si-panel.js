@@ -5,6 +5,7 @@
 
   function open(doc, {
     host,
+    experimentalSI = false,
     ast,
     initialNet = "", findPartner, tuningProfile,
     onOverlay,
@@ -163,6 +164,78 @@
     const status = make("p", "", "fast-si-status");
     const output = make("div", "", "fast-si-output");
 
+    const sections = make("div", "", "fast-si-sections");
+    const interference = make("button","Interference check");
+    const emi = make("button","Fast EMI");
+    sections.setAttribute("role","group");
+    sections.setAttribute("aria-label","Fast SI analysis");
+    sections.append(interference,emi);
+    interference.type = emi.type = "button";
+    const stitchRadius = numInput(2,"0.1","0.1","Ground via search radius (mm)");
+    stitchRadius.max = "50";
+    const emiSettings = make("div","","fast-si-viewbar");
+    emiSettings.append(field("Ground via search radius (mm)",stitchRadius));
+    let emiActive = false;
+
+    function renderEMI(res) {
+      output.replaceChildren();
+      const heading = make("div","","fast-si-head");
+      heading.append(make("strong", [res.net,res.pair?.mate].filter(Boolean).join(" / ")),
+        make("small","Geometry screening only. Emissions and compliance require separate verification."));
+      output.append(heading);
+      let report;
+      try {
+        report = engine.screenEMI(ast,res,Number(stitchRadius.value));
+      } catch (err) {
+        output.append(make("p",err.message,"hint"));
+        return;
+      }
+      const {checkedMm,unknownMm,exposedMm,viaCount,missingVias,unknownVias,findings} = report;
+      const stats = make("div","","fast-si-viewbar");
+      stats.append(make("strong","Adjacent ground coverage"),
+        make("span",checkedMm ? fmt(exposedMm,"mm")+" without ground out of "+fmt(checkedMm,"mm")+" sampled" : "No adjacent saved ground fill to evaluate"),
+        make("small",fmt(unknownMm,"mm")+" unchecked · straight segments only"),
+        make("strong","Return stitching"),
+        make("span",viaCount ? missingVias+" of "+(viaCount-unknownVias)+" checked vias lack a nearby ground via · "+unknownVias+" unchecked" : "No signal vias"));
+      const scope = make("details");
+      scope.append(make("summary","How to interpret this check"),
+        make("p","Samples straight trace centers against adjacent saved GND/VSS fills, up to 64 points per segment and 8,192 total. Missing fill data is unchecked. Narrow gaps, arcs, power references and unnamed grounds can be missed."),
+        make("p","Via proximity uses matching or wider layer spans. Confirm electrical continuity and actual reference layers. Up to 12 gaps and 12 vias are shown."));
+      output.append(stats,scope);
+      if (findings.length) output.append(make("strong","Inspect on board"));
+      for (const item of findings) {
+        const row = make("button","","fast-si-victim-row");
+        row.type = "button";
+        row.append(make("strong",item.net+" · "+item.layer),
+          make("span",item.kind==="via" ? "Check stitching to "+item.to : "Review ground gap · ≈"+fmt(item.mm,"mm")),
+          make("small","X "+fmt(item.x,"mm")+" · Y "+fmt(item.y,"mm")));
+        row.onclick = () => onFocusHotspot?.(item);
+        output.append(row);
+      }
+    }
+
+    function selectSection(showEMI) {
+      if (experimentalSI !== true) return;
+      emiActive = showEMI;
+      runBtn.textContent = showEMI ? "Run Fast EMI" : "Run Interference Check";
+      emi.setAttribute("aria-pressed",String(showEMI));
+      interference.setAttribute("aria-pressed",String(!showEMI));
+      viewBar.hidden = showEMI;
+      emiSettings.hidden = !showEMI;
+      if (showEMI) {
+        onHoverNet?.(null);
+        onClearOverlay?.();
+      }
+      if (lastResult) {
+        renderResult(lastResult);
+        pushOverlay();
+      }
+    }
+    interference.onclick = () => selectSection(false);
+    emi.onclick = () => selectSection(true);
+    stitchRadius.onchange = () => { if (emiActive && lastResult) renderEMI(lastResult); };
+    selectSection(false);
+
     let chosenProtocol;
     function evidence(){
       const mate=mateSelect.value;
@@ -196,13 +269,14 @@
     }
 
     function pushOverlay() {
-      if (!lastResult || !onOverlay) return;
+      if (emiActive || !lastResult || !onOverlay) return;
       if(currentViewMode==="tdr"&&!lastResult.impedance.worst){onClearOverlay?.();return;}
       const route = engine.buildOverlayRoute(lastResult, currentViewMode, elevation3D);
       onOverlay(route, lastResult);
     }
 
     function renderResult(res) {
+      if (emiActive) return renderEMI(res);
       output.replaceChildren();
       const s = res.summary;
       const head = make("div", "", "fast-si-head");
@@ -490,13 +564,18 @@
       pushOverlay();
     };
 
-    surface.append(topBar, setupBox, viewBar, status, output);
+    if (experimentalSI === true) surface.append(sections, topBar, setupBox, viewBar, emiSettings, status, output);
+    else surface.append(topBar, setupBox, viewBar, status, output);
     if (host) host.replaceChildren(surface);
 
     applyPresetToInputs(currentNet);
     run();
 
     return {
+      checkInterference(netName,mate,protocol) {
+        if (emiActive) selectSection(false);
+        this.followNet(netName,mate,protocol);
+      },
       followNet(netName,mate,protocol) {
         if (disposed || !netName || (netName === currentNet && mate===undefined && !protocol)) return;
         ensureNetOption(netName);

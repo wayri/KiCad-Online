@@ -1578,3 +1578,9 @@ body[data-workspace-chrome] #projectTools>.outer-load-controls>span{
 .workspace-recovery-tray button[id^=outerLoadRetry]{
  background:var(--accent);border-color:var(--accent);color:var(--panel)
 }
+
+.fast-si-sections{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:4px}
+.fast-si-sections button{min-width:0;height:auto;white-space:normal;padding:6px}
+.fast-si-panel .fast-si-sections button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--raised));color:var(--text)}
+.fast-si-panel .fast-si-viewbar[hidden]{display:none}
+.fast-si-panel .fast-si-victim-row>strong{overflow-wrap:anywhere}

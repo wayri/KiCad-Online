@@ -79,3 +79,10 @@
  }
  .fast-pi-docked.picking .fast-pi-actions button{white-space:normal}
 }
+
+.fast-pi-panel .thermal-pulse{margin:8px 0;padding:8px;border:1px solid var(--border,#55616d);border-radius:7px}
+.fast-pi-panel .thermal-pulse summary{cursor:pointer;font-weight:600}
+.fast-pi-panel .thermal-pulse label{display:grid;grid-template-columns:minmax(0,1fr) 42%;gap:4px;align-items:center;margin:5px 0}
+.fast-pi-panel .thermal-pulse :is(input,canvas){width:100%;min-width:0;box-sizing:border-box}
+.fast-pi-panel .thermal-pulse canvas{display:block;position:static;height:80px;cursor:crosshair}
+.fast-pi-panel .thermal-pulse output{display:grid;gap:4px;font-variant-numeric:tabular-nums}
