@@ -22,8 +22,7 @@ Use [the complete browser description](CHROME-STORE-DESCRIPTION.txt),
 | Android | `dev.kicadvizdiff.android` |
 
 Preserve OAuth callback registrations, review formats and existing installed
-settings. Asset filenames remain compatible. The legal title **Pocket KiView
-Source-Available License 1.0** is unchanged. Previously published packages and
+settings. Asset filenames remain compatible. The software license is [MPL-2.0](../LICENSE). Previously published packages and
 historical screenshots retain their original names; current captures are labelled
 by version. Do not present altered historical evidence as new acceptance.
 

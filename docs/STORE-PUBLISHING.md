@@ -12,7 +12,7 @@ Update the existing listings so installed users retain the normal update path.
 | Mozilla Add-ons | `kicad-visual-review@wayri.github.io`; existing Pocket KiView listing URL retained |
 | VS Code Marketplace | `wayri.kicad-visual-review` |
 
-The display name is **KiCad Online**. The project uses the **KiCad Online Source-Available License 1.0**; third-party notices remain part of each package. Altium beta is a separate distribution.
+The display name is **KiCad Online**. The project uses the **Mozilla Public License 2.0 (MPL-2.0)**; third-party notices remain part of each package. Altium beta is a separate distribution.
 
 ## Prepare a submission
 

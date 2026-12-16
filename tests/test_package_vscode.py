@@ -49,7 +49,7 @@ class PackageVSCodeTests(unittest.TestCase):
                 self.assertEqual(document.find('v:Metadata/v:License', ns).text, 'extension/LICENSE.txt')
                 for asset in document.findall('v:Assets/v:Asset', ns):
                     self.assertIn(asset.attrib['Path'], archive.namelist())
-                self.assertEqual(manifest['license'], 'SEE LICENSE IN LICENSE.txt')
+                self.assertEqual(manifest['license'], 'MPL-2.0')
                 self.assertEqual(archive.read('extension/LICENSE.txt'), (ROOT / 'LICENSE').read_bytes())
                 license_asset = next(a for a in document.findall('v:Assets/v:Asset', ns) if a.attrib['Type'] == 'Microsoft.VisualStudio.Services.Content.License')
                 self.assertEqual(license_asset.attrib['Path'], 'extension/LICENSE.txt')

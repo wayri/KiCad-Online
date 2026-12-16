@@ -34,7 +34,7 @@ Report abusive content or users through the app or the website at https://wayri.
 
 ## Software rights and independence
 
-Use of distributed app features does not grant ownership of the software or a blanket license to redistribute, modify or commercially exploit publicly visible source. Separate written licenses, distribution terms and third-party notices control those rights. Rights granted by applicable law or third-party licenses remain intact. KiCad Online is an independent companion and is not affiliated with, endorsed by or certified by KiCad, GitHub, GitLab or their trademark owners.
+KiCad Online is licensed under the Mozilla Public License 2.0 (MPL-2.0). Third-party components retain their own licenses. Rights granted by applicable law or third-party licenses remain intact. KiCad Online is an independent companion and is not affiliated with, endorsed by or certified by KiCad, GitHub, GitLab or their trademark owners.
 
 ## Disclaimers and liability
 

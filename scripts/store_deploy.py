@@ -169,6 +169,8 @@ def amo_token():
 
 
 def firefox(package, source, version, notes, license_text):
+    if not license_text.strip().startswith('Mozilla Public License Version 2.0'):
+        raise ValueError('Expected MPL-2.0 in the selected release license.')
     base = 'https://addons.mozilla.org/api/v5/'
     versions = base + 'addons/addon/' + urllib.parse.quote(AMO_ID, safe='') + '/versions/'
     # Use exact target lookup instead of a truncated version listing.
@@ -199,8 +201,7 @@ def firefox(package, source, version, notes, license_text):
     version_url = versions + str(int(result['id'])) + '/'
     request(version_url, amo_token(), 'PATCH', json.dumps({
         'release_notes': {'en-US': notes},
-        'custom_license': {'name': {'en-US': 'KiCad Online Source-Available License 1.0'},
-                           'text': {'en-US': license_text}},
+        'license': 'MPL-2.0',
         'approval_notes': f'Exact audited release {version}; matching readable source attached. Altium beta excluded.',
     }).encode())
     final = request(version_url, amo_token())

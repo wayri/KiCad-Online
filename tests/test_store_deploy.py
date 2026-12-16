@@ -105,7 +105,7 @@ class StoreDeployTests(unittest.TestCase):
     def test_existing_amo_version_requires_manual_inspection(self, _token):
         with patch.object(deploy, 'request', return_value={'source': 'retained-source'}) as request:
             with self.assertRaisesRegex(ValueError, 'already exists'):
-                deploy.firefox(Path('unused'), Path('unused'), '0.12.91', 'notes', 'tag license')
+                deploy.firefox(Path('unused'), Path('unused'), '0.12.91', 'notes', (Path(__file__).resolve().parents[1] / 'LICENSE').read_text(encoding='utf-8'))
             self.assertEqual(request.call_count, 1)
 
     def test_redirect_never_forwards_token(self):
@@ -155,12 +155,12 @@ class StoreDeployTests(unittest.TestCase):
                      {'id': 123}, {},
                      {'id': 123, 'file': {'status': 'unreviewed'}, 'source': 'retained'}]
         with patch.object(deploy, 'request', side_effect=responses) as request:
-            result = deploy.firefox(package, source, '0.12.91', 'verified notes', 'tag license')
+            result = deploy.firefox(package, source, '0.12.91', 'verified notes', (Path(__file__).resolve().parents[1] / 'LICENSE').read_text(encoding='utf-8'))
             self.assertEqual(result['state'], 'unreviewed')
             self.assertIn(package.read_bytes(), request.call_args_list[1].args[3])
             self.assertIn(source.read_bytes(), request.call_args_list[2].args[3])
             metadata = json.loads(request.call_args_list[3].args[3])
-            self.assertEqual(metadata['custom_license']['text']['en-US'], 'tag license')
+            self.assertEqual(metadata['license'], 'MPL-2.0')
 
 
 if __name__ == '__main__':
