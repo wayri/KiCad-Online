@@ -39,31 +39,37 @@ Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), A
 | **Altium Designer** *(Experimental)* | `.SchDoc`, `.PcbDoc`, `.PrjPcb` | In-browser schematic, PCB layout, 3D view, BoM & local/cloud project loading |
 | **Autodesk EAGLE / Fusion** *(Experimental)* | `.sch`, `.brd` | In-browser schematic, PCB layout, 3D view & cross-probing |
 | **OrCAD Capture / Allegro / PSpice** *(Experimental)* | `.DSN`, `.BRD`, PSpice simulation files | Embedded `Cache` vector symbols across all sheets, `.BRD` cross-probing & simulation viewing |
-| **Fabrication & Reports** | Gerber (RS-274X/X2), Excellon drill, `.egres`, Touchstone `.sNp`, CSV/RAW, ERC/DRC | Fabrication layer stack inspection, waveform A/B cursors & saved report viewing |
+| **Fabrication & Reports** | ODB++ ZIP/TGZ, Gerber (RS-274X/X2), Excellon drill, `.egres`, Touchstone `.sNp`, CSV/RAW, ERC/DRC | Fabrication layer stack inspection, waveform A/B cursors & saved report viewing |
 
 - [Install KiCad Online](docs/INSTALL.md) for Chrome, Firefox, or another supported platform.
 - [KiCad WebView](https://github.com/wayri/kicad-webview) provides a JavaScript SDK and standalone HTML export for publishing interactive designs on a website.
 - The [KiCad viewer guide](https://wayri.github.io/kicad-viewer/) explains both workflows.
 
-## Install (`v0.68.56`)
+## Install (`v0.68.57`)
 
-[Download 0.68.56 and read the release notes](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.56). Store updates roll out separately. Android 1.129 is a development preview.
+[Download 0.68.57 and read the release notes](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.57). Store updates roll out separately. Android 1.130 is a development preview.
 
 **Annotate > Comment** sends a marked view to a new GitHub issue or an existing thread. This release improves GitHub form handling, keeps marks with the correct revision and fixes annotated PNG export. GitLab browser sessions support text and drawing anchors. Screenshot uploads require a connected account and protected media on private projects.
 
 | Platform | Install | Notes |
 | --- | --- | --- |
-| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.56`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.56) also available |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.57`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.57) also available |
 | **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
-| **Android & Safari** | [GitHub Releases (`v0.68.56`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.56) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+| **Android & Safari** | [GitHub Releases (`v0.68.57`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.57) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+
+### What to try in 0.68.57
+
+- **[ODB++ viewer](https://wayri.github.io/kicad-online/gerber-viewer/)** — Open a ZIP or TGZ, select a panel step and inspect repeated boards. Orbit the 3D stack and use Expand to separate layers. Component bodies use exported outlines and heights where available.
+- **[Fast DFM and Fast DFA](https://wayri.github.io/kicad-online/board-analytics/)** — Open Analytics with a PCB loaded to screen manufacturing and assembly concerns. Load the BoM for field checks. Confirm flagged items against your fabricator's limits.
+- **[Visual comparison](https://wayri.github.io/kicad-online/visual-diff/)** — Select a change to inspect component movement and compare field values across designs and bills of materials.
 
 ## [Feature demos and guides](https://wayri.github.io/kicad-online/#demos)
 
 - **Analysis** [Fast DC Drop](https://wayri.github.io/kicad-online/fast-dc-drop/) · [Fast Interference Check](https://wayri.github.io/kicad-online/fast-interference-check/) · [Trace impedance](https://wayri.github.io/kicad-online/trace-impedance/) · [Board analytics](https://wayri.github.io/kicad-online/board-analytics/)
 - **Design review** [Comments & annotations](https://wayri.github.io/kicad-online/commenting/) · [Visual diff](https://wayri.github.io/kicad-online/visual-diff/) · [Open from GitHub](https://wayri.github.io/kicad-online/open-from-github/) · [Altium projects](https://wayri.github.io/kicad-online/altium-viewer/)
 - **Navigation** [PCB layers](https://wayri.github.io/kicad-online/pcb-layers/) · [3D X-ray](https://wayri.github.io/kicad-online/3d-xray/) · [Interactive BoM](https://wayri.github.io/kicad-online/interactive-bom/) · [Embedded viewer](https://wayri.github.io/kicad-online/embedded-viewer/)
-- **Tools** [Simulation results](https://wayri.github.io/kicad-online/simulation/) · [Gerber viewer](https://wayri.github.io/kicad-online/gerber-viewer/) · [PCB calculators](https://wayri.github.io/kicad-online/pcb-calculators/)
+- **Tools** [Simulation results](https://wayri.github.io/kicad-online/simulation/) · [Gerber and ODB++ viewer](https://wayri.github.io/kicad-online/gerber-viewer/) · [PCB calculators](https://wayri.github.io/kicad-online/pcb-calculators/)
 
 ## Fold a rigid-flex PCB in 3D
 
@@ -73,7 +79,7 @@ Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), A
 
 Open the example in **3D → Flex**. Select the **User.1** bend line and adjust the angle and inner radius. The **User.2** lines mark the ends of the flexible section. At 180°, the 26 mm span fits an inner radius of up to 8.17 mm for the example stack.
 
-**Preview** · The maximum radius and copper strain at that radius shown in the video are experimental in v0.68.56. Verify the flex stack and bend limits with your fabricator.
+**Preview** · The maximum radius and copper strain at that radius shown in the video are experimental in v0.68.57. Verify the flex stack and bend limits with your fabricator.
 
 ## Key Capabilities
 
