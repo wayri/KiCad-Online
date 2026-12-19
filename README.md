@@ -45,18 +45,18 @@ Use **KiCad Online** to open KiCad (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`), A
 - [KiCad WebView](https://github.com/wayri/kicad-webview) provides a JavaScript SDK and standalone HTML export for publishing interactive designs on a website.
 - The [KiCad viewer guide](https://wayri.github.io/kicad-viewer/) explains both workflows.
 
-## Install (`v0.68.57`)
+## Install (`v0.68.58`)
 
-[Download 0.68.57 and read the release notes](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.57). Store updates roll out separately. Android 1.130 is a development preview.
+[Download 0.68.58 and read the release notes](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.58). Store updates roll out separately. Android 1.131 is a development preview.
 
 **Annotate > Comment** sends a marked view to a new GitHub issue or an existing thread. This release improves GitHub form handling, keeps marks with the correct revision and fixes annotated PNG export. GitLab browser sessions support text and drawing anchors. Screenshot uploads require a connected account and protected media on private projects.
 
 | Platform | Install | Notes |
 | --- | --- | --- |
-| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.57`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.57) also available |
+| **Chrome / Edge / Chromium** | [Chrome Web Store](https://chromewebstore.google.com/detail/klfdjlbngpoopegjmbajaidgodpmjaoc) | Desktop browsers; [manual ZIP (`v0.68.58`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.58) also available |
 | **Firefox** | [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) | Desktop Firefox 140+ / Android 142+ ([notes](docs/FIREFOX.md)) |
 | **VS Code** | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=wayri.kicad-visual-review) | VS Code 1.95+ on Windows, Linux & macOS |
-| **Android & Safari** | [GitHub Releases (`v0.68.57`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.57) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
+| **Android & Safari** | [GitHub Releases (`v0.68.58`)](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.58) | Android APK (8+) & Safari Xcode package ([setup](docs/SAFARI.md)) |
 
 ## [Feature demos and guides](https://wayri.github.io/kicad-online/#demos)
 

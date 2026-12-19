@@ -85,7 +85,21 @@ function geometry(ast,net,layers){
  // Match the bounded design parser's one-million-node input ceiling. Mesh and
  // selected copper budgets below remain independent of unrelated board objects.
  if(ast.length>1000000)fail('Board object budget exceeded');let polygonPoints=0,zoneWork=0,featureMm=.2;
- const shapes=[],vias=[],unsupported=[];let holes=[];const names=layers.map(l=>l.name);const selected=n=>{const nv=val(one(n,'net')?.[1]);if(nv===net)return true;if(typeof net==='string'&&str(one(n,'net_name'))===net)return true;return false;};const xy=n=>({x:num(n),y:num(n,2)});
+ const shapes=[],vias=[],unsupported=[];let holes=[];const names=layers.map(l=>l.name);
+ const netIdsForName=new Set(),netNamesForId=new Set();
+ for(const n of ast){if(tag(n)==='net'){const nid=val(n[1]),nname=String(val(n[2])??'');if(nname&&nname===net)netIdsForName.add(nid);if(nid===net&&nname)netNamesForId.add(nname);}}
+ const selected=n=>{
+  const nn=one(n,'net');
+  if(nn){
+   const nv=val(nn[1]),nv2=nn.length>2?val(nn[2]):undefined;
+   if(nv===net||nv2===net)return true;
+   if(netIdsForName.has(nv)||netNamesForId.has(nv)||(nv2!==undefined&&netNamesForId.has(nv2)))return true;
+  }
+  const zname=str(one(n,'net_name'));
+  if(zname&&(zname===net||netNamesForId.has(zname)))return true;
+  return false;
+ };
+ const xy=n=>({x:num(n),y:num(n,2)});
  const add=(layer,test,box,width)=>{if(!names.includes(layer))fail('Missing explicit copper-layer context for '+layer);if(!box.every(Number.isFinite))fail('Non-finite copper geometry');shapes.push({layer,test,box});if(width>0)featureMm=Math.min(featureMm,width);};
  const circle=(layer,p,r)=>add(layer,q=>Math.hypot(p.x-q.x,p.y-q.y)<=r,[p.x-r,p.y-r,p.x+r,p.y+r],2*r);
  for(const n of ast){const kind=tag(n);if(kind==='segment'&&selected(n)){const a=xy(one(n,'start')),b=xy(one(n,'end')),r=positive(num(one(n,'width')),'trace width')/2;add(str(one(n,'layer')),p=>distance(p,a,b)<=r,[Math.min(a.x,b.x)-r,Math.min(a.y,b.y)-r,Math.max(a.x,b.x)+r,Math.max(a.y,b.y)+r],2*r);}
@@ -99,7 +113,42 @@ function geometry(ast,net,layers){
  else if(kind==='footprint'){const at=one(n,'at'),origin=xy(at),angle=-(Number.isFinite(num(at,3))?num(at,3):0)*Math.PI/180;for(const pad of kids(n,'pad')){const position=xy(one(pad,'at')),p={x:origin.x+position.x*Math.cos(angle)-position.y*Math.sin(angle),y:origin.y+position.x*Math.sin(angle)+position.y*Math.cos(angle)},raw=(one(pad,'layers')||[]).slice(1).map(val),span=raw.includes('*.Cu')?names:raw.filter(l=>l.endsWith('.Cu')),padType=str(pad,2),drillNode=one(pad,'drill'),slotted=drillNode&&str(drillNode)==='oval',offset=one(drillNode,'offset'),pa=one(pad,'at'),theta=-(Number.isFinite(num(pa,3))?num(pa,3):0)*Math.PI/180,rawDrill=drillNode?num(drillNode,slotted?2:1):0,drillOnlyMeta=Boolean(drillNode&&!slotted&&drillNode.slice(1).every(Array.isArray)),hasDrill=Boolean(drillNode&&!drillOnlyMeta&&rawDrill!==0&&padType!=='smd'&&padType!=='connect'),drill=hasDrill?positive(rawDrill,'pad drill'):0;
   if(hasDrill){const width=drill,slotHeightMissing=drillNode[3]===undefined||Array.isArray(drillNode[3]),height=slotted&&!slotHeightMissing?positive(num(drillNode,3),'pad slot height'):drill,ox=offset?num(offset):0,oy=offset?num(offset,2):0;if(![p.x,p.y,ox,oy].every(Number.isFinite))fail('Non-finite pad drill geometry');const center={x:p.x+ox*Math.cos(theta)-oy*Math.sin(theta),y:p.y+ox*Math.sin(theta)+oy*Math.cos(theta)},extent=Math.max(width,height)/2;const test=q=>{const dx=q.x-center.x,dy=q.y-center.y,x=dx*Math.cos(theta)+dy*Math.sin(theta),y=-dx*Math.sin(theta)+dy*Math.cos(theta);return width>=height?distance({x,y},{x:-(width-height)/2,y:0},{x:(width-height)/2,y:0})<height/2:distance({x,y},{x:0,y:-(height-width)/2},{x:0,y:(height-width)/2})<width/2;};for(const layer of span)holes.push({layer,p:center,r:extent,test});}
   if(!selected(pad))continue;if(hasDrill&&slotted){unsupported.push('selected slotted drilled pads (plated slot barrel resistance is not modeled)');continue;}if(hasDrill&&offset){unsupported.push('selected offset drilled pads');continue;}
-  const size=one(pad,'size'),w=positive(num(size),'pad width'),h=positive(num(size,2),'pad height'),shape=str(pad,3);if(!['rect','circle','oval','roundrect'].includes(shape)){unsupported.push(shape+' pads');continue;}for(const layer of span){const extent=Math.hypot(w,h)/2;add(layer,q=>{const dx=q.x-p.x,dy=q.y-p.y,x=dx*Math.cos(theta)+dy*Math.sin(theta),y=-dx*Math.sin(theta)+dy*Math.cos(theta);if(shape==='circle')return x*x+y*y<=(w/2)**2;if(shape==='rect')return Math.abs(x)<=w/2&&Math.abs(y)<=h/2;if(shape==='roundrect'){const ratio=num(one(pad,'roundrect_rratio'));if(!Number.isFinite(ratio)||ratio<0||ratio>.5)fail('Invalid rounded pad corner ratio');const radius=Math.min(w,h)*ratio;return Math.hypot(Math.max(0,Math.abs(x)-(w/2-radius)),Math.max(0,Math.abs(y)-(h/2-radius)))<=radius;}return w>=h?distance({x,y},{x:-(w-h)/2,y:0},{x:(w-h)/2,y:0})<=h/2:distance({x,y},{x:0,y:-(h-w)/2},{x:0,y:(h-w)/2})<=w/2;},[p.x-extent,p.y-extent,p.x+extent,p.y+extent],Math.min(w,h));}if(drill>0&&str(pad,2)==='thru_hole')vias.push({p,drill,span,r:Math.min(w,h)/2});}}
+  const size=one(pad,'size'),w=positive(num(size),'pad width'),h=positive(num(size,2),'pad height'),shape=str(pad,3);
+  if(!['rect','circle','oval','roundrect','trapezoid','custom'].includes(shape)){unsupported.push(shape+' pads');continue;}
+  const primNode=shape==='custom'?one(pad,'primitives'):null;
+  const customPrims=[];
+  if(primNode){
+   for(let pi=1;pi<primNode.length;pi++){
+    const item=primNode[pi],pk=tag(item);
+    if(pk==='gr_poly'){const pts=extractPts(one(item,'pts'),xy);if(pts.length>=3){let lx0=Infinity,ly0=Infinity,lx1=-Infinity,ly1=-Infinity;for(const pt of pts){if(pt.x<lx0)lx0=pt.x;if(pt.y<ly0)ly0=pt.y;if(pt.x>lx1)lx1=pt.x;if(pt.y>ly1)ly1=pt.y;}customPrims.push({kind:'poly',test:createPolygonTester(pts,ly0,ly1),ext:Math.max(Math.hypot(lx0,ly0),Math.hypot(lx1,ly0),Math.hypot(lx0,ly1),Math.hypot(lx1,ly1))});}}
+    else if(pk==='gr_rect'){const a=xy(one(item,'start')),b=xy(one(item,'end'));const x0=Math.min(a.x,b.x),x1=Math.max(a.x,b.x),y0=Math.min(a.y,b.y),y1=Math.max(a.y,b.y);customPrims.push({kind:'rect',x0,y0,x1,y1,ext:Math.max(Math.hypot(x0,y0),Math.hypot(x1,y1))});}
+    else if(pk==='gr_circle'){const c=xy(one(item,'center')),e=xy(one(item,'end')),cr=Math.hypot(e.x-c.x,e.y-c.y);customPrims.push({kind:'circle',c,cr,ext:Math.hypot(c.x,c.y)+cr});}
+    else if(pk==='gr_line'){const a=xy(one(item,'start')),b=xy(one(item,'end')),lw=Math.max(0.05,num(one(item,'width'))||0.15)/2;customPrims.push({kind:'line',a,b,lw,ext:Math.max(Math.hypot(a.x,a.y),Math.hypot(b.x,b.y))+lw});}
+   }
+  }
+  const trapDelta=shape==='trapezoid'?one(pad,'rect_delta'):null;
+  const tdx=trapDelta?(num(trapDelta,1)||0):0,tdy=trapDelta?(num(trapDelta,2)||0):0;
+  const primExtent=customPrims.reduce((m,pr)=>Math.max(m,pr.ext||0),0);
+  const extent=Math.max(Math.hypot(w,h)/2,primExtent);
+  for(const layer of span){add(layer,q=>{const dx=q.x-p.x,dy=q.y-p.y,x=dx*Math.cos(theta)+dy*Math.sin(theta),y=-dx*Math.sin(theta)+dy*Math.cos(theta);
+   if(shape==='circle')return x*x+y*y<=(w/2)**2;
+   if(shape==='rect')return Math.abs(x)<=w/2&&Math.abs(y)<=h/2;
+   if(shape==='roundrect'){const rrNode=one(pad,'roundrect_rratio');const ratio=rrNode?num(rrNode):0.25;if(!Number.isFinite(ratio)||ratio<0||ratio>.5)fail('Invalid rounded pad corner ratio');const radius=Math.min(w,h)*ratio;return Math.hypot(Math.max(0,Math.abs(x)-(w/2-radius)),Math.max(0,Math.abs(y)-(h/2-radius)))<=radius;}
+   if(shape==='trapezoid'){const halfW=Math.max(0.01,w/2+(tdx*(y/(h||1)))),halfH=Math.max(0.01,h/2+(tdy*(x/(w||1))));return Math.abs(x)<=halfW&&Math.abs(y)<=halfH;}
+   if(shape==='custom'){
+    if(Math.abs(x)<=w/2&&Math.abs(y)<=h/2)return true;
+    const lp={x,y};
+    for(const pr of customPrims){
+     if(pr.kind==='poly'&&pr.test(lp))return true;
+     if(pr.kind==='rect'&&x>=pr.x0&&x<=pr.x1&&y>=pr.y0&&y<=pr.y1)return true;
+     if(pr.kind==='circle'&&Math.hypot(x-pr.c.x,y-pr.c.y)<=pr.cr)return true;
+     if(pr.kind==='line'&&distance(lp,pr.a,pr.b)<=pr.lw)return true;
+    }
+    return false;
+   }
+   return w>=h?distance({x,y},{x:-(w-h)/2,y:0},{x:(w-h)/2,y:0})<=h/2:distance({x,y},{x:0,y:-(h-w)/2},{x:0,y:(h-w)/2})<=w/2;
+  },[p.x-extent,p.y-extent,p.x+extent,p.y+extent],Math.min(w,h));}
+  if(drill>0&&str(pad,2)==='thru_hole'&&span.length>=2)vias.push({p,drill,span,r:Math.max(Math.min(w,h)/2,Math.max(w,h)/2>drill/2?drill/2+0.05:Math.min(w,h)/2),isPad:true});}}
  }
  // Drill voids from every net matter physically, but only on a selected copper
  // layer and inside its bounds. A remote mounting hole must not exhaust a tiny

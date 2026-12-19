@@ -219,25 +219,41 @@
     const L22 = c0_11 * scaleL;
     const L12 = -c0_m * scaleL; // positive mutual inductance
 
-    // Effective dielectric filling (homogeneous for stripline; inhomogeneous Hammerstad + mask for microstrip)
+    // Effective dielectric filling:
+    // - Stripline: homogeneous dielectric => erEffEven = erEffOdd = er (physically zero modal velocity mismatch => FEXT ~ 0)
+    // - Microstrip: Kirschning & Jansen (1984) validated closed-form even/odd modal permittivities + solder mask loading
     let erEffEven = er, erEffOdd = er;
     if (!isStripline) {
-      const u = (0.5 * (w1Mm + w2Mm)) / h1;
-      const g = s / h1;
-      const erBare = 0.5 * (er + 1) + 0.5 * (er - 1) / Math.sqrt(1 + 12 / Math.max(0.1, u));
-      let erMask = erBare;
+      const u = Math.max(0.05, (0.5 * (w1Mm + w2Mm)) / h1);
+      const g = Math.max(0.01, s / h1);
+      // Hammerstad-Jensen single-line bare effective permittivity
+      const aU = 1 + (1 / 49) * Math.log((Math.pow(u, 4) + Math.pow(u / 52, 2)) / (Math.pow(u, 4) + 0.432))
+        + (1 / 18.7) * Math.log(1 + Math.pow(u / 18.1, 3));
+      const bEr = 0.564 * Math.pow((er - 0.9) / (er + 3), 0.053);
+      const erBare = 0.5 * (er + 1) + 0.5 * (er - 1) * Math.pow(1 + 10 / u, -aU * bEr);
+      // Kirschning & Jansen even-mode permittivity
+      const v = (u * (20 + g * g)) / (10 + g * g) + g * Math.exp(-g);
+      const aE = 1 + (1 / 49) * Math.log((Math.pow(v, 4) + Math.pow(v / 52, 2)) / (Math.pow(v, 4) + 0.432))
+        + (1 / 18.7) * Math.log(1 + Math.pow(v / 18.1, 3));
+      let erEvenBare = 0.5 * (er + 1) + 0.5 * (er - 1) * Math.pow(1 + 10 / Math.max(0.05, v), -aE * bEr);
+      // Kirschning & Jansen odd-mode permittivity
+      const aO = 0.7287 * (erBare - 0.5 * (er + 1)) * (1 - Math.exp(-0.179 * u));
+      const bO = (0.747 * er) / (0.15 + er);
+      const cO = bO - (bO - 0.207) * Math.exp(-0.414 * u);
+      const dO = 0.593 + 0.694 * Math.exp(-0.562 * u);
+      let erOddBare = (0.5 * (er + 1) + aO - erBare) * Math.exp(-cO * Math.pow(g, dO)) + erBare;
+      // Ensure physical ordering: 1 <= erOddBare <= erBare <= erEvenBare <= er
+      erEvenBare = Math.max(erBare, Math.min(er, erEvenBare));
+      erOddBare = Math.max(1, Math.min(erBare, erOddBare));
+      erEffEven = erEvenBare;
+      erEffOdd = erOddBare;
       if (mask && positive(mask.thicknessMm) && mask.er > 1) {
         const maskFill = 1 - Math.exp(-1.55 * mask.thicknessMm / h1);
-        const airShare = er > 1 ? Math.max(0, (er - erBare) / (er - 1)) : 0;
-        erMask = Math.min(er, erBare + (mask.er - 1) * maskFill * airShare);
-      }
-      // Odd-mode fields see slightly more air (or solder mask in the gap) than even-mode fields
-      const split = Math.min(0.14, 0.09 * Math.exp(-0.55 * g));
-      erEffEven = Math.min(er, erMask * (1 + split * 0.45));
-      erEffOdd = Math.max(1, erMask * (1 - split));
-      if (mask && positive(mask.thicknessMm) && mask.er > 1) {
+        const airShareEven = er > 1 ? Math.max(0, (er - erEvenBare) / (er - 1)) : 0;
+        const airShareOdd = er > 1 ? Math.max(0, (er - erOddBare) / (er - 1)) : 0;
         const gapFill = 1 - Math.exp(-1.8 * mask.thicknessMm / Math.max(s, 0.04));
-        erEffOdd = Math.min(er, erEffOdd + 0.16 * (mask.er - 1) * gapFill);
+        erEffEven = Math.min(er, erEvenBare + (mask.er - 1) * maskFill * airShareEven);
+        erEffOdd = Math.min(er, erOddBare + (mask.er - 1) * Math.max(maskFill, 0.55 * gapFill) * airShareOdd);
       }
     }
 
@@ -270,7 +286,11 @@
       zOddOhm: zOdd,
       zDiffOhm: 2 * zOdd,
       erEff,
+      erEffEven,
+      erEffOdd,
       vpMmNs,
+      vpEvenMmNs: C0_MM_NS / Math.sqrt(erEffEven),
+      vpOddMmNs: C0_MM_NS / Math.sqrt(erEffOdd),
       L11NhMm: L11 * 1e6,
       L12NhMm: L12 * 1e6,
       C11PfMm: C11 * 1e9,
@@ -324,6 +344,9 @@
     const tracks = [];
     const vias = [];
     const zones = [];
+    const pads = [];
+    const stackup = ti?.readStackup ? ti.readStackup(ast) : null;
+    const allCopperLayers = (stackup?.layers || []).map(l => l.name);
     for (const node of ast) {
       const t = tag(node);
       if (t === "net") {
@@ -340,6 +363,39 @@
         const layers = (child(node, "layers") || []).slice(1).map(value).filter(l => typeof l === "string" && l.endsWith(".Cu"));
         if (Number.isFinite(x) && Number.isFinite(y) && layers.length >= 1) {
           vias.push({ x, y, drillMm, sizeMm, fromLayer: layers[0], toLayer: layers[layers.length - 1], netId });
+        }
+      } else if (t === "footprint") {
+        const fpAt = child(node, "at");
+        const fx = num(fpAt?.[1], 0), fy = num(fpAt?.[2], 0);
+        const fAng = -(num(fpAt?.[3], 0)) * Math.PI / 180;
+        const cosA = Math.cos(fAng), sinA = Math.sin(fAng);
+        const refProp = node.find(c => (tag(c) === "property" && value(c[1]) === "Reference") || (tag(c) === "fp_text" && value(c[1]) === "reference"));
+        const ref = refProp ? String(value(refProp[2]) || "") : "";
+        for (const pNode of node) {
+          if (tag(pNode) !== "pad") continue;
+          const netNode = child(pNode, "net");
+          if (!netNode) continue;
+          const netId = value(netNode[1]) != null ? String(value(netNode[1])) : "";
+          const netNameInline = value(netNode[2]) != null ? String(value(netNode[2])) : "";
+          const pAt = child(pNode, "at");
+          const lx = num(pAt?.[1], 0), ly = num(pAt?.[2], 0);
+          const x = fx + lx * cosA - ly * sinA;
+          const y = fy + lx * sinA + ly * cosA;
+          const sz = child(pNode, "size");
+          const wMm = Math.max(0.05, num(sz?.[1], 0.5)), hMm = Math.max(0.05, num(sz?.[2], wMm));
+          const shape = String(value(pNode[3]) || "rect");
+          const padType = String(value(pNode[2]) || "smd");
+          const rawLayers = (child(pNode, "layers") || []).slice(1).map(value);
+          const padLayers = rawLayers.includes("*.Cu")
+            ? (allCopperLayers.length ? allCopperLayers.slice() : ["F.Cu", "B.Cu"])
+            : rawLayers.filter(l => typeof l === "string" && l.endsWith(".Cu"));
+          if (!padLayers.length) continue;
+          const drillNode = child(pNode, "drill");
+          const isOvalDrill = drillNode && String(value(drillNode[1])) === "oval";
+          const drillMm = drillNode ? num(drillNode[isOvalDrill ? 2 : 1], 0) : 0;
+          const shapeFactor = shape === "circle" || shape === "oval" ? Math.PI / 4 : shape === "roundrect" ? 0.92 : 1.0;
+          const areaMm2 = Math.max(0.01, wMm * hMm * shapeFactor - (drillMm > 0 ? Math.PI * (drillMm * 0.5) ** 2 : 0));
+          pads.push({ x, y, wMm, hMm, areaMm2, drillMm, shape, padType, layers: padLayers, layer: padLayers[0], netId, netNameInline, ref });
         }
       } else if (t === "segment") {
         const st = child(node, "start"), en = child(node, "end");
@@ -394,8 +450,13 @@
           const len = Math.hypot(x2 - x1, y2 - y1);
           const widthMm = Math.max(0.2, Math.min(spanX, spanY));
           if (len > 1e-4) {
+            let area2 = 0;
+            for (let i = 0, j = xy.length - 2; i < xy.length; j = i, i += 2) {
+              area2 += xy[j] * xy[i + 1] - xy[i] * xy[j + 1];
+            }
+            const areaMm2 = Math.max(0.01, Math.abs(area2) * 0.5);
             tracks.push({ x1, y1, x2, y2, len, ux: (x2 - x1) / len, uy: (y2 - y1) / len, widthMm, layer, netId, uuid, isZone: true });
-            const zone = { points: pts, box: [minX, minY, maxX, maxY], x1, y1, x2, y2, len, ux: (x2 - x1) / len, uy: (y2 - y1) / len, widthMm, layer, netId };
+            const zone = { points: pts, box: [minX, minY, maxX, maxY], x1, y1, x2, y2, len, ux: (x2 - x1) / len, uy: (y2 - y1) / len, widthMm, areaMm2, layer, netId };
             fillCoordinates.set(zone, { xy });
             zones.push(zone);
           }
@@ -405,8 +466,8 @@
     for (const tr of tracks) tr.netName = nets.get(tr.netId) || tr.netId || "";
     for (const v of vias) v.netName = nets.get(v.netId) || v.netId || "";
     for (const z of zones) z.netName = nets.get(z.netId) || z.netId || "";
-    const stackup = ti?.readStackup ? ti.readStackup(ast) : null;
-    const out = { nets, tracks, vias, zones, stackup, ti };
+    for (const p of pads) p.netName = nets.get(p.netId) || p.netNameInline || p.netId || "";
+    const out = { nets, tracks, vias, zones, pads, stackup, ti };
     if (ast && typeof ast === "object") astExtractCache.set(ast, out);
     return out;
   }
@@ -610,7 +671,39 @@
       result.victims = [...byVictim.values()].sort((x,y)=>y.totalMv-x.totalMv);
       a.victimCount=result.victims.length;
       for (const k of ["peakNextMv","peakFextMv","peakNextDb","peakFextDb","peakNextPct","peakFextPct","peakTotalMv"]) a[k]=Math.max(a[k],b[k]);
-      for (const k of ["windowCount","rule3WViolations","rule5HViolations","planeVoidCount","shieldedCount","uncheckedReferenceCount","viaCrosstalkCount"]) a[k]+=b[k];
+      for (const k of ["windowCount","rule2WViolations","rule3WViolations","rule5HViolations","activeSpacingViolations","planeVoidCount","shieldedCount","uncheckedReferenceCount","viaCrosstalkCount"]) a[k]=(a[k]||0)+(b[k]||0);
+      if (result.rlcg && other.rlcg) {
+        const ra = result.rlcg, rb = other.rlcg;
+        const totLen = (ra.totalLenMm || 0) + (rb.totalLenMm || 0);
+        const totRDc = ra.totalRDcOhm + rb.totalRDcOhm;
+        const totRAc = ra.totalRAcOhm + rb.totalRAcOhm;
+        const totL = ra.totalLNh + rb.totalLNh;
+        const totC = ra.totalCPf + rb.totalCPf;
+        const totG = ra.totalGUs + rb.totalGUs;
+        const mergeBk = (x, y) => ({
+          count: x.count + y.count,
+          ...(x.lengthMm != null ? { lengthMm: x.lengthMm + y.lengthMm } : {}),
+          ...(x.areaMm2 != null ? { areaMm2: x.areaMm2 + y.areaMm2 } : {}),
+          rDcOhm: x.rDcOhm + y.rDcOhm, rAcOhm: x.rAcOhm + y.rAcOhm,
+          lNh: x.lNh + y.lNh, cPf: x.cPf + y.cPf, gUs: x.gUs + y.gUs
+        });
+        result.rlcg = {
+          freqGHz: ra.freqGHz, tanD: ra.tanD, totalLenMm: totLen,
+          rDcOhmPerMm: totLen > 0 ? totRDc / totLen : 0,
+          rAcOhmPerMm: totLen > 0 ? totRAc / totLen : 0,
+          lNhPerMm: totLen > 0 ? totL / totLen : 0,
+          cPfPerMm: totLen > 0 ? totC / totLen : 0,
+          gUsPerMm: totLen > 0 ? totG / totLen : 0,
+          totalRDcOhm: totRDc, totalRAcOhm: totRAc, totalLNh: totL, totalCPf: totC, totalGUs: totG,
+          zEffOhm: totC > 1e-6 ? Math.sqrt((totL * 1e-9) / (totC * 1e-12)) : ra.zEffOhm,
+          breakdown: {
+            tracks: mergeBk(ra.breakdown.tracks, rb.breakdown.tracks),
+            zones: mergeBk(ra.breakdown.zones, rb.breakdown.zones),
+            vias: mergeBk(ra.breakdown.vias, rb.breakdown.vias),
+            pads: mergeBk(ra.breakdown.pads, rb.breakdown.pads)
+          }
+        };
+      }
       if (b.worstGapMm!=null) a.worstGapMm=Math.min(a.worstGapMm??Infinity,b.worstGapMm);
       for (const k of ["windows","viaCrosstalk","aggressorVias","aggressorZones","tdrSegments"]) result[k].push(...other[k]);
       Object.assign(result.heightByLayer,other.heightByLayer);
@@ -703,7 +796,7 @@
 
   function analyzeLeg(ast, options) {
     if (!Array.isArray(ast)) throw new Error("A parsed KiCad PCB AST is required for Fast SI.");
-    const { tracks, vias, zones, stackup, ti } = extractTracksAndStackup(ast);
+    const { tracks, vias, zones, pads, stackup, ti } = extractTracksAndStackup(ast);
     const aggressorNet = String(options.net || "").trim();
     if (!aggressorNet) throw new Error("Select a routed net to run Fast SI & Crosstalk analysis.");
 
@@ -716,6 +809,8 @@
     const tanD = positive(options.tanD) ? options.tanD : preset.tanD;
     const assumedCopperMm = positive(options.assumedCopperMm) ? options.assumedCopperMm : 0.035;
     const assumedEr = positive(options.assumedEr) ? options.assumedEr : 4.2;
+    const rawSpacingRule = String(options.spacingRule || "auto").toLowerCase();
+    const spacingRule = ["auto", "2w", "3w", "5h", "all"].includes(rawSpacingRule) ? rawSpacingRule : "auto";
 
     const { aggTracks, windows, radiusMm } = scanCoupledNeighbors(tracks, aggressorNet, stackup, {
       searchRadiusMm: options.searchRadiusMm,
@@ -827,7 +922,20 @@
       }
     }
     let peakNextMv = 0, peakFextMv = 0, worstGapMm = Infinity;
-    let rule3WViolations = 0, rule5HViolations = 0, planeVoidCount = 0, shieldedCount = 0;
+    let rule2WViolations = 0, rule3WViolations = 0, rule5HViolations = 0, activeSpacingViolations = 0;
+    let planeVoidCount = 0, shieldedCount = 0;
+    const freqHz = freqGHz * 1e9;
+    const skinDepthM = Math.sqrt(RHO_CU / (Math.PI * MU0 * Math.max(1e3, freqHz)));
+    const rqM = 0.5e-6; // 0.5 um RMS RTF copper surface roughness
+    const kRough = 1 + (2 / Math.PI) * Math.atan(1.4 * Math.pow(rqM / Math.max(1e-9, skinDepthM), 2));
+
+    const evalSpacingPass = (p2w, p3w, p5h) => {
+      if (spacingRule === "2w") return p2w;
+      if (spacingRule === "3w") return p3w;
+      if (spacingRule === "5h") return p5h;
+      if (spacingRule === "all") return p2w && p3w && p5h;
+      return p2w && p3w; // auto applies both 2W (critical) and 3W (caution)
+    };
 
     for (const w of windows) {
       if(w.victimNet===options.pairNet)continue;
@@ -840,18 +948,28 @@
       const tdPs = (w.overlapMm / em.vpMmNs) * 1000;
       const satFactor = Math.min(1, (2 * tdPs) / riseTimePs);
       const termScale = (2 * loadOhm) / (em.victimZ0Ohm + loadOhm);
+      // Frequency-dependent attenuation factor along coupled window (skin + dielectric) so long lossy runs don't over-predict FEXT
+      const rsWin = (RHO_CU / Math.min(skinDepthM, geom.copperMm * 1e-3)) * kRough;
+      const alphaCondNp = (rsWin / Math.max(1e-6, em.z0Ohm * w.aggWidthMm * 1e-3)) * (w.overlapMm * 1e-3);
+      const alphaDielNp = (Math.PI * freqHz * Math.sqrt(em.erEff || geom.er) / 299792458) * tanD * (w.overlapMm * 1e-3);
+      const fextAtten = Math.exp(-(alphaCondNp + alphaDielNp));
       const nextRatio = Math.min(0.49, em.kb * voidBoost * satFactor * termScale);
-      const fextRatio = Math.min(0.49, Math.abs(em.kf) * voidBoost * (tdPs / riseTimePs) * termScale);
+      const fextRatio = Math.min(0.49, Math.abs(em.kf) * voidBoost * (tdPs / riseTimePs) * termScale * fextAtten);
       const nextMv = swingV * 1000 * nextRatio;
       const fextMv = swingV * 1000 * fextRatio;
       const totalMv = Math.hypot(nextMv, fextMv);
       const nextDb = nextRatio > 1e-6 ? 20 * Math.log10(nextRatio) : -120;
       const fextDb = fextRatio > 1e-6 ? 20 * Math.log10(fextRatio) : -120;
       const hRef = geom.outer ? geom.heightMm : Math.min(geom.upperHeightMm || 0.18, geom.lowerHeightMm || 0.18);
+      // Center-to-center >= 2W <=> edgeGap >= 1W; center-to-center >= 3W <=> edgeGap >= 2W
+      const pass2W = w.broadside ? false : w.edgeGapMm >= w.aggWidthMm;
       const pass3W = w.broadside ? false : w.edgeGapMm >= 2 * w.aggWidthMm;
       const pass5H = w.broadside ? false : w.edgeGapMm >= 5 * hRef;
+      const spacingPass = evalSpacingPass(pass2W, pass3W, pass5H);
+      if (!pass2W) rule2WViolations++;
       if (!pass3W) rule3WViolations++;
       if (!pass5H) rule5HViolations++;
+      if (!spacingPass) activeSpacingViolations++;
       if (w.edgeGapMm < worstGapMm) worstGapMm = w.edgeGapMm;
 
       const entry = {
@@ -871,8 +989,10 @@
         fextPct: fextRatio * 100,
         nextDb,
         fextDb,
+        pass2W,
         pass3W,
         pass5H,
+        spacingPass,
         shielded,
         shieldWidthMm,
         planeVoid,
@@ -894,8 +1014,10 @@
           totalMv: 0,
           nextDb: -120,
           fextDb: -120,
+          pass2W: true,
           pass3W: true,
           pass5H: true,
+          spacingPass: true,
           hotspot: entry.midpoint,
           peakWindow: entry,
           windows: []
@@ -909,8 +1031,10 @@
       vic.totalMv = Math.max(vic.nextMv, vic.fextMv);
       vic.nextDb = vic.nextMv > 1e-3 ? 20 * Math.log10(vic.nextMv / (swingV * 1000)) : -120;
       vic.fextDb = vic.fextMv > 1e-3 ? 20 * Math.log10(vic.fextMv / (swingV * 1000)) : -120;
+      if (!pass2W) vic.pass2W = false;
       if (!pass3W) vic.pass3W = false;
       if (!pass5H) vic.pass5H = false;
+      if (!spacingPass) vic.spacingPass = false;
       if (totalMv > vic.peakWindow.totalMv) { vic.peakWindow = entry; vic.hotspot = entry.midpoint; }
       vic.windows.push(entry);
     }
@@ -965,14 +1089,16 @@
       if (v.fextMv > peakFextMv) peakFextMv = v.fextMv;
     }
 
-    // Aggressor TDR & S-parameter (S21 insertion loss with Hammerstad-Jensen copper roughness, S11 return loss)
+    // Aggressor TDR, S-parameters (S21 insertion loss with Hammerstad-Jensen copper roughness, S11 return loss)
+    // and full mixed-copper RLCG (traces + copper zones/pours + vias + pads)
     const tdrSegments = [];
     let totalLenMm = 0, totalDelayPs = 0, zSum = 0, zMin = Infinity, zMax = -Infinity;
     let totalCondLossDb = 0, totalDielLossDb = 0;
-    const freqHz = freqGHz * 1e9;
-    const skinDepthM = Math.sqrt(RHO_CU / (Math.PI * MU0 * freqHz));
-    const rqM = 0.5e-6; // 0.5 um RMS RTF copper surface roughness
-    const kRough = 1 + (2 / Math.PI) * Math.atan(1.4 * Math.pow(rqM / Math.max(1e-9, skinDepthM), 2));
+    const rlcgTracks = { count: 0, lengthMm: 0, rDcOhm: 0, rAcOhm: 0, lNh: 0, cPf: 0, gUs: 0 };
+    const rlcgZones  = { count: 0, areaMm2: 0, rDcOhm: 0, rAcOhm: 0, lNh: 0, cPf: 0, gUs: 0 };
+    const rlcgVias   = { count: 0, rDcOhm: 0, rAcOhm: 0, lNh: 0, cPf: 0, gUs: 0 };
+    const rlcgPads   = { count: 0, areaMm2: 0, rDcOhm: 0, rAcOhm: 0, lNh: 0, cPf: 0, gUs: 0 };
+    const omega = 2 * Math.PI * freqHz;
     for (const tr of aggTracks) {
       if (tr.isZone && options.pairNet) continue;
       const geom = layerGeometry(stackup, tr.layer, assumedCopperMm, assumedEr);
@@ -996,11 +1122,113 @@
       zSum += z0 * tr.len;
       if (z0 < zMin) zMin = z0;
       if (z0 > zMax) zMax = z0;
+      if (!tr.isZone) {
+        const segRDc = RHO_CU * (tr.len * 1e-3) / Math.max(1e-12, (tr.widthMm * 1e-3) * (geom.copperMm * 1e-3));
+        const segRSk = rs * (tr.len * 1e-3) / Math.max(1e-6, tr.widthMm * 1e-3);
+        const segRAc = Math.hypot(segRDc, segRSk);
+        const segLNh = (em?.L11NhMm || (z0 / vp)) * tr.len;
+        const segCPf = (em?.C11PfMm || (1000 / (z0 * vp))) * tr.len;
+        const segGUs = omega * (segCPf * 1e-12) * tanD * 1e6;
+        rlcgTracks.count++;
+        rlcgTracks.lengthMm += tr.len;
+        rlcgTracks.rDcOhm += segRDc;
+        rlcgTracks.rAcOhm += segRAc;
+        rlcgTracks.lNh += segLNh;
+        rlcgTracks.cPf += segCPf;
+        rlcgTracks.gUs += segGUs;
+      }
       const start=[tr.x1,tr.y1], end=[tr.x2,tr.y2];
       tdrSegments.push({ net:aggressorNet, solved:!tr.isZone && positive(em?.z0Ohm), assumed:assumed(tr.layer),
         missedSamples:options.pairNet?null:referenceMisses({aggressorLayer:tr.layer,aggStart:start,aggEnd:end}),
         start,end,layer:tr.layer,widthMm:tr.widthMm,lengthMm:tr.len,z0Ohm:z0,mismatchOhm:Math.abs(z0-targetZ0) });
     }
+    const aggressorZones = (zones || []).filter(z => z.netName === aggressorNet);
+    for (const z of aggressorZones) {
+      const geom = layerGeometry(stackup, z.layer, assumedCopperMm, assumedEr);
+      const hRefMm = geom.outer ? geom.heightMm : Math.min(geom.upperHeightMm || 0.18, geom.lowerHeightMm || 0.18);
+      const areaMm2 = z.areaMm2 || Math.max(0.05, z.len * z.widthMm);
+      const squares = Math.max(0.15, z.len / Math.max(0.2, z.widthMm));
+      const sheetRDc = RHO_CU / Math.max(1e-9, geom.copperMm * 1e-3);
+      const sheetRSk = (RHO_CU / Math.min(skinDepthM, geom.copperMm * 1e-3)) * kRough;
+      const zRDc = sheetRDc * squares;
+      const zRAc = Math.hypot(zRDc, sheetRSk * squares);
+      const planeMult = geom.outer ? 1.05 : 2.0; // stripline sees upper + lower reference planes
+      const zCPf = EPS0 * geom.er * ((areaMm2 * 1e-6) / Math.max(1e-5, hRefMm * 1e-3)) * planeMult * 1e12;
+      const zLNh = MU0 * (hRefMm * 1e-3) * squares * 1e9;
+      const zGUs = omega * (zCPf * 1e-12) * tanD * 1e6;
+      rlcgZones.count++;
+      rlcgZones.areaMm2 += areaMm2;
+      rlcgZones.rDcOhm += zRDc;
+      rlcgZones.rAcOhm += zRAc;
+      rlcgZones.lNh += zLNh;
+      rlcgZones.cPf += zCPf;
+      rlcgZones.gUs += zGUs;
+    }
+    const viaPlatingMm = 0.025;
+    for (const v of aggressorVias) {
+      const hvMm = boardThickMm;
+      const dMm = Math.max(0.1, v.drillMm || 0.3);
+      const dPadMm = Math.max(dMm + 0.15, v.sizeMm || dMm * 2);
+      const areaM2 = Math.PI * (viaPlatingMm * 1e-3) * ((dMm + viaPlatingMm) * 1e-3);
+      const vRDc = RHO_CU * (hvMm * 1e-3) / Math.max(1e-12, areaM2);
+      const vRSk = (RHO_CU / Math.min(skinDepthM, viaPlatingMm * 1e-3)) * kRough * (hvMm * 1e-3) / Math.max(1e-6, Math.PI * dMm * 1e-3);
+      const vRAc = Math.hypot(vRDc, vRSk);
+      // Goldfarb-Pucel / Bogatin barrel inductance
+      const vLNh = (MU0 * (hvMm * 1e-3) / (2 * Math.PI)) * (Math.log(Math.max(1.5, (4 * hvMm) / dMm)) + 1) * 1e9;
+      // Via-to-plane clearance capacitance (C ~ 1.41 * er * h * D1 / (D2 - D1) in pF/inch)
+      const dAntiMm = dPadMm + 0.4;
+      const vCPf = 1.41 * assumedEr * (hvMm / 25.4) * (dPadMm / Math.max(0.1, dAntiMm - dPadMm));
+      const vGUs = omega * (vCPf * 1e-12) * tanD * 1e6;
+      rlcgVias.count++;
+      rlcgVias.rDcOhm += vRDc;
+      rlcgVias.rAcOhm += vRAc;
+      rlcgVias.lNh += vLNh;
+      rlcgVias.cPf += vCPf;
+      rlcgVias.gUs += vGUs;
+    }
+    const aggressorPads = (pads || []).filter(p => p.netName === aggressorNet);
+    for (const p of aggressorPads) {
+      const geom = layerGeometry(stackup, p.layer || "F.Cu", assumedCopperMm, assumedEr);
+      const hRefMm = geom.outer ? geom.heightMm : Math.min(geom.upperHeightMm || 0.18, geom.lowerHeightMm || 0.18);
+      const pCPf = EPS0 * geom.er * ((p.areaMm2 * 1e-6) / Math.max(1e-5, hRefMm * 1e-3)) * 1.15 * 1e12;
+      const sheetRDc = RHO_CU / Math.max(1e-9, geom.copperMm * 1e-3);
+      const pRDc = sheetRDc * 0.35;
+      const pRAc = Math.hypot(pRDc, (RHO_CU / Math.min(skinDepthM, geom.copperMm * 1e-3)) * kRough * 0.35);
+      const pLNh = p.padType === "thru_hole" && p.drillMm > 0
+        ? (MU0 * (boardThickMm * 1e-3) / (2 * Math.PI)) * (Math.log(Math.max(1.5, (4 * boardThickMm) / p.drillMm)) + 1) * 1e9
+        : Math.max(0.04, Math.min(0.35, 0.2 * Math.max(p.wMm, p.hMm)));
+      const pGUs = omega * (pCPf * 1e-12) * tanD * 1e6;
+      rlcgPads.count++;
+      rlcgPads.areaMm2 += p.areaMm2;
+      rlcgPads.rDcOhm += pRDc;
+      rlcgPads.rAcOhm += pRAc;
+      rlcgPads.lNh += pLNh;
+      rlcgPads.cPf += pCPf;
+      rlcgPads.gUs += pGUs;
+    }
+    const totalRDcOhm = rlcgTracks.rDcOhm + rlcgZones.rDcOhm + rlcgVias.rDcOhm + rlcgPads.rDcOhm;
+    const totalRAcOhm = rlcgTracks.rAcOhm + rlcgZones.rAcOhm + rlcgVias.rAcOhm + rlcgPads.rAcOhm;
+    const totalLNh    = rlcgTracks.lNh    + rlcgZones.lNh    + rlcgVias.lNh    + rlcgPads.lNh;
+    const totalCPf    = rlcgTracks.cPf    + rlcgZones.cPf    + rlcgVias.cPf    + rlcgPads.cPf;
+    const totalGUs    = rlcgTracks.gUs    + rlcgZones.gUs    + rlcgVias.gUs    + rlcgPads.gUs;
+    const effLenMm = Math.max(1e-3, totalLenMm);
+    const rlcg = {
+      freqGHz,
+      tanD,
+      totalLenMm,
+      rDcOhmPerMm: totalRDcOhm / effLenMm,
+      rAcOhmPerMm: totalRAcOhm / effLenMm,
+      lNhPerMm: totalLNh / effLenMm,
+      cPfPerMm: totalCPf / effLenMm,
+      gUsPerMm: totalGUs / effLenMm,
+      totalRDcOhm,
+      totalRAcOhm,
+      totalLNh,
+      totalCPf,
+      totalGUs,
+      zEffOhm: totalCPf > 1e-6 ? Math.sqrt((totalLNh * 1e-9) / (totalCPf * 1e-12)) : targetZ0,
+      breakdown: { tracks: rlcgTracks, zones: rlcgZones, vias: rlcgVias, pads: rlcgPads }
+    };
     const avgZ0Ohm = totalLenMm > 0 ? zSum / totalLenMm : targetZ0;
     const s21Db = -(totalCondLossDb + totalDielLossDb);
     const maxGamma = Math.max(
@@ -1015,10 +1243,9 @@
 
     const hotspots = solvedWindows
       .slice()
-      .sort((a, b) => b.totalMv - a.totalMv)
-      .slice(0, 12);
+      .sort((a, b) => (Number(!b.spacingPass) - Number(!a.spacingPass)) || (b.totalMv - a.totalMv))
+      .slice(0, 16);
 
-    const aggressorZones = (zones || []).filter(z => z.netName === aggressorNet);
     const heightByLayer = {};
     for (const seg of tdrSegments) {
       if (!(seg.layer in heightByLayer)) {
@@ -1030,7 +1257,7 @@
     return {
       net: aggressorNet,
       preset,
-      inputs: { riseTimePs, swingV, freqGHz, targetZ0, loadOhm, tanD, searchRadiusMm: radiusMm, assumedCopperMm, assumedEr },
+      inputs: { riseTimePs, swingV, freqGHz, targetZ0, loadOhm, tanD, searchRadiusMm: radiusMm, assumedCopperMm, assumedEr, spacingRule },
       summary: {
         aggressorLengthMm: totalLenMm,
         aggressorDelayPs: totalDelayPs,
@@ -1049,13 +1276,17 @@
         victimCount: victims.length,
         windowCount: solvedWindows.length,
         worstGapMm: Number.isFinite(worstGapMm) ? worstGapMm : null,
+        spacingRule,
+        rule2WViolations,
         rule3WViolations,
         rule5HViolations,
+        activeSpacingViolations,
         planeVoidCount,
         uncheckedReferenceCount: solvedWindows.filter(w => w.missedSamples == null).length,
         shieldedCount,
         viaCrosstalkCount: viaCrosstalk.length
       },
+      rlcg,
       terminations,
       victims,
       hotspots,
@@ -1064,6 +1295,7 @@
       tdrSegments,
       aggressorVias,
       aggressorZones,
+      aggressorPads,
       heightByLayer
     };
   }
@@ -1104,7 +1336,13 @@
       };
     }
 
-    const srcWindows = mode === "hotspots" ? (siResult.hotspots || []) : (siResult.windows || []);
+    const srcWindows = mode === "hotspots"
+      ? (() => {
+          const seen = new Set(siResult.hotspots || []);
+          for (const w of siResult.windows || []) if (w.spacingPass === false) seen.add(w);
+          return [...seen];
+        })()
+      : (siResult.windows || []);
     const metricOf = w => (mode === "next" ? w.nextMv : mode === "fext" ? w.fextMv : w.totalMv);
     for (const w of srcWindows) maxVal = Math.max(maxVal, metricOf(w));
 
@@ -1114,6 +1352,16 @@
     const siNoiseHalos = [];
     const siMagneticRings = [];
     const siElectricLines = [];
+    const placedRings = [];
+    const minRingSepMm = mode === "field" ? 0.95 : 1.35;
+    const canPlaceRing = (x, y, layer) => {
+      for (let i = 0; i < placedRings.length; i++) {
+        const r = placedRings[i];
+        if (r.layer === layer && Math.hypot(r.x - x, r.y - y) < minRingSepMm) return false;
+      }
+      placedRings.push({ x, y, layer });
+      return true;
+    };
 
     // 1. Noise & crosstalk affected-area gradient envelopes around every aggressor trace
     //    (Paul's coupled-line image-current decay K_b(s,h) ~ 1 / (1 + (s/h)^2)).
@@ -1153,13 +1401,15 @@
         for (let i = 0; i < count; i++) {
           if (siMagneticRings.length >= 90) break;
           const f = (i + 0.5) / count;
+          const rx = seg.start[0] + dx * f, ry = seg.start[1] + dy * f;
+          if (!canPlaceRing(rx, ry, seg.layer)) continue;
           siMagneticRings.push({
             kind: "trace-ring",
-            at: [seg.start[0] + dx * f, seg.start[1] + dy * f],
+            at: [rx, ry],
             tangent: [ux, uy], normal: [nx, ny],
             widthMm: effW, heightMm: hMm, layer: seg.layer,
             currentA: peakCurrentA, hPeakAm, severity: localSeverity,
-            shells: mode === "field" ? [0.45, 0.85, 1.25] : [0.55, 1.0]
+            shells: mode === "field" ? [0.42, 0.82, 1.24] : [0.55, 1.0]
           });
         }
       }
@@ -1228,7 +1478,7 @@
           kind: mode, victimNet: w.victimNet, aggressorNet: w.aggressorNet,
           nextMv: w.nextMv, fextMv: w.fextMv, totalMv: w.totalMv,
           nextDb: w.nextDb, fextDb: w.fextDb, gapMm: w.edgeGapMm, overlapMm: w.overlapMm,
-          pass3W: w.pass3W, pass5H: w.pass5H
+          pass2W: w.pass2W, pass3W: w.pass3W, pass5H: w.pass5H, spacingPass: w.spacingPass
         }
       });
       // Align aggressor & victim endpoints so coupling ribbon is never a twisted bowtie,

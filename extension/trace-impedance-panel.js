@@ -567,6 +567,7 @@
       for (const [val, txt] of [
         ["resistance", "Resistance (Ω / mΩ)"],
         ["drop", "Voltage drop (mV)"],
+        ["bottleneck", "Bottleneck (mΩ/mm · mV/mm)"],
         ["current-density", "Current density (A/mm²)"],
         ["power-loss", "Power loss (mW/mm)"]
       ]) {
@@ -588,7 +589,20 @@
         const minW = path.analytics?.minWidthMm || path.sections?.[0]?.widthMm || 0.2;
         const tMm = path.sections?.[0]?.copperThicknessMm || 0.035;
         const peakJ = inplaceCurrentA / Math.max(1e-6, minW * tMm);
-        kpiStrip.textContent = `Drop: ${format(dropMv, "mV")} · Loss: ${format(lossMw, "mW")} · Peak J: ${format(peakJ, "A/mm²")}`;
+        const peakRmm = (1.724e-5 / Math.max(1e-6, minW * tMm)) * 1000;
+        const peakVmm = peakRmm * inplaceCurrentA;
+        kpiStrip.textContent = fieldMode === "bottleneck"
+          ? `Peak ΔR: ${format(peakRmm, "mΩ/mm")} · Peak ΔV: ${format(peakVmm, "mV/mm")} · Drop: ${format(dropMv, "mV")}`
+          : `Drop: ${format(dropMv, "mV")} · Loss: ${format(lossMw, "mW")} · Peak J: ${format(peakJ, "A/mm²")}`;
+        legend.textContent = fieldMode === "bottleneck"
+          ? "Segmental resistance/drop bottleneck · blue low → red peak local mΩ/mm & mV/mm"
+          : fieldMode === "drop"
+            ? "Cumulative voltage drop · blue 0 mV → red " + format(dropMv, "mV")
+            : fieldMode === "current-density"
+              ? "Local current density · blue low → red " + format(peakJ, "A/mm²")
+              : fieldMode === "power-loss"
+                ? "Local resistive power loss · blue low → red peak mW/mm"
+                : "Cumulative resistance · blue 0 → red " + label + (path.viaCount ? " (all layers & vias)" : " (all layers)");
       };
       const pushInplace = (explicitElevation = false) => {
         updateInplaceKpis();
@@ -1080,7 +1094,10 @@
             const min = Math.min(...values), max = Math.max(...values);
             const low = values.length ? format(min, "Ω") : "—";
             const high = values.length ? format(max, "Ω") : "—";
-            const impedance = pair.differentialOhm !== null ? format(pair.differentialOhm, "Ω")
+            const impedance = pair.differentialOhm !== null
+              ? (values.length > 1 && low !== high
+                ? `${format(pair.differentialOhm, "Ω")} (${low.replace(" Ω", "")}–${high.replace(" Ω", "")})`
+                : format(pair.differentialOhm, "Ω"))
               : low === high ? low : low.replace(" Ω", "") + "–" + high;
             const card = make("section");
             card.className = "trace-impedance-result";
@@ -1098,7 +1115,7 @@
             if (pair.skewMm !== null && pair.lengthBasis === "planar trace length only") {
               notes.push(analysis.primary.net + " · Length skew uses planar trace length.");
             }
-            if (pair.differentialOhm === null && sections.length) {
+            if (sections.length > 1 || (pair.differentialOhm === null && sections.length)) {
               const detail = make("details");
               detail.append(make("summary", "Differential impedance by section"));
               for (const section of sections) {

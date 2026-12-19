@@ -616,6 +616,26 @@
           connect(at(layer,start),at(layer,end),edge,{...edge,forward:false});
         }
       }
+      // Stitch minor floating-point / 45-degree rounding gaps (<= 0.01 mm) between
+      // dangling track endpoints on the same layer so continuous traces stay connected.
+      for (const [key, info] of trackLocations) {
+        if ((graph.get(key)?.length || 0) !== 1) continue;
+        const [x, y] = info.point;
+        const cx = Math.floor(x), cy = Math.floor(y);
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            for (const other of cells.get(cellKey(info.layer, cx + dx, cy + dy)) || []) {
+              if (other === key || other < key) continue;
+              const oInfo = trackLocations.get(other);
+              if (!oInfo) continue;
+              const d = Math.hypot(oInfo.point[0] - x, oInfo.point[1] - y);
+              if (d > 0 && d <= 0.01 && !graph.get(key).some(e => e.to === other)) {
+                connect(key, other, { cost: d });
+              }
+            }
+          }
+        }
+      }
       function zoneFillPolygons(zoneNode) {
         if (child(zoneNode, "keepout")) return [];
         const fills = zoneNode.filter(item => tag(item) === "filled_polygon");
@@ -679,16 +699,18 @@
       const exactViaContacts=new Set(), nearbyViaContacts=new Map();
       let remainingViaChecks=2_000_000;
       for(const [i,node] of objects.entries()) if(tag(node)==="via"){
-        const position=point(node,"at"), declared=(child(node,"layers")||[]).slice(1).map(value);
+        const position=point(node,"at"), rawDeclared=(child(node,"layers")||[]).slice(1).map(value);
         if(!position.every(Number.isFinite))continue;
         const positionKey=vertex("",position);
         if(!viaContacts.has(positionKey))viaContacts.set(positionKey,new Set());
+        const declared=rawDeclared.includes("*.Cu")&&copperOrder.length>=2?[copperOrder[0],copperOrder[copperOrder.length-1]]:rawDeclared;
         for(const layer of declared)if(copperOrder.includes(layer))viaContacts.get(positionKey).add(layer);
-        const [from,to]=declared.map(layer=>copperOrder.indexOf(layer)).sort((a,b)=>a-b);
-        if(declared.length!==2||from<0||from===to)continue;
+        const indices=declared.map(layer=>copperOrder.indexOf(layer)).filter(idx=>idx>=0).sort((a,b)=>a-b);
+        if(indices.length<2||indices[0]===indices[indices.length-1])continue;
+        const from=indices[0],to=indices[indices.length-1];
         const sizeMm=Number(field(node,"size"));
         vias.push({position,positionKey,from,to,drillMm:Number(field(node,"drill")),sizeMm:positive(sizeMm)?sizeMm:null,viaId:savedId(node)||"via-"+i});
-        const radius=Math.min(7,Number(field(node,"size"))/2), [x,y]=position;
+        const radius=Math.min(7,(positive(sizeMm)?sizeMm:0.5)/2+0.01), [x,y]=position;
         const firstCol=Math.floor(x-radius), firstRow=Math.floor(y-radius);
         const columns=Math.floor(x+radius)-firstCol+1, rows=Math.floor(y+radius)-firstRow+1;
         for(let n=from;n<=to;n++){
@@ -697,14 +719,14 @@
           const viaKey=vertex(layer,position);
           if(trackLocations.has(viaKey))exactViaContacts.add(viaKey);
           if(!positive(radius))continue;
-          // A dangling end can terminate inside the saved via land. Keep its
-          // exact track length and admit the contact only on the barrel span.
+          // Connect track endpoints terminating inside the saved via land (including
+          // slightly offset junctions on 45-degree bends or through-routed vias).
           for(let col=0;col<columns;col++)for(let row=0;row<rows;row++){
             const candidates=cells.get(cellKey(layer,firstCol+col,firstRow+row))||[];
             remainingViaChecks-=1+candidates.length;
             if(remainingViaChecks<0)throw new Error("Selected net via contact search exceeds the geometry budget.");
             for(const key of candidates){
-              if(key===viaKey||graph.get(key).length!==1)continue;
+              if(key===viaKey)continue;
               const [trackX,trackY]=trackLocations.get(key).point;
               if(Math.hypot(x-trackX,y-trackY)>radius)continue;
               if(!nearbyViaContacts.has(key))nearbyViaContacts.set(key,viaKey);
@@ -724,22 +746,25 @@
       const zoneContacts = zonePolys.map(() => []);
       const zoneContactLimit = 48;
       const padZoneNodes = new Map();
+      const padCopperLayers = p => (p.layer === "*.Cu" || p.padType === "thru_hole") ? copperOrder : [p.layer];
       if (zonePolys.length) {
         // Connect pads to zones FIRST so terminals are never starved by dense via arrays.
         for (const p of padShapes.get(id) || []) {
           if (remainingZoneVertexOps <= 0) break;
-          const layerZones = zoneIndicesByLayer.get(p.layer);
-          if (!layerZones) continue;
           const { x, y } = p.padCenter;
           if (![x, y].every(Number.isFinite)) continue;
           const pt = [x, y];
-          for (const zi of layerZones) {
-            if (zoneContacts[zi].length >= zoneContactLimit) continue;
-            if (pointInZonePoly(pt, zonePolys[zi])) {
-              const pVert = vertex(p.layer, pt);
-              zoneContacts[zi].push({ key: pVert, at: pt, widthMm: Math.max(p.padWidth || 0.5, p.padHeight || 0.5) });
-              if (!padZoneNodes.has(p)) padZoneNodes.set(p, []);
-              padZoneNodes.get(p).push(pVert);
+          for (const pLayer of padCopperLayers(p)) {
+            const layerZones = zoneIndicesByLayer.get(pLayer);
+            if (!layerZones) continue;
+            for (const zi of layerZones) {
+              if (zoneContacts[zi].length >= zoneContactLimit) continue;
+              if (pointInZonePoly(pt, zonePolys[zi])) {
+                const pVert = vertex(pLayer, pt);
+                zoneContacts[zi].push({ key: pVert, at: pt, widthMm: Math.max(p.padWidth || 0.5, p.padHeight || 0.5) });
+                if (!padZoneNodes.has(p)) padZoneNodes.set(p, []);
+                padZoneNodes.get(p).push({ key: pVert, layer: pLayer });
+              }
             }
           }
         }
@@ -860,23 +885,29 @@
         if(![x,y].every(Number.isFinite))continue;
         const number=String(p.pinNumber), reference=p.reference||"", uuid=p.uuid||null, ownerUuid=p.ownerUuid||null;
         const padId=JSON.stringify([uuid,ownerUuid,reference,number,x,y]), padKey="pad:"+padId;
-        const radius=Math.min(7,Math.hypot(p.padWidth||0,p.padHeight||0)/2+0.000002);
-        const attached=new Set();
-        const center=vertex(p.layer,[x,y]);
-        if(graph.has(center))attached.add(center);
-        for(const zk of padZoneNodes.get(p)||[])attached.add(zk);
-        if(hit&&radius>0){
+        const radius=Math.min(7,Math.hypot(p.padWidth||0,p.padHeight||0)/2+0.015);
+        const attached=new Map();
+        const pLayers=padCopperLayers(p);
+        for(const pLayer of pLayers){
+          const center=vertex(pLayer,[x,y]);
+          if(graph.has(center))attached.set(center,pLayer);
+        }
+        for(const zk of padZoneNodes.get(p)||[])attached.set(zk.key,zk.layer);
+        if(radius>0){
           const shape={...p,width:Number.MIN_VALUE};
-          for(let col=Math.floor(x-radius);col<=Math.floor(x+radius);col++)for(let row=Math.floor(y-radius);row<=Math.floor(y+radius);row++){
-            for(const key of cells.get(cellKey(p.layer,col,row))||[]){
-              const [x,y]=trackLocations.get(key).point;
-              if(hit(shape,{x,y},0.000002))attached.add(key);
+          for(const pLayer of pLayers){
+            if(!trackLayers.has(pLayer))continue;
+            for(let col=Math.floor(x-radius);col<=Math.floor(x+radius);col++)for(let row=Math.floor(y-radius);row<=Math.floor(y+radius);row++){
+              for(const key of cells.get(cellKey(pLayer,col,row))||[]){
+                const [tx,ty]=trackLocations.get(key).point;
+                if((hit&&hit(shape,{x:tx,y:ty},0.015))||Math.hypot(tx-x,ty-y)<=radius)attached.set(key,pLayer);
+              }
             }
           }
         }
         if(!attached.size)continue;
         if(!pads.has(padId))pads.set(padId,{id:padId,uuid,ownerUuid,reference,number,label:reference?reference+"."+number:"Pad "+number,at:[x,y]});
-        for(const key of attached)if(!graph.get(padKey)?.some(edge=>edge.to===key))connect(padKey,key,{cost:1e-12,contactLayer:p.layer});
+        for(const [key,cLayer] of attached)if(!graph.get(padKey)?.some(edge=>edge.to===key))connect(padKey,key,{cost:1e-12,contactLayer:cLayer});
       }
       const bound={graph,pads,latest:null};
       compiled.set(id,bound);return bound;
@@ -1375,8 +1406,9 @@
   }
 
   function routedGap(first,second,width,height) {
-    const longest=segments=>segments.slice().sort((a,b)=>b.length-a.length).slice(0,160);
+    const longest=segments=>segments.slice().sort((a,b)=>b.length-a.length).slice(0,220);
     const candidates=[],longestSecond=longest(second);
+    const maxGap=Math.max(10*width,6*height);
     for(const a of longest(first)){
       const dx=(a.end[0]-a.start[0])/a.length,dy=(a.end[1]-a.start[1])/a.length;
       let best=null;
@@ -1384,8 +1416,9 @@
         const project=([x,y])=>[(x-a.start[0])*dx+(y-a.start[1])*dy,(y-a.start[1])*dx-(x-a.start[0])*dy];
         const [[left,s1],[right,s2]]=[project(b.start),project(b.end)].sort((a,b)=>a[0]-b[0]);
         const length=Math.min(right,a.length)-Math.max(left,0);
-        const gap=Math.abs((s1+s2)/2)-width;
-        if(length<Math.min(a.length,b.length)*0.4||Math.abs(s1-s2)>0.01||!positive(gap)||gap>Math.max(5*width,3*height))continue;
+        const effWidth=(a.widthMm+b.widthMm)*0.5;
+        const gap=Math.abs((s1+s2)/2)-effWidth;
+        if(length<Math.min(a.length,b.length)*0.22||Math.abs(s1-s2)>0.04||!positive(gap)||gap>maxGap)continue;
         if(!best||length>best.length)best={gap,length};
       }
       if(best)candidates.push(best);
@@ -1400,30 +1433,42 @@
 
   function pairSections(first,second,pairGapMm,selected) {
     const a=first.result,b=second.result,sections=[];
-    if(!selected&&(!a.simpleRoute||!b.simpleRoute))return sections;
-    const corresponding=new Map(b.sections.map(row=>[JSON.stringify([row.layer,row.widthMm]),row]));
+    const peerByLayer=new Map();
+    for(const row of b.sections){
+      if(!peerByLayer.has(row.layer))peerByLayer.set(row.layer,[]);
+      peerByLayer.get(row.layer).push(row);
+    }
     for(const row of a.sections){
-      const peer=corresponding.get(JSON.stringify([row.layer,row.widthMm]));
       const geometry=row.geometry;
-      if(!peer||!geometry||!positive(row.impedanceOhm)||!positive(row.widthMm))continue;
-      const local=route=>route.straightSegments.filter(item=>item.layer===row.layer&&item.widthMm===row.widthMm);
-      const left=local(first),right=local(second);
+      if(!geometry||!positive(row.impedanceOhm)||!positive(row.widthMm))continue;
+      const layerPeers=peerByLayer.get(row.layer)||[];
+      const widthTol=Math.max(0.01,row.widthMm*0.12);
+      const peer=layerPeers.find(p=>Math.abs((p.widthMm||0)-row.widthMm)<=1e-6)
+        || layerPeers.slice().sort((x,y)=>Math.abs((x.widthMm||0)-row.widthMm)-Math.abs((y.widthMm||0)-row.widthMm))
+          .find(p=>positive(p.widthMm)&&Math.abs(p.widthMm-row.widthMm)<=widthTol);
+      if(!peer)continue;
+      const effWidth=(row.widthMm+peer.widthMm)*0.5;
+      const local=(route,w)=>route.straightSegments.filter(item=>item.layer===row.layer&&Math.abs((item.widthMm||0)-w)<=widthTol);
+      const left=local(first,row.widthMm),right=local(second,peer.widthMm);
       const exact=left.length===1&&right.length===1?parallelGap(left[0],right[0]):null;
-      const sample=exact===null&&left.length&&right.length?routedGap(left,right,row.widthMm,geometry.heightMm):null;
+      const sample=exact===null&&left.length&&right.length?routedGap(left,right,effWidth,geometry.heightMm):null;
       const gapMm=pairGapMm??exact??sample;
       if(gapMm===null)continue;
       const microstrip=geometry.topology==="microstrip";
-      // TI LVDS Owner's Manual, SNLA187, edge-coupled microstrip (with solder-mask gap coupling when saved).
       const maskGapFactor=microstrip&&geometry.mask&&positive(geometry.mask.thicknessMm)&&geometry.mask.er>1
         ? 1+0.25*((geometry.mask.er-1)/Math.max(1,geometry.er))*(1-Math.exp(-1.55*(geometry.mask.thicknessMm+geometry.copperMm)/Math.max(gapMm,geometry.heightMm*0.25)))
         : 1;
+      const diffResult=differentialPair(effWidth,gapMm,geometry);
       const differentialOhm=microstrip
         ? 2*row.impedanceOhm*(1-Math.min(0.75,0.48*Math.exp(-0.96*gapMm/geometry.heightMm)*maskGapFactor))
-        : idealPair(row.widthMm,gapMm,geometry);
+        : (diffResult?.differentialOhm??null);
       if(!positive(differentialOhm))continue;
-      sections.push({layer:row.layer,widthMm:row.widthMm,gapMm,differentialOhm,
+      const sectionLen=Math.min(row.lengthMm||0,peer.lengthMm||0);
+      sections.push({layer:row.layer,widthMm:effWidth,gapMm,differentialOhm,lengthMm:sectionLen,
+        oddModeOhm:diffResult?.oddModeOhm??null,evenModeOhm:diffResult?.evenModeOhm??null,
+        couplingFactor:diffResult?.couplingFactor??null,
         gapSource:pairGapMm!==null?"supplied":exact!==null?(selected?"selected parallel segments":"parallel routed segments"):"measured parallel sections",
-        model:microstrip?"Edge-coupled microstrip approximation":"Ideal zero-thickness edge-coupled symmetric stripline"});
+        model:microstrip?"Edge-coupled microstrip approximation":"Finite-thickness edge-coupled stripline"});
     }
     return sections;
   }
@@ -1467,21 +1512,39 @@
     let pair = null;
     if (secondary) {
       const simple = primary.simpleRoute && secondary.simpleRoute;
-      const fullLengths=simple&&[primary,secondary].every(path=>!path.viaCount||path.viaLengthMm!==null);
+      const validLengths = primary.invalidTracks === 0 && secondary.invalidTracks === 0;
+      const fullLengths = simple && [primary,secondary].every(path=>!path.viaCount||path.viaLengthMm!==null);
       const skewPs = primary.delayPs === null || secondary.delayPs === null ? null : primary.delayPs - secondary.delayPs;
-      const sections=pairSections(firstRoute,secondRoute,pairGapMm,Boolean(firstIds||secondIds));
-      const uniform=sections.length===1&&primary.sections.length===1&&secondary.sections.length===1?sections[0]:null;
+      const sections = pairSections(firstRoute,secondRoute,pairGapMm,Boolean(firstIds||secondIds));
+      const uniform = sections.length===1&&primary.sections.length===1&&secondary.sections.length===1?sections[0]:null;
+      let effDiffNum = 0, effDiffDen = 0, effGapNum = 0;
+      for (const s of sections) {
+        const w = positive(s.lengthMm) ? s.lengthMm : 1;
+        if (positive(s.differentialOhm)) { effDiffNum += s.differentialOhm * w; effDiffDen += w; }
+        if (positive(s.gapMm)) effGapNum += s.gapMm * w;
+      }
+      const effectiveDifferentialOhm = effDiffDen > 0 ? effDiffNum / effDiffDen : null;
+      const effectiveGapMm = effDiffDen > 0 && effGapNum > 0 ? effGapNum / effDiffDen : pairGapMm;
       const originalEnds=refs(firstPath), otherEnds=refs(secondPath);
       const endpointMatch=originalEnds?.every(Boolean)&&otherEnds?.every(Boolean)?
         originalEnds.slice().sort().join("\0")===otherEnds.slice().sort().join("\0"):null;
+      const skewMm = fullLengths ? primary.lengthMm - secondary.lengthMm
+        : (validLengths && Number.isFinite(primary.traceLengthMm) && Number.isFinite(secondary.traceLengthMm))
+          ? primary.traceLengthMm - secondary.traceLengthMm : null;
+      const meanLengthMm = fullLengths ? (primary.lengthMm + secondary.lengthMm) / 2
+        : (validLengths && Number.isFinite(primary.traceLengthMm) && Number.isFinite(secondary.traceLengthMm))
+          ? (primary.traceLengthMm + secondary.traceLengthMm) / 2 : null;
       pair = {
-        skewMm: simple ? (fullLengths?primary.lengthMm-secondary.lengthMm:primary.traceLengthMm-secondary.traceLengthMm) : null,
-        lengthBasis:fullLengths?"full path":"planar trace length only",
-        skewPs,phaseSkewDeg: phase(skewPs, frequencyHz),
-        differentialOhm:uniform?.differentialOhm??null,gapMm:uniform?.gapMm??pairGapMm,
-        gapSource:uniform?.gapSource??null,model:uniform?.model??null,sections,endpointMatch,
-        meanLengthMm:fullLengths?(primary.lengthMm+secondary.lengthMm)/2:null,
-        meanDelayPs:skewPs===null?null:(primary.delayPs+secondary.delayPs)/2
+        skewMm,
+        lengthBasis: fullLengths ? "full path" : "planar trace length only",
+        skewPs, phaseSkewDeg: phase(skewPs, frequencyHz),
+        differentialOhm: uniform?.differentialOhm ?? effectiveDifferentialOhm,
+        gapMm: uniform?.gapMm ?? effectiveGapMm,
+        gapSource: uniform?.gapSource ?? (sections[0]?.gapSource ?? null),
+        model: uniform?.model ?? (sections[0]?.model ?? null),
+        sections, endpointMatch,
+        meanLengthMm,
+        meanDelayPs: skewPs===null?null:(primary.delayPs+secondary.delayPs)/2
       };
     }
     return {
@@ -1506,7 +1569,7 @@
     const fieldMode=route.fieldMode||(positive(route.dropCurrentA)?'drop':'resistance');
     const dropCurrentA=positive(route.dropCurrentA)?route.dropCurrentA:1;
     const copperMmByLayer=new Map((route.sections||[]).map(s=>[s.layer,positive(s.copperThicknessMm)?s.copperThicknessMm:0.035]));
-    const unit=fieldMode==='drop'?'mV':fieldMode==='current-density'?'A/mm²':fieldMode==='power-loss'?'mW/mm':'Ω';
+    const unit=fieldMode==='drop'?'mV':fieldMode==='current-density'?'A/mm²':fieldMode==='power-loss'?'mW/mm':fieldMode==='bottleneck'?(positive(route.dropCurrentA)?'mV/mm':'mΩ/mm'):'Ω';
     const stepMetric=(step,atStart=false)=>{
       const startOhm=Number.isFinite(step.cumulativeStartOhm)?step.cumulativeStartOhm:Math.max(0,step.cumulativeOhm-step.stepResistanceOhm);
       const ohm=atStart?startOhm:step.cumulativeOhm;
@@ -1519,11 +1582,23 @@
         const [x,y]=step.start,[X,Y]=step.end,len=Math.max(1e-4,Math.hypot(X-x,Y-y));
         return dropCurrentA*dropCurrentA*(step.stepResistanceOhm/len)*1000;
       }
+      if(fieldMode==='bottleneck'){
+        const [x,y]=step.start,[X,Y]=step.end,len=Math.max(1e-4,Math.hypot(X-x,Y-y));
+        const rPerMm=step.stepResistanceOhm/len;
+        return (positive(route.dropCurrentA)?dropCurrentA:1)*rPerMm*1000;
+      }
       return ohm;
     };
     let maxVal=fieldMode==='drop'?route.resistanceOhm*dropCurrentA*1000:fieldMode==='resistance'?route.resistanceOhm:0;
-    if(fieldMode==='current-density'||fieldMode==='power-loss'){
+    if(fieldMode==='current-density'||fieldMode==='power-loss'||fieldMode==='bottleneck'){
       for(const step of steps){if(!step.isZone)maxVal=Math.max(maxVal,stepMetric(step,false));}
+      if(fieldMode==='bottleneck'){
+        for(const via of route.resistanceVias||[]){
+          const viaSpan=Math.max(0.25,via.sizeMm||via.drillMm*2||0.5);
+          const vMetric=(positive(route.dropCurrentA)?dropCurrentA:1)*((via.resistanceOhm||0)/viaSpan)*1000;
+          if(Number.isFinite(vMetric))maxVal=Math.max(maxVal,vMetric);
+        }
+      }
       if(!(maxVal>0))maxVal=1;
     }
     const layers=new Map(),range=[0,maxVal];
@@ -1634,7 +1709,11 @@
       const radius=(via.sizeMm||via.drillMm*2||0.6)/2;
       for(const [layer,ohm] of [[via.fromLayer,via.cumulativeStartOhm],[via.toLayer,via.cumulativeEndOhm]]){
         if(!layer)continue;
-        const val=(fieldMode==='resistance'||fieldMode==='drop')?ohm*viaScale:maxVal*0.5;
+        let val=(fieldMode==='resistance'||fieldMode==='drop')?ohm*viaScale:maxVal*0.5;
+        if(fieldMode==='bottleneck'){
+          const viaSpan=Math.max(0.25,via.sizeMm||via.drillMm*2||0.5);
+          val=(positive(route.dropCurrentA)?dropCurrentA:1)*((via.resistanceOhm||0)/viaSpan)*1000;
+        }
         addDisk(ensureLayer(layer),vx,vy,radius,val,color(val/maxVal),14);
       }
     }
@@ -1829,6 +1908,9 @@
         }else if(fieldMode==='power-loss'){
           const norm=Math.max(0,Math.min(1,Jmag[i]/Math.max(1e-9,jRef)));
           scalar[i]=Math.pow(norm,1.25);
+        }else if(fieldMode==='bottleneck'){
+          const norm=Math.max(0,Math.min(1,Jmag[i]/Math.max(1e-9,jRef)));
+          scalar[i]=Math.pow(norm,0.85);
         }else{
           const vClamped=Math.max(0,Math.min(1,V[i]));
           scalar[i]=fStart+(fEnd-fStart)*vClamped;
@@ -2229,7 +2311,7 @@
     const byName = new Map();
     const ensure = id => {
       let bucket = byId.get(id);
-      if (!bucket) { bucket = { tracks: [], vias: [], zones: [] }; byId.set(id, bucket); }
+      if (!bucket) { bucket = { tracks: [], vias: [], zones: [], pads: [] }; byId.set(id, bucket); }
       return bucket;
     };
     for (const n of nets) { byName.set(n.name, n); byName.set(String(n.id), n); ensure(n.id); }
@@ -2281,6 +2363,77 @@
           const areaMm2 = Math.abs(area2) * 0.5;
           if (areaMm2 > 1e-6) byId.get(netId).zones.push({ layer, points: pts, box: [minX, minY, maxX, maxY], areaMm2 });
         }
+      } else if (k === "footprint") {
+        const fpAt = child(node, "at");
+        const fx = Number(value(fpAt?.[1])) || 0, fy = Number(value(fpAt?.[2])) || 0;
+        const fAng = -(Number(value(fpAt?.[3])) || 0) * Math.PI / 180;
+        const cosA = Math.cos(fAng), sinA = Math.sin(fAng);
+        for (const pNode of node) {
+          if (tag(pNode) !== "pad") continue;
+          const netNode = child(pNode, "net");
+          if (!netNode) continue;
+          const netIdRaw = value(netNode[1]);
+          const netNameRaw = netNode.length > 2 ? value(netNode[2]) : undefined;
+          let targetBucket = byId.get(netIdRaw);
+          if (!targetBucket && netNameRaw !== undefined) {
+            const foundNet = byName.get(String(netNameRaw));
+            if (foundNet) targetBucket = byId.get(foundNet.id);
+          }
+          if (!targetBucket) continue;
+          const pAt = child(pNode, "at");
+          const lx = Number(value(pAt?.[1])) || 0, ly = Number(value(pAt?.[2])) || 0;
+          const px = fx + lx * cosA - ly * sinA;
+          const py = fy + lx * sinA + ly * cosA;
+          if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+          const sz = child(pNode, "size");
+          const wMm = Math.max(0.05, Number(value(sz?.[1])) || 0.5);
+          const hMm = Math.max(0.05, Number(value(sz?.[2])) || wMm);
+          const pAng = -(Number(value(pAt?.[3])) || 0) * Math.PI / 180;
+          const padType = String(value(pNode[2]) || "smd");
+          const shape = String(value(pNode[3]) || "rect");
+          const rawLayers = (child(pNode, "layers") || []).slice(1).map(value);
+          const padLayers = rawLayers.includes("*.Cu")
+            ? (copperOrder.length ? copperOrder.slice() : ["F.Cu", "B.Cu"])
+            : rawLayers.filter(copper);
+          if (!padLayers.length) continue;
+          const drillNode = child(pNode, "drill");
+          const isOvalDrill = drillNode && String(value(drillNode[1])) === "oval";
+          const drillMm = drillNode ? (Number(value(drillNode[isOvalDrill ? 2 : 1])) || 0) : 0;
+          const idxs = padLayers.map(l => copperOrder.indexOf(l)).filter(i => i >= 0).sort((a, b) => a - b);
+          let radiusMm = Math.hypot(wMm, hMm) * 0.5;
+          if (shape === "custom") {
+            const primNode = child(pNode, "primitives");
+            if (Array.isArray(primNode)) {
+              for (let pi = 1; pi < primNode.length; pi++) {
+                const pr = primNode[pi], pk = tag(pr);
+                if (pk === "gr_rect" || pk === "gr_line") {
+                  const sP = child(pr, "start"), eP = child(pr, "end");
+                  for (const q of [sP, eP]) if (q) radiusMm = Math.max(radiusMm, Math.hypot(Number(value(q[1])) || 0, Number(value(q[2])) || 0));
+                } else if (pk === "gr_circle") {
+                  const cP = child(pr, "center"), eP = child(pr, "end");
+                  if (cP && eP) {
+                    const cx = Number(value(cP[1])) || 0, cy = Number(value(cP[2])) || 0;
+                    const ex = Number(value(eP[1])) || 0, ey = Number(value(eP[2])) || 0;
+                    radiusMm = Math.max(radiusMm, Math.hypot(cx, cy) + Math.hypot(ex - cx, ey - cy));
+                  }
+                } else if (pk === "gr_poly") {
+                  const ptsN = child(pr, "pts");
+                  if (Array.isArray(ptsN)) {
+                    for (let qi = 1; qi < ptsN.length; qi++) {
+                      if (tag(ptsN[qi]) === "xy") radiusMm = Math.max(radiusMm, Math.hypot(Number(value(ptsN[qi][1])) || 0, Number(value(ptsN[qi][2])) || 0));
+                    }
+                  }
+                }
+              }
+            }
+          }
+          targetBucket.pads.push({
+            pos: [px, py], wMm, hMm, angleRad: pAng, radiusMm,
+            padType, shape, layers: padLayers, drillMm,
+            from: idxs.length ? idxs[0] : -1,
+            to: idxs.length ? idxs[idxs.length - 1] : -1
+          });
+        }
       }
     }
     const index = { nets, stack, copperOrder, byId, byName };
@@ -2315,7 +2468,8 @@
     };
     let best = null;
     const consider = (cand) => {
-      const layerPenalty = preferredLayer && cand.layer && cand.layer !== preferredLayer ? 0.05 : 0;
+      // Very slight tie-break toward current layer so dragging freely crosses vias & multi-layer copper.
+      const layerPenalty = preferredLayer && cand.layer && cand.layer !== preferredLayer ? 0.005 : 0;
       const score = cand.distMm + layerPenalty;
       if (!best || score < best._score) best = { ...cand, _score: score };
     };
@@ -2328,6 +2482,18 @@
       const d = Math.hypot(pt.x - v.pos[0], pt.y - v.pos[1]);
       const r = Math.max(0.15, v.sizeMm * 0.5);
       consider({ x: v.pos[0], y: v.pos[1], layer, kind: "via", distMm: Math.max(0, d - r) });
+    }
+    for (const pad of bucket.pads || []) {
+      const layer = (preferredLayer && pad.layers.includes(preferredLayer)) ? preferredLayer : pad.layers[0];
+      const dx = pt.x - pad.pos[0], dy = pt.y - pad.pos[1];
+      const c = Math.cos(pad.angleRad || 0), sA = Math.sin(pad.angleRad || 0);
+      const lx = dx * c + dy * sA, ly = -dx * sA + dy * c;
+      const ex = Math.max(0, Math.abs(lx) - pad.wMm * 0.5);
+      const ey = Math.max(0, Math.abs(ly) - pad.hMm * 0.5);
+      const d = Math.hypot(ex, ey);
+      const snappedX = d === 0 ? pt.x : pad.pos[0] + (Math.max(-pad.wMm * 0.5, Math.min(pad.wMm * 0.5, lx)) * c - Math.max(-pad.hMm * 0.5, Math.min(pad.hMm * 0.5, ly)) * sA);
+      const snappedY = d === 0 ? pt.y : pad.pos[1] + (Math.max(-pad.wMm * 0.5, Math.min(pad.wMm * 0.5, lx)) * sA + Math.max(-pad.hMm * 0.5, Math.min(pad.hMm * 0.5, ly)) * c);
+      consider({ x: snappedX, y: snappedY, layer, kind: "pad", distMm: d });
     }
     for (const poly of bucket.zones) {
       if (polyContains(pt.x, pt.y, poly)) {
@@ -2468,14 +2634,88 @@
     const startKey = vKey(s.layer, s.x, s.y), endKey = vKey(e.layer, e.x, e.y);
     coords.set(startKey, { layer: s.layer, at: [s.x, s.y] });
     coords.set(endKey, { layer: e.layer, at: [e.x, e.y] });
-    // Connect zones to all vertices (including start/end handles) inside each filled polygon
+    // Register pads, merged/overlapping pads, pad-to-track contacts, and through-hole pad barrels
+    const netPads = bucket.pads || [];
+    const padNodesByLayer = new Map();
+    for (const pad of netPads) {
+      const effPadW = Math.max(0.25, Math.min(pad.wMm, pad.hMm));
+      for (const layer of pad.layers) {
+        const pk = vKey(layer, pad.pos[0], pad.pos[1]);
+        coords.set(pk, { layer, at: pad.pos });
+        if (!padNodesByLayer.has(layer)) padNodesByLayer.set(layer, []);
+        padNodesByLayer.get(layer).push({ key: pk, pad, effPadW });
+      }
+      if (pad.padType === "thru_hole" && pad.drillMm > 0 && pad.from >= 0 && pad.to > pad.from) {
+        const activeL = [];
+        for (let idxL = pad.from; idxL <= pad.to; idxL++) {
+          const lName = copperOrder[idxL];
+          if (idxL === pad.from || idxL === pad.to || pad.layers.includes(lName)) activeL.push(idxL);
+        }
+        for (let j = 1; j < activeL.length; j++) {
+          const a = activeL[j - 1], b = activeL[j], fl = copperOrder[a], tl = copperOrder[b];
+          const vLen = spanLengthMm(a, b);
+          const area = Math.PI * platingMm * (pad.drillMm + platingMm);
+          const rVia = copperResistivityOhmMm * vLen / Math.max(1e-9, area);
+          const ka = vKey(fl, pad.pos[0], pad.pos[1]), kb = vKey(tl, pad.pos[0], pad.pos[1]);
+          coords.set(ka, { layer: fl, at: pad.pos }); coords.set(kb, { layer: tl, at: pad.pos });
+          addEdge(ka, kb, { kind: "via", fromLayer: fl, toLayer: tl, at: pad.pos, drillMm: pad.drillMm, sizeMm: Math.min(pad.wMm, pad.hMm), lengthMm: vLen, resistanceOhm: rVia, stitchCount: 1, stitchVias: [{ at: pad.pos, drillMm: pad.drillMm, sizeMm: Math.min(pad.wMm, pad.hMm) }] });
+        }
+      }
+    }
+    for (const [layer, pList] of padNodesByLayer) {
+      const tMm = thicknessOf(layer);
+      // Connect overlapping / merged pads on the same layer
+      for (let i = 0; i < pList.length; i++) {
+        const pa = pList[i];
+        for (let j = i + 1; j < pList.length; j++) {
+          const pb = pList[j];
+          const dist = Math.hypot(pb.pad.pos[0] - pa.pad.pos[0], pb.pad.pos[1] - pa.pad.pos[1]);
+          if (dist <= pa.pad.radiusMm + pb.pad.radiusMm + 0.08 && dist > 1e-5) {
+            const w = Math.max(pa.effPadW, pb.effPadW);
+            addEdge(pa.key, pb.key, { kind: "track", layer, widthMm: w, start: pa.pad.pos, end: pb.pad.pos, lengthMm: dist, resistanceOhm: copperResistivityOhmMm * dist / (w * tMm) });
+          }
+        }
+      }
+      // Connect any track/via/endpoint coordinate falling inside or touching a pad
+      for (const [ck, info] of coords) {
+        if (info.layer !== layer) continue;
+        for (const pa of pList) {
+          if (ck === pa.key) continue;
+          const dist = Math.hypot(info.at[0] - pa.pad.pos[0], info.at[1] - pa.pad.pos[1]);
+          if (dist <= pa.pad.radiusMm + 0.08 && dist > 1e-5) {
+            addEdge(pa.key, ck, { kind: "track", layer, widthMm: pa.effPadW, start: pa.pad.pos, end: info.at, lengthMm: dist, resistanceOhm: copperResistivityOhmMm * dist / (pa.effPadW * tMm) });
+          }
+        }
+      }
+    }
+    // Connect zones to all vertices inside (or pads touching) each filled polygon.
+    // Always prioritize startKey & endKey first so dense via arrays never push them past the cap.
     for (const z of zonePolys) {
-      const contacts = [];
+      const priority = [], others = [];
+      const layerPads = padNodesByLayer.get(z.layer) || [];
+      const padRadiusByKey = new Map(layerPads.map(p => [p.key, p.pad.radiusMm]));
       for (const [k, info] of coords) {
         if (info.layer !== z.layer) continue;
-        if (polyContains(info.at[0], info.at[1], z)) contacts.push({ key: k, at: info.at });
+        let touches = polyContains(info.at[0], info.at[1], z);
+        if (!touches) {
+          const tol = padRadiusByKey.has(k) ? (padRadiusByKey.get(k) + 0.05) : 0.08;
+          const [minX, minY, maxX, maxY] = z.box;
+          if (info.at[0] >= minX - tol && info.at[0] <= maxX + tol && info.at[1] >= minY - tol && info.at[1] <= maxY + tol) {
+            for (let i = 0; i < z.points.length && !touches; i++) {
+              const a = z.points[i], b = z.points[(i + 1) % z.points.length];
+              const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1;
+              const t = Math.max(0, Math.min(1, ((info.at[0] - a[0]) * dx + (info.at[1] - a[1]) * dy) / l2));
+              if (Math.hypot(info.at[0] - (a[0] + t * dx), info.at[1] - (a[1] + t * dy)) <= tol) touches = true;
+            }
+          }
+        }
+        if (touches) {
+          if (k === startKey || k === endKey) priority.push({ key: k, at: info.at });
+          else others.push({ key: k, at: info.at });
+        }
       }
-      const cap = Math.min(contacts.length, 64);
+      const contacts = priority.concat(others);
+      const cap = Math.min(contacts.length, 72);
       for (let a = 0; a < cap; a++) {
         for (let b = a + 1; b < cap; b++) {
           const dist = Math.hypot(contacts[b].at[0] - contacts[a].at[0], contacts[b].at[1] - contacts[a].at[1]);
@@ -2486,16 +2726,24 @@
         }
       }
     }
-    // Snap start/end to nearest vertex on same layer if not directly attached
+    // Snap start/end to nearest vertex on same layer (or any layer if isolated) so dragging never stalls
     for (const [ptKey, ptInfo] of [[startKey, s], [endKey, e]]) {
       if (graph.has(ptKey)) continue;
-      let nearest = null, bestD = 0.5;
+      let nearest = null, bestD = 4.0;
       for (const [k, info] of coords) {
         if (k === ptKey || info.layer !== ptInfo.layer || !graph.has(k)) continue;
         const d = Math.hypot(info.at[0] - ptInfo.x, info.at[1] - ptInfo.y);
         if (d < bestD) { bestD = d; nearest = k; }
       }
-      if (nearest) addEdge(ptKey, nearest, { kind: "track", layer: ptInfo.layer, widthMm: 0.25, start: [ptInfo.x, ptInfo.y], end: coords.get(nearest).at, lengthMm: bestD, resistanceOhm: copperResistivityOhmMm * bestD / (0.25 * thicknessOf(ptInfo.layer)) });
+      if (!nearest) {
+        bestD = 4.0;
+        for (const [k, info] of coords) {
+          if (k === ptKey || !graph.has(k)) continue;
+          const d = Math.hypot(info.at[0] - ptInfo.x, info.at[1] - ptInfo.y);
+          if (d < bestD) { bestD = d; nearest = k; }
+        }
+      }
+      if (nearest) addEdge(ptKey, nearest, { kind: "track", layer: ptInfo.layer, widthMm: 0.25, start: [ptInfo.x, ptInfo.y], end: coords.get(nearest).at, lengthMm: Math.max(bestD, 0.01), resistanceOhm: copperResistivityOhmMm * Math.max(bestD, 0.01) / (0.25 * thicknessOf(ptInfo.layer)) });
     }
     // Dijkstra by electrical resistance
     const distMap = new Map([[startKey, 0]]), prevMap = new Map(), visited = new Set();

@@ -99,6 +99,20 @@
     const targetZInput = numInput(preset0.targetZ0, "1", "10", "Target Z0 (Ohm)");
     const loadInput = numInput(preset0.targetZ0, "1", "10", "Load termination (Ohm)");
     const radiusInput = numInput(1.5, "0.1", "0.2", "Neighbor search radius (mm)");
+    const spacingRuleSelect = make("select");
+    spacingRuleSelect.setAttribute("aria-label", "Spacing rule (2W / 3W / 5H)");
+    for (const [val, txt] of [
+      ["auto", "Auto (2W + 3W)"],
+      ["2w", "2W rule (critical)"],
+      ["3w", "3W rule (standard)"],
+      ["5h", "5H rule (dielectric)"],
+      ["all", "2W + 3W + 5H (strict)"]
+    ]) {
+      const opt = make("option", txt);
+      opt.value = val;
+      spacingRuleSelect.append(opt);
+    }
+    spacingRuleSelect.value = "auto";
     const broadsideCheck = make("input");
     broadsideCheck.type = "checkbox"; broadsideCheck.checked = true;
 
@@ -119,7 +133,8 @@
       field("Frequency (GHz)", freqInput),
       field("Target Z₀ (Ω)", targetZInput), diffField, field("Tolerance (±%)",tolerance),
       field("Termination (Ω)", loadInput),
-      field("Search radius (mm)", radiusInput)
+      field("Search radius (mm)", radiusInput),
+      field("Spacing rule", spacingRuleSelect)
     );
     const broadsideRow = make("label", "", "fast-si-check-row");
     broadsideRow.append(broadsideCheck, make("span", "Include broadside adjacent layers"));
@@ -148,7 +163,7 @@
       ["field", "Magnetic H-Rings & E-Field (2D/3D)"],
       ["next", "NEXT (Near-End mV)"],
       ["fext", "FEXT (Far-End mV)"],
-      ["hotspots", "Hotspots & 3W/5H Violations"],
+      ["hotspots", "Hotspots & 2W/3W/5H Violations"],
       ["tdr", "Impedance mismatch (Ω)"]
     ]) {
       const opt = make("option", txt);
@@ -260,6 +275,7 @@
       riseInput.value = String(p.riseTimePs);
       swingInput.value = String(p.swingV);
       freqInput.value = String(p.freqGHz);
+      spacingRuleSelect.value = "auto";
       chosenProtocol=protocol;
       for(const option of mateSelect.options)option.disabled=Boolean(option.value)&&option.value===netName;
       const candidate=mate??findPartner?.(netName)??engine.autoPartner(allNets.map(n=>n.name),netName);
@@ -328,8 +344,36 @@
       addKpi("Avg Z₀ (TDR)", `${fmt(s.avgZ0Ohm, "Ω", 1)} (${s.zMinOhm.toFixed(0)}–${s.zMaxOhm.toFixed(0)})`);
       addKpi("Loss S₂₁ / S₁₁", `${fmt(s.s21Db, "dB", 2)} / ${fmt(s.s11Db, "dB", 1)}`);
       addKpi("Victims / Windows", `${s.victimCount} nets · ${s.windowCount} segs`);
-      addKpi("3W / 5H Spacing", s.windowCount ? `${s.rule3WViolations} × 3W · ${s.rule5HViolations} × 5H` : "No trace pairs",
-        s.rule3WViolations || s.rule5HViolations ? "trace-impedance-outside" : "");
+      const spacingLabel = s.spacingRule === "2w" ? "2W Spacing" : s.spacingRule === "3w" ? "3W Spacing" : s.spacingRule === "5h" ? "5H Spacing" : "2W / 3W / 5H Spacing";
+      const spacingSummary = !s.windowCount
+        ? "No trace pairs"
+        : s.spacingRule === "2w"
+          ? `${s.rule2WViolations || 0} × 2W flags`
+          : s.spacingRule === "3w"
+            ? `${s.rule3WViolations || 0} × 3W flags`
+            : s.spacingRule === "5h"
+              ? `${s.rule5HViolations || 0} × 5H flags`
+              : `${s.rule2WViolations || 0} × 2W · ${s.rule3WViolations || 0} × 3W · ${s.rule5HViolations || 0} × 5H`;
+      addKpi(spacingLabel, spacingSummary,
+        (s.activeSpacingViolations || s.rule2WViolations || s.rule3WViolations) ? "trace-impedance-outside" : (s.windowCount ? "trace-impedance-within" : ""));
+      if (res.rlcg) {
+        const r = res.rlcg;
+        const rDcText = r.totalRDcOhm < 1 ? `${(r.totalRDcOhm * 1000).toFixed(1)} mΩ` : `${r.totalRDcOhm.toFixed(2)} Ω`;
+        const rAcText = r.totalRAcOhm < 1 ? `${(r.totalRAcOhm * 1000).toFixed(1)} mΩ` : `${r.totalRAcOhm.toFixed(2)} Ω`;
+        addKpi("RLCG · R (DC / AC)", `${rDcText} / ${rAcText}`);
+        addKpi("RLCG · L / C", `${fmt(r.totalLNh, "nH", 2)} / ${fmt(r.totalCPf, "pF", 2)}`);
+        addKpi("RLCG · G (@ " + r.freqGHz + " GHz)", `${fmt(r.totalGUs, "µS", 2)} · Z_eff ${fmt(r.zEffOhm, "Ω", 1)}`);
+        const bk = r.breakdown;
+        if (bk) {
+          const parts = [
+            bk.tracks?.count ? `${bk.tracks.count} traces` : null,
+            bk.zones?.count ? `${bk.zones.count} zones` : null,
+            bk.vias?.count ? `${bk.vias.count} vias` : null,
+            bk.pads?.count ? `${bk.pads.count} pads` : null
+          ].filter(Boolean).join(" · ");
+          if (parts) addKpi("RLCG Copper Mix", parts);
+        }
+      }
       if (s.planeVoidCount > 0 || s.viaCrosstalkCount > 0 || s.shieldedCount > 0) {
         const flags = [
           s.planeVoidCount > 0 ? `${s.planeVoidCount} window${s.planeVoidCount === 1 ? "" : "s"} with fill gaps` : null,
@@ -479,8 +523,9 @@
             nameEl,
             make("span", `${fmt(v.totalMv, "mV", 1)} (${v.nextDb > v.fextDb ? fmt(v.nextDb, "dB", 1) : fmt(v.fextDb, "dB", 1)})`, isHot ? "fast-si-score fast-si-hot" : "fast-si-score")
           );
+          const spacingTag = !v.pass2W ? "2W!" : !v.pass3W ? "3W!" : !v.pass5H ? "5H!" : "2W/3W OK";
           const subLine = make("small",
-            (res.pair?v.peakWindow.aggressorNet+" · ":"")+`NEXT ${fmt(v.nextMv, "mV", 1)} · FEXT ${fmt(v.fextMv, "mV", 1)} · gap ${fmt(v.minGapMm, "mm", 3)} · len ${fmt(v.totalOverlapMm, "mm", 1)} · ${v.pass3W ? "3W OK" : "3W!"}`
+            (res.pair?v.peakWindow.aggressorNet+" · ":"")+`NEXT ${fmt(v.nextMv, "mV", 1)} · FEXT ${fmt(v.fextMv, "mV", 1)} · gap ${fmt(v.minGapMm, "mm", 3)} · len ${fmt(v.totalOverlapMm, "mm", 1)} · ${spacingTag}`
           );
           row.append(topLine, subLine);
           row.title = `Click to focus peak coupling hotspot with ${v.net}`;
@@ -516,6 +561,7 @@
         const opts = {
           net: currentNet, pairNet:mateSelect.value, ...evidence(),
           includeBroadside: Boolean(broadsideCheck.checked),
+          spacingRule: spacingRuleSelect.value || "auto",
           ...manualOverrides
         };
         lastResult = engine.analyze(ast, opts);
@@ -540,7 +586,8 @@
         targetZdiff: Number(targetDiff.value),
         tolerancePct: Number(tolerance.value),
         loadOhm: Number(loadInput.value),
-        searchRadiusMm: Number(radiusInput.value)
+        searchRadiusMm: Number(radiusInput.value),
+        spacingRule: spacingRuleSelect.value || "auto"
       };
       run();
     };

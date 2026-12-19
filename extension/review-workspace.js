@@ -75,7 +75,14 @@
     if(Number.isFinite(length))metrics.push((useLongest?'Longest segment ':'Trace length ')+format(length)+' mm');
     return metrics;
   }
-  const differentialNames=entry=>[...new Set([entry?.name,...(Array.isArray(entry?.names)?entry.names:[]),...(Array.isArray(entry?.globalNames)?entry.globalNames:[])].filter(name=>typeof name==='string'&&name.length))];
+  const differentialNames=entry=>[...new Set([
+    entry?.name,
+    ...(Array.isArray(entry?.names)?entry.names:[]),
+    ...(Array.isArray(entry?.globalNames)?entry.globalNames:[]),
+    ...(Array.isArray(entry?.hierarchicalNames)?entry.hierarchicalNames:[]),
+    ...(Array.isArray(entry?.sheetPins)?entry.sheetPins.map(p=>p?.name):[]),
+    ...(Array.isArray(entry?.endpointNames)?entry.endpointNames:[])
+  ].filter(name=>typeof name==='string'&&name.length&&!/^(?:Unnamed network|Net-\(|unconnected-\(|source:)/i.test(name)))];
   function differentialIndex(nets){
     const exact=new Map(),folded=new Map();
     const add=(index,key,net)=>{
@@ -254,6 +261,7 @@
   function protocolNames(net){
     const names=new Set(differentialNames(net));
     for(const name of net.hierarchicalNames||[])names.add(name);
+    for(const pin of net.sheetPins||[])if(pin?.name)names.add(pin.name);
     // Unlabelled schematic wires can have two different endpoint names.
     // Inspect each separately, without splitting real hierarchical paths.
     if(net.endpointNames?.length){
@@ -3228,6 +3236,9 @@
       const instance=placements.find(p=>p.nativePath===nativePath)||placements[0];
       const matches=new Map();
       for(const match of graph.matches)if(!match.net.busLane&&match.net.path===path&&(!instance||match.instanceId===instance.id))matches.set(match.net.id,match.net);
+      if(!matches.size&&(!nativePath||placements.length<=1)){
+        for(const match of graph.matches)if(!match.net.busLane&&match.net.path===path)matches.set(match.net.id,match.net);
+      }
       // The directly picked net is still valid when the connectivity graph reaches its size limit.
       for(const net of netHighlightSources()){
         const seedInstance=netInstances.get(net);
@@ -3257,7 +3268,7 @@
       return nets;
     }
     function highlightedNets(){
-      const path=currentFile(),local=pcb?[...pinnedNets.values()].filter(net=>net.path===path):pinnedNets.size?localSchematicNets():[];
+      const path=currentFile(),local=pcb?[...pinnedNets.values()].filter(net=>net.path===path):(pinnedNets.size||selectedNet?.kind==='schematic')?localSchematicNets():[];
       const result=new Map(local.map(net=>[net.id,net]));
       for(const net of localClassNets()){if(result.size===200)break;result.set(net.id,net);}
       if(selectedNet?.path===path&&result.size<200)result.set(selectedNet.id,selectedNet);
@@ -5101,18 +5112,23 @@
         }
         // Smooth round-capped trace segments across all layers (coalesced to <= ~160 SVG nodes).
         let maxTraceJ=0;
-        if(fieldMode==='current-density'||fieldMode==='power-loss'){
+        if(fieldMode==='current-density'||fieldMode==='power-loss'||fieldMode==='bottleneck'){
+          const bottleneckScale=Number.isFinite(route?.dropCurrentA)&&route.dropCurrentA>0?dropCurrentA:1;
           for(const step of route?.resistanceProfile||[]){
             if(step.isZone)continue;
             const tMm=copperMmByLayer.get(step.layer)||0.035;
+            const segL=Math.max(1e-4,Math.hypot(step.end[0]-step.start[0],step.end[1]-step.start[1]));
             const m=fieldMode==='current-density'
               ?dropCurrentA/Math.max(1e-6,(step.widthMm||0.2)*tMm)
-              :dropCurrentA*dropCurrentA*(step.stepResistanceOhm/Math.max(1e-4,Math.hypot(step.end[0]-step.start[0],step.end[1]-step.start[1])))*1000;
+              :fieldMode==='bottleneck'
+                ?bottleneckScale*(step.stepResistanceOhm/segL)*1000
+                :dropCurrentA*dropCurrentA*(step.stepResistanceOhm/segL)*1000;
             if(m>maxTraceJ)maxTraceJ=m;
           }
           if(!(maxTraceJ>0))maxTraceJ=1;
         }
         const svgRuns=[];
+        const bottleneckScale=Number.isFinite(route?.dropCurrentA)&&route.dropCurrentA>0?dropCurrentA:1;
         for(const step of route?.resistanceProfile||[]){
           if(step.isZone)continue;
           const [x,y]=step.start,[X,Y]=step.end;
@@ -5125,9 +5141,11 @@
           const tMm=copperMmByLayer.get(step.layer)||0.035;
           const metricFrac=fieldMode==='current-density'
             ?(dropCurrentA/Math.max(1e-6,w*tMm))/maxTraceJ
-            :fieldMode==='power-loss'
-              ?(dropCurrentA*dropCurrentA*(step.stepResistanceOhm/len)*1000)/maxTraceJ
-              :((startOhm+endOhm)*0.5)/totalR;
+            :fieldMode==='bottleneck'
+              ?(bottleneckScale*(step.stepResistanceOhm/len)*1000)/maxTraceJ
+              :fieldMode==='power-loss'
+                ?(dropCurrentA*dropCurrentA*(step.stepResistanceOhm/len)*1000)/maxTraceJ
+                :((startOhm+endOhm)*0.5)/totalR;
           const prev=svgRuns.length?svgRuns[svgRuns.length-1]:null;
           if(prev&&prev.layer===step.layer&&Math.abs(prev.w-w)<1e-6&&
              prev.isAggressor===(step.siMeta?.kind==='aggressor')&&
@@ -5339,7 +5357,7 @@
           if(!cam?.screen_to_world||!rect)return;
           const wpt=cam.screen_to_world({x:mv.clientX-rect.left,y:mv.clientY-rect.top});
           if(!wpt||!Number.isFinite(wpt.x)||!Number.isFinite(wpt.y))return;
-          state.pendingPt={x:wpt.x,y:wpt.y,layer:state.layer};
+          state.pendingPt={x:wpt.x,y:wpt.y};
           if(!state.rafId)state.rafId=requestAnimationFrame(()=>flush(false));
         });
       };
@@ -5391,7 +5409,7 @@
     function dragTraceDropHandle(which,rawWorldPt,force=false){
       if(!resistanceView?.route||!traceImpedanceSource?.ast)return;
       const now=performance.now();
-      if(!force&&now-dropDragThrottle<50)return;
+      if(!force&&now-dropDragThrottle<16)return;
       dropDragThrottle=now;
       const ti=root.KiCadTraceImpedance;
       if(!ti?.clampPointToNet||!ti?.routeResistanceBetween)return;

@@ -1720,10 +1720,15 @@ export function mountBoard3D(container, source, options = {}) {
         const [sx,sy]=step.start,[ex,ey]=step.end,len=Math.max(1e-4,Math.hypot(ex-sx,ey-sy));
         return dropA*dropA*(step.stepResistanceOhm/len)*1000;
       }
+      if(fieldMode==='bottleneck'){
+        const [sx,sy]=step.start,[ex,ey]=step.end,len=Math.max(1e-4,Math.hypot(ex-sx,ey-sy));
+        const scale=Number.isFinite(traceRouteMeta.dropCurrentA)&&traceRouteMeta.dropCurrentA>0?dropA:1;
+        return scale*(step.stepResistanceOhm/len)*1000;
+      }
       return ohm;
     };
     let maxMetric=siMode?0:(fieldMode==='drop'?totalR*dropA*1000:fieldMode==='resistance'?totalR:0);
-    if(siMode||fieldMode==='current-density'||fieldMode==='power-loss'){
+    if(siMode||fieldMode==='current-density'||fieldMode==='power-loss'||fieldMode==='bottleneck'){
       for(const step of steps)if(!step.isZone)maxMetric=Math.max(maxMetric,stepMetric(step,false));
       if(!(maxMetric>0))maxMetric=totalR||1;
     }
@@ -1813,7 +1818,7 @@ export function mountBoard3D(container, source, options = {}) {
           for(const zf of zoneFields){
             if(!layerInspection.visible(zf.layer))continue;
             const cols=zf.gridCols|0,rows=zf.gridRows|0,mask=zf.gridMask;
-            const srcField=(fieldMode==='current-density'||fieldMode==='power-loss')?zf.gridScalar:(zf.gridPotential||zf.gridScalar);
+            const srcField=(fieldMode==='current-density'||fieldMode==='power-loss'||fieldMode==='bottleneck')?zf.gridScalar:(zf.gridPotential||zf.gridScalar);
             if(!(cols>=2&&rows>=2&&mask&&srcField&&zf.bounds))continue;
             const {minX,minY,maxX,maxY}=zf.bounds;
             const spanX=maxX-minX,spanY=maxY-minY;
@@ -2055,7 +2060,7 @@ export function mountBoard3D(container, source, options = {}) {
           const ohm=zStart+(zEnd-zStart)*vPot;
           const totalR=zf.totalRouteOhm||traceRouteMeta?.resistanceOhm||1;
           const pct=totalR>0?(ohm/totalR)*100:0;
-          const fElev=(zf.fieldMode==='current-density'||zf.fieldMode==='power-loss')?scVal:vPot;
+          const fElev=(zf.fieldMode==='current-density'||zf.fieldMode==='power-loss'||zf.fieldMode==='bottleneck')?scVal:vPot;
           const topZ=traceElevationEnabled?(hitTopZ!==null?hitTopZ:(baseZ+(0.05+0.95*fElev)*mtnHeight)):baseZ;
           // When fields overlap, sample the copper nearest the pointer ray origin.
           const distance=dropDragRaycaster.ray.origin.distanceToSquared(terrainHitPt||dropDragHit);
@@ -2085,12 +2090,12 @@ export function mountBoard3D(container, source, options = {}) {
         const resLabel=ohm>=1?`${ohm.toFixed(3)} Ω`:`${(ohm*1000).toFixed(2)} mΩ`;
         const dropA=zf.dropCurrentA||(Number.isFinite(traceRouteMeta?.dropCurrentA)&&traceRouteMeta.dropCurrentA>0?traceRouteMeta.dropCurrentA:null);
         const dropRow=dropA?`<div class="snap-row"><span class="snap-muted">Drop @ ${dropA.toPrecision(3)} A</span><span>${(ohm*dropA*1000).toFixed(2)} mV (${pct.toFixed(1)}%)</span></div>`:'';
-        const fieldRow=(zf.fieldMode==='current-density'||zf.fieldMode==='power-loss')
-          ?`<div class="snap-row"><span class="snap-muted">${zf.fieldMode==='power-loss'?'Local loss':'Local density'}</span><span>${(scVal*100).toFixed(0)}% of peak</span></div>`:'';
+        const fieldRow=(zf.fieldMode==='current-density'||zf.fieldMode==='power-loss'||zf.fieldMode==='bottleneck')
+          ?`<div class="snap-row"><span class="snap-muted">${zf.fieldMode==='power-loss'?'Local loss':zf.fieldMode==='bottleneck'?'Local bottleneck':'Local density'}</span><span>${(scVal*100).toFixed(0)}% of peak</span></div>`:'';
         traceSnapHud.innerHTML=`<strong>${snapText(zf.net||traceRouteMeta?.net||'Zone')} · ${snapText(zf.layer)} (Zone)</strong>`+
           `<div class="snap-row"><span class="snap-muted">Resistance</span><span>${resLabel} (${pct.toFixed(1)}%)</span></div>`+
           dropRow+fieldRow;
-        lastProbeHint=`Probe · ${zf.net||traceRouteMeta?.net||'Zone'} · ${zf.layer} (Zone) · ${resLabel} (${pct.toFixed(1)}%)`+(dropA?` · ${(ohm*dropA*1000).toFixed(2)} mV @ ${dropA.toPrecision(3)} A`:'')+((zf.fieldMode==='current-density'||zf.fieldMode==='power-loss')?` · ${(scVal*100).toFixed(0)}% peak`:'');
+        lastProbeHint=`Probe · ${zf.net||traceRouteMeta?.net||'Zone'} · ${zf.layer} (Zone) · ${resLabel} (${pct.toFixed(1)}%)`+(dropA?` · ${(ohm*dropA*1000).toFixed(2)} mV @ ${dropA.toPrecision(3)} A`:'')+((zf.fieldMode==='current-density'||zf.fieldMode==='power-loss'||zf.fieldMode==='bottleneck')?` · ${(scVal*100).toFixed(0)}% peak`:'');
         updateContextHint();
         traceSnapHud.hidden=false;
         snapProjA.set(wx,wy,topZ).project(camera);
@@ -2660,10 +2665,10 @@ export function mountBoard3D(container, source, options = {}) {
       dropDragRaycaster.setFromCamera(dropDragNdc,camera);
       dropDragPlane.constant=-activeDropDrag.planeZ;
       if(dropDragRaycaster.ray.intersectPlane(dropDragPlane,dropDragHit)){
-        // Instant 60/120 FPS handle tracking; rAF-coalesced resistance solve snaps to net copper.
+        // Instant 60/120 FPS handle tracking; rAF-coalesced resistance solve snaps to net copper freely across layers.
         activeDropDrag.node.holder.position.set(dropDragHit.x,dropDragHit.y,activeDropDrag.planeZ);
         invalidate();
-        activeDropDrag.pendingPt={x:dropDragHit.x+centerX,y:-dropDragHit.y+centerY,layer:activeDropDrag.layer};
+        activeDropDrag.pendingPt={x:dropDragHit.x+centerX,y:-dropDragHit.y+centerY};
         if(!activeDropDrag.rafId){
           const dragRef=activeDropDrag;
           dragRef.rafId=requestAnimationFrame(()=>{
