@@ -464,9 +464,15 @@
         if (value && typeof value !== "string") reading.append(value);
         if (bounds) {
           reading.className = "trace-impedance-" + (bounds.inRange ? "within" : "outside");
+          const unit = bounds.unit ?? "Ω";
           const range = make("small", bounds.inRange ? "In range" : "Outside range");
-          range.title = "Design bounds " + bounds.range.join("–") + " Ω";
+          range.title = "Design bounds " + bounds.range.join("–") + " " + unit;
           reading.append(range);
+          if (Array.isArray(bounds.range) && bounds.range.length === 2) {
+            const boundsText = make("small", `(${bounds.range[0]}–${bounds.range[1]} ${unit})`);
+            boundsText.className = "trace-impedance-range";
+            reading.append(boundsText);
+          }
         }
         cell.append(make("dt", label), reading);list.append(cell);
       }

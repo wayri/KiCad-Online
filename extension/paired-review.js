@@ -487,9 +487,36 @@
      if(suffixHits.size===1)qualified=[...suffixHits];
     }
    }
-  }else if(selection.netName?.startsWith('/')){
-   const names=n=>[n.name,...(Array.isArray(n.names)?n.names:[])];
-   qualified=targets.filter(n=>{const prefix=sheetPrefix(n.path,objects);return prefix&&selection.netName.startsWith(prefix)&&names(n).some(name=>prefix+name===selection.netName);});
+  }else if(selection.netName){
+   const names=n=>[n.name,...(Array.isArray(n.names)?n.names:[]),...(Array.isArray(n.globalNames)?n.globalNames:[])].filter(Boolean);
+   if(selection.netName.startsWith('/')){
+    qualified=targets.filter(n=>{const prefix=sheetPrefix(n.path,objects);return prefix&&selection.netName.startsWith(prefix)&&names(n).some(name=>prefix+name===selection.netName);});
+   }
+   if(!qualified.length&&!exact.length){
+    const hasSubsheetPrefix=/^\/[^/]+\//.test(selection.netName);
+    const bare=selection.netName.replace(/^\/+/,'').split('/').pop()||'';
+    const bareNorm=normalizeOverbar(bare).toLowerCase();
+    const fullNorm=normalizeOverbar(selection.netName.replace(/^\/+/,'')).toLowerCase();
+    if(bareNorm){
+     const leafHits=targets.filter(n=>{
+      const isGlobal=Array.isArray(n.globalNames)&&n.globalNames.some(g=>normalizeOverbar(g).toLowerCase()===bareNorm);
+      const prefix=sheetPrefix(n.path,objects);
+      // Never guess across a disagreeing subsheet prefix or a reused sheet unless the net is a true global label.
+      if(hasSubsheetPrefix&&!isGlobal)return false;
+      if(!isGlobal&&(reusedSheet(n.path,objects)||(prefix&&prefix!=='/'&&selection.netName.startsWith('/')&&!selection.netName.startsWith(prefix))))return false;
+      return names(n).some(nm=>{
+       const norm=normalizeOverbar(nm.replace(/^\/+/,'')).toLowerCase();
+       return norm===bareNorm||norm===fullNorm;
+      });
+     });
+     if(leafHits.length===1)qualified=leafHits;
+     else if(leafHits.length>1){
+      const onCurrent=currentPath?leafHits.filter(n=>n.path===currentPath):[];
+      if(onCurrent.length===1)qualified=onCurrent;
+      else if(leafHits.every(n=>Array.isArray(n.globalNames)&&n.globalNames.some(g=>normalizeOverbar(g).toLowerCase()===bareNorm)))qualified=[onCurrent[0]||leafHits[0]];
+     }
+    }
+   }
   }
   // Qualified saved hierarchy wins over same-named local labels elsewhere.
   let matches=board?[...new Set([...qualified,...exact])]:qualified.length?qualified:exact;
@@ -509,7 +536,8 @@
    // on the same sheet before treating another occurrence as a disagreement.
    const mapped=matchTerminalNet(targets,objects,selection.path,selection.terminals,named?.path,nIdx);
    if(!named)return mapped;
-   if(mapped.identityConflict||mapped.net&&mapped.net!==named)return {error:'Saved network name and terminals disagree in the paired drawing.'};
+   if(mapped.net&&mapped.net!==named)return {error:'Saved network name and terminals disagree in the paired drawing.'};
+   if(mapped.identityConflict&&!qualified.length&&!exact.length)return {error:'Saved network name and terminals disagree in the paired drawing.'};
   }
   return named?{net:named}:{error:'No matching saved net in the paired drawing.'};
  }

@@ -168,15 +168,35 @@
     return ['sheet tree','sheet browser','sheet navigator','show sheet tree','open sheet tree','minimap','mini map','sheet map'].includes(key)?[{kind:'command',action:'sheet-tree',label:'Show sheet browser',detail:'Reopen the floating schematic sheet tree',path:''}]:[];
   }
   function searchRecords(index,query,options={}){
-    const result=(options.search||Search).search(index.index,query,{limit:LIMITS.results*4,preferredPath:options.preferredPath}),seen=new Set(),results=[];
+    const preferredPath=options.preferredPath||'';
+    const isPcbPath=p=>/\.(?:kicad_pcb|pcbdoc|brd|alg|mcm)$/i.test(p||'');
+    const isSchPath=p=>/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(p||'');
+    const activeIsPcb=isPcbPath(preferredPath),activeIsSch=isSchPath(preferredPath);
+    const surfaceRank=record=>{
+      if(!preferredPath)return 0;
+      if(record.path===preferredPath)return 0;
+      if(activeIsPcb&&isPcbPath(record.path))return 0;
+      if(activeIsSch&&isSchPath(record.path))return 1;
+      if(isPcbPath(record.path)||isSchPath(record.path))return 2;
+      return 3;
+    };
+    const kindRank=record=>{
+      const k=String(record.objectKind||record.kind||'').toLowerCase();
+      if(k==='footprint'||k==='symbol'||k==='part')return 0;
+      if(k==='net')return 1;
+      if(k==='pin'||k==='pad'||k==='label'||k==='sheet')return 2;
+      return 3;
+    };
+    const result=(options.search||Search).search(index.index,query,{limit:LIMITS.results*4,preferredPath}),seen=new Set(),candidates=[];
     for(const match of result.results){
       const record=match.object.workspaceResult,key=JSON.stringify([record.kind,record.path,record.id||record.uuid||record.reference||record.label]);
       if(seen.has(key))continue;
       seen.add(key);
       const snippets=[...new Set((match.snippets||[]).map(item=>item.text).filter(value=>value!==record.label))];
-      results.push({...record,query,detail:snippets.join(' · ').slice(0,240)||record.detail});
-      if(results.length===(options.limit||LIMITS.results))break;
+      candidates.push({item:{...record,query,detail:snippets.join(' · ').slice(0,240)||record.detail},score:match.score||0,sRank:surfaceRank(record),kRank:kindRank(record)});
     }
+    candidates.sort((a,b)=>(a.sRank-b.sRank)||(a.kRank-b.kRank)||(b.score-a.score));
+    const results=candidates.slice(0,options.limit||LIMITS.results).map(c=>c.item);
     return {...result,results,total:results.length,truncated:result.truncated||seen.size>=LIMITS.results,warnings:index.warnings};
   }
   async function read(request,type,extra){
@@ -425,9 +445,17 @@
         const category=kind.charAt(0).toUpperCase()+kind.slice(1).replaceAll('_',' ');
         button.append(make('strong',item.label),make('small',item.path?category+' · '+item.path:item.detail));
         if(item.path&&matched)button.append(matched);
-        button.addEventListener('click',()=>open(item));row.append(button);
-        if(item.canShow3D){const three=make('button','Show in 3D');three.type='button';three.className='workspace-search-3d';three.addEventListener('click',()=>open({...item,view:'3d'}));row.append(three);}
-        row.result=item;list.append(row);rows.push(row);
+        const in3D=options.activeView?.()==='3d';
+        const primaryItem=in3D&&item.canShow3D?{...item,view:'3d'}:item;
+        button.addEventListener('click',()=>open(primaryItem));row.append(button);
+        if(item.canShow3D){
+          const alt=make('button',in3D?'Show in 2D':'Show in 3D');
+          alt.type='button';alt.className='workspace-search-3d';
+          alt.title=in3D?'Select and navigate in 2D Layout':'Select and navigate in 3D view';
+          alt.addEventListener('click',()=>open({...item,view:in3D?'2d':'3d'}));
+          row.append(alt);
+        }
+        row.result=primaryItem;list.append(row);rows.push(row);
       }
       const selected=results.findIndex(sameResult);
       if(selected>=0)activate(selected);

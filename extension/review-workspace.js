@@ -3802,9 +3802,17 @@
         const primitive=geometry[0],object=(primitive.kind==='sheet-pin'?null:resolveObject(objects,selection.path,{uuid:selection.uuid}))||{id:'geometry:'+selection.uuid,path:selection.path,uuid:selection.uuid,kind:primitive.kind||primitive.type,label:primitive.kind||primitive.type,properties:{Layer:primitive.layer||''},position:primitive.padCenter||primitive.start||primitive.points?.[0]||null};
         selectObject(object,true,false,Boolean(scene),false,true);return true;
       }
-      const same=item=>/\.(?:kicad_pcb|pcbdoc)$/i.test(item.path)===pcb;
+      const same=item=>/\.(?:kicad_pcb|pcbdoc|brd|alg|mcm)$/i.test(item.path)===pcb;
       const part=item=>{const uuid=item.kind==='pin'?item.ownerUuid:item.uuid;const matches=objects.filter(o=>o.path===item.path&&!o.parentId&&o.kind===(pcb?'footprint':'symbol')&&(uuid?o.uuid===uuid:o.reference===item.reference));return matches.length===1?matches[0]:null;};
-      const net=item=>{const matches=netModel.nets.filter(n=>n.path===item.path&&(n.name===item.netName||n.names?.includes(item.netName)));return matches.length===1?matches[0]:null;};
+      const net=item=>{
+        const matches=netModel.nets.filter(n=>n.path===item.path&&(n.name===item.netName||n.names?.includes(item.netName)));
+        if(matches.length===1)return matches[0];
+        if(!matches.length){
+          const byName=netModel.nets.filter(n=>n.name===item.netName||n.names?.includes(item.netName)||(item.qualifiedNetName&&n.name===item.qualifiedNetName));
+          if(byName.length===1)return byName[0];
+        }
+        return null;
+      };
       if(selection.kind==='group'){
         if(!selection.items.length){clearHighlights();return true;}
         const parts=[],nets=[],errors=[];for(const item of selection.items){
@@ -8178,7 +8186,7 @@
       const projectSearch=root.KiCadWorkspaceSearch.mount({document,holder,scope:searchScope,
         project:{loadDrawing:path=>files.some(file=>file.path===path)?files:request('project',{repository,ref,file:path}),
           loadInventory:()=>request('project-inventory',searchScope)},
-        activePath:currentFile,request:(type,extra)=>request(type,extra),open:openWorkspaceSearchResult});
+        activePath:currentFile,activeView:()=>scene?'3d':(pcb?'2d':'schematic'),request:(type,extra)=>request(type,extra),open:openWorkspaceSearchResult});
       resizeCleanups.push(()=>{projectSearch.destroy();holder.remove();});
     }else if(root.KiCadWorkspaceSearch&&(options.bomCompanion||new URLSearchParams(root.location?.search||'').get('headerSearch')==='1')){
       searchBox.hidden=true;const forward=event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&!event.altKey){event.preventDefault();root.parent?.postMessage({type:'kicad-review:focus-project-search'},location.origin);}};document.addEventListener('keydown',forward);resizeCleanups.push(()=>document.removeEventListener('keydown',forward));

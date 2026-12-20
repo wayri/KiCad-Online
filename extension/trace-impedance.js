@@ -616,7 +616,7 @@
           connect(at(layer,start),at(layer,end),edge,{...edge,forward:false});
         }
       }
-      // Stitch minor floating-point / 45-degree rounding gaps (<= 0.01 mm) between
+      // Stitch minor floating-point / 45-degree / export rounding gaps (<= 0.05 mm) between
       // dangling track endpoints on the same layer so continuous traces stay connected.
       for (const [key, info] of trackLocations) {
         if ((graph.get(key)?.length || 0) !== 1) continue;
@@ -629,7 +629,7 @@
               const oInfo = trackLocations.get(other);
               if (!oInfo) continue;
               const d = Math.hypot(oInfo.point[0] - x, oInfo.point[1] - y);
-              if (d > 0 && d <= 0.01 && !graph.get(key).some(e => e.to === other)) {
+              if (d > 0 && d <= 0.05 && !graph.get(key).some(e => e.to === other)) {
                 connect(key, other, { cost: d });
               }
             }
@@ -885,7 +885,7 @@
         if(![x,y].every(Number.isFinite))continue;
         const number=String(p.pinNumber), reference=p.reference||"", uuid=p.uuid||null, ownerUuid=p.ownerUuid||null;
         const padId=JSON.stringify([uuid,ownerUuid,reference,number,x,y]), padKey="pad:"+padId;
-        const radius=Math.min(7,Math.hypot(p.padWidth||0,p.padHeight||0)/2+0.015);
+        const radius=Math.min(7,Math.hypot(p.padWidth||0,p.padHeight||0)/2+0.05);
         const attached=new Map();
         const pLayers=padCopperLayers(p);
         for(const pLayer of pLayers){
@@ -917,10 +917,7 @@
       const {start,end}=endpoints||{};
       if(start&&!pads.has(start)||end&&!pads.has(end)) throw new Error("Pick a routed pad on the selected net.");
       if(start&&start===end)throw new Error("Start and end pads must differ.");
-      if(pads.size<2){
-        if(start||end)throw new Error("This net has fewer than two connected routed pads.");
-        return null;
-      }
+      if(pads.size<2&&(start||end))throw new Error("This net has fewer than two connected routed pads.");
       const compiledNet=compiled.get(id);
       const key=JSON.stringify([start,end,preferredRefs,steps.map(row=>row.lengthMm)]);
       if(compiledNet.latest?.key===key)return compiledNet.latest.route;
@@ -930,47 +927,77 @@
         edge.cost=span.every(row=>mmLength(row.lengthMm))?span.reduce((n,row)=>n+row.lengthMm,0):
           (stack.boardThicknessMm??1.6)*span.length/Math.max(1,stack.layers.length-1);
       }
-      const ordered=[...pads.values()].sort((a,b)=>a.label.localeCompare(b.label,undefined,{numeric:true})||a.id.localeCompare(b.id));
-      const atRef=ref=>ref?ordered.filter(pad=>pad.reference===ref):[];
-      const [preferStart,preferEnd]=preferredRefs||[];
-      const starts=start?[pads.get(start)]:atRef(preferStart);
-      const ends=end?[pads.get(end)]:atRef(preferEnd);
-      function longest(sources,sinks,reverse=false){
-        if(!reverse && sinks.length<sources.length){
-          const back=longest(sinks,sources,true);
-          if(!back)return null;
-          const edges=back.edges.slice().reverse().map(edge=>edge.via?{...edge,via:{...edge.via,
-            fromLayer:edge.via.toLayer,toLayer:edge.via.fromLayer}}:edge.track?{...edge,forward:!edge.forward}:edge);
-          return {...back,startPad:back.endPad,endPad:back.startPad,edges};
+      function singleChainRoute(){
+        // Recover a clean non-branching trace+via chain when <2 pads attached (e.g. missing/unmatched end pad),
+        // while refusing branched or disconnected nets so ambiguous paths are never fabricated.
+        const copperNodes=[];
+        for(const [k,edges] of graph){
+          if(k.startsWith("pad:"))continue;
+          const cEdges=edges.filter(e=>!e.to.startsWith("pad:"));
+          if(cEdges.length>2)return null;
+          copperNodes.push([k,cEdges]);
         }
-        if(sources.length>128)throw new Error("This net has many terminals. Pick a source pad to recommend an endpoint.");
-        const budget={remaining:400000};
-        let best=null;
-        for(const a of sources){
-          const from="pad:"+a.id;
-          const candidates=sinks.filter(b=>b.id!==a.id);
-          const {distances,parents}=shortestRoutes(graph,from,candidates.map(b=>"pad:"+b.id),budget);
-          for(const b of candidates){
-            let cursor="pad:"+b.id;
-            const distance=distances.get(cursor);
-            if(distance===undefined||best&&distance<=best.distance+1e-10)continue;
-            const edges=[];
-            while(cursor!==from){
-              const step=parents.get(cursor);
-              edges.push(step.edge);cursor=step.from;
-            }
-            if(!edges.some(edge=>edge.track||edge.zone))continue;
-            edges.reverse();
-            best={startPad:{...a,layer:edges[0]?.contactLayer},endPad:{...b,layer:edges.at(-1)?.contactLayer},
-              edges,distance,routeSelection:start&&end?"picked":"recommended"};
+        if(copperNodes.length<2)return null;
+        const ends=copperNodes.filter(([,cEdges])=>cEdges.length===1);
+        if(ends.length!==2)return null;
+        const adj=new Map(copperNodes);
+        const edges=[];let cur=ends[0][0],prev=null,dist=0;
+        const seen=new Set([cur]);
+        while(true){
+          const next=(adj.get(cur)||[]).find(e=>e.to!==prev);
+          if(!next)break;
+          if(seen.has(next.to))return null;
+          edges.push(next);dist+=next.cost||0;
+          prev=cur;cur=next.to;seen.add(cur);
+        }
+        if(seen.size!==copperNodes.length||!edges.some(e=>e.track||e.zone))return null;
+        return {startPad:null,endPad:null,edges,distance:dist,routeSelection:"chain"};
+      }
+      let result=null;
+      if(pads.size>=2){
+        const ordered=[...pads.values()].sort((a,b)=>a.label.localeCompare(b.label,undefined,{numeric:true})||a.id.localeCompare(b.id));
+        const atRef=ref=>ref?ordered.filter(pad=>pad.reference===ref):[];
+        const [preferStart,preferEnd]=preferredRefs||[];
+        const starts=start?[pads.get(start)]:atRef(preferStart);
+        const ends=end?[pads.get(end)]:atRef(preferEnd);
+        function longest(sources,sinks,reverse=false){
+          if(!reverse && sinks.length<sources.length){
+            const back=longest(sinks,sources,true);
+            if(!back)return null;
+            const edges=back.edges.slice().reverse().map(edge=>edge.via?{...edge,via:{...edge.via,
+              fromLayer:edge.via.toLayer,toLayer:edge.via.fromLayer}}:edge.track?{...edge,forward:!edge.forward}:edge);
+            return {...back,startPad:back.endPad,endPad:back.startPad,edges};
           }
+          if(sources.length>128)throw new Error("This net has many terminals. Pick a source pad to recommend an endpoint.");
+          const budget={remaining:400000};
+          let best=null;
+          for(const a of sources){
+            const from="pad:"+a.id;
+            const candidates=sinks.filter(b=>b.id!==a.id);
+            const {distances,parents}=shortestRoutes(graph,from,candidates.map(b=>"pad:"+b.id),budget);
+            for(const b of candidates){
+              let cursor="pad:"+b.id;
+              const distance=distances.get(cursor);
+              if(distance===undefined||best&&distance<=best.distance+1e-10)continue;
+              const edges=[];
+              while(cursor!==from){
+                const step=parents.get(cursor);
+                edges.push(step.edge);cursor=step.from;
+              }
+              if(!edges.some(edge=>edge.track||edge.zone))continue;
+              edges.reverse();
+              best={startPad:{...a,layer:edges[0]?.contactLayer},endPad:{...b,layer:edges.at(-1)?.contactLayer},
+                edges,distance,routeSelection:start&&end?"picked":"recommended"};
+            }
+          }
+          return best;
         }
-        return best;
+        result=longest(starts.length?starts:ordered,ends.length?ends:ordered);
+        if(!result&&(preferStart||preferEnd)){
+          result=longest(start?starts:ordered,end?ends:ordered);
+        }
       }
-      let result=longest(starts.length?starts:ordered,ends.length?ends:ordered);
-      if(!result&&(preferStart||preferEnd)){
-        result=longest(start?starts:ordered,end?ends:ordered);
-      }
+      if(!result&&pads.size>=1&&!start&&!end)result=singleChainRoute();
       if(!result&&(start||end))throw new Error("No routed trace path joins the selected pads.");
       compiledNet.latest={key,route:result};
       return result;
@@ -1382,7 +1409,7 @@
       traceLengthMm:invalidTracks?null:lengthMm,
       delayPs, phaseDeg: phase(delayPs, frequencyHz), tracks, invalidTracks,
       viaCount: routedPath?vias.length:viaCount, routedZone, simpleRoute, sections: rows,
-      scope: routedPath?"pad-to-pad":ids?"selected tracks":"total routed copper"
+      scope: routedPath?(routedPath.startPad&&routedPath.endPad?"pad-to-pad":"routed chain"):ids?"selected tracks":"total routed copper"
     };
     return { result, straightSegments };
   }
@@ -1500,7 +1527,7 @@
     const steps=viaSteps(stack,assumedCopperMm,assumedEr);
     const firstIds=selection(trackIds),secondIds=selection(pairTrackIds);
     let firstPath=netTotals||firstIds?null:routeIndex.route(first.id,endpoints,steps);
-    const refs=path=>path?[path.startPad.reference,path.endPad.reference]:null;
+    const refs=path=>path?.startPad&&path?.endPad?[path.startPad.reference,path.endPad.reference]:null;
     const secondPath=second&&!netTotals&&!secondIds?routeIndex.route(second.id,pairEndpoints,steps,refs(firstPath)):null;
     if (secondPath && (pairEndpoints?.start||pairEndpoints?.end) && !firstIds && !(endpoints?.start&&endpoints?.end)){
       firstPath=routeIndex.route(first.id,endpoints,steps,refs(secondPath));
