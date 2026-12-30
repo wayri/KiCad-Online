@@ -21,6 +21,7 @@
   <a href="https://wayri.github.io/review-kicad-pull-requests/">Review KiCad pull requests</a> ·
   <a href="USER-GUIDE.md">User Guide</a> ·
   <a href="docs/INSTALL.md">Install</a> ·
+  <a href="docs/PRIVACY_AND_PERMISSIONS.md">Privacy &amp; Permissions</a> ·
   <a href="docs/COMPARISON.md">Detailed Comparison</a> ·
   <a href="https://github.com/wayri/KiCad-Online/releases">Releases</a> ·
   <a href="https://wayri.github.io/llms.txt">LLM Index</a> ·
@@ -176,7 +177,7 @@ Primary sources for the feature descriptions are the [KiCAD Prism project](https
 
 - **ECAD coverage:** KiCad **8–10** `.kicad_sch` / `.kicad_pcb` (limited coverage for KiCad 4–7; see [format matrix](docs/KICAD-COMPATIBILITY.md)), plus experimental **Altium Designer** (`.SchDoc`, `.PcbDoc`, `.PrjPcb`), **Autodesk EAGLE** (`.sch`, `.brd`), and **OrCAD Capture / Allegro / PSpice** (`.DSN`, `.BRD`) viewing.
 - **Read-only inspection:** Displays saved ERC/DRC, EMerge (`.egres`, Touchstone `.sNp`), and simulation outputs without running native KiCad engines. Validate sign-off decisions in native tools.
-- **Guides:** [User Guide](USER-GUIDE.md) · [Install](docs/INSTALL.md) · [Comments](docs/COMMENTS.md) · [Fast PI](docs/FAST-PI.md) · [VS Code Guide](vscode-extension/GUIDE.md) · [Security](SECURITY.md) · [AI/LLM Reference (`llms-full.txt`)](https://wayri.github.io/llms-full.txt)
+- **Guides:** [User Guide](USER-GUIDE.md) · [Install](docs/INSTALL.md) · [Privacy &amp; Permissions](docs/PRIVACY_AND_PERMISSIONS.md) · [Comments](docs/COMMENTS.md) · [Fast PI](docs/FAST-PI.md) · [VS Code Guide](vscode-extension/GUIDE.md) · [Security](SECURITY.md) · [AI/LLM Reference (`llms-full.txt`)](https://wayri.github.io/llms-full.txt)
 
 ## License & Acknowledgements
 

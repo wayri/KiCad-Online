@@ -79,7 +79,7 @@ A historical snapshot is read-only: it does not check out a branch, replace loca
 
 ## GitHub and GitLab collaboration
 
-1. Open a trusted local checkout with a matching GitHub or GitLab remote, then open the saved drawing in KiView.
+1. Open a trusted local checkout with a matching GitHub or GitLab remote, then open the saved drawing in KiCad Online.
 2. In **Review**, open the account/settings control. GitHub uses VS Code's native sign-in and repository consent, without a manually copied token or device code. For GitLab, enter a token with the required API permissions for the exact host identified by the remote; it stays in VS Code SecretStorage.
 3. Under **View comments**, choose Issue or Discussion, enter the thread number and select **Load thread**. The original message, ordinary comments and reply relationships appear as text. GitLab discussions are grouped conversations within an existing issue.
 4. Select **Reply** to prepare an anchored draft, or create a new issue note. Check its destination, text and optional screenshot, then explicitly choose **Comment** or **Publish**. Saving a draft does not post it. Provider permissions, repository comment policy and screenshot access rules still apply.
@@ -118,7 +118,7 @@ Press **M**, select a start point, and move the pointer for a live distance/angl
 
 Saved board-outline extents are axis-aligned bounds of Edge.Cuts geometry, including detached shapes; they do not validate a closed manufacturable outline. Zone analytics report saved polygon areas, and routing/placement indicators are review candidates rather than native KiCad unrouted counts, DRC or placement validation. File-only schematic net inference has the limitations displayed by the renderer.
 
-Open **Tools → Reports** for KiCad Monkey design/netlist JSON and other saved analysis exports. They open in a dedicated Results tab with searchable data and properties. Workspace, symlink and file-size boundaries still apply.
+Open **Tools → Reports** for saved design/netlist JSON and other analysis exports. They open in a dedicated Results tab with searchable data and properties. Workspace, symlink and file-size boundaries still apply.
 
 ERC/DRC controls display **saved reports**. The extension does not run native KiCad ERC/DRC, refill zones, route tracks, edit circuit connectivity, or certify manufacturing readiness.
 
@@ -140,7 +140,7 @@ Previous workspace-state notes remain intact. Run **KiCad: Import Previous Works
 
 ## VS Code and companion-app capabilities
 
-This listing describes the VS Code host. Trusted native Git checkouts support the remote collaboration and read-only historical snapshots described above. The marker-conflict resolver is separate from historical viewing. Use your normal Git tools to commit and share sidecars; KiView does not automatically commit or push.
+This listing describes the VS Code host. Trusted native Git checkouts support the remote collaboration and read-only historical snapshots described above. The marker-conflict resolver is separate from historical viewing. Use your normal Git tools to commit and share sidecars; KiCad Online does not automatically commit or push.
 
 The browser extension and Android app provide additional standalone engineering tools: the PDF viewer, calculator/circuit catalog, imported BoM/iBOM workspace, saved simulation-results viewer and dedicated Gerber analyzer. Those standalone pages cannot currently open in VS Code. VS Code includes its drawing BoM manager, saved board analytics, inline Gerber/drill review and static HTML preview; interactive iBOM is unavailable here.
 
