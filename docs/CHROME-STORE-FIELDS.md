@@ -1,6 +1,8 @@
-# Chrome Web Store — copy/paste fields (0.12.85)
+# Chrome Web Store — copy/paste fields (0.30.0)
 
 Upload only the extension ZIP as the package, not this folder or a VSIX. The uploaded title/summary come from the manifest. Use [CHROME-STORE-DESCRIPTION.txt](CHROME-STORE-DESCRIPTION.txt) for the Description field; the upload folder also includes it as description.txt. Its headings and bullet lists are plain text, without Markdown syntax.
+
+License: **MPL-2.0** (`https://github.com/wayri/KiCad-Online/blob/main/LICENSE`).
 
 ## Store listing
 
@@ -13,38 +15,45 @@ Upload only the extension ZIP as the package, not this folder or a VSIX. The upl
 - Support URL: https://github.com/wayri/KiCad-Online/issues
 - Mature content: Off.
 - Contact/support contact listed at https://wayri.github.io/#contact.
-- Screenshots: genuine Chrome-extension captures, 1280×800 or 640×400, JPEG or 24-bit PNG without alpha. At least one is required; up to five. Three actual Chrome captures are available in screenshots/ and chrome-store-screenshots.zip.
+- Screenshots: genuine Chrome-extension captures, 1280×800 or 640×400, JPEG or 24-bit PNG without alpha. At least one is required; up to five.
 - Small promo tile: small-promo-440x280.png. Marquee promo tile: marquee-promo-1400x560.png. Both are RGB PNGs without alpha; upload them to their separate promo fields.
 
 ## Privacy
 
 Privacy policy URL: https://wayri.github.io/KiCad-Online/chrome-privacy.html
+Privacy & permissions audit: https://github.com/wayri/KiCad-Online/blob/main/docs/PRIVACY_AND_PERMISSIONS.md
 
 Single purpose:
-Visually inspect and review saved KiCad engineering project files locally and on supported GitHub/GitLab repository pages.
+Visually inspect and review saved KiCad and supported engineering project files locally in the browser and on user-selected GitHub, GitLab, or Google Drive pages.
 
-Permission justifications:
+Permission justifications (`extension/manifest.json`):
+
+host_permissions:
+Empty (`[]`). The extension requests zero blanket host permissions at install time. Instead, it declares `optional_host_permissions: ["https://*/*"]` and prompts via `chrome.permissions.request()` only when you explicitly open a repository or file from a specific HTTPS host (such as `github.com`, `gitlab.com`, a self-managed HTTPS GitLab server, or `drive.google.com`).
 
 storage:
-Save viewer preferences, local review drafts, BoM/variant metadata, approved GitLab server settings and account-flow state.
+Used by `background.js`, `options.js`, `review-workspace.js`, `github-review-api.js`, `gitlab-review-api.js`, `gitlab-hosts.js`, and `managed-policy-options.js` to save local UI preferences (theme, units, layer presets), configured self-managed GitLab host entries, and local review workspace state.
 
-offscreen:
-Host the bundled isolated credential-vault worker during optional authenticated provider sessions.
-
-identity:
-Run optional provider authorization through the browser authentication flow. Local and public-file review do not require an account.
+activeTab:
+Used by the toolbar action (`Alt+Shift+K`) to grant temporary, one-time access to the currently active tab only when you click the extension icon or press the shortcut to open a repository page.
 
 scripting:
-Register bundled content bridges only on explicitly approved self-hosted GitLab origins. Identify the user-selected repository/revision and support authorized signed-in source reads. Ordinary repository pages are not automatically replaced; executable scripts are not downloaded.
+Used by `background.js` and `gitlab-hosts.js` to inject the lightweight page bridge on a user-initiated GitHub or GitLab tab to read repository file links using your existing browser session (supporting private repos and SAML SSO without uploading tokens).
+
+contextMenus:
+Used by `background.js` to add the right-click context menu entry to open a KiCad file or repository link in the viewer.
+
+offscreen:
+Used by `credential-vault.js` to provide an offscreen document context for local WebCrypto operations used by the encrypted credential vault when storing optional Personal Access Tokens.
+
+identity:
+Used by `gitlab-review-api.js` **only** if you choose the optional GitLab OAuth sign-in flow (`chrome.identity.launchWebAuthFlow`). Not used for local files or GitHub browser-session viewing. (Note: `identity` is the only candidate permission if moving optional GitLab OAuth to `optional_permissions` later.)
 
 downloads:
-Optional permission for the explicit Open in KiCad action. Download the selected repository revision ZIP, ask where to save it, track that download by its own ID, and verify the completed path before passing it to the optional desktop helper. It does not scan unrelated download history.
+Optional permission (`optional_permissions`, `native-kicad.js`) requested only if you explicitly enable the local KiCad handoff workflow to save exported packages or hand off downloaded project files. Ordinary viewing works without it.
 
 nativeMessaging:
-Optional permission for Open in KiCad after the user grants it and separately installs the dev.pocketkivi.kicad desktop helper. Check helper availability and open the user-selected completed project ZIP in local KiCad. OAuth credentials are not sent to the helper; ordinary viewing works without it.
-
-hostPermissions:
-github.com and gitlab.com identify the repository selected by the user and support authorized source reads. api.github.com retrieves repository metadata/files and performs explicitly requested provider operations. raw.githubusercontent.com retrieves selected raw files/models; uploads.github.com supports selected attachment operations. Optional HTTPS origins support self-hosted GitLab servers only after user approval.
+Optional permission (`optional_permissions`, `native-kicad.js`) requested only if you explicitly enable the local KiCad handoff workflow to communicate with a separately user-installed local native-messaging helper (`dev.pocketkivi.kicad`). OAuth credentials are not sent to the helper; ordinary viewing works without it.
 
 Remote code:
 Yes, I am using remote code. The optional project HTML preview displays user-selected local or repository HTML that may contain inline JavaScript. It runs inside a manifest-declared sandbox and nested sandboxed iframe, without extension API access or same-origin privileges. The preview CSP blocks network connections and external script sources. Viewer logic, libraries and Wasm decoders are bundled; project scripts do not execute in privileged extension contexts. Keep this disclosure aligned with the actual packaged sandbox behaviour rather than declaring all HTML previews static.

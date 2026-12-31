@@ -37,7 +37,9 @@ Clear the extension's browser/site storage or uninstall it to remove browser-man
 
 ## Permissions
 
-Storage supports local settings and drafts; offscreen supports the Chromium credential-vault worker; identity supports optional browser authorization; scripting supports content-script registration for approved self-hosted GitLab origins. Fixed GitHub/GitLab hosts support inline review and selected API/raw/model/attachment operations. Optional HTTPS host access is requested for user-approved self-hosted GitLab servers, not granted automatically to every website.
+The extension declares `"host_permissions": []` (zero blanket host permissions at install time) and `"optional_host_permissions": ["https://*/*"]`, prompting at runtime via `chrome.permissions.request()` only when you explicitly open a repository or file from a specific HTTPS host (such as `github.com`, `gitlab.com`, a self-managed HTTPS GitLab server, or `drive.google.com`).
+
+Required permissions: `storage` saves local UI preferences, approved GitLab host entries, and local review workspace state; `activeTab` provides temporary one-time access to the active tab when you click the toolbar action (`Alt+Shift+K`); `scripting` injects the lightweight page bridge on a user-initiated GitHub or GitLab tab to read repository file links using your existing browser session; `contextMenus` adds the right-click viewer entry; `offscreen` hosts the local WebCrypto credential vault when storing optional Personal Access Tokens; and `identity` is used **only** if you choose the optional GitLab OAuth sign-in flow (`chrome.identity.launchWebAuthFlow`). For the full per-file audit and MPL-2.0 source links, see [Privacy & Permissions](https://github.com/wayri/KiCad-Online/blob/main/docs/PRIVACY_AND_PERMISSIONS.md).
 
 ## Project history and documentation drafts
 

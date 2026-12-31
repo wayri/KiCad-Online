@@ -42,7 +42,9 @@ ASSETS += ('power-tree.js','altium-importer.js')
 HOST_FILES = ('git-history-tree.js', 'remote-collaboration.js', 'conflict-host.js', 'package.json', 'extension.js', 'webview-bridge.js', 'README.md', 'GUIDE.md', 'icon.png', 'LICENSE.txt')
 README_IMAGES = ('images/schematic-review.jpg', 'images/pcb-inspection.jpg',
                  'images/assembly-bom.jpg', 'images/visual-merge-conflict.jpg',
-                 'images/open-viewer-command.jpg', 'images/copper-net-names.jpg')
+                 'images/open-viewer-command.jpg', 'images/copper-net-names.jpg',
+                 'images/comments-review-dark.jpg', 'images/comments-review-light.jpg',
+                 'images/board-3d.jpg')
 HOST_FILES += README_IMAGES + ('revision-export.js',)
 
 

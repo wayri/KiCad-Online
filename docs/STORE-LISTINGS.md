@@ -10,6 +10,8 @@ Support: https://github.com/wayri/KiCad-Online/issues or https://wayri.github.io
 
 Use [the complete browser description](CHROME-STORE-DESCRIPTION.txt),
 [Chrome fields](CHROME-STORE-FIELDS.md), [Firefox guide](FIREFOX.md),
+[Privacy &amp; Permissions](PRIVACY_AND_PERMISSIONS.md),
+[store disclosures (0.30.0)](store-submissions/store-disclosures-0.30.0.md),
 [VS Code README](../vscode-extension/README.md) and [Android listing](play-store/LISTING.md).
 
 ## Stable installation identities

@@ -2,7 +2,7 @@
 
 Use KiCad Online to view saved schematics, PCB layouts and supported 3D models in Firefox. Start with the [Mozilla Add-ons listing](https://addons.mozilla.org/en-US/firefox/addon/pocket-kiview-kicad-review/) for the signed store version.
 
-[Installation options](INSTALL.md) · [User guide](../USER-GUIDE.md) · [Release status](RELEASE-STATUS.md)
+[Installation options](INSTALL.md) · [User guide](../USER-GUIDE.md) · [Privacy &amp; Permissions](PRIVACY_AND_PERMISSIONS.md) · [Release status](RELEASE-STATUS.md)
 
 ## Install from Mozilla Add-ons
 

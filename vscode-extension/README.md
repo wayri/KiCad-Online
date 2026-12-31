@@ -50,19 +50,20 @@ Compare **Current** and **Incoming** drawing states side-by-side with property d
 
 ## Review Comments, `Highlight change` Deltas & 3D
 
-Inspect 3D board assemblies (STEP/VRML) and pinned review threads across Dark and Light neutral-graphite / mineral-sage themes, including 1-click **Highlight change** before/after footprint and copper deltas.
+Inspect 3D board assemblies (STEP/VRML) and pinned review threads across Dark and Light themes, including 1-click **Highlight change** actions on resolved comments.
 
-![Scoped Highlight change comment delta in neutral-graphite dark theme](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.20.8/comments-delta-dark.jpg)
+![Pinned review comments on Encoder PCB in VS Code dark theme](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/comments-review-dark.jpg)
 
-![Scoped Highlight change comment delta in mineral-sage light theme](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.20.8/comments-delta-light.jpg)
+![Pinned review comments on Encoder PCB in VS Code light theme](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/comments-review-light.jpg)
 
-![Interactive 3D board inspection](https://raw.githubusercontent.com/wayri/KiCad-Online/main/docs/images/0.12.85/04-3d.jpg)
+![Interactive 3D board inspection in VS Code](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/board-3d.jpg)
 
 ## What's New in 0.30.0
 
 - **Private & Organization Repository Commenting:** Publish, list and read GitHub/GitLab review conversations on private and organization-managed repositories (SAML SSO, org OAuth restrictions, fine-grained PATs, self-managed GitLab), including a zero-token GitLab Browser Session transport.
 - **Polished Docked Commenting:** Right-dock comments with an inline destination/severity bar, conversation search, one-click **Publish** (`Ctrl+Enter`), **Save local** and **Web ↗** fallback, and `+ Comment` entry points.
 - **Redesigned Top Bar, Icons & Minimap:** Project name and view selectors in the top bar, fixed toolbar slots, redesigned icons, decluttered Setup menu, and a block-diagram minimap with inline multi-instance expansion, hierarchy folding, floating/maximise/fit controls and Layout/3D bulk selection.
+- **MPL-2.0 Licensing & Privacy Audit:** Relicensed under **MPL-2.0**, added the source-verified [Privacy & Permissions](https://github.com/wayri/KiCad-Online/blob/main/docs/PRIVACY_AND_PERMISSIONS.md) disclosure, cleaned legacy naming in `GUIDE.md`, and refreshed VS Code captures.
 
 ## Compatibility, Limits & Companion Editions
 
