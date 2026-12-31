@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
+  "default_locale": "en",
   "name": "KiCad Online",
-  "version": "0.68.59",
-  "description": "Browser-only KiCad schematic and PCB review on GitHub, GitLab.com and configured GitLab servers, with issue comments.",
+  "version": "0.68.60",
+  "description": "__MSG_extDescription__",
   "host_permissions": [],
   "background": {
     "service_worker": "background.js"
@@ -45,13 +46,12 @@
       "suggested_key": {
         "default": "Alt+Shift+K"
       },
-      "description": "Open a KiCad project in a standalone viewer"
+      "description": "__MSG_openStandaloneCommand__"
     }
   },
   "permissions": [
     "storage",
     "offscreen",
-    "identity",
     "scripting",
     "activeTab",
     "contextMenus"
@@ -67,6 +67,7 @@
   },
   "optional_permissions": [
     "downloads",
+    "identity",
     "nativeMessaging"
   ],
   "optional_host_permissions": [

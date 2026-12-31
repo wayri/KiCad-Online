@@ -365,6 +365,7 @@ window.addEventListener('message',e=>{if(e.origin!==location.origin)return;const
     primary?.postMessage({type:'kicad-review:command',command:'workspace-view',mode:pm},location.origin);
    }
    updateHeaderState(m.file);
+   if(m.phase==='ready')globalThis.KiCadUITour?.autoStart?.({document});
   }
   if(m.phase==='ready'&&lastSelection&&KiCadPairedReview.validSelection(lastSelection.selection)){
    const targetBoard=isPcbPath(m.file||''),sourceBoard=isPcbPath(lastSelection.selection.path||'');
@@ -378,6 +379,13 @@ window.addEventListener('message',e=>{if(e.origin!==location.origin)return;const
  if(parallel&&m?.type==='kicad-review:comments-changed')(e.source===primary?secondary:primary).postMessage({type:'kicad-review:command',command:'refresh-comments'},location.origin);
 });
 const handoffToken=new URLSearchParams(location.search).get('handoff');
+if(typeof document.querySelector==='function'&&globalThis.KiCadReviewWorkspace?.mountNavigationHelp){
+ const actionsCluster=document.querySelector('.host-actions-cluster');
+ if(actionsCluster){
+  const helpContent=document.createElement('details');helpContent.id='shortcutHelp';
+  globalThis.KiCadReviewWorkspace.mountNavigationHelp(document,actionsCluster,helpContent,[['About KiCad Online',()=>globalThis.KiCadProductInfo?.showAbout?.()]]);
+ }
+}
 if($('openCloudUrl'))$('openCloudUrl').onclick=async()=>{
  const raw=prompt('Paste a public Google Drive, Dropbox, GitHub raw/blob, or HTTPS file/ZIP URL (KiCad, Altium, OrCAD/Allegro, PSpice):');
  if(!raw||!raw.trim())return;

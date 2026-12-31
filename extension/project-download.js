@@ -213,7 +213,7 @@
         if(bridge?.exportText){
           if(new TextEncoder().encode(text).length>4*1024*1024)throw Error('BoM exceeds the mobile 4 MiB limit.');
           bridge.exportText(name,text,'text/csv');
-        }else save(new Blob([text],{type:'text/csv;charset=utf-8'}),name);
+        }else save(new Blob([text.startsWith('\uFEFF')?text:'\uFEFF'+text],{type:'text/csv;charset=utf-8'}),name);
         dialog.close();
       }catch(error){status.textContent=error.message;}
     });

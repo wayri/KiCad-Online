@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "KiCad Online"
+  },
+  "extDescription": {
+    "message": "KiCad-Schaltpläne, PCB-Layouts, 3D-Modelle und Stücklisten direkt im Browser prüfen – lokal, auf GitHub und GitLab."
+  },
+  "openStandaloneCommand": {
+    "message": "KiCad-Projekt im eigenständigen Viewer öffnen"
+  }
+}

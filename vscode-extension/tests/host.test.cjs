@@ -275,10 +275,18 @@ test("webview HTML confines resources and points relative SPIKE loads at package
   h.entries.set("file:///extension/media/revision-viewer.html",{bytes:new TextEncoder().encode(template)});
   const webview={cspSource:"https://resources.example",asWebviewUri:(uri)=>({toString:()=>`https://resources.example${uri.path}`})};
   const html=await h.api._test.htmlFor(webview,h.context,s);
-  assert.match(html,/default-src &#39;none&#39;/);assert.match(html,/connect-src https:\/\/resources.example\/extension\/media\/load-worker-vscode.js https:\/\/resources.example\/extension\/media\/fast-pi-worker-vscode.js https:\/\/resources.example\/extension\/media\/step-worker-vscode.js https:\/\/resources.example\/extension\/media\/vendor\/occt\/occt-import-js.wasm;/);assert.match(html,/worker-src blob:/);assert.match(html,/wasm-unsafe-eval/);assert.doesNotMatch(html,/connect-src [^;]*\*/);assert.doesNotMatch(html,/&#39;unsafe-eval&#39;/);
+  assert.match(html,/default-src &#39;none&#39;/);assert.match(html,/connect-src https:\/\/resources\.example;/);assert.match(html,/worker-src blob:/);assert.match(html,/wasm-unsafe-eval/);assert.doesNotMatch(html,/connect-src [^;]*\*/);assert.doesNotMatch(html,/&#39;unsafe-eval&#39;/);
   assert.match(html,/"stepWorkerUrl":"https:\/\/resources.example\/extension\/media\/step-worker-vscode.js"/);assert.match(html,/"stepWasmUrl":"https:\/\/resources.example\/extension\/media\/vendor\/occt\/occt-import-js.wasm"/);
   assert.match(html,/base href="https:\/\/resources.example\/extension\/media\/"/);
-  assert.match(html,/frame-src https:\/\/resources.example\/extension\/media\/terms\.html https:\/\/resources\.example\/extension\/media\/project-analytics\.html;/);assert.doesNotMatch(html,/frame-src [^;]*\*/);
+  assert.match(html,/frame-src https:\/\/resources\.example;/);assert.doesNotMatch(html,/frame-src [^;]*\*/);
+  const desktopWebview={cspSource:"https://*.vscode-cdn.net",asWebviewUri:(uri)=>({toString:()=>`https://file%2B.vscode-resource.vscode-cdn.net${uri.path}`})};
+  const desktopHtml=await h.api._test.htmlFor(desktopWebview,h.context,s);
+  assert.match(desktopHtml,/connect-src https:\/\/\*\.vscode-cdn\.net;/);
+  assert.match(desktopHtml,/frame-src https:\/\/\*\.vscode-cdn\.net;/);
+  assert.doesNotMatch(desktopHtml,/connect-src [^;]*%2B/i);
+  assert.doesNotMatch(desktopHtml,/frame-src [^;]*%2B/i);
+  assert.doesNotMatch(desktopHtml,/connect-src (?:[^;]*\s)?\*(?:\s|;)/);
+  assert.doesNotMatch(desktopHtml,/frame-src (?:[^;]*\s)?\*(?:\s|;)/);
   assert.match(html,/src="https:\/\/resources.example\/extension\/media\/revision-viewer.js"/);
   assert.match(html,/nonce="[a-f0-9]{48}"/);
   assert.match(html,/GitHub publishing and remote annotations are unavailable/);
@@ -513,10 +521,10 @@ test("model per-file and cumulative byte limits reject before reading and verify
   assert.match((await send(h,s,4,assetRequest(s,"model.glb"))).error,/8 MiB/);assert.equal(h.reads.length,count+2);assert.equal(s.assetBytes,8*1024*1024+1);
 });
 
-test("model route bounds each session to 32 requests including valid-path failed reads",async()=> {
+test("model route bounds each session to 256 requests including valid-path failed reads",async()=> {
   const h=harness(),s=await session(h);h.write("model.wrl","x");
-  for(let id=1;id<=32;id++){const result=await send(h,s,id,assetRequest(s,id===1?"absent.wrl":"model.wrl"));assert.equal(result.ok,id!==1);}
-  const count=h.reads.length;assert.match((await send(h,s,33,assetRequest(s,"model.wrl"))).error,/32-request/);assert.equal(h.reads.length,count);
+  for(let id=1;id<=256;id++){const result=await send(h,s,id,assetRequest(s,id===1?"absent.wrl":"model.wrl"));assert.equal(result.ok,id!==1);}
+  const count=h.reads.length;assert.match((await send(h,s,257,assetRequest(s,"model.wrl"))).error,/256-request/);assert.equal(h.reads.length,count);
   const other=await session(h);assert.equal((await send(h,other,1,assetRequest(other,"model.wrl"))).ok,true);
 });
 
@@ -812,4 +820,16 @@ test('Level 1 review severity survives VS Code sidecar save and reopen',async()=
 
 test('Closed review state survives VS Code save and reopen without changing a provider issue',async()=>{
  const h=harness(),s=await session(h),note=annotation(s);note.state='closed';assert.equal((await send(h,s,1,{type:'comment-save',comment:note})).ok,true);const reopened=await session(h),loaded=(await send(h,reopened,1,{type:'comment-list',...scopeOf(reopened)})).result[0];assert.equal(loaded.state,'closed');
+});
+
+test('VS Code drawing loader recovers legacy Windows-1251 and Windows-1252 CAD comments while rejecting binary NUL files',async()=>{
+ const h=harness(),cp1252=Uint8Array.from([...Buffer.from('(kicad_sch (title_block (comment 1 "10'),0xb5,...Buffer.from('F ' ),0xb1,...Buffer.from('5%")))')]);
+ const uri1=h.write('west.kicad_sch','');h.entries.set(uri1.toString(),{bytes:cp1252,type:1,size:cp1252.byteLength});
+ const loaded1=await h.api._test.loadProject(uri1);assert.match(loaded1.files[0].content,/10µF ±5%/);
+ const cp1251=Uint8Array.from([...Buffer.from('(kicad_pcb (comment "'),0xca,0xee,0xed,0xe4,0xe5,0xed,0xf1,0xe0,0xf2,0xee,0xf0,...Buffer.from('"))')]);
+ const uri2=h.write('ru.kicad_pcb','');h.entries.set(uri2.toString(),{bytes:cp1251,type:1,size:cp1251.byteLength});
+ const loaded2=await h.api._test.loadProject(uri2);assert.match(loaded2.files[0].content,/Конденсатор/);
+ const bad=Uint8Array.from([0x28,0x6b,0x00,0xff,0xfe]);
+ const uri3=h.write('bad.kicad_sch','');h.entries.set(uri3.toString(),{bytes:bad,type:1,size:bad.byteLength});
+ await assert.rejects(h.api._test.loadProject(uri3));
 });

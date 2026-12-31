@@ -42,7 +42,7 @@ test('drawing field grid toggles custom columns, groups safely, and exports the 
   grid=find(dialog,n=>n.className==='bom-manager-field-grid');assert.equal(grid.children[1].children.length,1);assert.equal(find(grid,n=>n.dataset.field==='MPN').textContent,'<mixed>');
   find(dialog,n=>n.textContent==='Manage group').events.click();const form=find(dialog,n=>n.tag==='form');find(form,n=>n.tag==='label'&&n.textContent==='Notes').children[0].value='Reviewed';form.events.submit({preventDefault(){}});
   const records=JSON.parse(saved.get('kicad-bom-manager:v1:field-grid')).parts;assert.equal(records[api.identity(objects[0])].MPN,'AAA');assert.equal(records[api.identity(objects[1])].MPN,'BBB');assert.equal(records[api.identity(objects[1])].Notes,'Reviewed');
-  find(dialog,n=>n.textContent==='Export visible CSV').events.click();assert.match(exports[0][1],/"MPN"/);assert.match(exports[0][1],/"R1, R2"/);assert.match(exports[0][1],/"<mixed>"/);assert.equal(objects[0].properties.Notes,undefined);dialog.close();
+  find(dialog,n=>n.textContent==='Export visible CSV').events.click();assert.ok(exports[0][1].startsWith('\uFEFF'));assert.match(exports[0][1],/"MPN"/);assert.match(exports[0][1],/"R1, R2"/);assert.match(exports[0][1],/"<mixed>"/);assert.equal(objects[0].properties.Notes,undefined);dialog.close();
  }finally{global.document=original;}
 });
 test('unfinished assembly queue skips non-work items, follows order, wraps and preserves file identities',()=>{

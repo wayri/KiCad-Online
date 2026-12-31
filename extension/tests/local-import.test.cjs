@@ -126,3 +126,19 @@ test('a local project transports original binary waveform bytes through the Simu
  const model=await transport.send({...scope,type:'repo-asset',file:'waveform.qraw'});
  assert.equal(model.ok,false);
 });
+
+test('legacy non-UTF8 CAD text files decode Windows-1251, Windows-1252 and UTF-16LE while binary garbage still fails',async()=>{
+ const cp1252=Uint8Array.from([...Buffer.from('(kicad_sch (title_block (comment 1 "10'),'µ'.charCodeAt(0),...Buffer.from('F '),'±'.charCodeAt(0),...Buffer.from('5%")))')]);
+ const cp1251=Uint8Array.from([...Buffer.from('(kicad_pcb (comment "'),0xca,0xee,0xed,0xe4,0xe5,0xed,0xf1,0xe0,0xf2,0xee,0xf0,...Buffer.from('"))')]);
+ const utf16Csv=Uint8Array.from([0xff,0xfe,...Buffer.from('Ref,Value\r\nC1,10µF\r\n','utf16le')]);
+ const imported=await api.readFiles([
+  {name:'legacy_west.kicad_sch',size:cp1252.byteLength,arrayBuffer:async()=>cp1252.buffer},
+  {name:'legacy_ru.kicad_pcb',size:cp1251.byteLength,arrayBuffer:async()=>cp1251.buffer},
+  {name:'bom_excel.csv',size:utf16Csv.byteLength,arrayBuffer:async()=>utf16Csv.buffer}
+ ]);
+ assert.match(imported.project.files[0].content,/10µF ±5%/);
+ assert.match(imported.project.files[1].content,/Конденсатор/);
+ assert.match(imported.project.files[2].content,/10µF/);
+ const binaryWithNul=Uint8Array.from([0x28,0x6b,0x69,0x00,0xff,0xfe]);
+ await assert.rejects(api.readFiles([{name:'corrupt.kicad_sch',size:binaryWithNul.byteLength,arrayBuffer:async()=>binaryWithNul.buffer}]),/UTF-8/);
+});

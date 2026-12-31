@@ -17,14 +17,14 @@ Instead, it declares `"optional_host_permissions": ["https://*/*"]` and prompts 
 | `scripting` | `background.js`, `gitlab-hosts.js` | Injects the lightweight page bridge on a user-initiated GitHub or GitLab tab to read repository file links using your existing browser session (supporting private repos and SAML SSO without uploading tokens). |
 | `contextMenus` | `background.js` | Adds the right-click context menu entry to open a KiCad file or repository link in the viewer. |
 | `offscreen` | `credential-vault.js` | Provides an offscreen document context for local WebCrypto operations used by the encrypted credential vault when storing optional Personal Access Tokens. |
-| `identity` | `gitlab-review-api.js` | Used **only** if you choose the optional GitLab OAuth sign-in flow (`chrome.identity.launchWebAuthFlow`). Not used for local files or GitHub browser-session viewing. |
 
 ## Optional Permissions (`optional_permissions`)
 
-Requested only if you explicitly enable the corresponding feature:
+Requested at runtime via `chrome.permissions.request()` only if you explicitly enable the corresponding feature:
 
 | Optional permission | Used by | Why it is needed |
 | --- | --- | --- |
+| `identity` | `gitlab-options.js`, `gitlab-review-api.js` | Requested **only** when you click **Sign in with GitLab** to run the optional GitLab OAuth PKCE flow (`chrome.identity.launchWebAuthFlow`). Not requested for local files, GitHub browser-session viewing, or token-based GitLab connections. |
 | `downloads` | `native-kicad.js` | Saves exported packages or hands off downloaded project files when using the optional local KiCad handoff workflow. |
 | `nativeMessaging` | `native-kicad.js` | Communicates with an optional user-installed local native-messaging helper to open a project directly in desktop KiCad. |
 

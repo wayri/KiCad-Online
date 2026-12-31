@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "KiCad Online"
+  },
+  "extDescription": {
+    "message": "KiCad の回路図・基板・3D・BoM をブラウザ上でローカル／GitHub／GitLab から直接レビュー。"
+  },
+  "openStandaloneCommand": {
+    "message": "スタンドアロン ビューアーで KiCad プロジェクトを開く"
+  }
+}

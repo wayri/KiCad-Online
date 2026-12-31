@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "KiCad Online"
+  },
+  "extDescription": {
+    "message": "在浏览器中直接审阅本地、GitHub 与 GitLab 上的 KiCad 原理图、PCB、3D 模型与 BoM，支持评论标注。"
+  },
+  "openStandaloneCommand": {
+    "message": "在独立查看器中打开 KiCad 项目"
+  }
+}

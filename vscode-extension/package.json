@@ -1,8 +1,8 @@
 {
   "name": "kicad-visual-review",
   "displayName": "KiCad Online",
-  "description": "View KiCad schematics and PCBs, inspect nets and assembly fields, and resolve Git conflicts visually.",
-  "version": "0.68.59",
+  "description": "%ext.description%",
+  "version": "0.68.60",
   "publisher": "wayri",
   "license": "MPL-2.0",
   "engines": {
@@ -52,34 +52,34 @@
     "commands": [
       {
         "command": "kicadVisualReview.open",
-        "title": "KiCad: Open Visual Viewer"
+        "title": "%cmd.open%"
       },
       {
         "command": "kicadVisualReview.openPair",
-        "title": "KiCad: Open Paired Schematic and PCB Review"
+        "title": "%cmd.openPair%"
       },
       {
         "command": "kicadVisualReview.openSidecar",
-        "title": "KiCad: Open Review Sidecar"
+        "title": "%cmd.openSidecar%"
       },
       {
         "command": "kicadVisualReview.importLegacyNotes",
-        "title": "KiCad: Import Previous Workspace Notes into Sidecar"
+        "title": "%cmd.importLegacyNotes%"
       },
       {
         "command": "kicadVisualReview.refreshNavigator",
-        "title": "KiCad: Refresh Review Navigator"
+        "title": "%cmd.refreshNavigator%"
       },
       {
         "command": "kicadVisualReview.resolveConflicts",
-        "title": "KiCad: Resolve Git Conflict Visually"
+        "title": "%cmd.resolveConflicts%"
       }
     ],
     "views": {
       "explorer": [
         {
           "id": "kicadVisualReview.navigator",
-          "name": "KiCad Review"
+          "name": "%view.navigator%"
         }
       ]
     },

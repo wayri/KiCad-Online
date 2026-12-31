@@ -34,14 +34,14 @@
     const result=await send('gitlab-host-add',{host:url.origin});await refreshHosts(result.host);
   }));
   $('gitlabRemoveHost').addEventListener('click',event=>action(event.currentTarget,async()=>{await send('gitlab-host-remove');await refreshHosts();}));
-  async function reviewSiteAccess(){if(!chrome.permissions?.request||!await chrome.permissions.request({origins:[hostSelect.value+'/*']}))throw Error('Optional GitLab review-site access was not granted. Open project files through the website session instead.');}
+  async function reviewSiteAccess(options={}){const details={origins:[hostSelect.value+'/*'],...(options.identity?{permissions:['identity']}:{})};if(!chrome.permissions?.request||!await chrome.permissions.request(details))throw Error(options.identity?'Optional GitLab review-site or identity permission was not granted. Use a repository-limited token or open project files through the website session instead.':'Optional GitLab review-site access was not granted. Open project files through the website session instead.');}
   $('gitlabSaveToken').addEventListener('click',event=>action(event.currentTarget,async()=>{
     await reviewSiteAccess();const token=$('gitlabToken').value;$('gitlabToken').value='';await send('gitlab-auth-set',{token});await refresh();
   }));
   $('gitlabSignOut').addEventListener('click',event=>action(event.currentTarget,async()=>{$('gitlabToken').value='';await send('gitlab-auth-clear');await refresh();}));
   $('gitlabReset').addEventListener('click',event=>action(event.currentTarget,async()=>{$('gitlabToken').value='';await send('gitlab-auth-reset');await refresh();}));
   $('gitlabOAuth').addEventListener('click',event=>action(event.currentTarget,async()=>{
-    await reviewSiteAccess();const clientId=$('gitlabClientId').value.trim();if(clientId)await send('gitlab-client-set',{clientId});
+    await reviewSiteAccess({identity:true});const clientId=$('gitlabClientId').value.trim();if(clientId)await send('gitlab-client-set',{clientId});
     status.textContent='Complete authorization in the GitLab sign-in window.';await send('gitlab-oauth-start');await refresh();
   }));
   refreshHosts().catch(error=>status.textContent=error.message);

@@ -1,0 +1,10 @@
+{
+  "ext.description": "KiCad-Schaltpläne, PCBs und 3D-Baugruppen anzeigen, Netze und Stücklisten prüfen und Git-Konflikte visuell lösen.",
+  "cmd.open": "KiCad: Visuellen Viewer öffnen",
+  "cmd.openPair": "KiCad: Gekoppelte Schaltplan- und PCB-Prüfung öffnen",
+  "cmd.openSidecar": "KiCad: Review-Sidecar öffnen",
+  "cmd.importLegacyNotes": "KiCad: Frühere Arbeitsbereichsnotizen in Sidecar importieren",
+  "cmd.refreshNavigator": "KiCad: Review-Navigator aktualisieren",
+  "cmd.resolveConflicts": "KiCad: Git-Konflikt visuell lösen",
+  "view.navigator": "KiCad-Review"
+}

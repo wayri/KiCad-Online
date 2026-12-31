@@ -99,3 +99,16 @@ test('revision actions permit loaded child sheets while keeping unrelated worksp
  h.vscode.window.showSaveDialog=async()=>undefined;assert.equal((await h.send({type:'repository-export-revision',file:child,path:child,sha:OLD,copy:true})).result.cancelled,true);
  for(const path of ['board.kicad_pcb','../outside.kicad_sch','sub/missing.kicad_sch'])assert.equal((await h.send({type:'repository-compare-current',file:child,path,sha:OLD})).ok,false);
 });
+
+test('project-file reads committed Git revisions by SHA for Highlight change deltas while rejecting non-SHA cross-refs',async()=>{
+ const h=harness();
+ const historical=await h.send({type:'project-file',ref:OLD,file:'board.kicad_pcb'});
+ assert.equal(historical.ok,true);
+ assert.equal(historical.result.path,'board.kicad_pcb');
+ assert.equal(historical.result.content,'(kicad_pcb)');
+ assert.ok(h.reads.some(read=>read.sha===OLD&&read.path==='hardware/board.kicad_pcb'));
+ assert.equal((await h.send({type:'project-file',ref:'feature-branch',file:'board.kicad_pcb'})).ok,false);
+ assert.equal((await h.send({type:'project-file',ref:OLD,file:'../outside.kicad_pcb'})).ok,false);
+ h.vscode.workspace.isTrusted=false;
+ assert.equal((await h.send({type:'project-file',ref:OLD,file:'board.kicad_pcb'})).ok,false);
+});

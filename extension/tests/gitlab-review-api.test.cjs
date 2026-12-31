@@ -133,6 +133,22 @@ test('OAuth PKCE uses host-matched exchange without client secret or refresh per
   assert.equal(data.has('client_secret'), false); assert.equal(data.get('code_verifier').length, 43); assert.equal(exchange.init.headers.Authorization, undefined);
   assert.equal((await h.api.authStatus(HOST)).configured, true); assert.equal(JSON.stringify([...h.session, ...h.local]).includes(TOKEN), false);
 });
+test('optional identity permission keeps OAuth button available pre-grant and fails clearly if ungranted', async () => {
+  const ctx = vm.createContext({ Date, URL, URLSearchParams, TextEncoder, TextDecoder, crypto: require('node:crypto').webcrypto, btoa, atob, AbortController, setTimeout, clearTimeout,
+    KiCadReviewComments: comments, KiCadGitHubReviewApi: github, fetch: async () => { throw new Error('network forbidden'); },
+    chrome: {
+      storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, local: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
+      permissions: { request: async () => false, contains: async () => false },
+      runtime: { id: 'klfdjlbngpoopegjmbajaidgodpmjaoc', getURL: () => 'chrome-extension://klfdjlbngpoopegjmbajaidgodpmjaoc/', getManifest: () => ({ optional_permissions: ['downloads', 'identity', 'nativeMessaging'] }) },
+    },
+    KiCadProviderOAuth: { clientId: async () => 'publisher-public-client' }
+  });
+  vm.runInContext(source, ctx);
+  const status = await ctx.KiCadGitLabReviewApi.authStatus('https://gitlab.com');
+  assert.equal(status.oauthSupported, true);
+  assert.equal(status.redirectUri, 'https://klfdjlbngpoopegjmbajaidgodpmjaoc.chromiumapp.org/gitlab');
+  await assert.rejects(ctx.KiCadGitLabReviewApi.startOAuth('https://gitlab.com'), /identity permission was not granted/);
+});
 test('OAuth mismatched state and cancelled reset cannot install credentials', async () => {
   for (const action of ['state', 'reset']) {
     let api;

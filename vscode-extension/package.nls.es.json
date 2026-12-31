@@ -1,0 +1,10 @@
+{
+  "ext.description": "Visualice esquemas, PCB y ensamblajes 3D de KiCad, inspeccione redes y campos de BoM y resuelva conflictos de Git visualmente.",
+  "cmd.open": "KiCad: Abrir Visor Visual",
+  "cmd.openPair": "KiCad: Abrir Revisión Emparejada de Esquema y PCB",
+  "cmd.openSidecar": "KiCad: Abrir Archivo de Anotaciones de Revisión",
+  "cmd.importLegacyNotes": "KiCad: Importar Notas Anteriores al Archivo de Revisión",
+  "cmd.refreshNavigator": "KiCad: Actualizar Navegador de Revisión",
+  "cmd.resolveConflicts": "KiCad: Resolver Conflicto de Git Visualmente",
+  "view.navigator": "Revisión KiCad"
+}

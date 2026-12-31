@@ -1,0 +1,10 @@
+{
+  "ext.description": "可视化查看 KiCad 原理图、PCB 与 3D 装配，检查网络与 BoM 字段，并直观解决 Git 合并冲突。",
+  "cmd.open": "KiCad: 打开可视化查看器",
+  "cmd.openPair": "KiCad: 打开原理图与 PCB 配对审阅",
+  "cmd.openSidecar": "KiCad: 打开审阅批注文件",
+  "cmd.importLegacyNotes": "KiCad: 将旧版工作区批注导入审阅文件",
+  "cmd.refreshNavigator": "KiCad: 刷新审阅导航器",
+  "cmd.resolveConflicts": "KiCad: 可视化解决 Git 冲突",
+  "view.navigator": "KiCad 审阅"
+}

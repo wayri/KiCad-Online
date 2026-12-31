@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
-const {meshes,Client,bundledWorker,meshOptions}=require('../step-decoder.js');
+const {meshes,Client,bundledWorker,bundledWasm,meshOptions}=require('../step-decoder.js');
 const valid=()=>({success:true,meshes:[{attributes:{position:{array:[0,0,0,1,0,0,0,1,0]}},index:{array:[0,1,2]},color:[1,0,0]}]});
 test('STEP mesh contract rejects malformed and excessive tessellation',()=>{
  assert.equal(meshes(valid())[0].positions.constructor,Float32Array);
@@ -42,4 +42,28 @@ test('real STEP bindings operate when dynamic JavaScript construction is prohibi
  const occt=await context.module.exports();
  const result=meshes(occt.ReadStepFile(fs.readFileSync(require.resolve('./fixtures/step/cube.stp')),meshOptions));
  assert.equal(result.length,1);assert.equal(result[0].index.length/3,12);
+});
+
+test('VS Code main-thread WASM preflight transfers wasmBinary once per worker and works directly with OCCT',async()=>{
+ const wasmBytes=new Uint8Array(fs.readFileSync(require.resolve('../vendor/occt/occt-import-js.wasm')));
+ const occt=await require('../vendor/occt/occt-import-js.js')({wasmBinary:wasmBytes});
+ const decoded=meshes(occt.ReadStepFile(fs.readFileSync(require.resolve('./fixtures/step/cube.stp')),meshOptions));
+ assert.equal(decoded.length,1);
+ const fetches=[],messages=[];
+ class Worker{constructor(url){this.url=url;}postMessage(data,transfers){messages.push({data,transfersCount:transfers?.length||0});setImmediate(()=>this.onmessage?.({data:{ok:true,meshes:[]}}));}terminate(){}}
+ const host={
+  KiCadVSCodeContext:{stepWorkerUrl:'https://packaged.local/step-worker-vscode.js',stepWasmUrl:'https://packaged.local/occt.wasm'},
+  fetch:async(url,options)=>{fetches.push({url,options});return{ok:true,arrayBuffer:async()=>url.endsWith('.wasm')?new Uint8Array([0,97,115,109]).buffer:new Uint8Array([1,2,3]).buffer};},
+  Blob:class{constructor(bytes,options){this.bytes=bytes;this.type=options.type;}},
+  URL:{createObjectURL:()=>'blob:step-worker',revokeObjectURL(){}}
+ };
+ const client=new Client('step-worker.js',Worker,host);
+ await client.decode(new Uint8Array([10,20]));
+ await client.decode(new Uint8Array([30,40]));
+ assert.equal(fetches.filter(f=>f.url.endsWith('.wasm')).length,1);
+ assert.ok(messages[0].data.wasmBinary instanceof Uint8Array);
+ assert.equal(messages[0].transfersCount,2);
+ assert.equal(messages[1].data.wasmBinary,undefined);
+ assert.equal(messages[1].transfersCount,1);
+ await assert.rejects(bundledWasm('https://packaged.local/empty.wasm',{fetch:async()=>({ok:true,arrayBuffer:async()=>new ArrayBuffer(0)})}),/16 MiB or is empty/);
 });

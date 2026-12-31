@@ -1,0 +1,327 @@
+/* Interactive first-open UI tour overlay and Help-dialog tour callout. */
+.ui-tour-root {
+  --tour-bg: #1f2329;
+  --tour-surface: #272c34;
+  --tour-border: #3b424d;
+  --tour-ink: #eef2f7;
+  --tour-muted: #a3aebc;
+  --tour-accent: #79d7c0;
+  --tour-accent-ink: #0f241f;
+  --tour-accent-soft: rgba(121, 215, 192, 0.16);
+  --tour-scrim: rgba(9, 12, 17, 0.64);
+  --tour-shadow: 0 18px 48px rgba(0, 0, 0, 0.52);
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  font: calc(13px * var(--ui-scale, 1))/1.48 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--tour-ink);
+}
+
+[data-theme="light"] .ui-tour-root,
+body[data-ui-theme="light"] .ui-tour-root {
+  --tour-bg: #ffffff;
+  --tour-surface: #f2f5f8;
+  --tour-border: #cfd7e2;
+  --tour-ink: #18212b;
+  --tour-muted: #556272;
+  --tour-accent: #237461;
+  --tour-accent-ink: #ffffff;
+  --tour-accent-soft: rgba(35, 116, 97, 0.12);
+  --tour-scrim: rgba(15, 23, 34, 0.48);
+  --tour-shadow: 0 18px 44px rgba(15, 23, 34, 0.24);
+}
+
+.ui-tour-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--tour-scrim);
+  pointer-events: auto;
+}
+
+.ui-tour-backdrop[hidden],
+.ui-tour-spotlight[hidden],
+.ui-tour-shortcuts[hidden] {
+  display: none !important;
+}
+
+.ui-tour-spotlight {
+  position: fixed;
+  border-radius: 9px;
+  border: 2px solid var(--tour-accent);
+  box-shadow:
+    0 0 0 4px var(--tour-accent-soft),
+    0 0 0 9999px var(--tour-scrim);
+  pointer-events: none;
+  transition:
+    left 0.18s cubic-bezier(0.2, 0.85, 0.3, 1),
+    top 0.18s cubic-bezier(0.2, 0.85, 0.3, 1),
+    width 0.18s cubic-bezier(0.2, 0.85, 0.3, 1),
+    height 0.18s cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+
+.ui-tour-card {
+  position: fixed;
+  width: min(384px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 15px 16px 14px;
+  border-radius: 12px;
+  background: var(--tour-bg);
+  border: 1px solid var(--tour-border);
+  box-shadow: var(--tour-shadow);
+  pointer-events: auto;
+  display: grid;
+  gap: 10px;
+}
+
+.ui-tour-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-tour-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  background: var(--tour-accent-soft);
+  color: var(--tour-accent);
+}
+
+.ui-tour-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tour-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-tour-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tour-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ui-tour-close:hover {
+  background: var(--tour-surface);
+  border-color: var(--tour-border);
+  color: var(--tour-ink);
+}
+
+.ui-tour-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--tour-ink);
+}
+
+.ui-tour-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--tour-muted);
+}
+
+.ui-tour-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ui-tour-shortcuts kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--tour-border);
+  background: var(--tour-surface);
+  color: var(--tour-ink);
+  font: 600 11px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.ui-tour-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--tour-border);
+}
+
+.ui-tour-skip {
+  padding: 5px 8px;
+  min-height: 28px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tour-muted);
+  font: 500 12px/1.2 inherit;
+  cursor: pointer;
+}
+
+.ui-tour-skip:hover {
+  color: var(--tour-ink);
+  background: var(--tour-surface);
+}
+
+.ui-tour-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ui-tour-dot {
+  width: 7px;
+  height: 7px;
+  min-height: 7px;
+  padding: 0;
+  border-radius: 999px;
+  border: 0;
+  background: var(--tour-border);
+  cursor: pointer;
+  transition: width 0.14s ease, background-color 0.14s ease;
+}
+
+.ui-tour-dot[aria-selected="true"] {
+  width: 18px;
+  background: var(--tour-accent);
+}
+
+.ui-tour-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ui-tour-back,
+.ui-tour-next {
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: 7px;
+  font: 600 12px/1.2 inherit;
+  cursor: pointer;
+}
+
+.ui-tour-back {
+  border: 1px solid var(--tour-border);
+  background: var(--tour-surface);
+  color: var(--tour-ink);
+}
+
+.ui-tour-back:hover:not(:disabled) {
+  border-color: var(--tour-accent);
+}
+
+.ui-tour-back:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ui-tour-next {
+  border: 1px solid var(--tour-accent);
+  background: var(--tour-accent);
+  color: var(--tour-accent-ink);
+}
+
+.ui-tour-next:hover {
+  filter: brightness(1.06);
+}
+
+.ui-tour-card button:focus-visible {
+  outline: 2px solid var(--tour-accent);
+  outline-offset: 2px;
+}
+
+/* Prominent tour trigger banner inside the "?" Keyboard & Navigation Help dialog */
+.navigation-help-tour-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--accent, #79d7c0) 42%, var(--line, #363b42));
+  background: color-mix(in srgb, var(--accent, #79d7c0) 11%, var(--panel, #202327));
+}
+
+.navigation-help-tour-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.navigation-help-tour-copy strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text, #eaedf1);
+}
+
+.navigation-help-tour-copy span {
+  font-size: 11.5px;
+  color: var(--muted, #9da5b0);
+}
+
+.navigation-help-tour-trigger {
+  flex: none;
+  min-height: 28px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--accent, #79d7c0);
+  background: var(--accent, #79d7c0);
+  color: #0f241f;
+  font: 600 12px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+[data-theme="light"] .navigation-help-tour-trigger,
+body[data-ui-theme="light"] .navigation-help-tour-trigger {
+  color: #ffffff;
+}
+
+.navigation-help-tour-trigger:hover {
+  filter: brightness(1.06);
+}
+
+/* Fallback dialog layout when mounted inside local-viewer.html */
+body:not([data-workspace-chrome]) .navigation-help-dialog {
+  position: fixed;
+  inset: 48px 12px auto auto;
+  margin: 0;
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100dvh - 64px);
+  padding: 14px 16px;
+  overflow: auto;
+  box-sizing: border-box;
+  color: var(--text, #eaedf1);
+  background: var(--panel, #202327);
+  border: 1px solid var(--line, #363b42);
+  border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-tour-spotlight,
+  .ui-tour-dot {
+    transition: none;
+  }
+}

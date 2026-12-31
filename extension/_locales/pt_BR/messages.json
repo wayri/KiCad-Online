@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "KiCad Online"
+  },
+  "extDescription": {
+    "message": "Revisão de esquemas, PCBs, 3D e BoM do KiCad no navegador para projetos locais, GitHub e GitLab com comentários."
+  },
+  "openStandaloneCommand": {
+    "message": "Abrir projeto KiCad no visualizador independente"
+  }
+}

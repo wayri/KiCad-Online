@@ -1,0 +1,10 @@
+{
+  "ext.description": "Просмотр схем, плат и 3D-сборок KiCad, проверка цепей и полей BoM, а также визуальное разрешение конфликтов Git.",
+  "cmd.open": "KiCad: Открыть визуальный просмотрщик",
+  "cmd.openPair": "KiCad: Открыть парный просмотр схемы и платы",
+  "cmd.openSidecar": "KiCad: Открыть файл замечаний (.kicad-review.json)",
+  "cmd.importLegacyNotes": "KiCad: Импортировать прежние заметки в файл замечаний",
+  "cmd.refreshNavigator": "KiCad: Обновить навигатор проекта",
+  "cmd.resolveConflicts": "KiCad: Визуально разрешить конфликт Git",
+  "view.navigator": "Обзор KiCad"
+}

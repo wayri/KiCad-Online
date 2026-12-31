@@ -8,6 +8,30 @@ const getEagle=()=>root.KiCadEagleImport||(typeof require==='function'?require('
 const getCloud=()=>root.KiCadCloudImport||(typeof require==='function'?require('./cloud-import.js'):null);
 const MAX=512*1024*1024,COUNT=5000;
 const gitMetadata=path=>typeof path==='string'&&/(?:^|\/)\.git(?:\/|$)/i.test(path);
+function decodeCadText(bytes,path=''){
+ try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{}
+ if(!(bytes instanceof Uint8Array)||bytes.byteLength<4)throw Error('Source is not UTF-8 text: '+path);
+ if(bytes.byteLength%2===0&&((bytes[0]===0xff&&bytes[1]===0xfe)||(bytes[0]===0xfe&&bytes[1]===0xff))&&/\.(?:csv|tsv|txt)$/i.test(path)){
+  return new TextDecoder(bytes[0]===0xff?'utf-16le':'utf-16be',{fatal:true}).decode(bytes.subarray(2));
+ }
+ let ascii=0,cyrillic=0,high=0;
+ for(let i=0;i<bytes.byteLength;i++){
+  const b=bytes[i];
+  if(b===0||(b<32&&b!==9&&b!==10&&b!==13))throw Error('Source is not UTF-8 text: '+path);
+  if(b<128)ascii++;else{high++;if(b>=0xc0)cyrillic++;}
+ }
+ if(ascii/bytes.byteLength<0.5)throw Error('Source is not UTF-8 text: '+path);
+ const head=new TextDecoder('latin1').decode(bytes.subarray(0,Math.min(256,bytes.byteLength)));
+ if(/\.kicad_(?:sch|pcb|wks|dru)$/i.test(path)&&!/^\s*\((?:kicad_(?:sch|pcb|wks)|version\b|module\b)/i.test(head))throw Error('Source is not UTF-8 text: '+path);
+ if(/\.(?:sch|lib|dcm)$/i.test(path)&&!/^(?:EESchema|PCBNEW|#)/i.test(head.trimStart()))throw Error('Source is not UTF-8 text: '+path);
+ if(cyrillic>=2&&cyrillic/high>=0.75){try{return new TextDecoder('windows-1251').decode(bytes);}catch{}}
+ if(high>=2&&!bytes.some(b=>b===0xb0||b===0xb1||b===0xb5||b===0xd8||b===0xf8)){
+  for(const enc of ['gb18030','shift_jis']){
+   try{const text=new TextDecoder(enc,{fatal:true}).decode(bytes);if(!text.includes('\uFFFD'))return text;}catch{}
+  }
+ }
+ return new TextDecoder('windows-1252').decode(bytes);
+}
 async function readFiles(entries,{stripFolder=false}={}){
  if(!Array.isArray(entries))throw Error('Choose 1–2000 files.');
  let items=[];
@@ -82,7 +106,7 @@ async function readFiles(entries,{stripFolder=false}={}){
    else if(orcad.isAllegroBoardPath(path)){const converted=orcad.convertAllegroBoard(bytes,path,{preservePaths:true});entry.path=converted.path;files.push({path:converted.path,content:converted.content});}
    else{const content=new TextDecoder('utf-8').decode(bytes);const parsed=orcad.parseOpj(content,path);if(parsed?.name&&projectName==='Local project')projectName=parsed.name+' (Experimental · OrCAD)';files.push({path,content});}
   }else if(!binaryAnalysis&&local.textFile(path)){
-   let content;try{content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('Source is not UTF-8 text: '+path);}
+   const content=decodeCadText(bytes,path);
    if(/\.sch$/i.test(path)&&eagle?.isXmlDrawing(content)){eagleSchematics++;ignored++;continue;}
    files.push({path,content});
   }else {let text='';for(let i=0;i<bytes.length;i+=32768)text+=String.fromCharCode(...bytes.subarray(i,i+32768));assets.push({path,base64:root.btoa(text)});}
@@ -116,5 +140,5 @@ async function identify(value){
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(material)),hash=[...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('');
  return{project:{...project,id:hash.slice(0,32)},ref:hash.slice(0,40)};
 }
-const api={readFiles,dropped,identify};root.KiCadLocalImport=api;if(typeof module==='object'&&module.exports)module.exports=api;
+const api={readFiles,dropped,identify,decodeCadText};root.KiCadLocalImport=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

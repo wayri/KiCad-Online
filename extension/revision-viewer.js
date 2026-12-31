@@ -1841,6 +1841,7 @@
     notifyParent({type:'kicad-review:comparison-ready',file:currentFile(),ref});
     if(params.has('focusX')&&params.has('focusY'))focus({x:Number(params.get('focusX')),y:Number(params.get('focusY')),w:Number(params.get('focusW')),h:Number(params.get('focusH'))});
     if(params.get('view')==='3d'&&pcb&&!$('mode3d').disabled)$('mode3d').click();
+    if(!bomCompanion&&(Boolean(globalThis.KiCadVSCodeContext)||parent===globalThis))globalThis.KiCadUITour?.autoStart?.({document});
 
   }
 

@@ -52,18 +52,18 @@ Compare **Current** and **Incoming** drawing states side-by-side with property d
 
 Inspect 3D board assemblies (STEP/VRML) and pinned review threads across Dark and Light themes, including 1-click **Highlight change** actions on resolved comments.
 
-![Pinned review comments on Encoder PCB in VS Code dark theme](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/comments-review-dark.jpg)
+![Pinned review comments and scoped Highlight change delta on Encoder PCB in VS Code dark theme](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/comments-review-dark.jpg)
 
-![Pinned review comments on Encoder PCB in VS Code light theme](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/comments-review-light.jpg)
+![Pinned review comments and scoped Highlight change delta on Encoder PCB in VS Code light theme](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/comments-review-light.jpg)
 
-![Interactive 3D board inspection in VS Code](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/board-3d.jpg)
+![Interactive 3D board assembly with STEP and VRML models in VS Code](https://raw.githubusercontent.com/wayri/KiCad-Online/main/vscode-extension/images/board-3d.jpg)
 
-## What's New in 0.30.0
+## What's New in 0.68.60
 
-- **Private & Organization Repository Commenting:** Publish, list and read GitHub/GitLab review conversations on private and organization-managed repositories (SAML SSO, org OAuth restrictions, fine-grained PATs, self-managed GitLab), including a zero-token GitLab Browser Session transport.
-- **Polished Docked Commenting:** Right-dock comments with an inline destination/severity bar, conversation search, one-click **Publish** (`Ctrl+Enter`), **Save local** and **Web ↗** fallback, and `+ Comment` entry points.
-- **Redesigned Top Bar, Icons & Minimap:** Project name and view selectors in the top bar, fixed toolbar slots, redesigned icons, decluttered Setup menu, and a block-diagram minimap with inline multi-instance expansion, hierarchy folding, floating/maximise/fit controls and Layout/3D bulk selection.
-- **MPL-2.0 Licensing & Privacy Audit:** Relicensed under **MPL-2.0**, added the source-verified [Privacy & Permissions](https://github.com/wayri/KiCad-Online/blob/main/docs/PRIVACY_AND_PERMISSIONS.md) disclosure, cleaned legacy naming in `GUIDE.md`, and refreshed VS Code captures.
+- **First-Open Interactive UI Tour:** Guided spotlight overlay introducing workspace views, universal search (`Ctrl+K` / `/`), canvas & measurement tools, sheet/block-diagram navigation, and right-dock inspection & commenting — skippable anytime (`Skip tour` / `Esc`) and re-launchable from the **Help (`?`)** menu.
+- **VS Code `1.143+` CSP, 3D STEP Assembly & `Highlight change` Upgrades:** Fixed Windows desktop Webview `connect-src` worker fetches, added main-thread OCCT WebAssembly transfer for full 3D STEP/VRML board assemblies (up to 256 distinct models / 32 MiB per session), and enabled local cross-commit Git `Highlight change` deltas on resolved `.kicad-review.json` comments.
+- **International Data Fidelity & Localized Marketplace Metadata:** Added UTF-8 BOM (`\uFEFF`) to CSV exports for Windows Excel (`µF`, `Ω`, Cyrillic, CJK), resilient non-UTF-8 legacy CAD text decoding (`Windows-1251`, `Windows-1252`, `GB18030`, `Shift_JIS`, `UTF-16`), and localized extension metadata (`en`, `ru`, `zh-cn`, `de`, `pt-br`, `es`, `ja`).
+- **MPL-2.0 Licensing & Privacy Audit:** Confirmed **MPL-2.0** licensing, linked the source-verified [Privacy & Permissions](https://github.com/wayri/KiCad-Online/blob/main/docs/PRIVACY_AND_PERMISSIONS.md) disclosure, cleaned legacy naming in `GUIDE.md`, and refreshed all VS Code review & 3D captures.
 
 ## Compatibility, Limits & Companion Editions
 

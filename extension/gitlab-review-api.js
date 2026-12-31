@@ -99,8 +99,10 @@ const KiCadGitLabReviewApi = (() => {
   async function authStatus(host) {
     host = validateHost(host); return operation(async () => { const value = await credential(host), clients = (await chrome.storage.local.get(CLIENTS))[CLIENTS] || {};
       const releaseClientId=await globalThis.KiCadProviderOAuth?.clientId(host)||'',clientId=clients[host]||releaseClientId;
-      return { host, configured: !!value, ...(value ? { expiresAt: value.expiresAt } : {}), clientId, releaseConfigured:Boolean(releaseClientId),clientSource:clients[host]?'override':releaseClientId?'publisher':'unavailable',oauthSupported: !!chrome.identity?.launchWebAuthFlow,
-        redirectUri: chrome.identity?.getRedirectURL ? chrome.identity.getRedirectURL("gitlab") : "" }; });
+      const optionalIdentity=Boolean(!chrome.identity?.launchWebAuthFlow&&chrome.permissions?.request&&chrome.runtime?.getManifest?.()?.optional_permissions?.includes?.('identity'));
+      const fallbackRedirect=optionalIdentity&&chrome.runtime?.id&&/^chrome-extension:/.test(chrome.runtime.getURL?.('')||'')?`https://${chrome.runtime.id}.chromiumapp.org/gitlab`:'';
+      return { host, configured: !!value, ...(value ? { expiresAt: value.expiresAt } : {}), clientId, releaseConfigured:Boolean(releaseClientId),clientSource:clients[host]?'override':releaseClientId?'publisher':'unavailable',oauthSupported: Boolean(chrome.identity?.launchWebAuthFlow || optionalIdentity),
+        redirectUri: chrome.identity?.getRedirectURL ? chrome.identity.getRedirectURL("gitlab") : fallbackRedirect }; });
   }
   async function authorizationHeaders(host) {
     host = validateHost(host); return operation(async () => { const value = await credential(host); return value ? { Authorization: `Bearer ${value.token}` } : {}; });
@@ -173,6 +175,10 @@ const KiCadGitLabReviewApi = (() => {
     await globalThis.KiCadManagedPolicy?.assertNetwork();
     host = validateHost(host); const status = await authStatus(host);
     if (!status.clientId) throw fail("GitLab sign-in is not configured in this release for the selected server. The publisher or server administrator must configure its public OAuth application ID.", true);
+    if ((!chrome.identity?.launchWebAuthFlow || !chrome.identity?.getRedirectURL) && chrome.permissions?.contains) {
+      const granted = await chrome.permissions.contains({ permissions: ["identity"] }).catch(() => false);
+      if (!granted) throw fail("Optional browser identity permission was not granted. Approve the permission prompt in settings or use a repository-limited GitLab token.", true);
+    }
     if (!chrome.identity?.launchWebAuthFlow || !chrome.identity?.getRedirectURL) throw fail("OAuth login is unavailable in this browser; use a repository-limited GitLab token.", true);
     const current = advance(host), redirectUri = chrome.identity.getRedirectURL("gitlab"), verifier = base64url(crypto.getRandomValues(new Uint8Array(32))), state = base64url(crypto.getRandomValues(new Uint8Array(32)));
     const challenge = base64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));

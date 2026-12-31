@@ -30,7 +30,7 @@ ASSETS += ('engineering-launcher.js', 'review-handoff.js', 'local-runtime.js')
 ASSETS += ('net-quick-view.js',)
 ASSETS += ('window-link.js','detached-view.js')
 ASSETS += ('fast-pi.js','fast-pi-worker.js','fast-pi-worker-vscode.js','fast-pi-field.js','fast-pi-workspace.js','fast-pi-workspace.css','fast-si.js','fast-si-panel.js','trace-impedance.js','trace-impedance-panel.js')
-ASSETS += ('product-version.js', 'product-info.js')
+ASSETS += ('product-version.js', 'product-info.js', 'ui-tour.js', 'ui-tour.css')
 BUILD_INPUTS = ('github-review-api.js', 'gitlab-review-api.js', 'step-decoder.js', 'step-worker.js', 'vendor/occt/occt-import-js.js')
 ASSETS += ('history-timeline.js', 'history-timeline.css', 'local-runtime.js', 'local-project.js', 'unified-comparison.js', 'comparison-viewer.html', 'comparison-viewer.js', 'comparison-viewer.css', 'comparison-worker.js', 'variant-manager.js', 'bom-import.js', 'bom-browser.js', 'bom-browser.css', 'bom-viewer.html', 'bom-viewer.js','bom-workspace.js', 'bom-field-table.js', 'bom-viewer.css', 'calculator-tools.js', 'calculator-viewer.html', 'calculator-viewer.js', 'calculator-viewer.css', 'analysis-spatial.js', 'analysis-overlay.js', 'analysis-bom-link.js')
 ASSETS += ('calculator-catalog.js','calculator-visuals.js')
@@ -46,7 +46,9 @@ README_IMAGES = ('images/schematic-review.jpg', 'images/pcb-inspection.jpg',
                  'images/open-viewer-command.jpg', 'images/copper-net-names.jpg',
                  'images/comments-review-dark.jpg', 'images/comments-review-light.jpg',
                  'images/board-3d.jpg')
-HOST_FILES += README_IMAGES + ('revision-export.js',)
+NLS_FILES = ('package.nls.json', 'package.nls.ru.json', 'package.nls.zh-cn.json', 'package.nls.de.json',
+             'package.nls.pt-br.json', 'package.nls.es.json', 'package.nls.ja.json')
+HOST_FILES += README_IMAGES + NLS_FILES + ('revision-export.js',)
 
 
 def adapt_entry(source: bytes) -> bytes:
@@ -130,9 +132,13 @@ def prepare_media(root: Path = ROOT) -> dict[str, bytes]:
     return payload
 
 
-def vsix_manifest(manifest: dict) -> bytes:
+def vsix_manifest(manifest: dict, nls: dict | None = None) -> bytes:
+    def resolve_nls(value: str) -> str:
+        if nls and isinstance(value, str) and len(value) > 2 and value.startswith('%') and value.endswith('%'):
+            return str(nls.get(value[1:-1], value))
+        return str(value)
     name, publisher, version = (escape(str(manifest[key]), {'"': '&quot;'}) for key in ('name', 'publisher', 'version'))
-    title, description = escape(manifest['displayName']), escape(manifest['description'])
+    title, description = escape(resolve_nls(manifest['displayName'])), escape(resolve_nls(manifest['description']))
     engine = escape(manifest['engines']['vscode'], {'"': '&quot;'})
     return f'''<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
@@ -197,7 +203,8 @@ def package(root: Path = ROOT, output: Path | None = None) -> Path:
             continue
         if f'extension/{image}' not in payload:
             raise ValueError(f'Unpackaged README image: {image}')
-    payload['extension.vsixmanifest'] = vsix_manifest(manifest)
+    nls = json.loads((folder / 'package.nls.json').read_text(encoding='utf-8')) if (folder / 'package.nls.json').is_file() else {}
+    payload['extension.vsixmanifest'] = vsix_manifest(manifest, nls)
     payload['[Content_Types].xml'] = CONTENT_TYPES
     output = output or root / 'build' / f"kicad-visual-review-vscode-{manifest['version']}.vsix"
     output.parent.mkdir(parents=True, exist_ok=True)

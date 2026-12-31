@@ -365,7 +365,8 @@
     const reportSection=section('bom','BoM & assembly'),{panel,heading}=reportSection;
     if(!bom){panel.append(make('p',error||'BoM metrics are unavailable for this drawing.','muted'));return;}
     if(bom.csv){
-      downloadURL=URL.createObjectURL(new Blob([bom.csv],{type:'text/csv;charset=utf-8'}));
+      const csvPayload=bom.csv.startsWith('\uFEFF')?bom.csv:'\uFEFF'+bom.csv;
+      downloadURL=URL.createObjectURL(new Blob([csvPayload],{type:'text/csv;charset=utf-8'}));
       const exportLink=make('a','Download BoM CSV','report-action');exportLink.href=downloadURL;exportLink.download='bom.csv';heading.append(exportLink);
     }
     metrics(panel,[['Parts',number(bom.total)],['Fitted',number(bom.fitted)],['DNP',number(bom.dnp)],['Excluded',number(bom.excluded)],['BoM groups',number(bom.groupCount)]]);

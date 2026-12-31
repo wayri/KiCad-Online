@@ -907,7 +907,10 @@
     const frame=frames.get(side);
     if(pendingCommentRefresh.has(frame)&&postToFrame(frame,refreshCommentsCommand))pendingCommentRefresh.delete(frame);
     if(changes&&['base','head'].includes(side))sendComparisonHighlights(side);
-    if (event.data.phase === "ready") relayView("head", "base");
+    if (event.data.phase === "ready") {
+      relayView("head", "base");
+      if (side === "head" || (side === "base" && request.status === "removed")) globalThis.KiCadUITour?.autoStart?.({ document });
+    }
     else relayView(side, side === "base" ? "head" : "base");
   });
   addEventListener('message',(event)=>{

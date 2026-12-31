@@ -10,15 +10,24 @@
     close.type=trigger.type='button';close.textContent='Close';close.setAttribute('aria-label','Close navigation help');close.setAttribute('data-icon','close');trigger.id='navigationHelpButton';trigger.className='icon-only';trigger.textContent='Help';trigger.title='Keyboard & navigation (?)';trigger.setAttribute('aria-label','Keyboard and navigation help');trigger.setAttribute('data-icon','help');trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-controls',dialog.id);trigger.setAttribute('aria-expanded','false');
     close.className='icon-only';content.className='shortcut-help';const summary=document.createElement('summary');summary.hidden=true;
     content.replaceChildren(summary);content.hidden=false;content.open=true;
+    if(typeof root.KiCadUITour?.start==='function'){
+      const banner=document.createElement('div'),copy=document.createElement('div'),lead=document.createElement('strong'),sub=document.createElement('span'),tourBtn=document.createElement('button');
+      banner.className='navigation-help-tour-callout';copy.className='navigation-help-tour-copy';
+      lead.textContent='Interactive UI tour';sub.textContent='Walk through views, search, canvas tools, and review panels.';
+      tourBtn.type='button';tourBtn.id='startUiTourButton';tourBtn.className='navigation-help-tour-trigger';tourBtn.textContent='Start UI tour';
+      tourBtn.onclick=()=>{hide();root.KiCadUITour?.start?.({document,force:true});};
+      copy.append(lead,sub);banner.append(copy,tourBtn);content.append(banner);
+    }
     for(const [name,rows]of [
       ['Select & inspect',[['Click','Select a part or highlight its net'],['Shift + click','Select an individual pin, pad, via or object'],['Alt + click','Choose an overlapping object'],['Ctrl / ⌘ + click','Add or remove group items'],['E','Inspect properties'],['H / `','Highlight a net'],['Shift + H','Add or remove a net highlight'],['Shift + ` (~)','Open the inter-sheet net map'],['D','Open the selected datasheet']]],
       ['Navigate',[['Double-click / Enter','Open a subsheet'],['Alt + ← / →','Previous / next sheet'],['Alt + ↑ / Home','Parent / root sheet'],['Wheel / + / −','Zoom'],['Shift + F','Fit drawing or focused layer'],['Ctrl + Shift + F','Focus the drawing'],['Home','Fit page'],['Space','Center at the pointer']]],
       ['View & review',[['R / Shift + R','Rotate 15° clockwise / counterclockwise'],['F','Flip or mirror'],['X / Y / Z','3D axis view; Shift reverses direction'],['P','Open a cross-probe'],['C','New comment'],['L','PCB layer controls'],['[ / ]','Focus previous / next copper layer'],['Shift + L','Switch between layer highlight and isolation'],['M','Toggle the schematic minimap'],['M, M','Maximize or restore the schematic minimap'],['Shift + M / M','Measure in Schematic / Layout and 3D'],['/','Search the project'],['T','Drawing theme'],['Esc','Clear highlights or exit a tool'],['?','Open or close this guide']]]
     ]){const section=document.createElement('section'),caption=document.createElement('h3'),list=document.createElement('dl');caption.textContent=name;for(const [keys,description]of rows){const key=document.createElement('dt'),value=document.createElement('dd'),kbd=document.createElement('kbd');kbd.textContent=keys;key.append(kbd);value.textContent=description;list.append(key,value);}section.append(caption,list);content.append(section);}
     const note=document.createElement('p');note.className='help-note';note.textContent='Read-only design review. Comments and view preferences remain available.';content.append(note);
-    if(actions.length){
+    const allActions=[...(typeof root.KiCadUITour?.start==='function'?[['Replay UI tour',()=>{hide();root.KiCadUITour?.start?.({document,force:true});}]]:[]),...actions];
+    if(allActions.length){
       const footer=document.createElement('footer');footer.className='navigation-help-actions';
-      for(const [label,open]of actions){
+      for(const [label,open]of allActions){
         const button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=open;
         footer.append(button);
       }
@@ -7484,7 +7493,7 @@
         for(const target of linked.matches){const b=button(`${target.reference} · ${target.path} · unit ${target.properties?.Unit||'1'}`,()=>{for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();const focus={x:target.position?.x,y:target.position?.y,uuid:target.uuid};try{if(root.top.KiCadAndroid){root.top.KiCadAndroid.openDrawing(target.path,focus);return;}}catch{}if(root.KiCadVSCodeContext){request('open-project-drawing',{repository,ref,file:target.path});return;}const q=new URLSearchParams({repository,ref,file:target.path,...providerContext,...(Number.isFinite(focus.x)&&Number.isFinite(focus.y)?{focusX:focus.x,focusY:focus.y}:{}),...(focus.uuid?{focusUuid:focus.uuid}:{})});root.open(chrome.runtime.getURL('schematic-viewer.html')+'?'+q,'_blank','noopener');});hostNode.append(b);}
       }catch(error){message.textContent=error.message;}
     }
-    function engineeringExport(name,text,mime){let native;try{native=root.top.AndroidKiCad||root.top.KiViewIOS;}catch{}if(native?.exportText){if(new TextEncoder().encode(text).length>4*1024*1024)throw Error('Export exceeds 4 MiB.');native.exportText(name,text,mime.split(';')[0]);return true;}const a=make('a');a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+    function engineeringExport(name,text,mime){let native;try{native=root.top.AndroidKiCad||root.top.KiViewIOS;}catch{}if(native?.exportText){if(new TextEncoder().encode(text).length>4*1024*1024)throw Error('Export exceeds 4 MiB.');native.exportText(name,text,mime.split(';')[0]);return true;}const payload=typeof text==='string'&&/^text\/csv\b/i.test(mime)&&!text.startsWith('\uFEFF')?'\uFEFF'+text:text;const a=make('a');a.href=URL.createObjectURL(new Blob([payload],{type:mime}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
     const revisionScope=()=>({repository,provider,host,file:currentFile()});
     let hasDashboardHeader=false;try{hasDashboardHeader=root.parent!==root&&Boolean(root.parent.document.getElementById('workspaceTabs'));}catch{}
     if(!hasDashboardHeader&&!root.KiCadAndroidRuntime&&!root.KiCadVSCodeContext&&['chrome-extension:','moz-extension:'].includes(root.location?.protocol)){const home=button('Projects',()=>{
@@ -7818,7 +7827,7 @@
     // Core bench actions stay one click away. Camera inspection is secondary.
     $('drawingTools').insertBefore(bomManagerButton,$('drawingTools').firstChild);$('drawingTools').insertBefore(testpointButton,bomManagerButton.nextSibling);$('drawingTools').insertBefore(highlightTestpoints,testpointButton.nextSibling);
     const inspectionTools=make('details');inspectionTools.id='assemblyInspectionTools';inspectionTools.append(make('summary','Photo inspection'),photoButton);$('bomPane').insertBefore(inspectionTools,$('bomSummary'));
-    $("exportBom").onclick=()=>{if(!root.KiCadBomAnalytics)return;const csv=root.KiCadBomAnalytics.csv(root.KiCadBomAnalytics.bom(objects,$("bomAllSheets").checked?null:currentFile()));const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=make("a");a.href=url;a.download="kicad-review-bom.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+    $("exportBom").onclick=()=>{if(!root.KiCadBomAnalytics)return;const csv=root.KiCadBomAnalytics.csv(root.KiCadBomAnalytics.bom(objects,$("bomAllSheets").checked?null:currentFile()));const url=URL.createObjectURL(new Blob([csv.startsWith("\uFEFF")?csv:"\uFEFF"+csv],{type:"text/csv;charset=utf-8"}));const a=make("a");a.href=url;a.download="kicad-review-bom.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
     for(const id of ["bomAllSheets","bomDnpOnly","bomSearch"])$(id).oninput=()=>renderBom(true);
     function populationNotice(){const count=objects.filter(o=>o.path===currentFile()&&["symbol","footprint"].includes(o.kind)&&o.populated===false).length;$("selectionStatus").textContent=dnpHighlight?`${count} DNP / DNI components in the selected assembly${count>1000?" · first 1,000 markers shown":""}. Saved design remains unchanged.`:"DNP / DNI highlighting off.";}
     function populationHighlight(on){dnpHighlight=Boolean(on);$("highlightDnp").checked=dnpHighlight;updateHighlights();draw();populationNotice();}

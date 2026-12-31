@@ -24,31 +24,45 @@
   const blobURL=host.URL.createObjectURL(new host.Blob([bytes],{type:'text/javascript'}));
   try{return new WorkerType(blobURL);}finally{host.URL.revokeObjectURL(blobURL);}
  }
+ async function bundledWasm(url,host=root,signal){
+  const response=await host.fetch(url,{credentials:'omit',redirect:'error',signal});
+  if(!response.ok)throw new Error('Bundled STEP WebAssembly could not be read.');
+  const bytes=await response.arrayBuffer();if(!bytes.byteLength||bytes.byteLength>16*1024*1024)throw new Error('Bundled STEP WebAssembly exceeds 16 MiB or is empty.');
+  return new Uint8Array(bytes);
+ }
  class Client{
-  constructor(url,WorkerType=root.Worker){this.url=url;this.WorkerType=WorkerType;this.worker=null;this.queue=Promise.resolve();this.disposed=false;this.pending=null;this.loadingAbort=null;this.wasmUrl=root.KiCadVSCodeContext?.stepWasmUrl;}
+  constructor(url,WorkerType=root.Worker,host=root){this.url=url;this.WorkerType=WorkerType;this.host=host;this.worker=null;this.queue=Promise.resolve();this.disposed=false;this.pending=null;this.loadingAbort=null;this.wasmUrl=host.KiCadVSCodeContext?.stepWasmUrl;this.wasmBytes=null;this.wasmSent=false;}
   decode(bytes){const run=()=>this.run(bytes);const task=this.queue.then(run,run);this.queue=task.catch(()=>{});return task;}
   async run(bytes){
    if(this.disposed)throw new Error('STEP decoder is closed.');
    if(!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>8*1024*1024)throw new Error('STEP input exceeds 8 MiB or is empty.');
    if(!this.worker){
     const controller=new AbortController();this.loadingAbort=controller;const timer=setTimeout(()=>controller.abort(),10000);
-    try{this.worker=root.KiCadVSCodeContext?.stepWorkerUrl?await bundledWorker(root.KiCadVSCodeContext.stepWorkerUrl,this.WorkerType,root,controller.signal):new this.WorkerType(this.url);}
+    try{
+     if(this.wasmUrl&&!this.wasmBytes)this.wasmBytes=await bundledWasm(this.wasmUrl,this.host,controller.signal);
+     this.worker=this.host.KiCadVSCodeContext?.stepWorkerUrl?await bundledWorker(this.host.KiCadVSCodeContext.stepWorkerUrl,this.WorkerType,this.host,controller.signal):new this.WorkerType(this.url);
+     this.wasmSent=false;
+    }
     catch(error){throw new Error('STEP worker is unavailable: '+error.message);}
     finally{clearTimeout(timer);this.loadingAbort=null;}
     if(this.disposed){this.worker.terminate();this.worker=null;throw new Error('STEP decoder is closed.');}
    }
    return new Promise((resolve,reject)=>{
    const finish=(error,result)=>{clearTimeout(timer);this.pending=null;this.worker&&(this.worker.onmessage=this.worker.onerror=null);error?reject(error):resolve(result);};
-   const stop=message=>{this.worker?.terminate();this.worker=null;finish(new Error(message));};
+   const stop=message=>{this.worker?.terminate();this.worker=null;this.wasmSent=false;finish(new Error(message));};
    const timer=setTimeout(()=>stop('STEP conversion timed out after 30 seconds.'),30000);
    this.pending=()=>stop('STEP decoder is closed.');
    this.worker.onmessage=event=>event.data?.ok===true?finish(null,event.data.meshes):finish(new Error(event.data?.error||'STEP conversion failed.'));
    this.worker.onerror=()=>stop('STEP worker failed.');
-   try{const copy=bytes.slice();this.worker.postMessage({bytes:copy,...(this.wasmUrl?{wasmUrl:this.wasmUrl}:{})},[copy.buffer]);}catch(error){stop('STEP worker could not accept input.');}
+   try{
+    const copy=bytes.slice(),wasmBinary=this.wasmBytes&&!this.wasmSent?this.wasmBytes.slice():null,transfers=wasmBinary?[copy.buffer,wasmBinary.buffer]:[copy.buffer];
+    if(wasmBinary)this.wasmSent=true;
+    this.worker.postMessage({bytes:copy,...(wasmBinary?{wasmBinary}:this.wasmUrl?{wasmUrl:this.wasmUrl}:{})},transfers);
+   }catch(error){stop('STEP worker could not accept input.');}
   });}
-  dispose(){this.disposed=true;this.loadingAbort?.abort();this.pending?.();this.worker?.terminate();this.worker=null;}
+  dispose(){this.disposed=true;this.loadingAbort?.abort();this.pending?.();this.worker?.terminate();this.worker=null;this.wasmBytes=null;this.wasmSent=false;}
  }
- root.KiCadStepDecoder={meshes,Client,bundledWorker,meshOptions};if(typeof module==='object'&&module.exports)module.exports=root.KiCadStepDecoder;
+ root.KiCadStepDecoder={meshes,Client,bundledWorker,bundledWasm,meshOptions};if(typeof module==='object'&&module.exports)module.exports=root.KiCadStepDecoder;
 })(typeof globalThis==='object'?globalThis:this);
 
 
@@ -74,14 +88,15 @@ else if (typeof define === 'function' && define['amd'])
 /* STEP stays in an interruptible worker; only bounded mesh buffers leave it. */
 'use strict';
 
-let kernel;
+let kernel,wasmBinary;
 self.onmessage=async event=>{
  try{
+  if(event.data?.wasmBinary instanceof Uint8Array&&event.data.wasmBinary.byteLength&&event.data.wasmBinary.byteLength<=16*1024*1024)wasmBinary=event.data.wasmBinary;
   const bytes=event.data?.bytes;
   if(!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>8*1024*1024)throw new Error('Invalid STEP input size.');
   const header=new TextDecoder().decode(bytes.subarray(0,256));if(!/ISO-10303-21\s*;/i.test(header))throw new Error('Expected STEP Part 21 data.');
   const wasmUrl=event.data.wasmUrl||new URL('vendor/occt/occt-import-js.wasm',self.location.href).href;
-  kernel ||=occtimportjs({locateFile:()=>wasmUrl});
+  kernel ||=occtimportjs(wasmBinary?{wasmBinary}:{locateFile:()=>wasmUrl});
   const occt=await kernel;
   const meshes=KiCadStepDecoder.meshes(occt.ReadStepFile(bytes,KiCadStepDecoder.meshOptions));
   const buffers=meshes.flatMap(m=>[m.positions.buffer,m.index.buffer,...(m.normals?[m.normals.buffer]:[])]);

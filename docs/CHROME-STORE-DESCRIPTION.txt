@@ -12,11 +12,11 @@ KEY CAPABILITIES
 • Universal Search, Cross-Probing & Polished Workspace: Search parts, pins, nets, buses (DATA[0..7], SPI{MOSI MISO SCK CS}), text variables (var:), and properties (prop:). Linked schematic-to-PCB-to-3D cross-probing, block-diagram minimap, non-compressing top ribbon with hover-marquee filenames, collapsible context-aware bottom status bar, and detached multi-window views.
 • Visual Design Review, BoM, Gerbers & PrintView: Pin coordinate-anchored point/area comments to GitHub & GitLab Issues/Discussions with Highlight Change deltas, grouped BoM tables with variant/DNP markers and CSV export, Gerber/Excellon inspection, Simulation workbooks with A/B cursors, saved ERC/DRC/EMerge viewers, and multi-sheet PrintView mechanical drawing sheets (PDF/SVG/JSON).
 
-WHAT'S NEW IN 0.68.20
-• Improved Large-Board Performance (Chrome 159): Measured at 2,547 ms cold ready and 240.1 MiB JS heap on 42 MiB Marble; 5.4 ms median / 11.5 ms p95 wheel latency and 4.3 MiB cold heap on KERO.
-• OrCAD Capture .DSN, Allegro .BRD & PSpice (Experimental): Real embedded Cache vector symbol renderer, multi-sheet schematic viewing, .BRD cross-probing, and direct Google Drive loading without API keys.
-• Sculpted 3D Fast DC Drop & Continuous Fast Interference Check: Topographic 3D DC-drop terrain with contours, directional current arrows on zones, live 2D/3D zone hover probing, Gaussian-falloff 3D crosstalk halos, and NEXT/FEXT/Total/TDR Z0 3D victim curtains.
-• Precision UX Upgrades: Non-compressing top ribbon with seamless hover-marquee, collapsible context-aware bottom status bar, and 2D/3D ruler center snapping for holes, vias, pads, and arcs.
+WHAT'S NEW IN 0.68.60
+• Interactive First-Open UI Tour: Guided spotlight tour covering workspace views, universal search (/ and Ctrl+K), canvas & measurement tools, sheet/block-diagram navigation, and right-dock inspection & commenting — skippable anytime and re-playable from the Help (?) button.
+• Minimal On-Demand Permissions: Moved optional GitLab OAuth identity permission into optional_permissions alongside zero install-time host_permissions ([]), requesting access only when you explicitly connect an account or host.
+• International Data Fidelity & Localization: Added UTF-8 BOM on CSV BoM and testpoint exports for Windows Excel compatibility, resilient decoding for legacy non-UTF-8 CAD comments/tables (Windows-1251, Windows-1252, GB18030, Shift_JIS, UTF-16), and localized manifest metadata (en, ru, zh_CN, de, pt_BR, es, ja).
+• Multi-ECAD & 3D Screening Suite: Includes OrCAD Capture .DSN / Allegro .BRD / PSpice preview, sculpted 3D Fast DC Drop, continuous Fast Interference Check, and measured 2,547 ms cold ready on the 42 MiB Berkeley Lab Marble PCB.
 
 PRIVACY & LIMITS
 • All design files are processed locally in your browser; explicit GitHub/GitLab actions only transfer the data needed for that action.

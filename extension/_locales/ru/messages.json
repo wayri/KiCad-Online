@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "KiCad Online"
+  },
+  "extDescription": {
+    "message": "Просмотр схем, печатных плат, 3D-моделей и BoM KiCad прямо в браузере — локально, на GitHub и GitLab с комментариями."
+  },
+  "openStandaloneCommand": {
+    "message": "Открыть проект KiCad в отдельном окне просмотра"
+  }
+}

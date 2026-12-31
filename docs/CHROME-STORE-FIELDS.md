@@ -1,4 +1,4 @@
-# Chrome Web Store — copy/paste fields (0.30.0)
+# Chrome Web Store — copy/paste fields (0.68.60)
 
 Upload only the extension ZIP as the package, not this folder or a VSIX. The uploaded title/summary come from the manifest. Use [CHROME-STORE-DESCRIPTION.txt](CHROME-STORE-DESCRIPTION.txt) for the Description field; the upload folder also includes it as description.txt. Its headings and bullet lists are plain text, without Markdown syntax.
 
@@ -47,7 +47,7 @@ offscreen:
 Used by `credential-vault.js` to provide an offscreen document context for local WebCrypto operations used by the encrypted credential vault when storing optional Personal Access Tokens.
 
 identity:
-Used by `gitlab-review-api.js` **only** if you choose the optional GitLab OAuth sign-in flow (`chrome.identity.launchWebAuthFlow`). Not used for local files or GitHub browser-session viewing. (Note: `identity` is the only candidate permission if moving optional GitLab OAuth to `optional_permissions` later.)
+Optional permission (`optional_permissions`, `gitlab-options.js` and `gitlab-review-api.js`) requested via `chrome.permissions.request({permissions: ['identity']})` **only** when you click Sign in with GitLab to run the optional GitLab OAuth PKCE flow (`chrome.identity.launchWebAuthFlow`). Not requested or used for local files, GitHub browser-session viewing, or token-based GitLab connections.
 
 downloads:
 Optional permission (`optional_permissions`, `native-kicad.js`) requested only if you explicitly enable the local KiCad handoff workflow to save exported packages or hand off downloaded project files. Ordinary viewing works without it.

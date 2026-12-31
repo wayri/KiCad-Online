@@ -48,7 +48,8 @@ PDF_FILES = {'pdf-tools.js','pdf-viewer.html','pdf-viewer.css','pdf-viewer.js','
 FILES.update(PDF_FILES)
 FILES.update({'section-pages.js','section-pages.css','board-setup-ui.js','board-setup-ui.css','mobile-sidebar.js','mobile-sidebar.css','testpoint-tools.css','sheet-hierarchy-links.js','responsive-controls.js','phone-polish.css'})
 
-FILES.update({'product-version.js', 'product-info.js'})
+LOCALE_FILES = {f'_locales/{locale}/messages.json' for locale in ('en', 'ru', 'zh_CN', 'de', 'pt_BR', 'es', 'ja')}
+FILES.update({'product-version.js', 'product-info.js', 'ui-tour.js', 'ui-tour.css'} | LOCALE_FILES)
 PLATFORMS = {'chrome': 'Chrome / Chromium', 'firefox': 'Firefox', 'local': 'Local viewer',
              'web': 'Web viewer', 'vscode': 'VS Code', 'android': 'Android', 'safari': 'Safari development'}
 

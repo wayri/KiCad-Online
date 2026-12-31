@@ -28,6 +28,27 @@ const safeAssetPath=(path)=>typeof path==="string" && path.length>0 && path.leng
   !path.startsWith("/") && path.split("/").every((part)=>part && part!=="." && part!==".." && !/[\\\x00-\x1f\x7f:?#%]/.test(part));
 const clone = (object) => JSON.parse(JSON.stringify(object));
 const sourceLimit=path=>safePath(path)?MAX_FILE:MAX_LEGACY_FILE;
+function decodeSourceText(bytes,path=""){
+  try{return new TextDecoder("utf-8",{fatal:true}).decode(bytes);}catch(utf8Error){
+    if(!(bytes instanceof Uint8Array)||bytes.byteLength<4||/\.json$|\.kicad_pro$/i.test(path))throw utf8Error;
+    if(bytes.byteLength%2===0&&((bytes[0]===0xff&&bytes[1]===0xfe)||(bytes[0]===0xfe&&bytes[1]===0xff))&&/\.(?:csv|tsv|txt)$/i.test(path)){
+      return new TextDecoder(bytes[0]===0xff?"utf-16le":"utf-16be",{fatal:true}).decode(bytes.subarray(2));
+    }
+    let ascii=0,cyrillic=0,high=0;
+    for(let i=0;i<bytes.byteLength;i++){
+      const b=bytes[i];if(b===0||(b<32&&b!==9&&b!==10&&b!==13))throw utf8Error;
+      if(b<128)ascii++;else{high++;if(b>=0xc0)cyrillic++;}
+    }
+    if(ascii/bytes.byteLength<0.5)throw utf8Error;
+    const head=new TextDecoder("latin1").decode(bytes.subarray(0,Math.min(256,bytes.byteLength)));
+    if(/\.kicad_(?:sch|pcb|wks|dru)$/i.test(path)&&!/^\s*\((?:kicad_(?:sch|pcb|wks)|version\b|module\b)/i.test(head))throw utf8Error;
+    if(cyrillic>=2&&cyrillic/high>=0.75){try{return new TextDecoder("windows-1251").decode(bytes);}catch{}}
+    if(high>=2&&!bytes.some(b=>b===0xb0||b===0xb1||b===0xb5||b===0xd8||b===0xf8)){
+      for(const enc of ["gb18030","shift_jis"]){try{const text=new TextDecoder(enc,{fatal:true}).decode(bytes);if(!text.includes("\uFFFD"))return text;}catch{}}
+    }
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
 function escaped(text) { return String(text).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]); }
 function secret() {
   if (!globalThis.crypto?.getRandomValues) throw new Error("This VS Code host lacks secure random tokens; update VS Code.");
@@ -145,7 +166,7 @@ async function loadProject(uri,scope=projectScope(uri),cancel={isCancellationReq
       warnings.push(`Missing referenced sheet: ${path}`);continue;
     }
     if(bytes.byteLength>sourceLimit(path) || (total+=bytes.byteLength)>MAX_PROJECT)throw new Error(`Project exceeds the ${sourceLimit(path)/1048576} MiB file / ${MAX_PROJECT/1048576} MiB project limit.`);
-    const content=new TextDecoder("utf-8",{fatal:true}).decode(bytes);files.push({path,content});
+    const content=decodeSourceText(bytes,path);files.push({path,content});
     let children=[];
     if(/\.kicad_sch$/i.test(path))try{children=sheetFiles(content);}catch(error){
       throw new Error(`${path}: ${error.message} The saved schematic could not be read. Open the source with the Text Editor to check whether it is empty or incomplete, and save or restore a complete KiCad file.`);
@@ -389,7 +410,7 @@ function encodeBase64(bytes) {
 }
 async function loadRepoAsset(request,session) {
   if(request.repository!==session.scope.repository || request.ref!==session.scope.ref)throw new Error("Model asset belongs to another workspace or revision.");
-  if(session.assetRequests>=32)throw new Error("Model assets exceed the 32-request session limit.");session.assetRequests++;
+  if(session.assetRequests>=256)throw new Error("Model assets exceed the 256-request session limit.");session.assetRequests++;
   if(!safeAssetPath(request.file))throw new Error("Unsupported or unsafe model asset path.");
   if(session.history){const bytes=await historicalBytes(session,request.file,MAX_LEGACY_FILE);session.assetBytes+=bytes.byteLength;if(session.assetBytes>32*1024*1024)throw Error('Model assets exceed the 32 MiB session limit.');return{base64:encodeBase64(bytes),mediaType:/\.(step|stp)$/i.test(request.file)?'model/step':/\.glb$/i.test(request.file)?'model/gltf-binary':'model/vrml'};}
   const parts=request.file.split("/"),target=vscode.Uri.joinPath(session.scope.boundary,...parts);
@@ -462,10 +483,10 @@ async function searchProjectFiles(request,session) {
 }
 async function readProjectFile(path,session){
   if(!projectPaths.filePath(path))throw new Error('Unsupported project file path.');
-  if(session.history)return{path,content:new TextDecoder('utf-8',{fatal:true}).decode(await historicalBytes(session,path))};
+  if(session.history)return{path,content:decodeSourceText(await historicalBytes(session,path),path)};
   const uri=vscode.Uri.joinPath(session.scope.boundary,...path.split('/'));if(!sameScope(uri,session.scope.boundary))throw new Error('Project file escapes workspace.');
   const parts=path.split('/');for(let i=1;i<=parts.length;i++){const stat=await workspaceAccess("stat",vscode.Uri.joinPath(session.scope.boundary,...parts.slice(0,i)));if(stat.type&vscode.FileType.SymbolicLink)throw new Error('Symbolic-link project files are excluded.');if(i===parts.length&&stat.size>sourceLimit(path))throw new Error(`Project file exceeds ${sourceLimit(path)/1048576} MiB.`);}
-  const bytes=await workspaceAccess("readFile",uri);if(bytes.byteLength>sourceLimit(path))throw new Error(`Project file exceeds ${sourceLimit(path)/1048576} MiB.`);return {path,content:new TextDecoder('utf-8',{fatal:true}).decode(bytes)};
+  const bytes=await workspaceAccess("readFile",uri);if(bytes.byteLength>sourceLimit(path))throw new Error(`Project file exceeds ${sourceLimit(path)/1048576} MiB.`);return {path,content:decodeSourceText(bytes,path)};
 }
 async function projectInventory(session){
   if(session.history){const tree=await historicalInventory(session),files=tree.entries.filter(e=>e.kind==='file'&&projectPaths.filePath(e.path));return{files:files.slice(0,1000).map(({path,size})=>({path,size})),snapshotRef:session.history.sha,warnings:[...tree.warnings,...(files.length>1000?['First 1000 saved project files shown.']:[])]};}
@@ -561,7 +582,7 @@ async function historicalInventory(session){
 }
 async function loadHistoricalProject(scope,history,budget={files:0,bytes:0}){
   const pending=[scope.rootFile],seen=new Set(),files=[],warnings=[],stub={scope,history};let total=0;
-  while(pending.length){const path=pending.shift();if(seen.has(path))continue;if(seen.size>=MAX_FILES||budget.files>=MAX_FILES)throw Error(`Saved project exceeds the ${MAX_FILES}-sheet read limit.`);seen.add(path);const bytes=await historicalBytes(stub,path);budget.files++;budget.bytes+=bytes.byteLength;if((total+=bytes.byteLength)>MAX_PROJECT||budget.bytes>MAX_PROJECT)throw Error(`Saved project exceeds the ${MAX_PROJECT/1048576} MiB source limit.`);const content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);files.push({path,content});if(/\.kicad_sch$/i.test(path))for(const name of sheetFiles(content)){const child=childPath(path,name);if(child)pending.push(child);else warnings.push('Excluded an out-of-workspace saved sheet reference.');}}
+  while(pending.length){const path=pending.shift();if(seen.has(path))continue;if(seen.size>=MAX_FILES||budget.files>=MAX_FILES)throw Error(`Saved project exceeds the ${MAX_FILES}-sheet read limit.`);seen.add(path);const bytes=await historicalBytes(stub,path);budget.files++;budget.bytes+=bytes.byteLength;if((total+=bytes.byteLength)>MAX_PROJECT||budget.bytes>MAX_PROJECT)throw Error(`Saved project exceeds the ${MAX_PROJECT/1048576} MiB source limit.`);const content=decodeSourceText(bytes,path);files.push({path,content});if(/\.kicad_sch$/i.test(path))for(const name of sheetFiles(content)){const child=childPath(path,name);if(child)pending.push(child);else warnings.push('Excluded an out-of-workspace saved sheet reference.');}}
   return{scope,files,warnings,history};
 }
 async function openHistoricalFile(request,session){
@@ -594,13 +615,13 @@ async function currentDrawing(path,session){
   if(stat.type&vscode.FileType.SymbolicLink||!(stat.type&vscode.FileType.File)||stat.size>MAX_FILE)throw Error('Current drawing is not a bounded regular file.');
   let content;
   if(document){content=document.getText();if(new TextEncoder().encode(content).length>MAX_FILE)throw Error('Current drawing exceeds 256 MiB.');}
-  else{const bytes=await workspaceAccess('readFile',target);if(bytes.length>MAX_FILE)throw Error('Current drawing exceeds 256 MiB.');content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
+  else{const bytes=await workspaceAccess('readFile',target);if(bytes.length>MAX_FILE)throw Error('Current drawing exceeds 256 MiB.');content=decodeSourceText(bytes,path);}
   return{content,unsaved:!!document?.isDirty};
 }
 async function compareCurrentRevision(request,session){
   revisionAction(request,session);
   const history=await historyContext(session,request.sha.toLowerCase()),current=await currentDrawing(request.path,session);
-  const committed=new TextDecoder('utf-8',{fatal:true}).decode(await historicalBytes({history},request.path));revisionAction(request,session);
+  const committed=decodeSourceText(await historicalBytes({history},request.path),request.path);revisionAction(request,session);
   const panel=vscode.window.createWebviewPanel('kicadVisualReview.compare','Current ↔ '+history.sha.slice(0,8)+' · '+request.path.split('/').at(-1),vscode.ViewColumn.Beside,{enableScripts:true,localResourceRoots:[session.context.extensionUri]});
   const view={token:secret(),lastId:0,disposed:false,uri:session.uri,scope:session.scope,closeForPolicy:()=>panel.dispose()};liveSessions.add(view);
   const payload={readOnly:true,path:request.path,current:current.content,incoming:committed,sha:history.sha,unsaved:current.unsaved,canStage:false,git:{current:{label:current.unsaved?'Current working state (unsaved)':'Current working state'},incoming:{hash:history.sha,label:'Selected commit '+history.sha.slice(0,8)}}};
@@ -740,10 +761,16 @@ async function dispatch(request,session) {
     session.closeAnalysis();return{closed:true};
   }
   if(['preview-project-html','project-inventory','project-file','open-project-file','open-project-overview'].includes(request.type)){
-    if(request.repository!==session.scope.repository||request.ref!==session.scope.ref)throw new Error('Project request belongs to another workspace.');
+    if(request.repository!==session.scope.repository||(request.ref!==session.scope.ref&&!(request.type==='project-file'&&GIT_SHA.test(request.ref||''))))throw new Error('Project request belongs to another workspace.');
     if(request.type==='project-inventory')return projectInventory(session);
     if(request.type==='open-project-overview'){assertScope(request,session);return openOverview(session);}
-    const path=request.file;const result=await readProjectFile(path,session);
+    const path=request.file;
+    if(request.type==='project-file'&&request.ref!==session.scope.ref){
+      if(!projectPaths.filePath(path))throw new Error('Unsupported project file path.');
+      const history=await historyContext(session,request.ref.toLowerCase());
+      return{path,content:decodeSourceText(await historicalBytes({scope:session.scope,history},path),path)};
+    }
+    const result=await readProjectFile(path,session);
     if(request.type==='project-file')return result;
     if(request.type==='preview-project-html'){if(!/\.html?$/i.test(path))throw Error('HTML preview requires an HTML file.');return openStaticHTML(result.content,path);}
     if(session.history)return openHistoricalFile({...request,path,sha:session.history.sha},session);
@@ -859,7 +886,7 @@ async function htmlFor(webview,context,session) {
   const searchResult=session.initialSearchResult||(!session.analysisPath&&!session.overview?takeSearchTarget(session):null);delete session.initialSearchResult;
   const contextData={...(collaboration?{collaboration}:{}),...(searchResult?{searchResult}:{}),drawingFile:session.scope.rootFile,historical:!!session.history,canOpenHistorical:true,token:session.token,loadWorkerUrl:resource("load-worker-vscode.js"),fastPIWorkerUrl:resource("fast-pi-worker-vscode.js"),stepWorkerUrl:resource("step-worker-vscode.js"),stepWasmUrl:resource("vendor/occt/occt-import-js.wasm"),search:new URLSearchParams({repository:session.scope.repository,ref:session.scope.ref,file:session.analysisPath||session.scope.rootFile,...(session.analysisResultView?{resultView:session.analysisResultView}:{})}).toString()};
   const bootstrap=JSON.stringify(contextData).replace(/</g,"\\u003c").replace(/\u2028/g,"\\u2028").replace(/\u2029/g,"\\u2029");
-  const csp=`default-src 'none'; script-src 'nonce-${nonce}' ${webview.cspSource} 'wasm-unsafe-eval'; style-src ${webview.cspSource} 'unsafe-inline'; img-src ${webview.cspSource} data: blob: ${collaboration?(collaboration.provider==='github'?'https://github.com/user-attachments/':collaboration.host+'/'+collaboration.repository+'/uploads/ '+collaboration.host+'/-/project/') : ''}; font-src ${webview.cspSource}; connect-src ${resource('load-worker-vscode.js')} ${resource('fast-pi-worker-vscode.js')} ${resource('step-worker-vscode.js')} ${resource('vendor/occt/occt-import-js.wasm')}; worker-src blob:; base-uri ${webview.cspSource}; frame-src ${resource('terms.html')} ${resource('project-analytics.html')};`;
+  const csp=`default-src 'none'; script-src 'nonce-${nonce}' ${webview.cspSource} 'wasm-unsafe-eval'; style-src ${webview.cspSource} 'unsafe-inline'; img-src ${webview.cspSource} data: blob: ${collaboration?(collaboration.provider==='github'?'https://github.com/user-attachments/':collaboration.host+'/'+collaboration.repository+'/uploads/ '+collaboration.host+'/-/project/') : ''}; font-src ${webview.cspSource}; connect-src ${webview.cspSource}; worker-src blob:; base-uri ${webview.cspSource}; frame-src ${webview.cspSource};`;
   html=html.replace(/(src|href)="([^"#:]+)"/g,(match,attr,name)=>`${attr}="${escaped(resource(name))}"`);
   html=html.replace("<head>",`<head><meta http-equiv="Content-Security-Policy" content="${escaped(csp)}"><base href="${escaped(resource(""))}/"><script nonce="${nonce}">globalThis.KiCadVSCodeContext=${bootstrap};</script><script nonce="${nonce}" src="${escaped(webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri,"webview-bridge.js")).toString())}"></script>`);
   if(collaboration)html=html.replace("<head>","<head><style>.github-draft-action{display:none!important}</style>");

@@ -13,7 +13,8 @@ const ownerFiles = ["boardParser.ts", "numericRange.ts", "layerPalette.ts", "tra
 for (const file of ownerFiles) {
   if (!existsSync(path.join(appSource, file))) throw new Error(`SPIKE source is missing: ${path.join(appSource, file)}`);
 }
-const depRoot = [path.join(project, "extension", "node_modules"), path.join(project, ".vizdiff", "build-deps", "node_modules"), path.resolve(project, "..", "build-deps", "node_modules")]
+const depRoot = [process.env.SPIKE_BUILD_DEPS, path.join(project, "extension", "node_modules"), path.join(project, ".vizdiff", "build-deps", "node_modules"), path.resolve(project, "..", "build-deps", "node_modules")]
+  .filter(Boolean)
   .find((folder) => existsSync(path.join(folder, "esbuild")) && existsSync(path.join(folder, "three")));
 if (!depRoot) throw new Error("Install esbuild and three in extension/node_modules before building the SPIKE viewer.");
 const require = createRequire(import.meta.url);

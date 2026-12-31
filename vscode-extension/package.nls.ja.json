@@ -1,0 +1,10 @@
+{
+  "ext.description": "KiCad の回路図・PCB・3D アセンブリを表示し、ネットや BoM フィールドの検査や Git 競合の視覚的な解決を行います。",
+  "cmd.open": "KiCad: ビジュアル ビューアーを開く",
+  "cmd.openPair": "KiCad: 回路図と PCB のペア レビューを開く",
+  "cmd.openSidecar": "KiCad: レビュー サイドカーを開く",
+  "cmd.importLegacyNotes": "KiCad: 以前のワークスペース ノートをサイドカーにインポート",
+  "cmd.refreshNavigator": "KiCad: レビュー ナビゲーターを更新",
+  "cmd.resolveConflicts": "KiCad: Git 競合を視覚的に解決",
+  "view.navigator": "KiCad レビュー"
+}
