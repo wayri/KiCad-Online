@@ -909,7 +909,7 @@
     if(changes&&['base','head'].includes(side))sendComparisonHighlights(side);
     if (event.data.phase === "ready") {
       relayView("head", "base");
-      if (side === "head" || (side === "base" && request.status === "removed")) globalThis.KiCadUITour?.autoStart?.({ document });
+      if ((side === "head" || (side === "base" && request.status === "removed")) && !request.pullNumber) globalThis.KiCadUITour?.autoStart?.({ document });
     }
     else relayView(side, side === "base" ? "head" : "base");
   });

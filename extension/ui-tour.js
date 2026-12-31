@@ -20,7 +20,7 @@
       title: 'Find parts, nets, buses & properties',
       description: 'Jump directly to components (U1, R12), power or signal nets, bus members (DATA[0..7]), ${VAR} text variables, footprints, and field values across the project.',
       shortcuts: ['/', 'Ctrl+K'],
-      selectors: ['.workspace-search-holder', '#universalSearch', '.universal-search', '#fileFilter']
+      selectors: ['#workspaceSearchHost', '.workspace-search-holder', '#universalSearch', '.universal-search', '#fileFilter']
     },
     {
       id: 'canvas',
@@ -208,7 +208,18 @@
     if (doc.body.dataset?.bomCompanion === 'true') return true;
     const context = doc.body.getAttribute?.('data-workspace-context') || '';
     if (context === 'bom-companion' || context === 'pane') return true;
-    if (host?.parent && host.parent !== host && !host?.KiCadVSCodeContext) return true;
+    if (host?.parent && host.parent !== host && !host?.KiCadVSCodeContext) {
+      let sameOriginParent = true;
+      try {
+        const ownOrigin = host?.location?.origin;
+        const parentOrigin = host.parent?.location?.origin;
+        if (ownOrigin && parentOrigin) sameOriginParent = ownOrigin === parentOrigin;
+      } catch {
+        // Cross-origin host page (e.g. inline preview iframe on github.com / gitlab.com)
+        sameOriginParent = false;
+      }
+      if (sameOriginParent) return true;
+    }
     if (host?.navigator?.webdriver === true && doc.body.dataset?.enableTour !== 'true') return true;
     return false;
   }

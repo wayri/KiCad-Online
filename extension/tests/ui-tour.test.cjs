@@ -257,7 +257,27 @@ test('autoStart skips embedded companion panes and WebDriver automation, while a
   assert.equal(KiCadUITour.autoStart({ document: vscodeEnv.doc, host: vscodeEnv.host, delayMs: 0 }), true);
   KiCadUITour.current().close();
 
-  // 4. Outer host resolves spotlight targets inside same-origin #primaryViewer iframe
+  // 4. Same-origin inner viewer frame skips duplicate autoStart, while cross-origin inline GitHub/GitLab embed auto-starts
+  const sameOriginChild = createEnvironment({
+    location: { origin: 'chrome-extension://ext-id' },
+    parent: { location: { origin: 'chrome-extension://ext-id' } }
+  });
+  populateWorkspaceControls(sameOriginChild.doc);
+  assert.equal(KiCadUITour.autoStart({ document: sameOriginChild.doc, host: sameOriginChild.host, delayMs: 0 }), false);
+
+  const crossOriginParent = {};
+  Object.defineProperty(crossOriginParent, 'location', {
+    get() { throw new Error('SecurityError: Blocked a frame from accessing a cross-origin frame.'); }
+  });
+  const githubInlineEnv = createEnvironment({
+    location: { origin: 'chrome-extension://ext-id' },
+    parent: crossOriginParent
+  });
+  populateWorkspaceControls(githubInlineEnv.doc);
+  assert.equal(KiCadUITour.autoStart({ document: githubInlineEnv.doc, host: githubInlineEnv.host, delayMs: 0 }), true);
+  KiCadUITour.current().close();
+
+  // 5. Outer host resolves spotlight targets inside same-origin #primaryViewer iframe
   const outer = createEnvironment();
   const inner = createEnvironment();
   const innerRightDock = inner.doc.createElement('div');
