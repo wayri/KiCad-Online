@@ -104,7 +104,7 @@ test('Issues, notes and threaded GitLab discussions publish formatted notes once
     const first = await h.api.publish(message), second = await h.api.publish(message);
     assert.equal(first.remoteRef.provider, 'gitlab'); assert.equal(second.duplicate, true);
     const mutations = h.calls.filter(call => call.init.method === 'POST'); assert.equal(mutations.length, 1); assert.equal(mutations[0].init.headers.Authorization, 'Bearer ' + TOKEN);
-    const payload = JSON.parse(mutations[0].init.body); assert.match(payload.description || payload.body, /<details><summary>Design context/);assert.ok((payload.description || payload.body).indexOf('<details>')>0); assert.match(first.remoteRef.url, /\/group\/sub\/project\/-\/issues\/7/);
+    const payload = JSON.parse(mutations[0].init.body); assert.match(payload.description || payload.body, /\n\n<!-- kicad-review:v2 [A-Za-z0-9_-]+ -->$/); assert.match(first.remoteRef.url, /\/group\/sub\/project\/-\/issues\/7/);
   }
 });
 test('policy denial and ambiguous missing policy prevent GitLab mutations', async () => {
@@ -194,3 +194,37 @@ test('spoofed contributor email never authorizes publication', async () => {
  let reads=0;const moved=harness({route:async url=>url.endsWith('/projects/group%2Fsub%2Fproject')?{id:++reads===1?9:10,path_with_namespace:'group/sub/project',default_branch:'main',visibility:'public'}:undefined});await moved.api.setToken(HOST,TOKEN);await assert.rejects(moved.api.publish({host:HOST,comment:captured('issue'),destination:'new-issue'}),/changed during/);assert.equal(moved.calls.filter(c=>c.init.method==='POST').length,0);
  const h=harness({route:async(url,init)=>url.endsWith('/uploads')?uploadResult(init):undefined});await h.api.setToken(HOST,TOKEN);await h.api.publish({host:HOST,comment:captured('issue'),destination:'new-issue'});assert.ok(h.calls.filter(c=>c.init.method==='POST').every(c=>new URL(c.url).pathname.startsWith('/api/v4/projects/9/')));
  });
+
+
+test('GitLab website Send with host access reuses a clean connected tab and preserves existing drafts',async()=>{
+ const {createTabTransport}=require('../gitlab-website-reviews.js');
+ const repository='group/sub/project',original=HOST+'/'+repository+'/-/tree/main';
+ const tab={id:1,url:original,status:'complete'},calls=[];
+ let dirty=true;
+ const api={
+  permissions:{contains:async()=>true},
+  scripting:{executeScript:async()=>{}},
+  tabs:{
+   get:async()=>({...tab}),
+   create:async()=>assert.fail('Send must not open a tab'),
+   update:async(id,changes)=>{calls.push(changes);Object.assign(tab,changes);return {...tab};},
+   sendMessage:async(id,request)=>({ok:true,result:request.action==='lease-inspect'
+    ?{safeToNavigate:!dirty}
+    :request.action==='prepare'?{ticket:'ticket',account:'reviewer'}:{messageId:'19',account:'reviewer'}})
+  }
+ };
+ const sessions={candidates:async()=>[{id:1,bound:true}],remember:async()=>{}};
+ const transport=createTabTransport({api,sessions,allowedHost:async host=>host===HOST});
+ const context={host:HOST,repository,number:1};
+ await assert.rejects(transport.invoke({...context,action:'prepare',body:'Review'}),/drafts open/);
+ assert.deepEqual(calls,[]);
+ dirty=false;
+ const {ticket}=await transport.invoke({...context,action:'prepare',body:'Review'});
+ await transport.invoke({...context,ticket,action:'verify'});
+ await transport.invoke({...context,ticket,action:'commit'});
+ assert.deepEqual(calls,[
+  {url:HOST+'/'+repository+'/-/issues/1',active:false},
+  {url:original,active:false}
+ ]);
+ assert.equal(tab.url,original);
+});

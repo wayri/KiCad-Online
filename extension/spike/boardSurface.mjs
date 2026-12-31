@@ -52,6 +52,7 @@ export function makeSilkscreen(THREE,primitives,bounds,stack,thickness,diagnosti
   for(const layer of ["F.SilkS","B.SilkS"]){
     const artwork=primitives.filter(p=>p.layer===layer&&!p.hidden&&!p.hitOnly);
     if(!artwork.length)continue;
+    let visibleArtwork=artwork;
     const texture=rasterize(artwork,bounds,raster);
     if(!texture){diagnostics.push(layer+" omitted because a 2D texture canvas is unavailable.");continue;}
     const front=layer==="F.SilkS",copper=front?"F.Cu":"B.Cu",saved=stack.get(copper);
@@ -85,7 +86,7 @@ export function makeSilkscreen(THREE,primitives,bounds,stack,thickness,diagnosti
       if(sampling.zoom<=raster.zoom*1.25)return false;
       detail?.texture.dispose();
       detail=null;
-      const map=rasterize(artwork,crop,sampling,true);
+      const map=rasterize(visibleArtwork,crop,sampling,true);
       if(!map)return false;
       const cropWidth=sampling.width/sampling.zoom,cropHeight=sampling.height/sampling.zoom;
       const cropX=(crop.minX+crop.maxX)/2,cropY=(crop.minY+crop.maxY)/2;
@@ -95,7 +96,20 @@ export function makeSilkscreen(THREE,primitives,bounds,stack,thickness,diagnosti
       detail={...crop,texture:map,zoom:sampling.zoom,targetZoom:view.zoom};
       return true;
     }
-    surfaces.push({mesh,texture,layer,viewRegion,detailMap,refresh,
+    function setArtworkFilter(filter){
+      const next=filter?artwork.filter(filter):artwork;
+      if(next.length===visibleArtwork.length&&next.every((primitive,index)=>primitive===visibleArtwork[index]))return false;
+      const update=rasterize(next,bounds,raster);
+      if(!update)return false;
+      visibleArtwork=next;
+      texture.image=update.image;
+      texture.needsUpdate=true;
+      update.dispose();
+      detail?.texture.dispose();
+      detail=null;
+      return true;
+    }
+    surfaces.push({mesh,texture,layer,viewRegion,detailMap,refresh,setArtworkFilter,
       needsRefresh:view=>Boolean(view&&(!covers(view)||view.zoom>detail.targetZoom*1.5)),
       sampling:()=>({layer,basePixelsPerMm:raster.zoom,detailPixelsPerMm:detail?.zoom??null,detailWidth:detail?.texture.image.width??0,detailHeight:detail?.texture.image.height??0}),
       dispose(){texture.dispose();detail?.texture.dispose();detail=null;}});

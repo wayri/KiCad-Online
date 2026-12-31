@@ -20,7 +20,7 @@ test('uses embedded GitHub ref data for slash-containing branch names', () => {
     path: 'design/root.kicad_sch', refInfo: { name: 'feature/new-ui', currentOid: 'a'.repeat(40) }
   } })]);
   assert.deepEqual(blobRequest(url, embedded), {
-    repository: 'owner/repo', file: 'design/root.kicad_sch', head: 'a'.repeat(40)
+    repository: 'owner/repo', file: 'design/root.kicad_sch', head: 'a'.repeat(40), branch: 'feature/new-ui'
   });
 });
 
@@ -81,7 +81,7 @@ test('current nested file and branch determine the embedded SHA, not stale or sa
     {path:'SubSheets/HPBM-SMALL.kicad_pcb',refInfo:{name:'feature/review',currentOid:'c'.repeat(40)}}
   ]})];
   assert.deepEqual(blobRequest(current, embeddedBlobData(scripts, current)), {
-    repository:'owner/private',file:'SubSheets/HPBM-SMALL.kicad_pcb',head:'c'.repeat(40)
+    repository:'owner/private',file:'SubSheets/HPBM-SMALL.kicad_pcb',head:'c'.repeat(40),branch:'feature/review'
   });
   const stale = embeddedBlobData([JSON.stringify({path:'SubSheets/HPBM-SMALL.kicad_pcb',refInfo:{name:'old-branch',currentOid:'b'.repeat(40)}})],current);
   assert.equal(stale,null);

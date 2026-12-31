@@ -8,7 +8,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 LEGAL_FILES = {'terms.html', 'LICENSE.txt'}
 MODEL_FILES = {'embedded-models.js', 'vendor/fzstd/fzstd.js', 'vendor/fzstd/LICENSE'}
-FILES = {'analysis-emerge.js', 'analysis-data.js', 'analysis-viewer.html', 'analysis-viewer.css', 'analysis-viewer.js', 'touch-canvas.js', 'merge-conflicts.js', 'conflict-viewer.html', 'conflict-viewer.js', 'conflict-viewer.css', 'conflict-properties.js', 'bom-manager.js', 'bom-manager.css', 'part-fields.js', 'BRAND-ASSETS.md', 'step-decoder.js', 'step-worker.js', 'vendor/occt/occt-import-js.js', 'vendor/occt/occt-import-js.wasm', 'vendor/occt/license.occt-import-js.txt', 'vendor/occt/license.occt.txt', 'vendor/occt/NOTICE.md', 'vendor/occt/OCCT_LGPL_EXCEPTION.txt', 'vendor/occt/EMSCRIPTEN-LICENSE.txt', 'gitlab-review-api.js', 'gitlab-hosts.js', 'gitlab-options.js', 'gitlab-provider.js', 'loading-ui.js', 'loading-ui.css', 'icons/icon48.png', 'load-worker.js', 'bom-analytics.js', 'file-compatibility.js', 'html-preview.js', 'html-sandbox.html', 'html-sandbox.js', 'revision-picker.js', 'project-viewer.html', 'project-viewer.css', 'project-viewer.js', 'project-settings.js', 'project-settings-ui.js', 'gerber-renderer.js', 'manifest.json',  'browser-data.js', 'legacy-kicad.js', 'design-diff.js',
+FILES = {'analysis-emerge.js', 'analysis-data.js', 'analysis-viewer.html', 'analysis-viewer.css', 'analysis-viewer.js', 'touch-canvas.js', 'merge-conflicts.js', 'conflict-viewer.html', 'conflict-viewer.js', 'conflict-viewer.css', 'conflict-properties.js', 'bom-manager.js', 'bom-manager.css', 'part-fields.js', 'BRAND-ASSETS.md', 'step-decoder.js', 'step-worker.js', 'vendor/occt/occt-import-js.js', 'vendor/occt/occt-import-js.wasm', 'vendor/occt/license.occt-import-js.txt', 'vendor/occt/license.occt.txt', 'vendor/occt/NOTICE.md', 'vendor/occt/OCCT_LGPL_EXCEPTION.txt', 'vendor/occt/EMSCRIPTEN-LICENSE.txt', 'review-refs.js', 'gitlab-review-api.js', 'gitlab-hosts.js', 'gitlab-options.js', 'gitlab-provider.js', 'loading-ui.js', 'loading-ui.css', 'icons/icon48.png', 'load-worker.js', 'bom-analytics.js', 'file-compatibility.js', 'html-preview.js', 'html-sandbox.html', 'html-sandbox.js', 'revision-picker.js', 'project-viewer.html', 'project-viewer.css', 'project-viewer.js', 'project-settings.js', 'project-settings-ui.js', 'gerber-renderer.js', 'manifest.json',  'browser-data.js', 'legacy-kicad.js', 'design-diff.js',
          'design-model.js', 'net-model.js', 'overview-connectivity.js', 'ratsnest.js', 'paired-review.js', 'project-search.js', 'rule-reports.js', 'review-navigation.js', 'ui-icons.js', 'worksheet.js', 'view-state.js', 'review-comments.js', 'comment-compose.js', 'review-workspace.js', 'github-review-api.js', 'mention-users.js', 'options.html', 'options.js', 'review-file-store.js', 'review-file-settings.js',
          'review-tools.js', 'project-download.js', 'interactive-pdf.js', 'repo-models.js', 'browser-viewer.html', 'browser-viewer.js', 'revision-viewer.html', 'schematic-viewer.html',
          'pcb-viewer.html', 'revision-viewer.css', 'revision-viewer.js', 'pad-labels.js', 'owned-canvas.js', 'motion-webgl.js',
@@ -19,24 +19,25 @@ FILES.update({'history-timeline.js', 'history-timeline.css', 'unified-comparison
 FILES.update({'repository-sessions.js','inline-project-view.js','net-quick-view.js','github-website-history.js','github-website-pulls.js','github-session-reader.js','gitlab-session-reader.js','parsing.js','repository-session-bridge.js'})
 FILES.update({'github-session-review.js','github-website-reviews.js','gitlab-session-review.js','gitlab-website-reviews.js','session-reviews.html','session-reviews.js','session-reviews.css'})
 FILES.update({'window-link.js','detached-view.js','github-project-buffer.js','github-project-view.js','workspace-search.js'})
-FILES.update({'fast-pi.js','fast-pi-worker.js','fast-pi-field.js','fast-pi-workspace.js','fast-pi-workspace.css'})
+FILES.update({'fast-pi.js','fast-pi-worker.js','fast-pi-field.js','fast-pi-workspace.js','fast-pi-workspace.css','fast-si.js','fast-si-panel.js','trace-impedance.js','trace-impedance-panel.js'})
 FILES.update({'draftsman-model.js','draftsman-mechanical.js','draftsman-snap.js','draftsman-export.js','draftsman-workspace.js','draftsman-workspace.css','draftsman-repository.js'})
-FILES.update({'overview-routing.js','dashboard.html','dashboard.css','dashboard.js','project-recents.js'})
+FILES.update({'overview-routing.js','dashboard.html','dashboard.css','dashboard.js','project-recents.js','drive-snapshot.js','git-snapshot.js'})
 FILES.update({'workspace-chrome.css','workspace-chrome.js','revision-actions.js','revision-fork.js','analysis-simulation.js','analysis-simulation.css'})
 FILES.update({'simulation-workbook.js', 'simulation-workspace.js'})
 FILES.update({'provider-oauth.js','provider-oauth.json'})
 FILES.update({'project-launch.js','project-launcher.html','project-launcher.js','project-launcher.css'})
-FILES.update({'native-kicad.js', 'comment-focus.js', 'comment-change-delta.js'})
+FILES.update({'native-kicad.js', 'comment-focus.js', 'comment-change-delta.js', 'annotate-overlay.js', 'annotate-overlay.css'})
 FILES.update({'chat-content.js','chat-panel.js','chat-panel.css','review-sync.js','work-board-panel.js'})
 FILES.update({'compact-surfaces.css','compact-surfaces.js'})
 FILES.update({'managed-policy.js','managed-policy-schema.json','managed-policy-options.js'})
 FILES.add('chunked-replies.js')
 FILES.update(MODEL_FILES)
 FILES.update({'repository-explorer.js','repository-explorer.css','layer-colors.js'})
-FILES.update({'engineering-launcher.js', 'review-handoff.js', 'local-project.js', 'local-import.js', 'local-handoff.js', 'local-runtime.js', 'local-viewer.html', 'local-viewer.js', 'local-viewer.css', 'local-layout.js'})
-FILES.update({'power-tree.js', 'altium-importer.js'})
+FILES.update({'engineering-launcher.js', 'review-handoff.js', 'local-project.js', 'local-import.js', 'eagle-import.js', 'local-handoff.js', 'local-runtime.js', 'local-viewer.html', 'local-viewer.js', 'local-viewer.css', 'local-layout.js'})
+FILES.update({'power-tree.js', 'altium-importer.js', 'orcad-allegro-importer.js', 'cloud-import.js'})
 FILES.update({'analysis-spatial.js', 'analysis-overlay.js'})
-FILES.update({'variant-manager.js', 'bom-import.js', 'bom-browser.js', 'bom-browser.css', 'bom-viewer.html', 'bom-viewer.js','bom-workspace.js', 'bom-field-table.js', 'bom-viewer.css', 'calculator-tools.js', 'calculator-viewer.html', 'calculator-viewer.js', 'calculator-viewer.css', 'analysis-bom-link.js', 'gerber-analysis.js', 'gerber-viewer.html', 'gerber-viewer.js', 'gerber-viewer.css'})
+FILES.update({'project-analytics.html', 'project-analytics.css', 'project-analytics.js', 'project-analytics-session.js', 'project-analytics-stackup.js', 'project-analytics-stackup.css', 'copper-coverage.js'})
+FILES.update({'variant-manager.js', 'bom-import.js', 'bom-browser.js', 'bom-browser.css', 'bom-viewer.html', 'bom-viewer.js','bom-workspace.js', 'bom-field-table.js', 'bom-viewer.css', 'calculator-tools.js', 'calculator-viewer.html', 'calculator-viewer.js', 'calculator-viewer.css', 'analysis-bom-link.js', 'gerber-analysis.js', 'gerber-viewer.html', 'gerber-viewer.js', 'odb-reader.js', 'odb-panel.js', 'odb-stack.js', 'odb-inspector.js', 'odb-compare.js', 'gerber-viewer.css'})
 FILES.update({'calculator-catalog.js','calculator-visuals.js'})
 FILES.update({'tool-header.css','tool-header.js'})
 FILES.update({'startup-health.js','environment-diagnostics.js','environment-options.js'})

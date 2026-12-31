@@ -8,6 +8,8 @@
     const SHA=/^[a-f0-9]{40}$/i;
     async function read(message,signal) {
       const {type,repository,ref='HEAD',file}=message;
+      const formatOnly=type==='project-inventory'&&message.formatOnly===true;
+      const analysisOnly=type==='project-inventory'&&!formatOnly&&message.analysisOnly===true;
       if(!TYPES.has(type)||!data.validRepository(repository)||!data.validRef(ref))throw Error('Invalid GitHub project read.');
       if(type==='repository-tree'){
         const directory=message.directory,page=message.page??1;
@@ -25,7 +27,7 @@
       const snapshot=SHA.test(ref)?{sha:ref.toLowerCase()}:await buffer.resolve(repository,ref,signal);
       const sha=snapshot.sha;
       if(type==='revision-resolve')return {repository,ref,sha};
-      const get=async(path,limit=data.fileByteLimit(path))=>{
+      const get=async(path,limit=data.fileByteLimit(path),withPages=false)=>{
         if(/\.(?:schdoc|pcbdoc)$/i.test(path)){
           const altium=root.KiCadAltiumImporter||(typeof require==='function'?require('./altium-importer.js'):null);
           if(!altium)throw Error('Experimental Altium importer is unavailable; reload the extension.');
@@ -34,6 +36,20 @@
           const bytes=root.atob?Uint8Array.from(root.atob(asset.base64),c=>c.charCodeAt(0)):new Uint8Array(Buffer.from(asset.base64,'base64'));
           return (/\.pcbdoc$/i.test(path)?altium.convertPcbDoc(bytes,path,{preservePaths:true}):altium.convertSchDoc(bytes,path,{preservePaths:true})).content;
         }
+        if(/\.(?:dsn|edf|alg|mcm|brd)$/i.test(path)){
+          const orcad=root.KiCadOrCadAllegroImporter||(typeof require==='function'?require('./orcad-allegro-importer.js'):null);
+          if(orcad){
+            const asset=await buffer.asset(repository,sha,path,Math.min(limit,32*1024*1024),signal);
+            if(!asset)return null;
+            const bytes=root.atob?Uint8Array.from(root.atob(asset.base64),c=>c.charCodeAt(0)):new Uint8Array(Buffer.from(asset.base64,'base64'));
+            if(orcad.isOrCadSchematic(path)){
+              const drawing=orcad.convertDsn(bytes,path,{preservePaths:true});
+              return withPages ? drawing : drawing.content;
+            }
+            if(orcad.isAllegroBoard(path,bytes))return orcad.convertAllegroBoard(bytes,path,{preservePaths:true}).content;
+            return new TextDecoder('utf-8').decode(bytes);
+          }
+        }
         return buffer.file(repository,sha,path,limit,signal);
       };
       if(type==='rule-report'){
@@ -41,7 +57,21 @@
         if(!paths.filePath(file)||!root.KiCadGitHubSessionReader.safePath(path)||!path.endsWith('.json'))throw Error('Invalid repository report path.');
         const content=await get(path,4*1024*1024);if(content===null)throw Error('Report was not found at this revision.');return {content,path};
       }
-      if(type==='project-file'){const content=await get(file);if(content===null)throw Error('Project file is unavailable at this commit.');return {path:file,content,snapshotRef:sha};}
+      if(type==='project-file'){
+        let content;
+        if(message.previewOnly===true){
+          // Raw asset reads stay within the requested transfer limit. The
+          // website text fallback may download a larger JSON blob envelope.
+          if(/\.(?:schdoc|pcbdoc|dsn|edf|alg|mcm)$/i.test(file))throw Error('Converted Altium/OrCAD drawings do not support a bounded text preview.');
+          const limit=data.PREVIEW_BYTE_LIMIT,asset=await buffer.asset(repository,sha,file,limit,signal);
+          if(!asset)throw Error('Bounded project preview is unavailable at this commit.');
+          const bytes=root.atob?Uint8Array.from(root.atob(asset.base64),c=>c.charCodeAt(0)):new Uint8Array(Buffer.from(asset.base64,'base64'));
+          if(bytes.byteLength>limit)throw Error('Project preview exceeds 512 KiB.');
+          content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+        }else content=await get(file);
+        if(content===null)throw Error('Project file is unavailable at this commit.');
+        return {path:file,content,snapshotRef:sha};
+      }
       if(type==='repo-asset'||type==='pdf-file'){
         const pdf=type==='pdf-file',path=message.file;
         if(!root.KiCadGitHubSessionReader.safePath(path)||!(pdf?/\.pdf$/i:/\.(?:step|stp|wrl|vrml|glb)$/i).test(path)||/[?%]/.test(path))throw Error('Invalid repository asset path.');
@@ -51,21 +81,20 @@
       }
       if(type==='project'){
         // Follow saved Sheetfile references without first crawling unrelated repository folders.
-        const listDirectory=async(_repo,_sha,directory)=>{
-          const listing=await buffer.directory(repository,sha,directory,signal);
-          return listing.items.filter(item=>item.type==='file'&&/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(item.path)).map(item=>item.path);
-        };
+        const listEntries=async(_repo,_sha,directory)=>(await buffer.directory(repository,sha,directory,signal)).items;
+        const listDirectory=async(repo,ref,directory)=>(await listEntries(repo,ref,directory))
+          .filter(item=>item.type==='file'&&/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(item.path)).map(item=>item.path);
         // Exact source reads and saved Sheetfile links do not require a usable
         // folder listing. Parent discovery below is optional and reports its own
         // omissions; a blocked/unhydrated tree must not prevent the file opening.
-        let sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),listDirectory,'github');
+        let sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path,undefined,true),listDirectory,'github',null,listEntries);
         // A leaf may have its parent in a sibling folder. Only that unresolved
         // case needs wider discovery; opening a saved root follows its links first.
         if(/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(file)&&sources.length===1&&sources[0].path===file){
           try{
             const listing=await buffer.inventory(repository,sha,signal);
             const incomplete=listing.warnings?.some(warning=>/incomplete|limited|limit reached/i.test(warning));
-            if(!incomplete)sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path),null,'github',async()=>listing.files.map(item=>item.path).filter(path=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path)));
+            if(!incomplete)sources=await data.loadProject(repository,sha,file,(_repo,_sha,path)=>get(path,undefined,true),null,'github',async()=>listing.files.map(item=>item.path).filter(path=>/(?:\.kicad_sch|\.sch|\.schdoc)$/i.test(path)),listEntries);
             else sources[0].discoveryWarning='Parent-sheet discovery is incomplete. Open the saved root sheet to follow its full hierarchy.';
           }catch(error){if(signal?.aborted||/invalid|unsafe|different revision|mismatch/i.test(error.message))throw error;sources[0].discoveryWarning='Parent-sheet discovery is incomplete. Open the saved root sheet to follow its full hierarchy.';}
         }
@@ -74,12 +103,12 @@
       const scopedModels=type==='repo-model-index'&&file!==undefined&&typeof buffer.modelInventory==='function';
       let rawInventory;
       try{
-        rawInventory=scopedModels?await buffer.modelInventory(repository,sha,file,signal):await buffer.inventory(repository,sha,signal,['project-inventory','drawing-files','project-search-files'].includes(type)?{directory:file.split('/').slice(0,-1).join('/'),scoped:true}:{});
+        rawInventory=scopedModels?await buffer.modelInventory(repository,sha,file,signal):await buffer.inventory(repository,sha,signal,['project-inventory','drawing-files','project-search-files'].includes(type)?{directory:file.split('/').slice(0,-1).join('/'),scoped:!analysisOnly&&!formatOnly,...(analysisOnly?{analysisOnly,sourceFile:file}:{})}:{});
       }catch(error){
         // A known project can open without folder HTML. Probe only its exact
         // same-stem companions, at the already resolved commit, through the same
         // bounded session transport. Never turn an access denial into discovery.
-        if(signal?.aborted||type!=='project-inventory'||!/(?:\.kicad_pro|\.pro)$/i.test(file)||!['GITHUB_PAGE_TOO_LARGE','GITHUB_TREE_UNAVAILABLE','GITHUB_TREE_INCOMPLETE','GITHUB_JSON_PAYLOAD_LIMIT'].includes(error?.code))throw error;
+        if(signal?.aborted||formatOnly||type!=='project-inventory'||!/(?:\.kicad_pro|\.pro)$/i.test(file)||!['GITHUB_PAGE_TOO_LARGE','GITHUB_TREE_UNAVAILABLE','GITHUB_TREE_INCOMPLETE','GITHUB_JSON_PAYLOAD_LIMIT'].includes(error?.code))throw error;
         if(await get(file)===null)throw Error('Project file is unavailable at this commit.');
         const verified=[{path:file,size:0}],modern=/\.kicad_pro$/i.test(file),stem=file.replace(modern?/\.kicad_pro$/i:/\.pro$/i,'');
         for(const suffix of modern?['.kicad_sch','.kicad_pcb']:['.sch','.brd']){
@@ -91,7 +120,13 @@
       }
       const normalize=root.KiCadGitHubProjectBuffer?.normalizeInventory||(typeof require==='function'?require('./github-project-buffer.js').normalizeInventory:null),inventory=normalize?normalize(rawInventory,sha):rawInventory,warnings=[...(inventory.warnings||[])];
       const files=inventory.files.filter(item=>paths.filePath(item.path));
-      if(type==='project-inventory')return {files,snapshotRef:sha,warnings};
+      if(type==='project-inventory'){
+        if(formatOnly)return {format:data.projectFormat([file,...files]),snapshotRef:sha};
+        if(!analysisOnly)return {files,snapshotRef:sha,warnings};
+        const candidates=data.sortAnalysisFiles(files.filter(item=>data.analysisPath(item.path)),file);
+        const truncated=Boolean(inventory.truncated||warnings.some(warning=>/incomplete|limited|limit reached/i.test(warning)));
+        return {files:candidates,snapshotRef:sha,warnings,truncated};
+      }
       const incomplete=warnings.some(warning=>/incomplete|limited|limit reached/i.test(warning));
       if(type==='repo-model-index')return {paths:incomplete?[]:inventory.files.map(item=>item.path).filter(path=>/\.(step|stp|wrl|vrml|glb)$/i.test(path)),snapshotRef:sha,...(scopedModels?{scopeDirectory:inventory.scopeDirectory}:{}),warnings:incomplete?[...warnings,'Library model matching is disabled for an incomplete inventory; explicit saved paths remain available.']:warnings};
       if(type==='drawing-files'){

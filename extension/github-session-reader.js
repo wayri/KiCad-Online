@@ -24,11 +24,13 @@
     const routes=[...new Set(objects.flatMap(v=>[v?.payload?.codeViewTreeRoute,v?.payload?.codeViewRepoRoute,
       v?.payload?.tree&&v?.payload?.refInfo?v.payload:null]))].filter(v=>v && v.tree!==undefined && normDir(v.path??'/')===wantDir);
     if(!routes.length)throw Error('The GitHub website did not expose a readable repository tree. Check repository website access, then retry.');
-    const items=new Map();let sha=null;
+    const items=new Map(),headBranches=new Set();let sha=null;
     for(const route of routes){
       const oid=route.refInfo?.currentOid,tree=route.tree;
       if(policyRequired&&tree?.policyTableComplete===false)throw Object.assign(Error('Repository policy root has unverified file rows; publishing is blocked.'),{code:'GITHUB_POLICY_ROWS',policyRowIssues:policyRowIssues(tree.policyRowIssues)});
       if(!SHA.test(oid||'')||(SHA.test(ref)?oid.toLowerCase()!==ref.toLowerCase():ref!=='HEAD'&&route.refInfo?.name&&route.refInfo.name!==ref&&decodeURIComponent(route.refInfo.name)!==ref))throw Error('GitHub session returned a different revision.');
+      if(ref==='HEAD'&&route.refInfo?.refType==='branch'&&typeof route.refInfo.name==='string'&&route.refInfo.name!=='HEAD')
+        headBranches.add(route.refInfo.name);
       if(sha&&sha!==oid.toLowerCase())throw Error('GitHub website returned conflicting directory revisions.');sha=oid.toLowerCase();
       if(!Array.isArray(tree?.items)||tree.items.length>2000||tree.truncated)throw Error('GitHub website directory is incomplete. Open a smaller project folder; additional saved files may exist.');
       const own=new Map();for(const item of tree.items){
@@ -41,7 +43,7 @@
       }
       if(own.size>1000||(tree.totalCount!==undefined&&tree.totalCount!==own.size))throw Error('GitHub website directory is incomplete. Open a smaller project folder; additional saved files may exist.');
     }
-    return {sha,items:[...items.values()]};
+    return {sha,items:[...items.values()],...(headBranches.size===1?{branch:[...headBranches][0]}:{})};
   }
   function contextData(objects,repository,path=''){
     if(!safePath(path,true)||path&&(!path.startsWith('tree/')||path.split('/').length<2)||/[?#%]/.test(path))throw Error('Invalid GitHub session context path.');
@@ -202,7 +204,8 @@
       const pinnedURL='https://github.com/'+repository+'/tree/'+sha,pinned=await fetcher(pinnedURL,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:readSignal});
       if(!pinned.ok)throw await responseError(pinned,readSignal);
       if(!sameGitHubPageUrl(pinned.url,pinnedURL,repository)||!/text\/html/i.test(pinned.headers.get('content-type')||''))throw Error('GitHub returned a different pinned tree location or format.');
-      return treeData(parseHTML(await bounded(pinned,8*1024*1024,readSignal),pinnedURL),sha,'',policyRequired);
+      const snapshot=treeData(parseHTML(await bounded(pinned,8*1024*1024,readSignal),pinnedURL),sha,'',policyRequired);
+      return ref==='HEAD'?{...snapshot,branch:hint.ref}:snapshot;
     }
     async function read(message) {
       const {repository,ref,action,path='',limit=8*1024*1024}=message;scope(repository,ref);
@@ -264,7 +267,24 @@
           const response=await fetcher(url,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal});
           if(!response.ok)throw await responseError(response,controller.signal);
           if(!sameGitHubPageUrl(response.url,url,repository)||!/text\/html/i.test(response.headers.get('content-type')||''))throw Error('GitHub returned a different PR location or format.');
-          const doc=parsePullHTML(await bounded(response,8*1024*1024,controller.signal));return action==='pull'?parser.fromDocument(doc,{repository,number:Number(path),url}):parser.listFromDocument(doc,{repository});
+          const doc=parsePullHTML(await bounded(response,8*1024*1024,controller.signal));
+          if(action==='pulls')return parser.listFromDocument(doc,{repository});
+          const scope={repository,number:Number(path),url};
+          let overview;
+          try{overview=parser.fromDocument(doc,scope);}
+          catch(error){if(!/readable PR head/.test(error.message))throw error;}
+          if(overview&&!overview.headSha)return overview;
+          try{
+            const filesUrl=url+'/files';
+            const files=await fetcher(filesUrl,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal});
+            if(!files.ok||!sameGitHubPageUrl(files.url,filesUrl,repository)||!/text\/html/i.test(files.headers.get('content-type')||''))throw Error('GitHub files view unavailable.');
+            const detail=parser.fromDocument(parsePullHTML(await bounded(files,8*1024*1024,controller.signal)),scope);
+            if(overview&&(detail.headRepository!==overview.headRepository||detail.headRef!==overview.headRef||detail.comparison?.head!==overview.headSha))return overview;
+            return detail;
+          }catch(error){
+            if(!overview||controller.signal.aborted)throw error;
+            return overview;
+          }
         }
         if(action==='branches'||action==='commit'){
           const parser=root.KiCadGitHubWebsiteHistory||(typeof require==='function'?require('./github-website-history.js'):null);if(!parser)throw Error('Reload the repository session to enable branch history.');
@@ -275,9 +295,26 @@
           return action==='branches'?parser.parseBranches(objects,{repository}):parser.parseCommit(objects,{repository,ref});
         }
         if(action==='history'){
-          const url=`https://github.com/${repository}/commits/${encodeURIComponent(ref)}.atom`,response=await fetcher(url,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal});
-          if(!response.ok||!sameGitHubPageUrl(response.url,url,repository)||!/atom|xml/i.test(response.headers.get('content-type')||''))throw Error('GitHub website commit history is unavailable for this repository.');
-          return {ref,content:await bounded(response,4*1024*1024,controller.signal,false,'GITHUB_HISTORY_TOO_LARGE')};
+          const parser=root.KiCadGitHubWebsiteHistory||(typeof require==='function'?require('./github-website-history.js'):null);
+          if(!parser)throw Error('Reload the repository session to enable website history.');
+          const prefix='https://github.com/'+repository+'/commits/'+encodeURIComponent(ref);
+          const options={credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal};
+          try{
+            const url=prefix+'.atom',response=await fetcher(url,options);
+            if(!response.ok)throw await responseError(response,controller.signal);
+            if(!sameGitHubPageUrl(response.url,url,repository)||!/atom|xml/i.test(response.headers.get('content-type')||''))throw Error('GitHub did not return the commit feed.');
+            const content=await bounded(response,parser.MAX_BYTES,controller.signal,false,'GITHUB_HISTORY_TOO_LARGE');
+            parser.parseAtom(content,{repository,ref});
+            return {ref,content};
+          }catch(error){
+            if(controller.signal.aborted||!SHA.test(ref)||['GITHUB_HISTORY_TOO_LARGE','GITHUB_HISTORY_REVISION_MISMATCH'].includes(error?.code))throw error;
+          }
+          const url=prefix+'/',response=await fetcher(url,options);
+          if(!response.ok)throw await responseError(response,controller.signal);
+          if(!sameGitHubPageUrl(response.url,url,repository)||!/text\/html/i.test(response.headers.get('content-type')||''))throw Object.assign(Error('GitHub did not return the pinned history page.'),{code:'GITHUB_HISTORY_UNAVAILABLE'});
+          const objects=htmlObjects(await bounded(response,parser.MAX_BYTES,controller.signal,false,'GITHUB_HISTORY_TOO_LARGE'));
+          try{return {ref,commits:parser.parseHistoryPage(objects,{repository,ref}).commits};}
+          catch(error){if(error?.code==='GITHUB_HISTORY_REVISION_MISMATCH')throw error;throw Object.assign(Error('GitHub did not provide readable history for this revision.'),{code:'GITHUB_HISTORY_UNAVAILABLE'});}
         }
         if(action==='file'||action==='asset') {
           if(!safePath(path)||!Number.isInteger(limit)||limit<1||limit>(action==='asset'?32:256)*1024*1024)throw Error('Invalid GitHub session file.');

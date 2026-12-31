@@ -40,11 +40,11 @@
   // to resolve model paths so the complete PCB tree can be reclaimed.
   function modelSource(ast) {
     if (kind(ast) !== "kicad_pcb") throw new Error("Expected a saved KiCad PCB.");
-    const fields = new Set(["at", "layer", "uuid", "model", "embedded_files"]);
+    const fields = new Set(["at", "layer", "uuid", "tstamp", "model", "embedded_files"]);
     const projected = ["kicad_pcb"];
     for (const node of ast) {
       if (kind(node) === "embedded_files") projected.push(node);
-      if (kind(node) !== "footprint") continue;
+      if (!["footprint", "module"].includes(kind(node))) continue;
       const footprint = ["footprint"];
       projected.push(footprint); // Preserve fallback reference numbering.
       if (!node.some(field => kind(field) === "model")) continue;
@@ -141,13 +141,15 @@
       embeddedPayloads.set(form,payload);
       return payload;
     }
-    for (const [footprintIndex, footprint] of children(ast, "footprint").entries()) {
+    for (const [footprintIndex, footprint] of ast.filter(node => ["footprint", "module"].includes(kind(node))).entries()) {
       const modelForms = children(footprint, "model");
       if (!modelForms.length) continue;
       const reference = children(footprint, "property").find(item => value(item[1]) === "Reference");
       const legacyReference = children(footprint, "fp_text").find(item => value(item[1]) === "reference");
       const ref = String(value(reference?.[2]) || value(legacyReference?.[2]) || `REF${footprintIndex + 1}`);
-      const id = scalar(footprint, "uuid") || `component-${ref}`;
+      // Match savedObjectId in the 3D parser, including numeric legacy timestamps.
+      const id = [scalar(footprint, "uuid"), scalar(footprint, "tstamp")]
+        .find(v => (typeof v === "string" && v) || Number.isFinite(v)) ?? `component-${ref}`;
       const at = child(footprint, "at"), x = number(at?.[1], NaN), y = number(at?.[2], NaN);
       const angle = number(at?.[3], 0), layer = String(scalar(footprint, "layer") || "F.Cu");
       if (![x, y, angle].every(Number.isFinite) || !["F.Cu", "B.Cu"].includes(layer)) {
@@ -170,7 +172,7 @@
         }
         const hidden = child(entry, "hide");
         if (hidden && value(hidden[1]) !== "no" && value(hidden[1]) !== false) continue;
-        const offset = xyz(entry, "offset", [0, 0, 0]);
+        const offset = xyz(entry, "offset", xyz(entry, "at", [0, 0, 0]).map(v => v * 25.4));
         const scale = xyz(entry, "scale", [1, 1, 1]);
         const rotate = xyz(entry, "rotate", [0, 0, 0]);
         if (offset.some(v => !Number.isFinite(v) || Math.abs(v) > 10000) ||

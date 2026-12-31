@@ -1,14 +1,31 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {install,selector}=require('../section-pages.js');
+const {install,selector,closeToolTab}=require('../section-pages.js');
+test('engineering tools close their own extension tab without navigating history',async()=>{
+ const calls=[];
+ await closeToolTab({chrome:{tabs:{
+  getCurrent:async()=>({id:42}),
+  remove:async id=>calls.push(id)
+ }}});
+ assert.deepEqual(calls,[42]);
+});
+
+test('engineering tools retain Android routing and close directly outside an extension tab',async()=>{
+ const calls=[];
+ await closeToolTab({top:{KiCadAndroid:{closeTools:()=>calls.push('tools')}}});
+ await closeToolTab({top:{KiCadAndroid:{showHome:()=>calls.push('home')}}});
+ await closeToolTab({close:()=>calls.push('close')});
+ assert.deepEqual(calls,['tools','home','close']);
+});
+
 function fixture(){
  const microtasks=[],listeners={},pages=[];
  const host={MutationObserver:class{observe(){}},setTimeout:fn=>microtasks.push(fn)};
  function page(tag='DIALOG'){
   const events={},classes=new Set(),buttonEvents={};
   const button={textContent:'Close',getAttribute:()=>null,classList:{add(){}},setAttribute(){},replaceChildren(){},addEventListener:(type,fn)=>buttonEvents[type]=fn,focus(){}};
-  const header={classList:{add(){}},querySelectorAll:()=>[button],prepend(){}};
+  const header={classList:{add(){}},querySelectorAll:()=>[button],append(node){this.lastChild=node;}};
   const p={tagName:tag,hidden:tag!=='DIALOG',isConnected:true,open:false,field:{value:'unchanged'},classList:{add:v=>classes.add(v)},setAttribute(){},removeAttribute(){},querySelector:s=>s==='.section-page-back'?button:header,
-   addEventListener:(type,fn)=>events[type]=fn,show(){this.open=true;},showModal(){this.open=true;this.modal=true;},close(){this.open=false;events.close?.();},classes,backButton:()=>buttonEvents.click({preventDefault(){},stopImmediatePropagation(){}})};
+   addEventListener:(type,fn)=>events[type]=fn,show(){this.open=true;},showModal(){this.open=true;this.modal=true;},close(){this.open=false;events.close?.();},classes,closeAtEnd:()=>header.lastChild===button,backButton:()=>buttonEvents.click({preventDefault(){},stopImmediatePropagation(){}})};
   pages.push(p);return p;
  }
  const doc={body:{},querySelectorAll:()=>pages,querySelector:()=>null,createTextNode:s=>s,addEventListener:(type,fn)=>listeners[type]=fn};
@@ -17,7 +34,7 @@ function fixture(){
 test('sections use nonmodal pages and Back restores the parent and field state',()=>{
  const f=fixture(),menu=f.page(),settings=f.page();install(f.doc,f.host);
  menu.showModal();menu.field.value='retained';f.click();menu.close();settings.showModal();f.flush();
- assert.equal(settings.open,true);assert.equal(settings.modal,undefined);assert.equal(menu.open,false);
+ assert.equal(settings.open,true);assert.equal(settings.closeAtEnd(),true);assert.equal(settings.modal,undefined);assert.equal(menu.open,false);
  settings.backButton();assert.equal(menu.open,true);assert.equal(settings.open,false);assert.equal(menu.field.value,'retained');
  f.click();menu.close();settings.showModal();f.flush();settings.backButton();menu.backButton();assert.equal(menu.open,false);assert.equal(settings.open,false);
 });

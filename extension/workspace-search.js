@@ -12,13 +12,13 @@
   const caches=new Map();let nextId=0;
   const safePath=path=>typeof path==='string'&&path.length<=1000&&!path.startsWith('/')&&
     !/^[A-Za-z]:/.test(path)&&!/[\\\x00-\x1f\x7f]/.test(path)&&path.split('/').every(p=>p&&p!=='.'&&p!=='..');
-  const drawing=path=>/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i.test(path);
+  const drawing=path=>/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc|dsn|edf|alg|mcm|brd)$/i.test(path);
   const bytes=text=>new TextEncoder().encode(text).byteLength;
   const text=(value,max=500)=>String(value??'').slice(0,max);
   const normalizedScope=scope=>({repository:scope?.repository||'',ref:scope?.ref||'',provider:scope?.provider||'github',host:scope?.host||'https://github.com'});
   const scopeKey=scope=>JSON.stringify(Object.values(normalizedScope(scope)));
-  const reportPath=path=>/\.(wbk|raw|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||(/\.json$/i.test(path)&&/draftsman|simulat|spice|emerge|report|analysis|(?:^|[._/-])(?:erc|drc)(?:[._/-]|$)/i.test(path));
-  const viewFor=path=>/draftsman/i.test(path)?'draftsman':/\.(wbk|raw|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||/simulat|spice|emerge/i.test(path)?'simulation':undefined;
+  const reportPath=path=>/\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||(/\.json$/i.test(path)&&/draftsman|simulat|spice|emerge|report|analysis|(?:^|[._/-])(?:erc|drc)(?:[._/-]|$)/i.test(path));
+  const viewFor=path=>/draftsman/i.test(path)?'draftsman':/\.(wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p)$/i.test(path)||/simulat|spice|emerge/i.test(path)?'simulation':undefined;
   function sameScope(source,scope){return source&&scopeKey(source)===scopeKey(scope);}
   function scopedDrafts(storage,scope){
     const drafts=[];let total=0;
@@ -60,7 +60,7 @@
     const add=(result,properties={},object=null)=>{
       if(records.length>=LIMITS.records){warnings.add('Workspace search reached its 50000-record budget.');return;}
       const id='workspace:'+records.length;
-      const entry=object?{...object,id,properties:{...object.properties,path:result.path}}:
+      const entry=object?{...object,id}:
         {id,path:result.path,kind:result.kind,label:result.label,properties:{...properties,path:result.path}};
       entry.workspaceResult=result;objects.push(entry);records.push(result);
     };
@@ -76,7 +76,7 @@
     }
     if((input.files||[]).length>LIMITS.drawings||input.totalDrawings>files.length)warnings.add(`Indexed ${files.length} of ${input.totalDrawings??input.files.length} drawings (maximum 128, 64 MiB each, 96 MiB total).`);
     let sheets=[];const netTables=new Map();
-    for(const file of files.filter(f=>/\.(?:kicad_pcb|pcbdoc)$/i.test(f.path)&&/\(net\s+\d+\s+"/.test(f.content))){
+    for(const file of files.filter(f=>/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(f.path)&&/\(net\s+\d+\s+"/.test(f.content))){
       try{
         const ast=(dependencies.diff||Diff).parse(file.content),table=new Map();
         for(const form of ast){if(Array.isArray(form)&&form[0]==='net'&&typeof form[2]?.quoted==='string')table.set(String(form[1]),form[2].quoted);}
@@ -94,7 +94,7 @@
             detail:text([object.kind,object.properties?.Value].filter(Boolean).join(' · ')),position:object.position,
             uuid:object.uuid,reference:object.reference,objectKind:object.kind};
           if(typeof properties.Net==='string'&&properties.Net)result.netName=properties.Net;
-          if(object.kind==='footprint'&&/\.(?:kicad_pcb|pcbdoc)$/i.test(object.path))result.canShow3D=true;
+          if(object.kind==='footprint'&&/\.(?:kicad_pcb|pcbdoc|alg|mcm|brd)$/i.test(object.path))result.canShow3D=true;
           add(result,{}, {...object,properties});
         }
     }
@@ -168,15 +168,35 @@
     return ['sheet tree','sheet browser','sheet navigator','show sheet tree','open sheet tree','minimap','mini map','sheet map'].includes(key)?[{kind:'command',action:'sheet-tree',label:'Show sheet browser',detail:'Reopen the floating schematic sheet tree',path:''}]:[];
   }
   function searchRecords(index,query,options={}){
-    const result=(options.search||Search).search(index.index,query,{limit:LIMITS.results*4,preferredPath:options.preferredPath}),seen=new Set(),results=[];
+    const preferredPath=options.preferredPath||'';
+    const isPcbPath=p=>/\.(?:kicad_pcb|pcbdoc|brd|alg|mcm)$/i.test(p||'');
+    const isSchPath=p=>/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i.test(p||'');
+    const activeIsPcb=isPcbPath(preferredPath),activeIsSch=isSchPath(preferredPath);
+    const surfaceRank=record=>{
+      if(!preferredPath)return 0;
+      if(record.path===preferredPath)return 0;
+      if(activeIsPcb&&isPcbPath(record.path))return 0;
+      if(activeIsSch&&isSchPath(record.path))return 1;
+      if(isPcbPath(record.path)||isSchPath(record.path))return 2;
+      return 3;
+    };
+    const kindRank=record=>{
+      const k=String(record.objectKind||record.kind||'').toLowerCase();
+      if(k==='footprint'||k==='symbol'||k==='part')return 0;
+      if(k==='net')return 1;
+      if(k==='pin'||k==='pad'||k==='label'||k==='sheet')return 2;
+      return 3;
+    };
+    const result=(options.search||Search).search(index.index,query,{limit:LIMITS.results*4,preferredPath}),seen=new Set(),candidates=[];
     for(const match of result.results){
       const record=match.object.workspaceResult,key=JSON.stringify([record.kind,record.path,record.id||record.uuid||record.reference||record.label]);
       if(seen.has(key))continue;
       seen.add(key);
       const snippets=[...new Set((match.snippets||[]).map(item=>item.text).filter(value=>value!==record.label))];
-      results.push({...record,query,detail:snippets.join(' · ').slice(0,240)||record.detail});
-      if(results.length===(options.limit||LIMITS.results))break;
+      candidates.push({item:{...record,query,detail:snippets.join(' · ').slice(0,240)||record.detail},score:match.score||0,sRank:surfaceRank(record),kRank:kindRank(record)});
     }
+    candidates.sort((a,b)=>(a.sRank-b.sRank)||(a.kRank-b.kRank)||(b.score-a.score));
+    const results=candidates.slice(0,options.limit||LIMITS.results).map(c=>c.item);
     return {...result,results,total:results.length,truncated:result.truncated||seen.size>=LIMITS.results,warnings:index.warnings};
   }
   async function read(request,type,extra){
@@ -205,10 +225,10 @@
     }
     return {reports,warnings};
   }
-  const projectStem=path=>path.replace(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|prjpcb|schdoc|pcbdoc)$/i,'');
+  const projectStem=path=>path.replace(/\.(?:kicad_(?:pro|sch|pcb)|pro|sch|prjpcb|schdoc|pcbdoc|opj|dsn|edf|alg|mcm|brd)$/i,'');
   const folder=path=>path.split('/').slice(0,-1).join('/');
   function relatedInventory(inventory,paths,anchors){
-    const supported=/\.(?:kicad_pro|pro|prjpcb|wbk|raw|csv|tsv|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl|kicad_wks|kicad_dru|kicad_sym|kicad_mod|step|stp|wrl|glb|svg|png|bmp|jpe?g)$/i;
+    const supported=/\.(?:kicad_pro|pro|prjpcb|wbk|raw|fft|prn|asc|cir|net|sp|spi|spice|ckt|scs|plt|csv|tsv|egres|s[1-9][0-9]?p|json|pdf|gbr|gerber|drl|kicad_wks|kicad_dru|kicad_sym|kicad_mod|step|stp|wrl|glb|svg|png|bmp|jpe?g)$/i;
     const entries=inventory.slice(0,LIMITS.inventory);
     const valid=entries.filter(item=>safePath(item?.path));
     const projectFile=/\.(?:kicad_pro|pro|prjpcb)$/i;
@@ -386,12 +406,14 @@
     const input=make('input');input.type='search';input.placeholder='Search open KiCad project';input.autocomplete='off';input.maxLength=2048;
     input.setAttribute('aria-label','Search open KiCad project');input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-expanded','false');
     const popover=make('div');popover.className='workspace-project-search-popup';popover.hidden=true;
-    const status=make('p','Search saved objects, files, simulations and PrintView. Ctrl+K to focus.');status.className='workspace-search-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    const status=make('p','Search saved objects, files and simulations. Ctrl+K to focus.');status.className='workspace-search-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     const list=make('div');list.id='workspace-search-results-'+(++nextId);list.setAttribute('role','listbox');input.setAttribute('aria-controls',list.id);
     const coverage=make('details'),warnings=make('p');
     coverage.className='workspace-search-coverage';coverage.hidden=true;
     warnings.className='workspace-search-warnings';coverage.append(make('summary','Search coverage'),warnings);
-    popover.append(status,list,coverage);
+    const syntax=make('details');syntax.className='workspace-search-coverage';
+    syntax.append(make('summary','Search syntax'),make('p',Search.queryHint));
+    popover.append(status,list,syntax,coverage);
     if(root.KiCadUIIcons)host.append(root.KiCadUIIcons.icon('search'));
     host.append(input,popover);holder.append(host);
     const controller=createController(options);if(options.project)void controller.preload().catch(()=>{});let timer=null,epoch=0,rows=[],active=-1,disposed=false;
@@ -405,16 +427,17 @@
       if(rows[active]){input.setAttribute('aria-activedescendant',rows[active].id);rows[active].scrollIntoView?.({block:'nearest'});}
     }
     function render(result,pending=false){
+      const results=result.results.filter(item=>item.kind!=='draft'&&item.view!=='draftsman'&&!/\.kivi-draft\.json$/i.test(item.path||''));
       const previous=rows[active]?.result;
       const sameResult=item=>previous&&item.kind===previous.kind&&item.path===previous.path&&
         (item.uuid||item.id||item.label)===(previous.uuid||previous.id||previous.label);
       status.textContent=result.error||(
-        `${result.results.length} result${result.results.length===1?'':'s'}${pending?' · Indexing related files…':result.truncated?' · More matches available':''}`
+        `${results.length} result${results.length===1?'':'s'}${pending?' · Indexing related files…':result.truncated?' · More matches available':''}`
       );
       warnings.textContent=pending?'':result.warnings.filter(w=>!w.startsWith('Coverage:')).join(' ');
       coverage.hidden=!warnings.textContent;
       list.replaceChildren();rows=[];active=-1;input.removeAttribute('aria-activedescendant');
-      for(const [i,item]of result.results.entries()){
+      for(const [i,item]of results.entries()){
         const row=make('div');row.className='workspace-search-result';row.id=list.id+'-'+i;row.setAttribute('role','option');row.setAttribute('aria-selected','false');
         const button=make('button');button.type='button';button.className='workspace-search-open';
         const matched=item.detail&&item.detail!==item.label?make('small',item.detail):null;
@@ -422,11 +445,19 @@
         const category=kind.charAt(0).toUpperCase()+kind.slice(1).replaceAll('_',' ');
         button.append(make('strong',item.label),make('small',item.path?category+' · '+item.path:item.detail));
         if(item.path&&matched)button.append(matched);
-        button.addEventListener('click',()=>open(item));row.append(button);
-        if(item.canShow3D){const three=make('button','Show in 3D');three.type='button';three.className='workspace-search-3d';three.addEventListener('click',()=>open({...item,view:'3d'}));row.append(three);}
-        row.result=item;list.append(row);rows.push(row);
+        const in3D=options.activeView?.()==='3d';
+        const primaryItem=in3D&&item.canShow3D?{...item,view:'3d'}:item;
+        button.addEventListener('click',()=>open(primaryItem));row.append(button);
+        if(item.canShow3D){
+          const alt=make('button',in3D?'Show in 2D':'Show in 3D');
+          alt.type='button';alt.className='workspace-search-3d';
+          alt.title=in3D?'Select and navigate in 2D Layout':'Select and navigate in 3D view';
+          alt.addEventListener('click',()=>open({...item,view:in3D?'2d':'3d'}));
+          row.append(alt);
+        }
+        row.result=primaryItem;list.append(row);rows.push(row);
       }
-      const selected=result.results.findIndex(sameResult);
+      const selected=results.findIndex(sameResult);
       if(selected>=0)activate(selected);
     }
     async function run(){
@@ -445,6 +476,7 @@
     }
     function onGlobalKey(event){if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&!event.altKey){event.preventDefault();input.focus();input.select?.();reveal();}}
     function onOutside(event){if(!host.contains(event.target))dismiss();}
+    input.addEventListener('focus',()=>{if(!input.value.trim())reveal();});
     input.addEventListener('input',onInput);input.addEventListener('keydown',onKey);document.addEventListener('keydown',onGlobalKey);document.addEventListener('pointerdown',onOutside,true);options.host?.addEventListener?.('kicad:outside-dismiss',dismiss);
     return {input,popover,controller,dismiss,setCompanion(path){dismiss();controller.setCompanion(path);},destroy(){disposed=true;dismiss();controller.destroy();document.removeEventListener('keydown',onGlobalKey);document.removeEventListener('pointerdown',onOutside,true);options.host?.removeEventListener?.('kicad:outside-dismiss',dismiss);host.remove();}};
   }

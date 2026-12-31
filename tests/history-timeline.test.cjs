@@ -41,8 +41,9 @@ function fixture(commits, extra = {}) {
   const holder = document.createElement('div'), calls = [];
   const api = mount({holder, commits, onCompare: (...args) => calls.push(args), ...extra});
   const all = tag => holder.querySelectorAll(tag), articles = () => all('article');
+  const action = (role, node = holder) => node.querySelectorAll('button').find(button => button.dataset.action === role);
   const named = (name, node = holder) => node.querySelectorAll('button').find(button => (button.getAttribute('aria-label') || button.textContent) === name);
-  return {holder, api, calls, document, all, articles, named, observers, listeners};
+  return {holder, api, calls, document, all, articles, action, named, observers, listeners};
 }
 
 test('renders verified branching and merge parents with continuous curved graph lanes', () => {
@@ -72,23 +73,23 @@ test('unknown or invalid parents never become invented roots or edges; exact bra
   for (const article of ui.articles().slice(0, 3)) assert.equal(article.children[0].getAttribute('aria-description'), 'Commit ancestry unavailable or incomplete');
   assert.equal(ui.all('path').filter(p => p.getAttribute('data-parent')).length, 1);
   assert.equal(ui.all('path').find(p => p.getAttribute('data-parent')).getAttribute('data-parent'), sha('e'));
-  assert.match(ui.articles()[0].textContent, /mainDisplayed/); assert.doesNotMatch(ui.holder.textContent, /unverified|hostile<parent>/);
+  assert.match(ui.articles()[0].textContent, /mainOpen in viewer/); assert.doesNotMatch(ui.holder.textContent, /unverified|hostile<parent>/);
   ui.api.dispose();
 });
 
 test('base and head selection persist, swap direction and send full exact SHAs', () => {
   const opened = [], current = [], ui = fixture([commit('a', ['b']), commit('b', [])], {onOpen: sha => opened.push(sha), onCompareCurrent: sha => current.push(sha)});
-  assert.equal(ui.named('Compare base and head').hidden, true);
-  ui.named('Set or clear base revision', ui.articles()[1]).click(); ui.named('Set or clear head revision', ui.articles()[0]).click(); ui.named('Compare base and head').click();
+  assert.equal(ui.action('compare-selected').hidden, true);
+  ui.action('baseline', ui.articles()[1]).click(); ui.action('review-revision', ui.articles()[0]).click(); ui.action('compare-selected').click();
   assert.deepEqual(ui.calls, [[sha('b'), sha('a')]]);
   const options = ui.named('History options');
   options.click(); assert.equal(options.getAttribute('aria-expanded'), 'true');
-  ui.named('Swap base and head').click(); assert.equal(options.getAttribute('aria-expanded'), 'false');
-  assert.equal(ui.document.activeElement, options); ui.named('Compare base and head').click(); assert.deepEqual(ui.calls[1], [sha('a'), sha('b')]);
-  ui.named('Open drawing at commit', ui.articles()[0]).click(); ui.named('Compare with displayed drawing', ui.articles()[1]).click();
+  ui.named('Swap comparison revisions').click(); assert.equal(options.getAttribute('aria-expanded'), 'false');
+  assert.equal(ui.document.activeElement, options); ui.action('compare-selected').click(); assert.deepEqual(ui.calls[1], [sha('a'), sha('b')]);
+  ui.action('open-design', ui.articles()[0]).click(); ui.action('review-current', ui.articles()[1]).click();
   assert.deepEqual(opened, [sha('a')]); assert.deepEqual(current, [sha('b')]);
-  assert.equal(ui.named('Set or clear base revision', ui.articles()[0]).getAttribute('aria-pressed'), 'true');
-  ui.named('Set or clear head revision', ui.articles()[0]).click(); assert.equal(ui.named('Compare base and head').hidden, true);
+  assert.equal(ui.action('baseline', ui.articles()[0]).getAttribute('aria-pressed'), 'true');
+  ui.action('review-revision', ui.articles()[0]).click(); assert.equal(ui.action('compare-selected').hidden, true);
   ui.api.dispose();
 });
 
@@ -102,40 +103,42 @@ test('hostile text stays text, details retain full message, and search preserves
 });
 
 test('updates clear missing selections but preserve loaded selections and bounded metadata', () => {
-  const ui = fixture([commit('a', ['b']), commit('b', [])]); ui.named('Set or clear base revision', ui.articles()[1]).click(); ui.named('Set or clear head revision', ui.articles()[0]).click();
-  ui.api.update({commits: [commit('a', ['b'])]}); assert.equal(ui.named('Compare base and head').hidden, true); assert.doesNotMatch(ui.holder.textContent, /Base/); assert.match(ui.holder.textContent, /Head/);
-  ui.api.update({commits: [commit('c', []), {sha: 'ab'.repeat(21), parents: []}]}); assert.equal(ui.articles().length, 1); assert.doesNotMatch(ui.holder.textContent, /Head/);
+  const ui = fixture([commit('a', ['b']), commit('b', [])]); ui.action('baseline', ui.articles()[1]).click(); ui.action('review-revision', ui.articles()[0]).click();
+  ui.api.update({commits: [commit('a', ['b'])]}); assert.equal(ui.action('compare-selected').hidden, true); assert.equal(ui.action('baseline').getAttribute('aria-pressed'),'false'); assert.equal(ui.action('review-revision').getAttribute('aria-pressed'),'true');
+  ui.api.update({commits: [commit('c', []), {sha: 'ab'.repeat(21), parents: []}]}); assert.equal(ui.articles().length, 1); assert.equal(ui.action('review-revision').getAttribute('aria-pressed'),'false');
   const entries = Array.from({length: 201}, (_v, index) => ({sha: index.toString(16).padStart(40, '0'), parents: [], message: 'Board'})); ui.api.update({commits: entries});
   assert.equal(ui.articles().length, 200); ui.api.dispose();
 });
 
 test('dispose removes observers/listeners and prevents detached actions or stale updates', () => {
-  const ui = fixture([commit('a', [])]), setBase = ui.named('Set or clear base revision');
+  const ui = fixture([commit('a', [])]), setBase = ui.action('baseline');
   ui.api.dispose(); ui.api.dispose(); assert.equal(ui.holder.children.length, 0); assert.equal(ui.listeners.size, 0); assert.equal(ui.observers[0].disconnected, true);
   setBase.click(); ui.api.update({commits: [commit('b', [])]}); ui.observers[0].callback(); assert.equal(ui.holder.children.length, 0); assert.deepEqual(ui.calls, []);
 });
 
 test('callback failures are reported and resolved failures after disposal stay silent', async () => {
   const errors = [], ui = fixture([commit('a', [])], {onOpen() { throw Error('Could not open'); }, onError: error => errors.push(error.message)});
-  ui.named('Open drawing at commit').click(); assert.deepEqual(errors, ['Could not open']); assert.match(ui.holder.textContent, /Could not open/); ui.api.dispose();
+  ui.action('open-design').click(); assert.deepEqual(errors, ['Could not open']); assert.match(ui.holder.textContent, /Could not open/); ui.api.dispose();
   let reject; const late = fixture([commit('a', [])], {onOpen: () => new Promise((_resolve, no) => { reject = no; }), onError: error => errors.push(error.message)});
-  late.named('Open drawing at commit').click(); late.api.dispose(); reject(Error('Late')); await new Promise(setImmediate); assert.deepEqual(errors, ['Could not open']);
+  late.action('open-design').click(); late.api.dispose(); reject(Error('Late')); await new Promise(setImmediate); assert.deepEqual(errors, ['Could not open']);
 });
 
-test('commit options are shared by right-click and Shift+F10', () => {
-  const opened = [], ui = fixture([commit('a', [])], {onOpen: value => opened.push(value)});
+test('commit options are shared by right-click and Shift+F10', async () => {
+  const copied = [], ui = fixture([commit('a', [])]);
+  ui.document.defaultView.navigator = {clipboard: {writeText: async value => copied.push(value)}};
   const card = ui.articles()[0].children[0];
   const menu = ui.holder.querySelectorAll('div').find(node => node.className === 'history-timeline-menu');
   for (const type of ['contextmenu', 'keydown']) {
     const open = type === 'contextmenu' ? card.oncontextmenu : card.onkeydown;
     open(event(type, card, {key:'F10', shiftKey:true, clientX:25, clientY:30}));
     assert.equal(menu.hidden, false);
-    assert.equal(ui.document.activeElement, ui.named('Open drawing at commit', menu));
-    ui.named('Open drawing at commit', menu).click();
+    assert.equal(ui.document.activeElement, ui.named('Copy commit SHA', menu));
+    ui.named('Copy commit SHA', menu).click();
     assert.equal(menu.hidden, true);
     assert.equal(ui.document.activeElement, card);
   }
-  assert.deepEqual(opened, [sha('a'), sha('a')]);
+  await new Promise(setImmediate);
+  assert.deepEqual(copied, [sha('a'), sha('a')]);
   ui.api.dispose();
 });
 

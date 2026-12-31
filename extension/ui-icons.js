@@ -6,10 +6,12 @@
     'rotate-ccw':'M3 12a9 9 0 1 0 2.64-6.36L3 8 M3 3v5h5',
     'net-instances':'M4 4a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 11 4v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 4 8z M13 4a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 20 4v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13 8z M8.5 16a1.5 1.5 0 0 1 1.5-1.5h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 8.5 20z M7.5 9.5V12h9V9.5 M12 12v2.5',
     'native-kicad':'M5 3h5a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H8v10h2a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M14 8.5l6 3.5-6 3.5z',
+    'review-request':'M5 3a2 2 0 1 0 0 4 2 2 0 1 0 0-4 M5 7v10 M5 17a2 2 0 1 0 0 4 2 2 0 1 0 0-4 M18 17a2 2 0 1 0 0 4 2 2 0 1 0 0-4 M18 17V9a4 4 0 0 0-4-4h-3 M14 2l-3 3 3 3',
     repository:'M6 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z M6 8v8 M6 16a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z M18 4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z M18 9v2a4 4 0 0 1-4 4H8.5',
     dashboard:'M4 4a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 11 4v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 4 8z M13 4a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 20 4v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13 8z M4 13a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 11 13v7a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 4 20z M13 16a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 20 16v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13 20z',
     draftsman:'M5 3h10l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M15 3v5h5 M7 15h10 M8 13v4 M16 13v4 M7 8h5',
     'fast-pi':'M4 6h16 M4 18h16 M13 6l-3 6h4l-3 6',
+    'fast-si':'M3 8c2.5-3.5 5-3.5 7.5 0s5 3.5 7.5 0 M3 16c2.5-3.5 5-3.5 7.5 0s5 3.5 7.5 0 M11 10.5l2 3 M14 10.5l2 3',
     power:'M13 2.5 5.5 13h5.5l-1 8.5L18.5 11H13z',
     download:'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M12 3v12 M7.5 10.5 12 15l4.5-4.5',
     history:'M3 12a9 9 0 1 0 2.64-6.36L3 8 M3 3v5h5 M12 7v5l3.5 2',
@@ -20,9 +22,16 @@
     cloud:'M6.5 19a4.5 4.5 0 0 1-.8-8.93A6 6 0 0 1 17.4 8.5a4.25 4.25 0 0 1 .85 8.42 M12 12v8 M9 17l3 3 3-3',
     account:'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M5 20a7 7 0 0 1 14 0',
     menu:'M4 6.5h16 M4 12h16 M4 17.5h16',
+    'revision-datum':'M3 19h18 M12 5l-6 14h12z M12 3v2 M10 15h4',
+    'revision-review':'M4 5h12v5 M4 5v14h5 M14 15l2 2 4-5 M17 9a6 6 0 1 0 0 12 6 6 0 0 0 0-12z',
+    'design-delta':'M10 4H4v14h5 M14 6h6v14h-6 M12 8l-5 8h10z',
+    'design-sheet':'M5 3h14v18H5z M7 10h2l2-3v6l-2 3H7 M11 10h5m0-2v4 M14 17h3',
+    'split-view':'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z M12 5v14',
+    more:'M4 12h.1 M12 12h.1 M20 12h.1',
     compare:'M6 4v16 M18 4v16 M3.5 7.5 6 5l2.5 2.5 M15.5 16.5 18 19l2.5-2.5 M9 12h6',
     refresh:'M20 5v5h-5 M4 19v-5h5 M5.6 9A7.5 7.5 0 0 1 18.5 7.2L20 10 M18.4 15A7.5 7.5 0 0 1 5.5 16.8L4 14',
     send:'m21 3-6.5 18-3.5-7.5L3.5 10z M21 3 11 13.5',
+    'chevron-down':'M5 9l7 7 7-7',
     back:'M19 12H5 M11 6l-6 6 6 6',
     forward:'M5 12h14 M13 6l6 6-6 6',
     up:'M12 19V5 M6 11l6-6 6 6',
@@ -45,6 +54,7 @@
     maximize:'M8 3H5a2 2 0 0 0-2 2v3 M16 3h3a2 2 0 0 1 2 2v3 M3 16v3a2 2 0 0 0 2 2h3 M21 16v3a2 2 0 0 1-2 2h-3',
     restore:'M4 9h5V4 M15 4v5h5 M9 20v-5H4 M20 15h-5v5',
     sheets:'M8 3h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M4 7v11a2 2 0 0 0 2 2h11 M10 8h7 M10 12h5',
+    'sheet-map':'M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4',
     'all-sheets':'M4 4h6a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M14 4h6a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M4 13h6a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z M14 13h6a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z',
     fit:'M4 8V5a1 1 0 0 1 1-1h3 M16 4h3a1 1 0 0 1 1 1v3 M4 16v3a1 1 0 0 0 1 1h3 M20 16v3a1 1 0 0 1-1 1h-3 M9 9h6v6H9z',
     page:'M14 2.5H6A1.5 1.5 0 0 0 4.5 4v16A1.5 1.5 0 0 0 6 21.5h12a1.5 1.5 0 0 0 1.5-1.5V8z M14 2.5V8h5.5 M8 12.5h8 M8 16.5h5',
@@ -73,8 +83,10 @@
     camera:'M21 19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2h2.5l1.8-2.5h5.4l1.8 2.5H19a2 2 0 0 1 2 2z M12 9.5a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6z',
     assembly:'M4 7.5h16A1.5 1.5 0 0 1 21.5 9v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 19V9A1.5 1.5 0 0 1 4 7.5z M8.5 7.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v2.5 M8 12v4.5 M12 12v4.5 M16 12v4.5',
     import:'M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4 M12 3v12 M8 11l4 4 4-4',
+    trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7m4-7v7',
     close:'M6.5 6.5l11 11 M17.5 6.5l-11 11',
     net:'M6 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M18 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M18 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M8 8h8 M11 8l4 9h1',
+    'multi-highlight':'M12 8H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-7 M8 8V5a1 1 0 0 1 1-1h4 M16 16h3a1 1 0 0 0 1-1v-4 M18 3v6 M15 6h6',
     ratsnest:'M5.5 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M18.5 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M12 15.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M7.4 7.6l9.2-.6 M6.8 9.6l4 6 M17.2 8.6l-4 7',
     'net-names':'M3 17.5h5.5l2.5-2.5h9 M5.5 17.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z M9 4.5h8.5L21 8l-3.5 3.5H9A1.5 1.5 0 0 1 7.5 10V6A1.5 1.5 0 0 1 9 4.5z M11 8h.01',
     'diff-pair':'M6 6a1.6 1.6 0 1 0 0 3.2A1.6 1.6 0 0 0 6 6z M6 14.8a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z M7.6 7.6h3.2l2.6 2.4H20 M7.6 16.4h3.2l2.6-2.4H20',
@@ -88,16 +100,37 @@
     info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 11v5.5 M12 7.5h.01',
     pin:'M12 16v5 M9 3.5h6l1 6.5 2 2v2H6v-2l2-2z',
     track:'M4 18h5l6-12h5 M4 16.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z M20 4.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',
-    link:'M10 13a4.5 4.5 0 0 0 6.36.36l2.83-2.83a4.5 4.5 0 0 0-6.36-6.36L11.2 5.8 M14 11a4.5 4.5 0 0 0-6.36-.36l-2.83 2.83a4.5 4.5 0 0 0 6.36 6.36l1.6-1.6'
+    link:'M10 13a4.5 4.5 0 0 0 6.36.36l2.83-2.83a4.5 4.5 0 0 0-6.36-6.36L11.2 5.8 M14 11a4.5 4.5 0 0 0-6.36-.36l-2.83 2.83a4.5 4.5 0 0 0 6.36 6.36l1.6-1.6',
+    annotate:'M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+    'board-side':'M4 7h16 M4 17h16 M8 4l-3 3 3 3 M16 14l3 3-3 3',
+    'select-area':'M4 8V5a1 1 0 0 1 1-1h3 M16 4h3a1 1 0 0 1 1 1v3 M4 16v3a1 1 0 0 0 1 1h3 M20 16v3a1 1 0 0 1-1 1h-3 M9 4h6 M9 20h6 M4 10v4 M20 10v4',
+    'copy-schematic':'M8 8h11a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 19 21H8a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 8 8z M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H6.5'
   };
   const brands={"github":{"viewBox":"0 0 98 96","paths":[{"d":"M41.4395 69.3848C28.8066 67.8535 19.9062 58.7617 19.9062 46.9902C19.9062 42.2051 21.6289 37.0371 24.5 33.5918C23.2559 30.4336 23.4473 23.7344 24.8828 20.959C28.7109 20.4805 33.8789 22.4902 36.9414 25.2656C40.5781 24.1172 44.4062 23.543 49.0957 23.543C53.7852 23.543 57.6133 24.1172 61.0586 25.1699C64.0254 22.4902 69.2891 20.4805 73.1172 20.959C74.457 23.543 74.6484 30.2422 73.4043 33.4961C76.4668 37.1328 78.0937 42.0137 78.0937 46.9902C78.0937 58.7617 69.1934 67.6621 56.3691 69.2891C59.623 71.3945 61.8242 75.9883 61.8242 81.252L61.8242 91.2051C61.8242 94.0762 64.2168 95.7031 67.0879 94.5547C84.4102 87.9512 98 70.6289 98 49.1914C98 22.1074 75.9883 6.69539e-07 48.9043 4.309e-07C21.8203 1.92261e-07 -1.9479e-07 22.1074 -4.3343e-07 49.1914C-6.20631e-07 70.4375 13.4941 88.0469 31.6777 94.6504C34.2617 95.6074 36.75 93.8848 36.75 91.3008L36.75 83.6445C35.4102 84.2188 33.6875 84.6016 32.1562 84.6016C25.8398 84.6016 22.1074 81.1563 19.4277 74.7441C18.375 72.1602 17.2266 70.6289 15.0254 70.3418C13.877 70.2461 13.4941 69.7676 13.4941 69.1934C13.4941 68.0449 15.4082 67.1836 17.3223 67.1836C20.0977 67.1836 22.4902 68.9063 24.9785 72.4473C26.8926 75.2227 28.9023 76.4668 31.2949 76.4668C33.6875 76.4668 35.2187 75.6055 37.4199 73.4043C39.0469 71.7773 40.291 70.3418 41.4395 69.3848Z","fill":"currentColor"}]},"gitlab":{"viewBox":"110 110 160 160","paths":[{"d":"M265.26416,174.37243l-.2134-.55822-21.19899-55.30908c-.4236-1.08359-1.18542-1.99642-2.17699-2.62689-.98837-.63373-2.14749-.93253-3.32305-.87014-1.1689.06239-2.29195.48925-3.20809,1.21821-.90957.73554-1.56629,1.73047-1.87493,2.85346l-14.31327,43.80662h-57.90965l-14.31327-43.80662c-.30864-1.12299-.96536-2.11791-1.87493-2.85346-.91614-.72895-2.03911-1.15582-3.20809-1.21821-1.17548-.06239-2.33468.23641-3.32297.87014-.99166.63047-1.75348,1.5433-2.17707,2.62689l-21.19891,55.31237-.21348.55493c-6.28158,16.38521-.92929,34.90803,13.05891,45.48782.02621.01641.04922.03611.07552.05582l.18719.14119,32.29094,24.17392,15.97151,12.09024,9.71951,7.34871c2.34117,1.77316,5.57877,1.77316,7.92002,0l9.71943-7.34871,15.96822-12.09024,32.48142-24.31511c.02958-.02299.05588-.04269.08538-.06568,13.97834-10.57977,19.32735-29.09604,13.04905-45.47796Z","fill":"currentColor"}]}};
-  function icon(name){if(brands[name]){const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox",brands[name].viewBox);svg.setAttribute("class","ui-icon ui-brand ui-brand-"+name);svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");for(const entry of brands[name].paths){const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",entry.d);path.setAttribute("fill","currentColor");svg.append(path);}return svg;}const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','ui-icon');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',paths[name]||paths.parts);path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.75');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);return svg;}
+  function icon(name){if(brands[name]){const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox",brands[name].viewBox);svg.setAttribute("class","ui-icon ui-brand ui-brand-"+name);svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");for(const entry of brands[name].paths){const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",entry.d);path.setAttribute("fill","currentColor");svg.append(path);}return svg;}const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','ui-icon');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',paths[name]||paths.parts);path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width',name==='more'?'5.5':'1.75');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);return svg;}
   // Stable toolbar roles override old generic glyphs without coupling viewers
   // to each other's control construction or changing their event handlers.
   const semanticIds={partsButton:'explorer',dockNavigator:'explorer',schematicVariablesButton:'variables',mainLayerBrowser:'layers',netQuickViews:'probe',openTestpoints:'testpoints',openEngineeringTools:'tools',commentBack:'back',commentForward:'forward',commentHome:'home',toggleCommentMarkers:'comment-pin',terminalNumbersButton:'numbers',topNetNamesButton:'net-names',highlightDifferentialPair:'diff-pair',allSheetPagesButton:'all-sheets',ratsnestToggle:'ratsnest'};
-  function decorate(scope=document){const nodes=[...(scope.matches?.('[data-icon]')?[scope]:[]),...scope.querySelectorAll('[data-icon]')];for(const node of nodes){const name=semanticIds[node.id]||node.dataset.icon;node.dataset.icon=name;const existing=node.querySelector('svg');if(existing){if(node.dataset.uiIcon&&node.dataset.uiIcon!==name){existing.replaceWith(icon(name));node.dataset.uiIcon=name;}continue;}if(node.tagName==='BUTTON'){const label=document.createElement('span');label.className='button-label';label.textContent=node.textContent;if(!node.hasAttribute('aria-label'))node.setAttribute('aria-label',label.textContent.trim());node.replaceChildren(icon(name),label);}else node.prepend(icon(name));node.dataset.uiIcon=name;}}
+  function decorateClose(button){
+    if(button.tagName!=='BUTTON')return false;
+    const label=button.getAttribute('aria-label')||button.getAttribute('title')||'';
+    const text=button.textContent.trim();
+    const closesSurface=/^close(?:$|\s)/i.test(label)&&!/^close\s+(?:(?:this|the)\s+)?(?:issue|discussion|thread)\b/i.test(label);
+    if(!(closesSurface||button.classList.contains('surface-dismiss')||(!label&&/^(?:Close|[×✕✖])$/.test(text))))return false;
+    if(button.dataset.uiCloseControl==='true')return true;
+    const cross=icon('close');
+    cross.setAttribute('width','17');cross.setAttribute('height','17');
+    cross.firstElementChild.setAttribute('stroke','#d36e84');
+    if(!button.hasAttribute('aria-label'))button.setAttribute('aria-label',label||'Close');
+    if(!button.hasAttribute('title'))button.setAttribute('title',label||'Close');
+    button.classList.add('ui-close-control');
+    button.dataset.uiCloseControl='true';
+    button.replaceChildren(cross);
+    return true;
+  }
+  function decorate(scope=document){const nodes=[...(scope.matches?.('[data-icon]')?[scope]:[]),...scope.querySelectorAll('[data-icon]')];for(const node of nodes){if(decorateClose(node))continue;const name=semanticIds[node.id]||node.dataset.icon;node.dataset.icon=name;const existing=node.querySelector('svg');if(existing){if(node.dataset.uiIcon&&node.dataset.uiIcon!==name){existing.replaceWith(icon(name));node.dataset.uiIcon=name;}continue;}if(node.tagName==='BUTTON'){const label=document.createElement('span');label.className='button-label';label.textContent=node.textContent;if(!node.hasAttribute('aria-label'))node.setAttribute('aria-label',label.textContent.trim());node.replaceChildren(icon(name),label);}else node.prepend(icon(name));node.dataset.uiIcon=name;}}
   function label(node,text){const span=node.querySelector('.button-label');if(span)span.textContent=text;else node.textContent=text;}
-  root.KiCadUIIcons={icon,decorate,label};
+  root.KiCadUIIcons={icon,decorate,decorateClose,label};
   // Only decorate simple action labels. Never replace inputs, connection badges,
   // rich file rows, or existing icons; original button nodes and handlers survive.
   const actions={
@@ -136,7 +169,6 @@
     'Gerber viewer & analyzer':['layers','Gerber analyzer'],'Open Gerber analyzer':['layers','Gerber analyzer'],
     'Import fabrication files':['import','Import files'],'Run analysis':['analytics','Run analysis'],
     'Import BoM / iBOM':['assembly','Import BoM / iBOM'],'BoM manager':['assembly','BoM manager'],
-    'Manage variants':['assembly','Manage variants'],'Import variants':['import','Import variants'],
     'Manage':['settings','Manage'],'Manage group':['settings','Manage group'],'Advance assembly':['assembly','Advance assembly'],
     'Next unfinished part':['forward','Next unfinished part'],'Export visible CSV':['import','Export visible CSV'],
     'Export metadata JSON':['import','Export metadata JSON'],'Reset filters':['refresh','Reset filters'],
@@ -159,7 +191,7 @@
     for(const link of links){if(!['sourceLink','githubLink','installLink'].includes(link.id)||link.querySelector('svg'))continue;const name=/gitlab/i.test(link.textContent)?'gitlab':'github';link.prepend(icon(name));link.classList.add('provider-link');}
 
     const nodes=scope.matches?.('button')?[scope,...scope.querySelectorAll('button')]:[...scope.querySelectorAll('button')];
-    for(const node of nodes){if(semanticIds[node.id]){node.dataset.icon=semanticIds[node.id];decorate(node);continue;}if(node.childElementCount)continue;const full=node.textContent.trim(),entry=actions[full];if(!entry)continue;
+    for(const node of nodes){if(decorateClose(node))continue;if(semanticIds[node.id]){node.dataset.icon=semanticIds[node.id];decorate(node);continue;}if(node.childElementCount)continue;const full=node.textContent.trim(),entry=actions[full];if(!entry)continue;
       const provider=(node.id.startsWith('github')||node.id==='connectGitHub')?'github':(node.id.startsWith('gitlab')||node.id==='connectGitLab')?'gitlab':entry[0];node.dataset.icon=provider;node.classList.add('icon-caption');node.title=node.title||full;
       node.setAttribute('aria-label',node.getAttribute('aria-label')||full);node.replaceChildren(icon(provider),Object.assign(document.createElement('span'),{className:'button-label',textContent:entry[1]}));node.dataset.uiIcon=provider;
     }

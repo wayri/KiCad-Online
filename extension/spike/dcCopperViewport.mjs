@@ -64,3 +64,70 @@ export function createDCCopperViewport(THREE, { canvas, getCamera, getCopperMesh
 
   return { canvas, pick, project };
 }
+
+/** Show only actual route transitions, leaving the quantitative colour scale intact. */
+export function createRouteBarrels(THREE, scene, vias, layers, explode, world, visible) {
+  const spans = [], seen = new Set();
+  for (const via of vias) {
+    const { at, fromLayer, toLayer } = via;
+    if (!Number.isFinite(at?.[0]) || !Number.isFinite(at?.[1]) || fromLayer === toLayer ||
+        !layers.has(fromLayer) || !layers.has(toLayer)) continue;
+    const radius = (via.drillMm || via.sizeMm * 0.5) / 2;
+    if (!Number.isFinite(radius) || radius <= 0) continue;
+    // A stitched pair can list the same barrel in both directions.
+    const key = [at[0], at[1], ...[fromLayer, toLayer].sort()].join('|');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const [x, y] = world(at);
+    spans.push({ x, y, radius, fromLayer, toLayer });
+  }
+  if (!spans.length) return null;
+
+  // One translucent bore and two outlined mouths per via, batched across all layers.
+  function batch(geometry, color, opacity, count, order) {
+    const material = new THREE.MeshBasicMaterial({
+      color, opacity, transparent: true, side: THREE.DoubleSide, depthWrite: false,
+      depthTest: false, toneMapped: false
+    });
+    material.forceSinglePass = true;
+    const mesh = new THREE.InstancedMesh(geometry, material, count);
+    mesh.renderOrder = order;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    return mesh;
+  }
+  const bore = batch(new THREE.CylinderGeometry(1, 1, 1, 24, 1, true).rotateX(Math.PI / 2), 0x162639, .32, spans.length, 126);
+  const edge = batch(new THREE.RingGeometry(.75, 1.22, 24), 0x0b1420, .85, spans.length * 2, 127);
+  const rim = batch(new THREE.RingGeometry(.9, 1.08, 24), 0xf3fbff, .95, spans.length * 2, 128);
+  const meshes = [bore, edge, rim];
+  const matrix = new THREE.Matrix4();
+  return {
+    sync() {
+      let i = 0;
+      for (const { x, y, radius, fromLayer, toLayer } of spans) {
+        if (!visible(fromLayer) || !visible(toLayer)) continue;
+        const a = dcBoardLayerZ(layers, explode, fromLayer);
+        const b = dcBoardLayerZ(layers, explode, toLayer);
+        if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) continue;
+        bore.setMatrixAt(i, matrix.makeScale(radius, radius, Math.abs(a-b)).setPosition(x, y, (a+b)/2));
+        matrix.makeScale(radius, radius, 1);
+        for (const ring of [edge, rim]) {
+          ring.setMatrixAt(i*2, matrix.setPosition(x, y, a));
+          ring.setMatrixAt(i*2+1, matrix.setPosition(x, y, b));
+        }
+        i++;
+      }
+      bore.count = i;
+      edge.count = rim.count = i*2;
+      for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true;
+    },
+    dispose() {
+      for (const mesh of meshes) {
+        scene.remove(mesh);
+        mesh.dispose();
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+    }
+  };
+}

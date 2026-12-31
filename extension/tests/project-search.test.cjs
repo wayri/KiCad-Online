@@ -3,14 +3,39 @@ const {compile,createIndex,search,LIMITS,parseNetClasses,netClasses}=require('..
 const object=(id,path,ref,value,properties={})=>({id,path,uuid:id,reference:ref,kind:path.endsWith('pcb')?'footprint':'symbol',label:ref,properties:{Reference:ref,Value:value,...properties}});
 const records=[object('a','root.kicad_sch','R1','4.7k',{'Manufacturer Part':'ACME 123',Footprint:'Resistor_SMD:R_0603'}),object('b','power.kicad_sch','R1','10k'),object('c','board.kicad_pcb','U1','MCU'),object('d','root.kicad_sch','C1','100n')];
 const indexed=()=>createIndex(records,{sheets:[{path:'power.kicad_sch',label:'Power supply'}],nets:[{path:'root.kicad_sch',name:'SENSE',objectIds:['a']},{path:'board.kicad_pcb',name:'SENSE',members:[{uuid:'c'}]}]});
-test('explicit glob patterns compose with fields, negation and OR while ordinary stars stay literal',()=>{
+test('wildcards compose with fields, negation and OR while quoted stars stay literal',()=>{
  assert.equal(search(indexed(),'ref:glob:R?').total,2);
  assert.equal(search(indexed(),'ref:glob:R* NOT value:glob:10*').results[0].id,'a');
  assert.equal(search(indexed(),'ref:glob:R* OR ref:glob:U?').total,3);
  assert.equal(search(indexed(),'value:glob:*7*').total,1);
  assert.equal(search(indexed(),'glob:*SENSE*').total,2);
  assert.equal(search(indexed(),'ref:glob:R').total,0,'Glob matches the whole field');
- assert.equal(search(indexed(),'ref:R*').total,0,'No implicit patterns');
+ assert.equal(search(indexed(),'ref:R*').total,2);
+ assert.equal(search(indexed(),'ref:"R*"').total,0);
+ assert.equal(search(indexed(),'ref:U?').total,1);
+});
+test('DNP is based on population and a dashed value searches property values',()=>{
+ const actual={...records[0],populated:false};
+ const property=object('property','root.kicad_sch','R4','20k',{Notes:'alternate 10K resistor',DNP:'Yes'});
+ const keyOnly=object('key-only','root.kicad_sch','R5','20k',{'10k tolerance':'5%'});
+ const file={kind:'file',id:'file',path:'10k.txt',label:'10k'};
+ const index=createIndex([actual,property,keyOnly,records[1],file]);
+ const ids=query=>search(index,query).results.map(result=>result.id).sort();
+ assert.deepEqual(ids('-DNP'),['a']);
+ assert.deepEqual(ids('-10K'),['b','property']);
+ assert.deepEqual(ids('-DNP OR -10k'),['a','b','property']);
+ assert.deepEqual(ids('ref:R* NOT -DNP'),['b','key-only','property']);
+ assert.deepEqual(ids('ref:R* -value:10k'),['a','key-only','property']);
+});
+test('fuzzy terms match typos and rank stronger field matches first',()=>{
+ const exact=object('exact','root.kicad_sch','U1','Conector');
+ const typo=object('typo','root.kicad_sch','U2','Connector');
+ const transposed=object('transpose','root.kicad_sch','U3','Sensor',{Notes:'Temperature sensor'});
+ const index=createIndex([typo,exact,transposed]);
+ assert.deepEqual(search(index,'value:~conector').results.map(match=>match.id),['exact','typo']);
+ assert.equal(search(index,'notes:fuzzy:temeprature').results[0].id,'transpose');
+ assert.equal(search(index,'fuzzy:co').error!==null,true);
+ assert.equal(search(index,'value:~conector NOT ref:U2').total,1);
 });
 test('finite-state regex supports anchors classes categories atom repetitions and quoted punctuation',()=>{
  assert.equal(search(indexed(),'ref:regex:^R[0-9]+$').total,2);
@@ -89,6 +114,23 @@ test('text and property budgets disclose omitted values instead of silently clai
  const large=createIndex(Array.from({length:2200},(_,i)=>object(String(i),'a.kicad_sch','X'+i,'v'.repeat(4096))));
  assert.ok(large.count<2200);assert.ok(large.warnings.some(w=>w.includes('text budget')));
  assert.ok(search(large,'').warnings.length);
+});
+test('saved KiCad tuning profiles follow net-class priority and retain only valid layer geometry',()=>{
+ const api=require('../project-search.js');
+ const source={net_settings:{
+  classes:[{name:'Default',tuning_profile:'Single'},{name:'Routing',priority:0},{name:'USB',priority:1,tuning_profile:'USB90'},{name:'Broken',priority:0,tuning_profile:'Missing'}],
+  netclass_assignments:{'USB_P':['USB','Routing'],'Missing_P':['Broken']},netclass_patterns:[{pattern:'USB_*',netclass:'USB'}]},
+  tuning_profiles:{tuning_profiles_impedance_geometric:[
+   {profile_name:'USB90',type:1,target_impedance:90,layer_entries:[{signal_layer:'F.Cu',width:150000,diff_pair_gap:160000},{signal_layer:'B.Cu',width:0}]},
+   {profile_name:'Single',type:0,target_impedance:50,layer_entries:[{signal_layer:'In1.Cu',width:125000}]}
+  ]}};
+ const config=api.parseNetClasses(JSON.stringify(source));
+ assert.equal(api.netTuningProfile('USB_P',config).kind,'differential');
+ assert.deepEqual(api.netTuningProfile('USB_N',config).layers.get('F.Cu'),{widthMm:0.15,gapMm:0.16,references:[]});
+ assert.equal(api.netTuningProfile('USB_N',config).layers.has('B.Cu'),false);
+ assert.equal(api.netTuningProfile('SCLK',config).targetOhms,50);
+ assert.equal(api.netTuningProfile('Missing_P',config),null);
+ assert.equal(api.netTuningProfile('',config),null);
 });
 const classConfig=(overrides={})=>parseNetClasses(JSON.stringify({net_settings:{classes:[{name:'Default'},{name:'Power',priority:1},{name:'Fast',priority:0}],netclass_assignments:{VCC:['Power'],USB_D:'Power'},netclass_patterns:[{pattern:'USB_*',netclass:'Fast'}],...overrides}}));
 test('saved net class assignments and matching patterns compose in KiCad priority order',()=>{

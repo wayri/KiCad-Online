@@ -146,3 +146,21 @@ test('a newer public GitHub prerelease is shown when the browser reports no stor
  assert.equal(checked,1);assert.equal(result.status,'release_available');assert.equal(result.version,'0.12.105');
  assert.match(api.updateMessage(result),/on GitHub.*Store copies update when the browser offers it/);
 });
+
+test('About describes the review workflow and file handling without making a network request',()=>{
+ function node(tag){return {tag,style:{},children:[],textContent:'',
+  hasAttribute(){return false;},setAttribute(){},addEventListener(){},append(...items){this.children.push(...items);},
+  showModal(){this.open=true;},focus(){this.focused=true;}};}
+ const document={body:node('body'),getElementById:()=>null,createElement:node,querySelectorAll:()=>[]};
+ const api=load({document,KiCadProductVersion:{release:'0.30.0',appVersion:'0.30.0',platform:'Chrome'},fetch:()=>assert.fail('About must open offline')});
+ const dialog=api.showAbout();
+ const contents=n=>typeof n==='string'?n:[n.textContent,...n.children.map(contents)].join(' ');
+ assert.equal(dialog.open,true);
+ assert.match(contents(dialog),/Version 0\.30\.0.*Cross-highlight.*SPICE.*local files offline.*GitHub and GitLab/);
+ assert.match(contents(dialog),/Check for updates/);
+ assert.match(contents(dialog),/Author: Yawar B \(wayri\).*Repository:.*wayri\/KiCad-Online/);
+ const repository=dialog.children.find(child=>child.children.some(link=>link.href==='https://github.com/wayri/KiCad-Online'));
+ assert.ok(repository);
+ assert.equal(dialog.children[0].children.at(-1).textContent,'×');
+ assert.equal(dialog.children[0].children.at(-1).focused,true);
+});

@@ -12,6 +12,17 @@ test('history uses only the matching tab, caches verified parent links and retai
  let requests=0;const api=create({readSession:async(repo,ref,action)=>{requests++;assert.equal(repo,repository);assert.equal(ref,sha);return action==='history'?{ref,content:feed(entry())}:{repository,sha,parents:[other],parentsKnown:true};},fetch:async()=>assert.fail('No background fetch')});
  const [a,b]=await Promise.all([api.history(repository,sha),api.history(repository,sha)]);assert.equal(requests,2);assert.deepEqual(a,b);assert.deepEqual(a.commits[0].parents,[other]);assert.equal(a.commits[0].parentsKnown,true);a.commits.length=0;assert.equal((await api.history(repository,sha)).commits.length,1);api.dispose();
 });
+test('HTML history adds only verified parent edges, and rejects mismatched pinned rows',async()=>{
+ const row={sha,message:'HDI layout',author:'Designer',date:'2026-11-09T10:03:00Z'},calls=[];
+ const api=create({foregroundOnly:true,fetch:async()=>assert.fail('No background API or website fetch'),readSession:async(repo,ref,action)=>{
+  assert.equal(repo,repository);calls.push(action);
+  return action==='history'?{ref,commits:[row]}:{repository,sha,parents:[other],parentsKnown:true};
+ }});
+ assert.deepEqual((await api.history(repository,sha)).commits,[{...row,parents:[other],parentsKnown:true}]);
+ assert.deepEqual(calls,['history','commit']);
+ await assert.rejects(api.history(repository,other),/Invalid GitHub history page/);
+ api.dispose();
+});
 test('unknown parents remain unknown, missing tab is explicit, and policy blocks before traffic',async()=>{
  let sessions=0;const api=create({readSession:async(repo,ref,action)=>{sessions++;if(action==='commit')throw Error('Website unavailable');return {ref,content:feed(entry())};},fetch:async()=>assert.fail('No background fetch')});
  const result=await api.history(repository,sha);assert.equal(result.commits[0].sha,sha);assert.equal(result.commits[0].parentsKnown,false);assert.equal(result.commits[0].parents,undefined);assert.match(result.warnings.join(' '),/disconnected rows/);assert.equal(sessions,2);api.dispose();

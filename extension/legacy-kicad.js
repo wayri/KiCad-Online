@@ -36,7 +36,10 @@
   for(const entry of sources){const source=typeof entry==='string'?entry:entry?.content;if(typeof source!=='string')continue;total+=source.length;if(total>16*1024*1024)throw Error('Legacy symbol libraries exceed their combined limit.');
    let definition=null,aliases=[],drawing=false,units=new Map();
    for(const line of lines(source)){const t=tokens(line),type=t[0];if(!type||type[0]==='#')continue;
-    if(type==='DEF'){definition=t;aliases=[];units=new Map();continue;}if(!definition)continue;
+    if(type==='DEF'){
+     // A leading tilde hides the value field and is not part of the library ID.
+     if(t[1]?.startsWith('~'))t[1]=t[1].slice(1);
+     definition=t;aliases=[];units=new Map();continue;}if(!definition)continue;
     if(type==='ALIAS'){aliases.push(...t.slice(1));continue;}if(type==='DRAW'){drawing=true;continue;}if(type==='ENDDRAW'){drawing=false;continue;}
     if(type==='ENDDEF'){const name=definition[1],body=['symbol',q(name),...(definition[9]==='P'?[['power']]:[]),...(definition[5]==='N'?[['pin_numbers','hide']]:[]),...(definition[6]==='N'?[['pin_names','hide']]:[]),...units.values()];for(const alias of [name,...aliases])if(!result.has(alias))result.set(alias,body);definition=null;continue;}
     if(!drawing)continue;
@@ -72,19 +75,46 @@
    if(type==='$Descr'){ast.push(['paper',q(t[1])]);continue;}
    if(/^Comment[1-9]$/.test(type)){let title=ast.find(x=>Array.isArray(x)&&x[0]==='title_block');if(!title){title=['title_block'];ast.push(title);}title.push(['comment',Number(type.slice(7)),q(t[1])]);continue;}
    if(['Title','Date','Rev','Comp'].includes(type)){let title=ast.find(x=>Array.isArray(x)&&x[0]==='title_block');if(!title){title=['title_block'];ast.push(title);}title.push([{Title:'title',Date:'date',Rev:'rev',Comp:'company'}[type],q(t[1])]);continue;}
-   if(type==='Wire'||type==='Entry'){const next=tokens(input[++i]||'');if(next.length!==4)throw Error('Invalid legacy wire record.');if(type==='Entry'){warn('Legacy bus-entry geometry omitted.');continue;}ast.push([t[1]==='Bus'?'bus':'wire',['pts',['xy',mm(next[0]),mm(next[1])],['xy',mm(next[2]),mm(next[3])]]]);continue;}
+   if(type==='Wire'||type==='Entry'){
+    const next=tokens(input[++i]||'');if(next.length!==4)throw Error('Invalid legacy wire record.');
+    const [x,y,x2,y2]=next.map(mm);
+    if(t[2]!=='Line'||!['Bus','Wire','Notes'].includes(t[1])||(type==='Entry'&&t[1]==='Notes')){warn('Unsupported legacy line omitted.');continue;}
+    if(type==='Entry'&&t[1]==='Wire'){
+     ast.push(['bus_entry',['at',x,y],['size',mm(next[2]-next[0]),mm(next[3]-next[1])]]);
+     continue;
+    }
+    // Notes are graphical strokes. Treating them as wires creates false connectivity.
+    const kind={Bus:'bus',Wire:'wire',Notes:'polyline'}[t[1]];
+    ast.push([kind,['pts',['xy',x,y],['xy',x2,y2]]]);continue;
+   }
    if(type==='Connection'||type==='NoConn'){ast.push([type==='Connection'?'junction':'no_connect',at(t[2],t[3])]);continue;}
    if(type==='Text'){
     const text=input[++i]??'',kind={Label:'label',GLabel:'global_label',HLabel:'hierarchical_label',Notes:'text'}[t[1]];
     if(!kind){warn('Unsupported legacy text record '+t[1]+' omitted.');continue;}
-    const angles=[0,90,180,270],angle=angles[Number(t[4])];if(angle===undefined){warn('Unsupported legacy text orientation omitted.');continue;}
+    // Legacy global and hierarchical connectors use 0 for left, 2 for right.
+    // Plain labels and notes use the opposite horizontal convention.
+    const connector=kind==='global_label'||kind==='hierarchical_label';
+    const spin=Number(t[4]),angle=(connector?[180,90,0,270]:[0,90,180,270])[spin];
+    if(angle===undefined){warn('Unsupported legacy text orientation omitted.');continue;}
     const shape={Input:'input',Output:'output',BiDi:'bidirectional',TriState:'tri_state',UnSpc:'passive'}[t[6]];
     if(!['text','label'].includes(kind)&&!shape)warn('Unknown legacy label shape '+t[6]+'; passive outline used.');
-    ast.push([kind,q(text.replace(/\\n/g,'\n')),at(t[2],t[3],angle),effects(t[5]),...(kind==='text'||kind==='label'?[]:[['shape',shape||'passive']])]);continue;
+    const style=effects(t[5]);
+    if(!connector)style.push(['justify',spin<2?'left':'right','bottom']);
+    ast.push([kind,q(text.replace(/\\n/g,'\n')),at(t[2],t[3],connector?angle:angle%180),style,...(connector?[['shape',shape||'passive']]:[])]);continue;
    }
    if(type==='$Sheet'){
     const b=block(i+1,'$EndSheet');i=b.end;const r=b.records,S=r.find(x=>x[0]==='S'),U=r.find(x=>x[0]==='U');if(!S)throw Error('Legacy sheet has no bounds.');const sheet=['sheet',at(S[1],S[2]),['size',mm(S[3]),mm(S[4])],['uuid',q(U?.[1]||'legacy-sheet-'+i)]];
-    for(const f of r.filter(x=>/^F\d+$/.test(x[0]))){if(f[0]==='F0'||f[0]==='F1')sheet.push(property(f[0]==='F0'?'Sheetname':'Sheetfile',f[1],S[1],S[2],f[2]));else{const side=f[3],angle={L:180,R:0,U:90,D:270}[side];sheet.push(['pin',q(f[1]),{I:'input',O:'output',B:'bidirectional',T:'tri_state',U:'passive'}[f[2]]||'passive',at(f[4],f[5],angle??0),effects(f[6])]);}}
+    for(const f of r.filter(x=>/^F\d+$/.test(x[0]))){
+     if(f[0]==='F0'||f[0]==='F1'){
+      // Legacy files store sizes only. Anchor the name above and file below the sheet.
+      const name=f[0]==='F0',style=effects(f[2]);
+      style.push(['justify','left',name?'bottom':'top']);
+      sheet.push(['property',q(name?'Sheetname':'Sheetfile'),q(f[1]),at(S[1],name?S[2]:Number(S[2])+Number(S[4])),style]);
+     }else{
+      const side=f[3],angle={L:180,R:0,U:90,D:270}[side];
+      sheet.push(['pin',q(f[1]),{I:'input',O:'output',B:'bidirectional',T:'tri_state',U:'passive'}[f[2]]||'passive',at(f[4],f[5],angle??0),effects(f[6])]);
+     }
+    }
     ast.push(sheet);continue;
    }
    if(type==='$Comp'){

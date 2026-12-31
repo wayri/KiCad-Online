@@ -5,7 +5,7 @@ const vm=require('node:vm');
 
 function host(){
  class Node{
-  constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.attributes={};this.id='';this.classList={add(){}};this.namespaceURI='http://www.w3.org/2000/svg';this._text='';}
+  constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.attributes={};this.id='';const classes=new Set();this.classList={add:className=>classes.add(className),contains:className=>classes.has(className)};this.namespaceURI='http://www.w3.org/2000/svg';this._text='';}
   get childElementCount(){return this.children.length;}
   get textContent(){return this._text+this.children.map(n=>n.textContent).join('');}
   set textContent(value){this._text=value;this.children=[];}
@@ -94,6 +94,10 @@ test('all icons and brand silhouettes render monochrome using currentColor',()=>
   assert.ok(svg.children.length>=1);
   for(const path of svg.children)assert.equal(path.getAttribute('fill'),'currentColor');
  }
+ const dots=api.icon('more').children[0];
+ assert.equal(dots.getAttribute('stroke'),'currentColor');
+ assert.equal(dots.getAttribute('stroke-linecap'),'round');
+ assert.equal(dots.getAttribute('stroke-width'),'5.5');
  const strokeIcon=api.icon('search');
  assert.equal(strokeIcon.children[0].getAttribute('fill'),'none');
  assert.equal(strokeIcon.children[0].getAttribute('stroke'),'currentColor');

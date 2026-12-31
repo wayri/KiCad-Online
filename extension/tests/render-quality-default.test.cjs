@@ -14,3 +14,22 @@ test('first-use 3D quality is crisp and bounded across graphics tiers',async()=>
   assert.ok(viewport.width<=profile.maxDimension&&viewport.height<=profile.maxDimension);
  }
 });
+
+test('the dense net motion pass keeps selected copper visible and restores context even after a render error',async()=>{
+ const {renderNetMotion}=await import('../spike/renderQuality.mjs');
+ const context={visible:true},outline={visible:false},net={visible:true},scene={context,outline,net},camera={};
+ function assertPreview(current,view){
+  assert.equal(current,scene);
+  assert.equal(view,camera);
+  assert.equal(context.visible,false);
+  assert.equal(outline.visible,true);
+  assert.equal(net.visible,true);
+ }
+ renderNetMotion({render:assertPreview},scene,camera,context,outline);
+ assert.deepEqual([context.visible,outline.visible],[true,false]);
+ assert.throws(()=>renderNetMotion({render(current,view){
+  assertPreview(current,view);
+  throw Error('render interrupted');
+ }},scene,camera,context,outline),/render interrupted/);
+ assert.deepEqual([context.visible,outline.visible],[true,false]);
+});

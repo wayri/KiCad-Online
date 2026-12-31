@@ -1,25 +1,23 @@
 # Saved analysis and simulation results
 
-In KiCad Online, open **Project → Analysis & simulation**, then choose a saved report. Reports imported with a project are retained in its offline copy. Standalone supported report files can also open directly. In the browser extension, choose **Analysis** in the project viewer. Use KiCad, ngspice or the producing WayriCAD tool to run analyses and export numerical results. The viewer reads saved settings and samples and treats saved analysis commands as text.
+Open **Simulation** in the KiCad Online project toolbar. Browse the saved results as **Cards** or switch to **List**. Search by file name or path and filter by source. Cards show the result type and, for small supported files, a preview of the saved waveform or report metadata. Previews load as cards come into view. Select a result to open the standalone graph or workbook, then use **Results library** to return.
+
+Reports imported with a project are retained in its offline copy. Use **Open files** to inspect standalone exports. Use KiCad, ngspice or the producing WayriCAD tool to run analyses and export numerical results. The viewer reads saved settings and samples and treats saved analysis commands as text.
 
 The viewer has Graphs, Data, Report and Source views. Select traces and linear/logarithmic axes for waveforms; point at a graph to read values. Thermal maps retain missing cells as gaps. Mechanical meshes can be rotated by dragging. Search Report for source hashes, assumptions, warnings, coverage and findings. Large property lists and tables load in batches.
 
 ## Separate simulation sources
 
 The saved-report picker separates **KiCad / SPICE simulation**, **wayriCAD analysis**,
-and **Other / unclassified exports**. KiCad `.wbk` settings and ASCII `.raw` samples
+**SPICE**, **EMerge**, and **Other / unclassified exports**. KiCad `.wbk` settings and ASCII `.raw` samples
 remain separate from wayriCAD PI, SI, thermal and mechanical reports. Generic CSV/JSON
 files remain unclassified unless a recognised producer contract or file path identifies
 their family; open these explicitly from Other or All. A family label is a browsing
 hint, not proof of origin or a match to the current design.
 
-wayriCAD entries offer **2D + probe** and **3D + probe** shortcuts. Saved spatial
-fields use the existing overlay, layer/time controls and A/B point probes; exports
-with only time/frequency samples remain graphs. Exact source-hash and coordinate
-checks still govern attachment to a PCB. Missing spatial fields, mechanical scalar
-values, or net identities are never inferred. Net waveform popups retain the source
-family label in both schematic/layout and 3D views. Viewing and probing saved results
-does not execute either KiCad or wayriCAD plugins or solvers.
+Choose **Explore 2D overlay** or **Explore 3D overlay** for a supported WayriCAD spatial result, or switch from **Plot / map** in the open result. Spatial overlays offer layer/time controls and A/B point probes. PCB overlays require matching saved source hashes and valid coordinates. Exports with time or frequency samples open as graphs.
+
+Choose **Probe in drawing** for a saved waveform, or use **Hover probe in drawing** after binding the waveform to a workbook tab. In the schematic or PCB layout, hover over a matching net, pin, pad or component to inspect linked voltage traces. Single-trace probes show a small waveform. Parts with several matching traces show their last available values. Use the active probe button to unlink the result. A probe requires an exact saved net identity, including its sheet context where applicable.
 
 ## Open a KiCad simulation workbook
 
@@ -32,6 +30,16 @@ In **Graphs**, choose visible signals and a cursor signal. Pan or zoom the plot,
 The workspace restores the first matching saved cursor A and B for display. A cursor outside the result range retains its saved x position and has no numerical y readout. **Save workbook** downloads a copy. Modern workbook export preserves untouched cursor records and unknown fields. The viewer reports settings that the workbook format cannot store and exports legacy workbooks as their original text. Keep the result exports alongside the workbook.
 
 The workbook workspace accepts up to 64 files, one workbook per workspace, an 8 MiB workbook and 128 MiB of total input. Individual result files are limited to 64 MiB. Plot summaries preserve extrema and gaps within the drawing budget. Cursors read the retained samples.
+
+## Open LTspice and other SPICE files
+
+From **Simulation**, choose **Open files** and select a circuit source together with its saved results. Use **Browse results** to switch files. Waveforms open in **Graphs** with trace selection, plot rows, and A/B cursors. Operating-point values appear in **Data**.
+
+- LTspice binary and ASCII RAW waveforms, including Fast Access and complex AC. Load `.raw` or `.fft` from disk to preserve the original binary bytes.
+- ngspice ASCII and little-endian binary RAW for a single padded plot. Xyce `.prn` and CSV/TSV waveform exports can also be plotted.
+- LTspice `.asc` and `.plt`, and SPICE `.cir`, `.net`, `.sp`, `.spi`, `.spice`, `.ckt`, and `.scs` open as source text. Use your simulator to run or edit the circuit or apply native plot settings.
+
+Repository-backed reads use the existing text transport. For binary waveforms, download the original result and open it from disk.
 
 ## Inspect other saved results
 
@@ -60,7 +68,7 @@ For a PCB layout in KiCad Online, tap **Measure** in the drawing toolbar. Tap tw
 | Other WayriCAD tools | Generic saved JSON fields/record tables and CSV/TSV tables, including manufacturing checks, heater summaries and BOM-style exports. A specialised plot requires saved numerical data; the viewer does not invent missing fields or grids. |
 | KiCad `.wbk` | JSON workbooks (versions 6–8 and retained unknown fields), plus legacy line-oriented versions 1–5: commands, signals, cursors and display settings. No fabricated waveforms. |
 | KiCad plot CSV / TSV | Numeric columns plotted against the first numeric column. Semicolon export and trailing empty column supported; saved display names retained. |
-| ngspice ASCII `.raw` | Real and complex samples, with workbook-defined gain and phase or selectable complex views. Export binary RAW to ASCII RAW or KiCad CSV before opening it here. |
+| ngspice and LTspice RAW | Real and complex samples, selectable gain/phase and operating-point tables. Open binary exports from disk. |
 | HTML / text reports | Inert report text and HTML tables. Scripts, external assets and interactive embedded HTML plots are not executed; open the companion JSON/CSV for plots. |
 
 The saved-result viewer bounds each source at 64 MiB, tabular data at 200,000 rows / four million cells, and SPICE data at four million values. Eye plots display all saved contexts up to 512 traces. Source preview is limited to 512,000 characters; report-property inspection is limited to 4,000 fields. Native import/download and repository discovery retain their separate project budgets. Unsupported schemas remain searchable as saved JSON rather than being treated as new analysis results.

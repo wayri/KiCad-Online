@@ -1,6 +1,6 @@
 # KiCad Online BoM and assembly tools
 
-Open **BoM & assembly** from the home screen or project overview. In a drawing, the BoM pane's **Open BoM manager** uses its saved schematic symbols or PCB footprints. **Manage variants** is available in drawing tools. Engineering calculators are available from home, project overview and drawing tools without an account.
+Open **BoM & assembly** from the home screen or project overview. In a drawing, the BoM pane's **Open BoM manager** uses its saved schematic symbols or PCB footprints. Use the **Variant** selector to switch between available assemblies. Engineering calculators are available from home, project overview and drawing tools without an account.
 
 Use the **Columns** button above the table to choose standard and custom fields.
 Search the chooser, toggle individual columns or Actions, use **Show all columns**,
@@ -13,7 +13,7 @@ The manager provides individual parts or grouped quantities, natural reference o
 
 CSV exports reflect visible filters, grouping and board count, retain custom fields, and neutralize spreadsheet formulas. Quantity per board and build quantity are separate columns. Metadata JSON can be exported and restored only to the same saved revision/source scope. Browser storage failures are reported without pretending a draft was saved. For native drawings the saved-design metadata scope remains compatible with earlier drafts; other variants have separate scopes. Imported exports are scoped to their exact source SHA-256 and selected variant.
 
-Create, duplicate, rename and delete local assembly variants. Stage per-part fitted/DNP, value, footprint and MPN overrides, then **Save variants**. Export JSON or import the existing JSON/CSV variant format. Path and UUID/reference identify each part; ambiguous cross-file references are skipped with a warning. Native drawing BoMs and 2D/3D population overlays follow the selected variant. Imported BoM variants update quantities without changing their saved placement geometry. BoM Studio exports identify one exported variant, which becomes the saved assembly here; switching does not reconstruct unexported source variants.
+Saved assembly variants can carry per-part fitted/DNP, value, footprint and MPN overrides. Path and UUID/reference identify each part; ambiguous cross-file references are skipped with a warning. Native drawing BoMs and 2D/3D population overlays follow the selected variant. Imported BoM variants update quantities without changing their saved placement geometry. BoM Studio exports identify one exported variant, which becomes the saved assembly here; switching does not reconstruct unexported source variants.
 
 An imported iBOM opens its inert component data and a simplified interactive assembly board. Choose a part in the manager to locate it, or tap a saved footprint position. Front/back views, pan/zoom and Fit are provided. This saved geometry consists of straight edges and footprint boxes; exact curved edges, pads, copper and net tracing are not implemented. Unsupported iBOM layouts display an import error. No scripts from imported HTML execute.
 

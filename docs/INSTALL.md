@@ -1,12 +1,12 @@
 # Install KiCad Online
 
-Release package for browser extensions and VS Code is **0.68.56**. Store
+Release package for browser extensions and VS Code is **0.68.59**. Store
 submission and approval are separate from GitHub downloads. See [release status](RELEASE-STATUS.md).
 
-Download `kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.68.56.zip`,
-or `kicad-visual-review-firefox-0.68.56.zip` / `kicad-visual-review-vscode-0.68.56.vsix`
-from [the 0.68.56 GitHub release](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.56).
-Android 1.129 is available as a [development APK](https://github.com/wayri/KiCad-Online/releases/download/v0.68.56/pocket-kivi-android-phone-tablet-1.129-development.apk).
+Download `kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.68.59.zip`,
+or `kicad-visual-review-firefox-0.68.59.zip` / `kicad-visual-review-vscode-0.68.59.vsix`
+from [the 0.68.59 GitHub release](https://github.com/wayri/KiCad-Online/releases/tag/v0.68.59).
+Android 1.132 is available as a [development APK](https://github.com/wayri/KiCad-Online/releases/download/v0.68.59/pocket-kivi-android-phone-tablet-1.132-development.apk).
 GitHub's automatic Source code archives are source checkouts, not installable extensions.
 
 The browser and VS Code editions support Windows, Linux and macOS. Ordinary
@@ -14,15 +14,6 @@ viewing does not require KiCad, Python or a rendering server. No standalone
 desktop installer or Google Play installation is included in this preview.
 
 For manual installation, use the ZIP or VSIX that matches this release. Store versions can differ.
-
-## Building from source
-
-For the same code as the downloads above, check out the [v0.68.56 tag](https://github.com/wayri/KiCad-Online/tree/v0.68.56).
-The `main` branch currently builds version 0.30.0. Its **Test and package** workflow produces these files for developers testing that branch.
-
-- Chromium browsers (`kicad-visual-review-chrome-edge-brave-opera-vivaldi-chromium-0.30.0.zip`)
-- Firefox (`kicad-visual-review-firefox-0.30.0.zip`)
-- VS Code (`kicad-visual-review-vscode-0.30.0.vsix`)
 
 ## Choose your platform
 
@@ -51,7 +42,7 @@ code --install-extension wayri.kicad-visual-review
 For a downloaded VSIX, replace the filename with the actual package:
 
 ```sh
-code --install-extension ./kicad-visual-review-vscode-0.68.56.vsix
+code --install-extension ./kicad-visual-review-vscode-0.68.59.vsix
 ```
 
 On macOS, VS Code's **Shell Command: Install 'code' command in PATH** enables this optional terminal route. The Extensions UI does not need it.
@@ -102,7 +93,7 @@ Safari cannot load the Chromium ZIP as a normal extension. The Safari developmen
 3. Open **KiCad Online**. Import a project folder/ZIP through the app's file picker, or browse a supported repository.
 4. Updates are manual: download and install the newer APK over the existing app when its package and signing identity match.
 
-The GitHub 1.129 APK is a **development-signed preview**. It is not a Play Store release. Development and future distribution/Play signing identities may differ. If Android reports a signature conflict, preserve/export projects and review state before deciding how to migrate; do not immediately uninstall or clear app data. Installing an older version over a newer version may also be rejected.
+The GitHub 1.132 APK is a **development-signed preview**. It is not a Play Store release. Development and future distribution/Play signing identities may differ. If Android reports a signature conflict, preserve/export projects and review state before deciding how to migrate; do not immediately uninstall or clear app data. Installing an older version over a newer version may also be rejected.
 
 Android Chrome does not provide the desktop **Load unpacked** workflow. Use the Android app rather than trying to install the desktop extension in mobile Chrome.
 

@@ -4,9 +4,11 @@
   const buttons=[...(scope.matches?.('button')?[scope]:[]),...(scope.querySelectorAll?.('button')||[])];
   for(const button of buttons){const label=button.textContent?.trim();if(label!=='Close'||!button.closest?.('header,.sidebar-heading,.panel-heading,.section-page-header'))continue;
    if(button.closest?.('.chat-panel'))continue;
+   button.classList.add('surface-dismiss');
+   if(root.KiCadUIIcons?.decorateClose(button))continue;
    if(!button.getAttribute('aria-label'))button.setAttribute('aria-label','Close');
    if(!button.getAttribute('title'))button.setAttribute('title',button.getAttribute('aria-label'));
-   button.classList.add('surface-dismiss');button.textContent='×';
+   button.textContent='×';
   }
  }
  function install(d,host){

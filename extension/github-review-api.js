@@ -367,6 +367,7 @@ const KiCadGitHubReviewApi = (() => {
       if (response.status === 429) throw fail("GitHub rate limited this request; inspect the thread before retrying.");
       throw fail(`GitHub returned HTTP ${response.status}; inspect the thread before retrying.`);
     }
+    if (response.status === 204) return { status: 204 };
     try {
       let data;
       if(forkOptions){
@@ -489,10 +490,13 @@ const KiCadGitHubReviewApi = (() => {
   // Conversation source identifiers are retained for server-verified chat mutations.
   const readCapabilityCache=new Map();let capabilityGeneration=0;
   function invalidateReadCapabilities(){capabilityGeneration++;readCapabilityCache.clear();}
-  async function readThread({repository,ref,file,kind,number,provider,includeCapabilities=false}={}) {
+  async function readThread({repository,ref,file,kind,number,provider,includeCapabilities=false,largeHistory=false}={}) {
     const scope=KiCadReviewComments.normalizeScope({repository,ref,file,provider});
     if(scope.provider==='gitlab'||!['issue','discussion'].includes(kind)||!NUMBER(number))throw fail('Invalid GitHub thread request.',true);
     const [owner,name]=repoParts(repository), session=await readbackSession(kind==='issue');
+    const maxComments=largeHistory===true?KiCadReviewComments.threadCommentLimit:200;
+    const maxBytes=(largeHistory===true?8:1)*1024*1024;
+    const maxRequests=largeHistory===true?Math.ceil(maxComments/50)+1:10;
     const warnings=[],comments=[],seen=new Set();let requests=0,characters=0,stopped=false;
     const warn=m=>{if(!warnings.includes(m))warnings.push(m);};
     const timestamp=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(v)&&Number.isFinite(Date.parse(v));
@@ -500,9 +504,9 @@ const KiCadGitHubReviewApi = (() => {
     const text=v=>{
       if(v===null||v===undefined)return '';
       if(typeof v!=='string')throw fail('GitHub returned an invalid thread body.',true);
-      const available=Math.max(0,1024*1024-characters),limit=Math.min(65536,available);
-      if(v.length>limit)warn('Thread text was truncated at 64 KiB per entry or 1 MiB total.');
-      const encoded=new TextEncoder().encode(v), result=new TextDecoder().decode(encoded.slice(0,limit),{stream:true});if(encoded.length>limit)warn('Thread text was truncated at 64 KiB per entry or 1 MiB total.');characters+=Math.min(encoded.length,limit);if(characters>=1024*1024)stopped=true;return result;
+      const available=Math.max(0,maxBytes-characters),limit=Math.min(65536,available);
+      if(v.length>limit)warn('Thread text was truncated at 64 KiB per entry or the total text budget.');
+      const encoded=new TextEncoder().encode(v), result=new TextDecoder().decode(encoded.slice(0,limit),{stream:true});if(encoded.length>limit)warn('Thread text was truncated at 64 KiB per entry or the total text budget.');characters+=Math.min(encoded.length,limit);if(characters>=maxBytes)stopped=true;return result;
     };
     const record=(v,root=false,parentId)=>{
       const id=kind==='issue'?v?.id:v?.databaseId;
@@ -515,20 +519,20 @@ const KiCadGitHubReviewApi = (() => {
       const body=text(v.body),bodyTruncated=body!==(v.body||'');
       return {id:root?String(number):String(id),author:author?.login||null,createdAt,updatedAt,body,bodyTruncated,url:root?url:url+(kind==='issue'?`#issuecomment-${id}`:`#discussioncomment-${id}`),replyTo:parentId||null,nodeId:validId(kind==='issue'?v.node_id:v.id)?(kind==='issue'?v.node_id:v.id):null,canEdit:false,canReply:!root,viewerCanUpdate:v.viewerCanUpdate===true,viewerDidAuthor:v.viewerDidAuthor===true};
     };
-    const add=(v,parentId)=>{if(comments.length>=200||stopped){stopped=true;return;}const r=record(v,false,parentId);if(r&&!seen.has(r.id)){seen.add(r.id);comments.push(r);}};
+    const add=(v,parentId)=>{if(comments.length>=maxComments||stopped){stopped=true;return;}const r=record(v,false,parentId);if(r&&!seen.has(r.id)){seen.add(r.id);comments.push(r);}};
     let thread;
     if(kind==='issue'){
       const endpoint=`${API}/repos/${repository}/issues/${number}`;
       const value=await readbackJson(endpoint,session);requests++;
       if(value?.number!==number||!['open','closed'].includes(value.state)||typeof value.title!=='string'||!Number.isSafeInteger(value.comments)||value.comments<0)throw fail('GitHub returned an invalid Issue response.',true);
       thread={kind,number,title:value.title.slice(0,1024),state:value.state,isPullRequest:!!value.pull_request,locked:value.locked===true,...record(value,true)};
-      const firstPage=Math.max(1,Math.ceil(value.comments/50)-3);if(firstPage>1)warn('Issue history was truncated; showing the most recent available comment pages.');
-      for(let page=firstPage;comments.length<200&&!stopped&&(page-1)*50<value.comments;page++){
+      const firstPage=Math.max(1,Math.ceil(value.comments/50)-Math.ceil(maxComments/50)+1);if(firstPage>1)warn('Issue history was truncated; showing the most recent available comment pages.');
+      for(let page=firstPage;comments.length<maxComments&&!stopped&&(page-1)*50<value.comments;page++){
         const values=await readbackJson(`${endpoint}/comments?per_page=50&page=${page}`,session);requests++;
         if(!Array.isArray(values)||values.length>50)throw fail('GitHub returned an invalid Issue comment response.',true);
         for(const v of values)add(v);
         if(values.length<50){if(page*50<value.comments)warn('Issue pagination ended early; some comments may be missing.');break;}
-        if(page-firstPage>=3){if(value.comments>page*50)stopped=true;break;}
+        if(page-firstPage>=Math.ceil(maxComments/50)-1){if(value.comments>page*50)stopped=true;break;}
       }
     }else{
       const fields='id databaseId body createdAt updatedAt author{login} viewerCanUpdate viewerDidAuthor';
@@ -543,16 +547,16 @@ const KiCadGitHubReviewApi = (() => {
         if(!thread)thread={kind,number,title:value.title.slice(0,1024),state:value.closed?'closed':'open',locked:value.locked===true,...record(value,true)};
         for(const v of value.comments.nodes){add(v);if(stopped)break;if(!Array.isArray(v?.replies?.nodes)||v.replies.nodes.length>10){warn('Some Discussion replies were unavailable.');continue;}for(const r of v.replies.nodes)add(r,String(v.databaseId));const r=next(v.replies.pageInfo,null);if(r&&validId(v.id)&&NUMBER(v.databaseId))replies.push({id:v.id,parentId:String(v.databaseId),cursor:r});else if(r)warn('Some Discussion replies had invalid identifiers.');}
         cursor=next(value.comments.pageInfo,cursor);if(cursor&&cursors.has(cursor)){warn('Thread pagination repeated.');cursor=null;}if(cursor)cursors.add(cursor);
-      }while(cursor&&!stopped&&requests<10);
+      }while(cursor&&!stopped&&requests<maxRequests);
       if(cursor)stopped=true;
       for(const task of replies){const visited=new Set();do{
-        if(stopped||requests>=10){stopped=true;break;}if(visited.has(task.cursor)){warn('Reply pagination repeated.');break;}visited.add(task.cursor);
+        if(stopped||requests>=maxRequests){stopped=true;break;}if(visited.has(task.cursor)){warn('Reply pagination repeated.');break;}visited.add(task.cursor);
         const result=await readbackJson(API+'/graphql',session,{query:replyQuery,variables:{id:task.id,cursor:task.cursor}});requests++;
         const page=result.data?.node?.replies;if(!Array.isArray(page?.nodes)||page.nodes.length>50)throw fail('GitHub returned an invalid Discussion reply response.',true);
         for(const v of page.nodes)add(v,task.parentId);task.cursor=next(page.pageInfo,task.cursor);
       }while(task.cursor);if(stopped)break;}
     }
-    if(stopped)warn('Thread readback was truncated at 200 comments, 10 requests or the text limit. Open the remote thread for the complete conversation.');
+    if(stopped)warn('Thread readback was truncated at '+maxComments+' comments, '+maxRequests+' requests or the text limit. Open the remote thread for the complete conversation.');
     const capabilityKey=JSON.stringify([session.epoch,capabilityGeneration,repository.toLowerCase(),kind,number,thread.updatedAt,thread.state,thread.locked,thread.isPullRequest]),cached=includeCapabilities&&session.token?readCapabilityCache.get(capabilityKey):null;
     const reused=cached&&Date.now()-cached.at<30000;
     let allowed=reused?cached.allowed:false,login=reused?cached.login:null;
@@ -633,12 +637,15 @@ const KiCadGitHubReviewApi = (() => {
       if(action!=='create'&&!target)throw fail('Message does not belong to the fetched thread or is outside its read limit.',true);
       if(action==='edit'&&(target.author?.toLowerCase()!==policy.login.toLowerCase()||target.updatedAt!==message.expectedUpdatedAt||kind==='discussion'&&(!target.viewerCanUpdate||!target.viewerDidAuthor)))throw fail('Message ownership or revision changed. Refresh before editing.',true);
       if(action==='edit'&&(target.bodyTruncated||target.body.includes('kicad-review:')))throw fail('Edit complete drawing annotations on the service to preserve their anchors.',true);
+      const replyTo=action==='reply'?target.replyTo||target.id:null;
+      const prefix=replyTo&&kind==='issue'?`> Reply to [${target.author||'message'}](${target.url})\n\n`:'';
+      const draftBody=note?KiCadReviewComments.toMarkdown(note,{pendingUpload:true}):message.body;
+      if(new TextEncoder().encode(prefix+draftBody).length>60000)throw fail('Message exceeds 60,000 UTF-8 bytes with its reply link. Nothing posted.',true);
       await KiCadReviewComments.reservePublication(chrome.storage.local,JSON.stringify(['github','https://github.com']),Date.now());
-      let body=message.body,replyTo=null;
-      if(note){const attachments=note.capture?[await uploadCapture(note,repository,token,current)]:note.attachments;body=KiCadReviewComments.toMarkdown(attachments?{...note,attachments}:note);}
-      if(action==='reply'){
-        replyTo=target.replyTo||target.id;
-        if(kind==='issue')body=`> Reply to [${target.author||'message'}](${target.url})\n\n${body}`;
+      let body=prefix+draftBody;
+      if(note?.capture){
+        const attachment=await uploadCapture(note,repository,token,current);
+        body=prefix+KiCadReviewComments.toMarkdown({...note,attachments:[attachment]});
       }
       await assertCurrentToken(token,current);
       await chrome.storage.local.set({[key]:{status:'pending',digest}});
@@ -672,7 +679,7 @@ const KiCadGitHubReviewApi = (() => {
 
   async function chatThreadList(message={}) {
     const {repository,provider}=KiCadReviewComments.normalizeScope(message),{kind,page=1,cursor=null}=message;
-    if(provider==='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(page)||page<1||page>5||cursor!==null&&(typeof cursor!=='string'||!cursor||cursor.length>1024||/[\x00-\x1f\x7f]/.test(cursor))||kind==='issue'&&cursor!==null)throw fail('Invalid chat conversation listing.',true);
+    if(provider==='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(page)||page<1||cursor!==null&&(typeof cursor!=='string'||!cursor||cursor.length>1024||/[\x00-\x1f\x7f]/.test(cursor))||kind==='issue'&&cursor!==null)throw fail('Invalid chat conversation listing.',true);
     const session=await readbackSession(kind==='issue'),[owner,name]=repoParts(repository),warnings=[];
     let rows,hasMore=false,nextCursor=null;
     if(kind==='issue'){
@@ -692,7 +699,7 @@ const KiCadGitHubReviewApi = (() => {
       if(!NUMBER(row?.number)||typeof row.title!=='string'||kind==='issue'&&!['open','closed'].includes(row.state)||kind==='discussion'&&typeof row.closed!=='boolean'||author!==null&&!authorLogin(author?.login||'')||typeof updatedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(updatedAt)||!Number.isFinite(Date.parse(updatedAt))){if(!warnings.length)warnings.push('Some conversations with invalid provenance were omitted.');continue;}
       threads.push({kind,number:row.number,title:row.title.slice(0,1024),state:kind==='issue'?row.state:row.closed?'closed':'open',author:author?.login||null,updatedAt,url:`https://github.com/${repository}/${kind==='issue'?'issues':'discussions'}/${row.number}`});
     }
-    await session.check();return {threads,hasMore:hasMore&&page<5,...(hasMore&&page<5?{nextPage:page+1,...(kind==='discussion'?{cursor:nextCursor}:{})}:{}),warnings,...(hasMore&&page===5?{truncated:true}:{})};
+    await session.check();return {threads,hasMore:hasMore,...(hasMore?{nextPage:page+1,...(kind==='discussion'?{cursor:nextCursor}:{})}:{}),warnings};
   }
 
   // Projects are read through the same account session as comments. Only items
@@ -1253,9 +1260,10 @@ const KiCadGitHubReviewApi = (() => {
       if(issue?.number!==number||issue.pull_request||issue.locked)throw fail('This thread cannot accept an issue reply. No comment was sent.',true);
     }
     if (publicationEpoch !== authEpoch) throw fail("GitHub account changed or signed out. Review and publish again.", true);
+    const draftBody=KiCadReviewComments.toMarkdown(note,{pendingUpload:true});
     await KiCadReviewComments.reservePublication(chrome.storage.local, JSON.stringify(['github','https://github.com']), Date.now());
     const attachments = note.capture ? [await uploadCapture(note, repository, token, publicationEpoch)] : note.attachments;
-    const body = KiCadReviewComments.toMarkdown(attachments ? { ...note, attachments } : note);
+    const body=note.capture?KiCadReviewComments.toMarkdown({...note,attachments}):draftBody;
     await assertCurrentToken(token, publicationEpoch);
     await chrome.storage.local.set({ [key]: { status: "pending", startedAt: new Date().toISOString(), author: policy.login || null, annotationHash: await annotationDigest(attachments ? { ...note, attachments } : note) } });
     let remoteRef;
@@ -1302,8 +1310,48 @@ const KiCadGitHubReviewApi = (() => {
       throw error;
     }
   }
+  async function deleteComment(message = {}) {
+    invalidateReadCapabilities();
+    await globalThis.KiCadManagedPolicy?.assertWrites();
+    if (message?.provider !== undefined && message.provider !== "github" || message?.host !== undefined && message.host !== "https://github.com") {
+      throw fail("Invalid GitHub comment delete provider.", true);
+    }
+    const { repository, ref, file } = KiCadReviewComments.normalizeScope(message || {});
+    const kind = message.kind === "discussion" ? "discussion" : "issue";
+    const number = Number(message.number);
+    if (!NUMBER(number)) throw fail("A valid Issue or Discussion number is required to delete a comment.", true);
+    let commentId = typeof message.commentId === "string" && /^\d+$/.test(message.commentId) ? message.commentId : null;
+    if (!commentId && typeof message.url === "string") {
+      const m = /#(?:issuecomment|discussioncomment)-(\d+)$/.exec(message.url);
+      if (m) commentId = m[1];
+    }
+    if (!commentId) throw fail("Only individual comments (not root threads) can be deleted here.", true);
+    const current = authEpoch;
+    const token = await getToken();
+    const policy = await commentPolicyStatus(repository);
+    if (!policy.allowed || !LOGIN.test(policy.login || "")) {
+      throw fail("Repository policy or account verification blocked deleting this comment.", true);
+    }
+    await assertCurrentToken(token, current);
+    const thread = await readThread({ repository, ref, file, kind, number, largeHistory: true });
+    const target = thread.comments.find(row => String(row.id) === String(commentId));
+    if (!target) throw fail("Comment was not found in this thread. Refresh before retrying.", true);
+    if (!target.author || target.author.toLowerCase() !== policy.login.toLowerCase()) {
+      throw fail("Only the comment author (@" + (target.author || "unknown") + ") can delete this comment.", true);
+    }
+    await assertCurrentToken(token, current);
+    if (kind === "issue") {
+      await request(`/repos/${repository}/issues/comments/${target.id}`, token, undefined, current, "DELETE");
+    } else {
+      if (!validId(target.nodeId)) throw fail("GitHub did not provide a verified Discussion comment identifier.", true);
+      await graphql(token, `mutation($input:DeleteDiscussionCommentInput!){deleteDiscussionComment(input:$input){comment{id}}}`, { input: { id: target.nodeId } }, current);
+    }
+    invalidateReadCapabilities();
+    return { deleted: true, provider: "github", kind, number, commentId: String(target.id), author: policy.login };
+  }
+
   return { boardList, boardRead, boardMove, boardAdd, forkRevision, tokenStatus, setToken, clearToken, resetAuth, authorizationHeaders, deviceStatus, startDevice, pollDevice, cancelDevice,
-    commentPolicyStatus, validatePolicy, websitePolicyDecision, categories, publish, recoverPublication, publishArgs, validRepository, createAnnotationReader, createPullReader, readDiscussionAnnotations, readThread, chatThreadState, chatMessageWrite, chatThreadList };
+    commentPolicyStatus, validatePolicy, websitePolicyDecision, categories, publish, recoverPublication, publishArgs, validRepository, createAnnotationReader, createPullReader, readDiscussionAnnotations, readThread, chatThreadState, chatMessageWrite, chatThreadList, deleteComment };
 })();
 
 if (typeof globalThis === "object") globalThis.KiCadGitHubReviewApi = KiCadGitHubReviewApi;

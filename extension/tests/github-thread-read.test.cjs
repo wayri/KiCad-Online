@@ -57,3 +57,16 @@ test('aggregate text limit stops reads and clips incomplete UTF-8 without replac
 test('large Issue reads the latest comment pages so reverse sync includes newly posted messages',async()=>{
  const h=await harness(url=>{if(!url.includes('/comments?'))return issue({comments:1000});const page=Number(new URL(url).searchParams.get('page'));return Array.from({length:50},(_,i)=>entry((page-1)*50+i+1));});const result=await read(h);assert.equal(result.comments[0].id,'801');assert.equal(result.comments.at(-1).id,'1000');assert.equal(h.calls.length,5);assert.ok(h.calls.some(call=>call.url.includes('page=20')));
 });
+
+test('opt-in marker history reads 6,000 issue comments across all pages',async()=>{
+ const h=await harness(url=>{
+  if(!url.includes('/comments?'))return issue({comments:6000});
+  const page=Number(new URL(url).searchParams.get('page'));
+  return Array.from({length:50},(_,i)=>entry(2+(page-1)*50+i));
+ });
+ const result=await read(h,'issue',{largeHistory:true});
+ assert.equal(result.comments.length,6000);
+ assert.equal(result.comments[0].id,'2');
+ assert.equal(result.comments.at(-1).id,'6001');
+ assert.equal(result.warnings.length,0);
+});

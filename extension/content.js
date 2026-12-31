@@ -53,10 +53,7 @@
   function setStatus(node, message, error = false) { node.textContent = message; node.classList.toggle("error", error); }
   function embedded() {
     if (location.origin !== "https://github.com") {
-      // GitLab's server-rendered blob app exposes unambiguous ref and file data.
-      const app = document.querySelector("#js-view-blob-app,#js-repository-blob-header-app");
-      return app ? { repository: app.dataset.projectPath, file: app.dataset.blobPath,
-        head: app.dataset.originalBranch || app.dataset.ref } : null;
+      return parse.gitlabPageContext(parse.route(location.href,{gitlabHosts:[location.origin]}),document);
     }
     return parse.embeddedBlobData([...document.querySelectorAll('script[type="application/json"]')]
       .filter((script) => script.dataset.target?.includes("embeddedData") || script.closest("react-app"))
@@ -378,8 +375,9 @@
       const options={gitlabHosts:location.origin!=='https://github.com'?[location.origin]:[]};
       const route=parse.route(location.href,options),repository=parse.repositoryRoute(location.href,options);
       if(route?.kind==='blob'){sendResponse(embedded());return false;}
-      const scripts=[...document.querySelectorAll('script[type="application/json"]')].map(node=>node.textContent),app=document.querySelector('#js-view-blob-app,#js-repository-blob-header-app,#js-repository-tree');
-      sendResponse(repository?{ref:parse.repositoryRef(repository,scripts,app?.dataset)}:null);return false;
+      if(repository?.provider==='gitlab'){sendResponse(parse.gitlabPageContext(repository,document));return false;}
+      const scripts=[...document.querySelectorAll('script[type="application/json"]')].map(node=>node.textContent);
+      sendResponse(repository?{ref:parse.repositoryRef(repository,scripts)}:null);return false;
     }
     if (message.type === "viewerContext") {
       const route = parse.route(location.href,{gitlabHosts:location.origin!=="https://github.com"?[location.origin]:[]});

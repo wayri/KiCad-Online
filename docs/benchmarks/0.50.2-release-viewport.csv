@@ -1,0 +1,9 @@
+project,view,engine,trials,startMs,sizeStable,zoomP95Ms,zoomWorstTrialP95Ms,zoomMaximumGapMs,zoomGpuRasterCalls,panP95Ms,panWorstTrialP95Ms,panMaximumGapMs,panGpuRasterCalls,orbitP95Ms,orbitWorstTrialP95Ms,orbitMaximumGapMs,orbitGpuRasterCalls
+cm5,layout,online-resize,3,290,true,16.7,16.8,16.9,38,16.8,16.8,16.9,19,,,,
+cm5,layout,online-next,3,269.9,true,16.8,16.8,16.8,0,16.8,16.8,16.8,0,,,,
+icepi,layout,online-resize,3,547.7,true,16.8,16.8,16.8,38,16.7,16.8,16.8,19,,,,
+icepi,layout,online-next,3,585.5,true,16.7,16.7,16.8,0,16.8,16.8,16.9,0,,,,
+jumperless,layout,online-resize,3,1839,true,16.8,16.8,17.4,0,16.8,16.9,33.3,1,,,,
+jumperless,layout,online-next,3,1968.4,true,16.8,17,17.4,0,16.8,16.9,17.1,0,,,,
+cm5,schematic,online-next,3,116.2,true,16.8,16.8,16.8,38,16.8,16.8,16.8,19,,,,
+icepi,schematic,online-next,3,97.7,true,16.8,16.8,16.8,38,16.7,16.8,16.9,19,,,,

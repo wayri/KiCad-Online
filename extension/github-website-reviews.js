@@ -2,7 +2,7 @@
  * Transport only returns normalized data; no website credentials are received. */
 ((root)=>{'use strict';
  function createTabTransport({api,sessions,assertWrites=async()=>{},delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now()}={}){
-  const tickets=new Map(),helpers=new Set(),leased=new Set(),quarantined=new Map(),sendQueues=new Map(),host='https://github.com';
+  const tickets=new Map(),leased=new Set(),tempTabs=new Set(),quarantined=new Map(),sendQueues=new Map(),host='https://github.com';
   function matching(tab,repository,number,newIssue=false,kind='issue',category){try{const url=new URL(tab.url);const blankIssue=newIssue&&kind==='issue'&&url.searchParams.size===1&&url.searchParams.get('template')==='Blank issue';return url.origin===host&&!url.username&&!url.password&&url.pathname.toLowerCase()==='/'+repository.toLowerCase()+'/'+(kind==='discussion'?'discussions':'issues')+'/'+(newIssue?'new':number)&&(newIssue&&kind==='discussion'?url.searchParams.size===1&&url.searchParams.get('category')===category:!url.search||blankIssue);}catch{return false;}}
   async function liveBindings(repository){const result=[];for(const candidate of (await sessions.candidates('github',host,repository)).filter(n=>n.bound)){
    try{const tab=await api.tabs.get(candidate.id),url=new URL(tab.url);if(quarantined.has(tab.id)&&quarantined.get(tab.id)!==tab.url)quarantined.delete(tab.id);if(url.origin===host&&!url.username&&!url.password&&(url.pathname.toLowerCase()==='/'+repository.toLowerCase()||url.pathname.toLowerCase().startsWith('/'+repository.toLowerCase()+'/')))result.push(tab);}catch{}
@@ -14,7 +14,7 @@
    const task=queue.tail.then(async()=>{
     // A queued call must not inherit stale tab or ticket checks from invoke.
     const bound=await liveBindings(message.repository),tab=await api.tabs.get(tabId),url=new URL(tab.url),kind=message.kind||'issue';
-    if(!bound.length||url.origin!==host||url.username||url.password||!(url.pathname.toLowerCase()==='/'+message.repository.toLowerCase()||url.pathname.toLowerCase().startsWith('/'+message.repository.toLowerCase()+'/')))throw Object.assign(Error('The repository website session changed while waiting. Nothing sent.'),{code:'WEBSITE_REVIEW_UNAVAILABLE'});
+    if((!bound.length&&!tempTabs.has(tabId))||url.origin!==host||url.username||url.password||!(url.pathname.toLowerCase()==='/'+message.repository.toLowerCase()||url.pathname.toLowerCase().startsWith('/'+message.repository.toLowerCase()+'/')))throw Object.assign(Error('The repository website session changed while waiting. Nothing sent.'),{code:'WEBSITE_REVIEW_UNAVAILABLE'});
     if(['prepare','prepare-create','verify','verify-create','commit','commit-create','update-prepared'].includes(message.action)){
      await assertWrites();const current=await api.tabs.get(tabId),prepared=['prepare','prepare-create'].includes(message.action),ticket=prepared?null:tickets.get(message.ticket);
      if(!prepared&&(!ticket||ticket.tabId!==tabId||ticket.repository!==message.repository||ticket.number!==message.number||ticket.kind!==kind||ticket.expires<now()))throw Error('Website review send expired. Reload the conversation before sending.');
@@ -28,11 +28,23 @@
    try{return await task;}finally{queue.pending--;if(!queue.pending&&sendQueues.get(tabId)===queue)sendQueues.delete(tabId);}
   }
   async function finish(ticket,confirmed){
-   if(ticket.owned){if(confirmed){try{const tab=await api.tabs.get(ticket.tabId);if(matching(tab,ticket.repository,ticket.number,ticket.newIssue,ticket.kind,ticket.category))await api.tabs.remove(ticket.tabId);}catch{}helpers.delete(ticket.tabId);}}
-   else {
-    // Restore only our unchanged helper destination. A user navigation wins.
-    try{const tab=await api.tabs.get(ticket.tabId);if(confirmed&&ticket.originalUrl){if(matching(tab,ticket.repository,ticket.number,ticket.newIssue,ticket.kind,ticket.category)&&tab.url!==ticket.originalUrl)await api.tabs.update(ticket.tabId,{url:ticket.originalUrl,active:false});quarantined.delete(ticket.tabId);}else if(tab.url!==ticket.originalUrl&&new URL(tab.url).origin===host&&new URL(tab.url).pathname.toLowerCase().startsWith('/'+ticket.repository.toLowerCase()+'/'+(ticket.kind==='discussion'?'discussions':'issues')+'/'))quarantined.set(ticket.tabId,tab.url);}catch{}finally{leased.delete(ticket.tabId);}
-   }
+   // A user navigation wins over restoring the previous repository page.
+   try{
+    if(ticket.tempTab){
+     tempTabs.delete(ticket.tabId);
+     if(typeof api.tabs?.remove==='function')await api.tabs.remove(ticket.tabId);
+     quarantined.delete(ticket.tabId);
+     return;
+    }
+    const tab=await api.tabs.get(ticket.tabId);
+    if(confirmed){
+     if(matching(tab,ticket.repository,ticket.number,ticket.newIssue,ticket.kind,ticket.category)&&tab.url!==ticket.originalUrl)
+      await api.tabs.update(ticket.tabId,{url:ticket.originalUrl,active:false});
+     quarantined.delete(ticket.tabId);
+    }else if(tab.url!==ticket.originalUrl&&new URL(tab.url).origin===host&&new URL(tab.url).pathname.toLowerCase().startsWith('/'+ticket.repository.toLowerCase()+'/'+(ticket.kind==='discussion'?'discussions':'issues')+'/')){
+     quarantined.set(ticket.tabId,tab.url);
+    }
+   }catch{}finally{tempTabs.delete(ticket.tabId);leased.delete(ticket.tabId);}
   }
   async function invoke(message){
    const mutation=['prepare','verify','commit','prepare-create','verify-create','commit-create','update-prepared'].includes(message.action),newIssue=message.action.endsWith('-create'),kind=message.kind||'issue';if(!['issue','discussion'].includes(kind))throw Error('Unsupported website conversation type.');
@@ -40,7 +52,7 @@
    for(const [key,value] of tickets)if(value.expires<now()){tickets.delete(key);await finish(value,false);}
    let bound=await liveBindings(message.repository);
    if(!bound.length){const ticket=tickets.get(message.ticket);if(ticket){tickets.delete(message.ticket);await finish(ticket,false);}throw Error('The repository website session is no longer available. Reopen this repository and invoke the extension; no API account was used.');}
-   if(!mutation){bound=bound.filter(tab=>!leased.has(tab.id)&&!helpers.has(tab.id));if(!bound.length)throw Error('A comment send is using the repository session. Its readback will refresh when the send finishes.');}
+   if(!mutation){bound=bound.filter(tab=>!leased.has(tab.id));if(!bound.length)throw Error('A comment send is using the repository session. Its readback will refresh when the send finishes.');}
    if(['verify','commit','verify-create','commit-create','update-prepared'].includes(message.action)){
     const ticket=tickets.get(message.ticket);if(!ticket||ticket.repository!==message.repository||ticket.number!==message.number||ticket.kind!==kind)throw Error('Website review send expired. Reload the conversation before sending.');
     let creationAttempted=false;try{
@@ -69,28 +81,35 @@
     }catch(error){tickets.delete(message.ticket);await finish(ticket,false);if(creationAttempted&&error?.code==='WEBSITE_REVIEW_UNAVAILABLE')throw Object.assign(Error('Conversation creation was attempted but readback is unavailable. Inspect GitHub before retrying; no automatic second Create will occur.'),{code:'WEBSITE_REVIEW_UNCERTAIN'});throw error;}
    }
    if(['prepare','prepare-create'].includes(message.action)){
-    // Explicit Send uses a scoped helper, or briefly leases a clean authorized
-    // repository tab when activeTab is the only available permission.
-    if(tickets.size>=8)throw Error('Wait for the existing review sends before opening another.');
-    // Never overwrite another draft in the user's already-open Issue tab, and
-    // never replace another send's in-page ticket by reinjecting its module.
-    for(const id of helpers)try{await api.tabs.get(id);}catch{helpers.delete(id);}
-    if(helpers.size>=8)throw Error('Inspect or close the existing GitHub review helper tabs before sending again.');
-    let tab,owned=false,originalUrl,context;
+    if(tickets.size>=8)throw Error('Wait for the existing review sends to finish.');
+    let tab,context;
     try{
-    if(kind==='discussion'&&newIssue&&(typeof message.category!=='string'||!/^[a-z0-9][a-z0-9-]{0,99}$/.test(message.category)||message.category==='polls'))throw Error('Choose a supported existing Discussion category.');
-    const destination=host+'/'+message.repository+'/'+(kind==='discussion'?'discussions':'issues')+'/'+(newIssue?'new':message.number)+(kind==='discussion'&&newIssue?'?category='+message.category:''),hostGranted=await api.permissions?.contains?.({origins:[host+'/*']}).catch(()=>false);
-    if(hostGranted){owned=true;tab=await api.tabs.create({url:destination,active:false});helpers.add(tab.id);context={tabId:tab.id,owned,repository:message.repository,number:message.number,kind,category:message.category,newIssue,title:message.title,body:message.body};}
-    else {
-     for(const candidate of bound){
-      if(leased.has(candidate.id)||helpers.has(candidate.id)||quarantined.has(candidate.id))continue;leased.add(candidate.id);
-      try{await install(candidate.id);const inspected=await send(candidate.id,{repository:message.repository,action:'lease-inspect'}),current=await api.tabs.get(candidate.id);
-       if(inspected?.ok&&inspected.result?.safeToNavigate===true&&current.url===candidate.url){tab=current;break;}
-      }catch{}leased.delete(candidate.id);
+     if(kind==='discussion'&&newIssue&&(typeof message.category!=='string'||!/^[a-z0-9][a-z0-9-]{0,99}$/.test(message.category)||message.category==='polls'))throw Error('Choose a supported existing Discussion category.');
+     const destination=host+'/'+message.repository+'/'+(kind==='discussion'?'discussions':'issues')+'/'+(newIssue?'new':message.number)+(kind==='discussion'&&newIssue?'?category='+message.category:'');
+     // Prefer an existing issue tab so the send can leave its URL alone.
+     // Never navigate the caller's own inline GitHub viewer tab away from the drawing.
+     const eligibleBound=message.excludeTabId?bound.filter(candidate=>candidate.id!==message.excludeTabId):bound;
+     const candidates=eligibleBound.map(candidate=>({candidate,atDestination:matching(candidate,message.repository,message.number,newIssue,kind,message.category)}))
+       .sort((a,b)=>Number(b.atDestination)-Number(a.atDestination));
+     for(const {candidate,atDestination} of candidates){
+      if(leased.has(candidate.id)||(quarantined.has(candidate.id)&&!atDestination))continue;
+      leased.add(candidate.id);
+      try{
+       await install(candidate.id);
+       const inspected=await send(candidate.id,{repository:message.repository,action:'lease-inspect'});
+       const current=await api.tabs.get(candidate.id);
+       if(inspected?.ok&&inspected.result?.safeToNavigate===true&&current.url===candidate.url){quarantined.delete(candidate.id);tab=current;break;}
+      }catch{}
+      leased.delete(candidate.id);
+     }
+     let tempTab=false;
+     if(!tab&&message.excludeTabId&&typeof api.tabs?.create==='function'){
+      tab=await api.tabs.create({url:destination,active:false});
+      tempTab=true;leased.add(tab.id);tempTabs.add(tab.id);
      }
      if(!tab)throw Error(bound.some(item=>leased.has(item.id))?'Wait for the existing comment send in this repository tab.':'Keep existing GitHub drafts and editors open. Open a clean tab for this repository and invoke the extension before sending. Nothing was overwritten.');
-     originalUrl=tab.url;context={tabId:tab.id,owned,originalUrl,repository:message.repository,number:message.number,kind,category:message.category,newIssue,title:message.title,body:message.body};tab=await api.tabs.update(tab.id,{url:destination,active:false});
-    }
+     context={tabId:tab.id,originalUrl:tab.url,repository:message.repository,number:message.number,kind,category:message.category,newIssue,title:message.title,body:message.body,tempTab};
+     if(!tempTab&&!matching(tab,message.repository,message.number,newIssue,kind,message.category))tab=await api.tabs.update(tab.id,{url:destination,active:false});
     {
      let choseBlank=false;
      for(let i=0;i<150;i++){
@@ -102,7 +121,8 @@
       if(current.status==='complete'&&i>=30){tab=current;break;}
       await delay(100);
      }
-     if(tab.status!=='complete'||!matching(tab,message.repository,message.number,newIssue,kind,message.category)){leased.delete(tab.id);throw Error('GitHub requires sign-in, SSO or another action in the review helper. No comment was sent.');}
+     if(!tab.url)throw Error('The browser could not verify the GitHub tab. Open this repository in a clean tab and click KiCad Online to reconnect, then retry here. Nothing sent.');
+     if(tab.status!=='complete'||!matching(tab,message.repository,message.number,newIssue,kind,message.category)){throw Error('GitHub requires sign-in, SSO or another action in the connected repository tab. No comment was sent.');}
      await sessions.remember(tab,{provider:'github',host,repository:message.repository});
     }
     await install(tab.id);await assertWrites();const reply=await send(tab.id,message);
@@ -145,10 +165,14 @@
    if(store.size>16)store.delete(store.keys().next().value);
    try{return await entry.promise;}catch(error){if(store.get(id)===entry)store.delete(id);throw error;}finally{entry.pending=false;entry.at=now();}
   }
-  function list(repository,kind='issue'){return snapshot(catalogs,catalogKey(repository,kind),5000,()=>call({repository,kind,action:'list'}));}
+  function list(repository,kind='issue',cursor=null){
+   if(cursor!==null&&(typeof cursor!=='string'||cursor.length>280))throw Error('Invalid conversation page.');
+   return snapshot(catalogs,JSON.stringify([catalogKey(repository,kind),cursor]),5000,
+    ()=>call({repository,kind,action:'list',...(cursor?{cursor}:{})}));
+  }
   async function categories(repository){return (await call({repository,action:'categories',kind:'discussion'})).categories;}
   async function annotations(value,{repository,number,kind='issue'}={}){
-   const scope=comments.normalizeScope(value);if(scope.repository!==repository)throw Error('Review annotation repository does not match.');
+   const scope=comments.normalizeScope(value);if(scope.repository.toLowerCase()!==String(repository||'').toLowerCase())throw Error('Review annotation repository does not match.');
    let threads,warnings=[],coverage;
    if(Number.isSafeInteger(number)&&number>0){threads=[await read(repository,number,false,kind)];coverage={kind:'thread',url:threads[0].url};}
    else {
@@ -187,9 +211,10 @@
    const updated=await call({repository,number,kind,action:'update-prepared',ticket:prepared.ticket,body});
    if(updated?.updated!==true||updated.account!==prepared.account)throw Error('GitHub did not accept the final screenshot message. Nothing posted.');return {body,attachments};
   }
-  async function send({repository,number,body,clientMutationId,confirmedSend,annotation,kind='issue'},apiFallback){
+  async function send({repository,number,body,clientMutationId,confirmedSend,annotation,kind='issue',excludeTabId},apiFallback){
    if(!['issue','discussion'].includes(kind))throw Error('Unsupported website conversation type.');
    if(confirmedSend!==true||typeof clientMutationId!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(clientMutationId)||typeof body!=='string'||!body.trim()||new TextEncoder().encode(body).length>59000)throw Error('Explicit Send and a valid review message are required.');
+   if(annotation?.capture)comments.toMarkdown(annotation,{pendingUpload:true});
    const operation='website-review:'+JSON.stringify(kind==='issue'?[repository.toLowerCase(),number,clientMutationId]:[repository.toLowerCase(),kind,number,clientMutationId]);
    if(locks.has(operation))throw Error('This message is already being sent.');
    const work=(async()=>{
@@ -220,7 +245,7 @@
     }
     if(!apiFallback)await reserve();
     let prepared;
-    try{prepared=await call({repository,number,kind,action:'prepare',body:marked,...(annotation?.capture?{capture:annotation.capture}:{})});}
+    try{prepared=await call({repository,number,kind,action:'prepare',body:marked,...(annotation?.capture?{capture:annotation.capture}:{}),...(excludeTabId?{excludeTabId}:{})});}
     catch(error){
      if(error?.code!=='WEBSITE_ISSUE_COMPOSER_MISSING'||kind!=='issue'||!apiFallback)throw error;
      await assertPolicy(repository,thread.account);
@@ -251,9 +276,10 @@
     return result;
    })();locks.set(operation,work);try{return await work;}finally{locks.delete(operation);}
   }
-  async function createIssue({repository,title,body,clientMutationId,confirmedSend,annotation,kind='issue',categoryId}){
+  async function createIssue({repository,title,body,clientMutationId,confirmedSend,annotation,kind='issue',categoryId,excludeTabId}){
    if(!['issue','discussion'].includes(kind))throw Error('Unsupported website conversation type.');
    if(confirmedSend!==true||typeof title!=='string'||!title.trim()||title.length>256||typeof body!=='string'||!body.trim()||new TextEncoder().encode(body).length>59000||typeof clientMutationId!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(clientMutationId))throw Error('Explicit Send, a title and a valid issue message are required.');
+   if(annotation?.capture)comments.toMarkdown(annotation,{pendingUpload:true});
    const operation='website-new-'+kind+':'+JSON.stringify([repository.toLowerCase(),clientMutationId]);if(locks.has(operation))throw Error('This conversation is already being created.');
    const work=(async()=>{
     await assertWrites();if(kind==='discussion'&&!(await categories(repository)).some(item=>item.id===categoryId))throw Error('Choose an existing supported Discussion category.');const catalog=await call({repository,kind,action:'list'}),account=catalog.account;if(typeof account!=='string'||!account)throw Error('Sign in to GitHub in the matching repository before creating a conversation.');
@@ -262,7 +288,7 @@
     const record=confirmed.get(operation)||(await storage.get(operation))[operation];
     if(record&&record.status!=='not-sent'){if(record.digest!==digest)throw Error('This issue send ID belongs to another draft or account.');if(record.status==='done')return {...record.result,duplicate:true};throw Error('A previous Create has an unconfirmed outcome. Inspect GitHub before trying again; no automatic duplicate issue will be created.');}
     let marked=body.replace(/\r\n?/g,'\n')+'\n\n<!-- pocket-kiview-session:'+clientMutationId+' -->';let attachments;await reserve();
-    const prepared=await call({repository,kind,...(kind==='discussion'?{category:categoryId}:{}),title,body:marked,action:'prepare-create',...(annotation?.capture?{capture:annotation.capture}:{})});if(prepared.repository!==repository||prepared.account!==account||typeof prepared.ticket!=='string')throw Error('GitHub new-conversation account or draft changed. Nothing sent.');
+    const prepared=await call({repository,kind,...(kind==='discussion'?{category:categoryId}:{}),title,body:marked,action:'prepare-create',...(annotation?.capture?{capture:annotation.capture}:{}),...(excludeTabId?{excludeTabId}:{})});if(prepared.repository!==repository||prepared.account!==account||typeof prepared.ticket!=='string')throw Error('GitHub new-conversation account or draft changed. Nothing sent.');
     const captured=await finalizeCapture(prepared,{repository,kind,annotation,clientMutationId,baseBody:body});if(captured){marked=captured.body;attachments=captured.attachments;}
     await assertPolicy(repository,account);
     const checked=await call({repository,kind,ticket:prepared.ticket,action:'verify-create'});if(checked?.verified!==true||checked.account!==account)throw Error('GitHub new-conversation account changed. Nothing sent.');

@@ -252,6 +252,64 @@ function open(options) {
  dialog.getSelectedPart=()=>model(objects,source.value,metadata).find(p=>p.id===assemblyCursor)?.object||null;
  dialog.addEventListener('close',()=>{resetDialog?.close();dialog.remove();},{once:true});if(options.modal===false)dialog.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();dialog.close();}});render();root.KiCadSectionPages?.scan?.();if(options.modal===false)dialog.show();else dialog.showModal();return dialog;
 }
-const api={open,identity,model,query,group,csv,validateMetadata,metadataJSON,scopeKey,boardCount,totals,assemblyWorkItem,assemblySummary,assemblyClass,procurementClass,nextAssembly,resetMetadata,FIELDS,STATUSES,ASSEMBLY};
+function draftParts(storage,scope){
+ const raw=storage.getItem('kicad-bom-manager:v1:'+scopeKey(scope));
+ return raw===null?Object.create(null):validateMetadata(raw,scope);
+}
+function updatePartDraft(storage,scope,object,changes,expected){
+ const id=identity(object),parts=draftParts(storage,scope);
+ if(!['symbol','footprint'].includes(object.kind)||!(object.reference||object.uuid||object.id))throw Error('Select a saved part.');
+ if(JSON.stringify(parts[id]||{})!==expected)throw Error('This part changed elsewhere. Reopen the editor to load its latest values.');
+ const next={...parts[id],...changes};
+ for(const key of Object.keys(next))if(next[key]===null)delete next[key];
+ if(Object.keys(next).length)parts[id]=next;else delete parts[id];
+ storage.setItem('kicad-bom-manager:v1:'+scopeKey(scope),metadataJSON(scope,parts));
+ return parts;
+}
+function inlineEditor(object,scope,flag,managerOpen,host=root){
+ const el=(tag,text)=>{const e=host.document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
+ const section=el('details'),summary=el('summary','Edit metadata · Experimental'),label=el('label','Enable local editing '),toggle=el('input'),body=el('div'),status=el('small');
+ section.className='property-group sidebar-section';
+ toggle.type='checkbox';toggle.checked=flag.enabled;label.append(toggle);
+ status.setAttribute('role','status');section.append(summary,label,body,status);
+ const id=identity(object);
+ function render(){
+  body.replaceChildren();status.textContent='';
+  if(!flag.enabled)return;
+  try{
+   const storage=host.localStorage,parts=draftParts(storage,scope);
+   const original=model([object],object.kind)[0].management,values=model([object],object.kind,parts)[0].management;
+   const expected=JSON.stringify(parts[id]||{}),inputs=new Map();
+   body.append(el('small','Local to this revision and variant. While enabled, BoM CSV includes saved management fields and notes. Source files stay unchanged.'));
+   for(const field of FIELDS){
+    const choices=field==='status'?STATUSES:field==='Assembly'?ASSEMBLY:null;
+    const row=el('label',field==='status'?'Order status':field),input=el(choices?'select':field==='Notes'?'textarea':'input');
+    if(choices)for(const choice of choices)input.append(el('option',choice));
+    else input.maxLength=MAX_FIELD;
+    input.value=values[field];inputs.set(field,input);
+    row.style.cssText='display:grid;grid-template-columns:minmax(76px,35%) minmax(0,1fr);align-items:center;gap:6px;margin:5px 0';
+    input.style.cssText='min-width:0;width:100%;box-sizing:border-box';row.append(input);body.append(row);
+   }
+   const save=el('button','Save draft'),undo=el('button','Cancel');
+   save.type=undo.type='button';save.className='primary';
+   save.onclick=()=>{
+    if(!flag.enabled)return;
+    try{
+     if(managerOpen())throw Error('Close the BoM manager before saving here.');
+     const edits={};
+     for(const [field,input] of inputs)if(input.value!==values[field])edits[field]=input.value===original[field]?null:input.value;
+     if(!Object.keys(edits).length){status.textContent='No changes.';return;}
+     updatePartDraft(storage,scope,object,edits,expected);render();status.textContent='Saved to the local BoM draft.';
+    }catch(e){status.textContent=e.message;}
+   };
+   undo.onclick=()=>{render();section.open=false;};
+   body.append(save,undo);
+  }catch(e){status.textContent=e.message;}
+ }
+ toggle.onchange=()=>{flag.enabled=toggle.checked;render();};
+ section.ontoggle=()=>{if(section.open)render();else body.replaceChildren();};
+ return section;
+}
+const api={inlineEditor,draftParts,updatePartDraft,open,identity,model,query,group,csv,validateMetadata,metadataJSON,scopeKey,boardCount,totals,assemblyWorkItem,assemblySummary,assemblyClass,procurementClass,nextAssembly,resetMetadata,FIELDS,STATUSES,ASSEMBLY};
 root.KiCadBomManager=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

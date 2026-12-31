@@ -4,6 +4,12 @@
  const LIMITS=Object.freeze({layers:64,primitives:200000,diagnostics:1000,points:2000000});
  const disclaimer='Geometry screening only. Bounds include dark and clear operations before polarity subtraction. Stroke widths are rendered aperture widths, not measured trace widths or clearances. Operation areas are summed before overlap removal and polarity subtraction; omitted geometry is excluded. Envelope area is an extent rectangle, not board area. This is not a full DFM check.';
  function role(path,model){
+  if(model.odbRole){
+   const side=/\/b[._-]|\/bot/i.test(path)?'Bottom ':/\/f[._-]|\/top/i.test(path)?'Top ':'';
+   const type=model.odbRole;
+   const name=model.odbSide||(/^(signal|power_ground|mixed)$/.test(type)?side+'copper':side+type.replaceAll('_',' '));
+   return {name,source:'odb'};
+  }
   const f=model.attributes?.FileFunction;
   if(!f&&model.jobFile?.fileFunction)return {name:model.jobFile.fileFunction,source:'job',fileFunction:model.jobFile.fileFunction};
   if(typeof f==='string'&&f.trim())return {name:f,source:'x2',fileFunction:f};
@@ -17,7 +23,7 @@
  const turn=a=>(a%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
  function primitiveBounds(p,visit){
   if(!p||typeof p!=='object'||Array.isArray(p)||p.polarity!==undefined&&!['dark','clear'].includes(p.polarity))throw Error('Invalid primitive geometry or polarity.');
-  const width=p.fill?0:(p.width||0);if(!finite(width)||width<0)throw Error('Invalid primitive width.');const pad=width/2;
+  const width=p.fill||p.guide?0:(p.width||0);if(!finite(width)||width<0)throw Error('Invalid primitive width.');const pad=width/2;
   const point=q=>{if(!q||!finite(q.x)||!finite(q.y))throw Error('Invalid primitive coordinate.');visit(q.x-pad,q.y-pad);visit(q.x+pad,q.y+pad);};
   if(p.type==='circle'){if(!finite(p.x)||!finite(p.y)||!finite(p.r)||p.r<0)throw Error('Invalid circle.');visit(p.x-p.r-pad,p.y-p.r-pad);visit(p.x+p.r+pad,p.y+p.r+pad);return;}
   if(p.type==='arc'){
@@ -34,7 +40,7 @@
  // Areas describe individual rendered operations, never their boolean union.
  function measurements(p){
   let pathLength=0,area=null;
-  const width=p.fill?0:(p.width||0),half=width/2;
+  const width=p.fill||p.guide?0:(p.width||0),half=width/2;
   if(p.type==='circle'){
    pathLength=p.fill?0:2*Math.PI*p.r;
    area=p.fill?Math.PI*p.r*p.r:Math.PI*((p.r+half)**2-Math.max(0,p.r-half)**2);
@@ -74,21 +80,22 @@
    if(layer.coverage==='partial')result.coverage='partial';for(const warning of warnings)diagnostic({severity:'warning',code:'parser-warning',path,message:warning});
    const b=blank(),diameters=new Map(),hits=new Map(),tools=new Map(),attributeExamples=new Set();
    for(const p of model.primitives){
-    primitiveBounds(p,(x,y)=>{merge(b,x,y);merge(totalBounds,x,y);});const polarity=p.polarity==='clear'?'clear':'dark';layer.counts[polarity]++;layer.objects[p.type]++;
+    primitiveBounds(p,(x,y)=>{merge(b,x,y);});const polarity=p.polarity==='clear'?'clear':'dark';layer.counts[polarity]++;layer.objects[p.type]++;
     if(p.objectAttributes&&Object.keys(p.objectAttributes).length){const key=JSON.stringify(p.objectAttributes);if(!attributeExamples.has(key)){if(attributeExamples.size<64){attributeExamples.add(key);layer.objectAttributeExamples.push({...p.objectAttributes});}else layer.objectAttributeExamplesTruncated=true;}}
     const measured=measurements(p);layer.metrics.pathLength+=measured.pathLength;
     if(measured.area===null)layer.metrics.omittedAreaOperations++;else{layer.metrics.computedAreaOperations++;layer.metrics[polarity+'OperationArea']+=measured.area;}
     if(typeof p.reference==='string'&&/^[DT]\d+$/.test(p.reference)){
      const item=tools.get(p.reference)||{reference:p.reference,operations:0,dark:0,clear:0};item.operations++;item[polarity]++;tools.set(p.reference,item);
     }
-    if(p.kind!=='drill'&&polarity==='dark'&&!p.fill&&finite(p.width)&&p.width>0){layer.minStroke=layer.minStroke===null?p.width:Math.min(layer.minStroke,p.width);if(criteria.minTrack!==null&&p.width<criteria.minTrack)diagnostic({severity:'warning',code:'stroke-below-criterion',path,primitiveId:p.uuid,message:'Rendered stroke '+p.width+' mm is below the '+criteria.minTrack+' mm criterion; this does not measure etched trace width.'});}
+    if(!p.guide&&p.kind!=='drill'&&polarity==='dark'&&!p.fill&&finite(p.width)&&p.width>0){layer.minStroke=layer.minStroke===null?p.width:Math.min(layer.minStroke,p.width);if(criteria.minTrack!==null&&p.width<criteria.minTrack)diagnostic({severity:'warning',code:'stroke-below-criterion',path,primitiveId:p.uuid,message:'Rendered stroke '+p.width+' mm is below the '+criteria.minTrack+' mm criterion; this does not measure etched trace width.'});}
     if(p.kind==='drill'){
      const slot=p.type==='line'||p.type==='arc'||p.routeCircle===true,diameter=slot?p.width:p.r*2;if(!finite(diameter)||diameter<=0)throw Error('Invalid drill diameter.');layer.counts[slot?'drillSlots':'drillHits']++;const key=diameter.toPrecision(12);diameters.set(key,{diameter,count:(diameters.get(key)?.count||0)+1});
      if(criteria.minDrill!==null&&diameter<criteria.minDrill)diagnostic({severity:'warning',code:'drill-below-criterion',path,primitiveId:p.uuid,message:'Drill tool diameter '+diameter+' mm is below the '+criteria.minDrill+' mm criterion.'});
      if(!slot){const coordinate=p.x+','+p.y;if(hits.has(coordinate))diagnostic({severity:'warning',code:'duplicate-drill-hit',path,primitiveId:p.uuid,x:p.x,y:p.y,message:'Repeated drill hit at the same coordinate; tools '+hits.get(coordinate)+' and '+(p.reference||'unknown')+'.'});else hits.set(coordinate,p.reference||'unknown');}
     }
    }
-   layer.bounds=finish(b);layer.metrics.envelopeArea=layer.bounds?layer.bounds.width*layer.bounds.height:null;if(Object.values(layer.metrics).some(v=>v!==null&&!finite(v)))throw Error('Geometry measurements exceed finite bounds.');layer.usedTools=[...tools.values()].sort((a,b)=>a.reference[0].localeCompare(b.reference[0])||Number(a.reference.slice(1))-Number(b.reference.slice(1)));layer.drillDiameters=[...diameters.values()].sort((a,b)=>a.diameter-b.diameter);result.layers.push(layer);
+   layer.bounds=finish(b);if(layer.bounds){merge(totalBounds,b.minX,b.minY);merge(totalBounds,b.maxX,b.maxY);}
+   layer.metrics.envelopeArea=layer.bounds?layer.bounds.width*layer.bounds.height:null;if(Object.values(layer.metrics).some(v=>v!==null&&!finite(v)))throw Error('Geometry measurements exceed finite bounds.');layer.usedTools=[...tools.values()].sort((a,b)=>a.reference[0].localeCompare(b.reference[0])||Number(a.reference.slice(1))-Number(b.reference.slice(1)));layer.drillDiameters=[...diameters.values()].sort((a,b)=>a.diameter-b.diameter);result.layers.push(layer);
    for(const key of Object.keys(layer.counts))result.totals[key]+=layer.counts[key];
    if(layer.role.source==='x2'||layer.role.source==='job'){const functionKey=layer.role.fileFunction.toLowerCase();if(roles.has(functionKey))diagnostic({severity:'warning',code:'duplicate-layer-role',path,message:'The saved fabrication FileFunction matches '+roles.get(functionKey)+'. Check whether both files belong in this set.'});else roles.set(functionKey,path);}
    if(!layer.counts.primitives)diagnostic({severity:'warning',code:'empty-layer',path,message:'No geometry was parsed from this layer.'});

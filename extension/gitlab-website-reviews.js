@@ -2,7 +2,7 @@
  * Transport only exchanges normalized review data; no website cookies or CSRF tokens enter the worker. */
 ((root)=>{'use strict';
  function createTabTransport({api,sessions,assertWrites=async()=>{},allowedHost=async h=>h==='https://gitlab.com',delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>Date.now()}={}){
-  const tickets=new Map(),helpers=new Set(),leased=new Set(),quarantined=new Map(),sendQueues=new Map();
+  const tickets=new Map(),leased=new Set(),quarantined=new Map(),sendQueues=new Map();
   function matching(tab,host,repository,number,newIssue=false){
    try{
     const url=new URL(tab.url),path=url.pathname.replace(/\/+$/,'').toLowerCase(),base='/'+repository.toLowerCase();
@@ -55,17 +55,16 @@
    try{return await task;}finally{queue.pending--;if(!queue.pending&&sendQueues.get(tabId)===queue)sendQueues.delete(tabId);}
   }
   async function finish(ticket,confirmed){
-   if(ticket.owned){
-    if(confirmed){try{const tab=await api.tabs.get(ticket.tabId);if(matching(tab,ticket.host,ticket.repository,ticket.number,ticket.newIssue))await api.tabs.remove(ticket.tabId);}catch{}helpers.delete(ticket.tabId);}
-   }else{
-    try{
-     const tab=await api.tabs.get(ticket.tabId);
-     if(confirmed&&ticket.originalUrl){
-      if(matching(tab,ticket.host,ticket.repository,ticket.number,ticket.newIssue)&&tab.url!==ticket.originalUrl)await api.tabs.update(ticket.tabId,{url:ticket.originalUrl,active:false});
-      quarantined.delete(ticket.tabId);
-     }else if(tab.url!==ticket.originalUrl&&sameRepoTab(tab,ticket.host,ticket.repository))quarantined.set(ticket.tabId,tab.url);
-    }catch{}finally{leased.delete(ticket.tabId);}
-   }
+   try{
+    const tab=await api.tabs.get(ticket.tabId);
+    if(confirmed){
+     if(matching(tab,ticket.host,ticket.repository,ticket.number,ticket.newIssue)&&tab.url!==ticket.originalUrl)
+      await api.tabs.update(ticket.tabId,{url:ticket.originalUrl,active:false});
+     quarantined.delete(ticket.tabId);
+    }else if(tab.url!==ticket.originalUrl&&sameRepoTab(tab,ticket.host,ticket.repository)){
+     quarantined.set(ticket.tabId,tab.url);
+    }
+   }catch{}finally{leased.delete(ticket.tabId);}
   }
   async function invoke(message){
    const host=message.host||'https://gitlab.com',mutation=['prepare','verify','commit','prepare-create','verify-create','commit-create'].includes(message.action),newIssue=message.action.endsWith('-create');
@@ -74,7 +73,7 @@
    for(const [k,v]of tickets)if(v.expires<now()){tickets.delete(k);await finish(v,false);}
    let bound=await liveBindings(host,message.repository);
    if(!bound.length){const ticket=tickets.get(message.ticket);if(ticket){tickets.delete(message.ticket);await finish(ticket,false);}throw Error('The GitLab website session is no longer connected. Open '+host+'/'+message.repository+' (complete SSO if prompted), then click Reconnect.');}
-   if(!mutation){bound=bound.filter(tab=>!leased.has(tab.id)&&!helpers.has(tab.id));if(!bound.length)throw Error('A comment send is using the GitLab website session. Its readback will refresh when the send finishes.');}
+   if(!mutation){bound=bound.filter(tab=>!leased.has(tab.id));if(!bound.length)throw Error('A comment send is using the GitLab website session. Its readback will refresh when the send finishes.');}
    if(['verify','commit','verify-create','commit-create'].includes(message.action)){
     const ticket=tickets.get(message.ticket);
     if(!ticket||ticket.host!==host||ticket.repository.toLowerCase()!==message.repository.toLowerCase()||ticket.number!==message.number)throw Error('GitLab website review send expired. Reload before sending.');
@@ -111,38 +110,34 @@
     }
    }
    if(['prepare','prepare-create'].includes(message.action)){
-    if(tickets.size>=8)throw Error('Wait for the existing GitLab review sends before opening another.');
-    for(const id of helpers)try{await api.tabs.get(id);}catch{helpers.delete(id);}
-    if(helpers.size>=8)throw Error('Inspect or close the existing GitLab review helper tabs before sending again.');
-    let tab,owned=false,originalUrl,context;
+    if(tickets.size>=8)throw Error('Wait for the existing review sends to finish.');
+    let tab,context;
     try{
-     const destination=`${host}/${message.repository}/-/issues/${newIssue?'new':message.number}`;
-     const hostGranted=await api.permissions?.contains?.({origins:[host+'/*']}).catch(()=>false);
-     if(hostGranted){
-      owned=true;tab=await api.tabs.create({url:destination,active:false});helpers.add(tab.id);
-      context={tabId:tab.id,owned,host,repository:message.repository,number:message.number,newIssue,title:message.title,body:message.body};
-     }else{
-      for(const candidate of bound){
-       if(leased.has(candidate.id)||helpers.has(candidate.id)||quarantined.has(candidate.id))continue;
-       leased.add(candidate.id);
-       try{
-        await install(candidate.id);
-        const inspected=await send(candidate.id,{host,repository:message.repository,action:'lease-inspect'}),current=await api.tabs.get(candidate.id);
-        if(inspected?.ok&&inspected.result?.safeToNavigate===true&&current.url===candidate.url){tab=current;break;}
-       }catch{}
-       leased.delete(candidate.id);
-      }
-      if(!tab)throw Error(bound.some(item=>leased.has(item.id))?'Wait for the existing comment send in this GitLab tab.':'Keep existing GitLab drafts open. Open a clean tab for this GitLab project and reconnect before sending.');
-      originalUrl=tab.url;context={tabId:tab.id,owned,originalUrl,host,repository:message.repository,number:message.number,newIssue,title:message.title,body:message.body};
-      tab=await api.tabs.update(tab.id,{url:destination,active:false});
+     const destination=host+'/'+message.repository+'/-/issues/'+(newIssue?'new':message.number);
+     // Prefer an existing issue tab so the send can leave its URL alone.
+     const candidates=bound.map(candidate=>({candidate,atDestination:matching(candidate,host,message.repository,message.number,newIssue)}))
+       .sort((a,b)=>Number(b.atDestination)-Number(a.atDestination));
+     for(const {candidate} of candidates){
+      if(leased.has(candidate.id)||quarantined.has(candidate.id))continue;
+      leased.add(candidate.id);
+      try{
+       await install(candidate.id);
+       const inspected=await send(candidate.id,{host,repository:message.repository,action:'lease-inspect'});
+       const current=await api.tabs.get(candidate.id);
+       if(inspected?.ok&&inspected.result?.safeToNavigate===true&&current.url===candidate.url){tab=current;break;}
+      }catch{}
+      leased.delete(candidate.id);
      }
+     if(!tab)throw Error(bound.some(item=>leased.has(item.id))?'Wait for the existing comment send in this GitLab tab.':'Keep existing GitLab drafts open. Open a clean tab for this GitLab project and reconnect before sending. Nothing was sent.');
+     context={tabId:tab.id,originalUrl:tab.url,host,repository:message.repository,number:message.number,newIssue,title:message.title,body:message.body};
+     if(!matching(tab,host,message.repository,message.number,newIssue))tab=await api.tabs.update(tab.id,{url:destination,active:false});
      for(let i=0;i<150;i++){
       const current=await api.tabs.get(tab.id);
       if(current.status==='complete'&&matching(current,host,message.repository,message.number,newIssue)){tab=current;break;}
       if(current.status==='complete'&&i>=30){tab=current;break;}
       await delay(100);
      }
-     if(tab.status!=='complete'||!matching(tab,host,message.repository,message.number,newIssue)){leased.delete(tab.id);throw Error('GitLab requires sign-in, SSO or another action in the review helper. No comment was sent.');}
+     if(tab.status!=='complete'||!matching(tab,host,message.repository,message.number,newIssue)){throw Error('GitLab requires sign-in, SSO or another action in the connected repository tab. No comment was sent.');}
      await sessions.remember({...tab,url:`${host}/${message.repository}${new URL(tab.url).pathname.slice(message.repository.length+1)}`},{provider:'gitlab',host,repository:message.repository});
      await install(tab.id);await assertWrites();
      const reply=await send(tab.id,message);

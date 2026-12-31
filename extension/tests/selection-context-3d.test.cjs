@@ -45,7 +45,7 @@ test('net context preserves matching via gold and fades only the other instances
   const shader = compile(displayed);
   assert.match(shader.fragmentShader, /saved copper depth hook/);
   assert.match(shader.vertexShader, /vNetContext = instanceColor\.r < 0\.0/);
-  assert.match(shader.fragmentShader, /if \(vNetContext > 0\.5\) \{\s*outgoingLight = vec3\(dot\(outgoingLight,[^;]+;\s*diffuseColor\.a \*= 0\.24;/);
+  assert.match(shader.fragmentShader, /if \(vNetContext > 0\.5\) \{\s*float ctxLuma = min\(dot\(outgoingLight,[^;]+;\s*outgoingLight = vec3\(ctxLuma\);\s*diffuseColor\.a \*= 0\.16;\s*\}/);
   appearance.update(record => record?.net === 'VCC', true, {netContext:true});
   assert.equal(mesh.instanceColor, indices);
   assert.deepEqual([...indices.array], [-2,1,1, 0,.25,1]);
@@ -54,7 +54,7 @@ test('net context preserves matching via gold and fades only the other instances
   appearance.update(() => false, true, {translucent:true});
   assert.equal(disposed, 1);
   assert.equal(mesh.instanceColor, colors);
-  assert.equal(mesh.material.opacity, .14);
+  assert.equal(mesh.material.opacity, .12);
   appearance.restore();
   assert.equal(mesh.material, material);
   assert.equal(mesh.customDepthMaterial, depth);
@@ -82,7 +82,7 @@ test('a connected textured model and board structures remain gray context while 
     assert.notEqual(material, source);
     assert.equal(material.map, texture);
     assert.equal(material.transparent, true);
-    assert.equal(material.opacity, .24);
+    assert.equal(material.opacity, .18);
     assert.equal(material.depthWrite, false);
     const {fragmentShader} = compile(material);
     assert.ok(fragmentShader.indexOf('#include <map_fragment>') < fragmentShader.indexOf('dot(outgoingLight'));
@@ -119,4 +119,110 @@ test('ordinary dimmed meshes share one clone and restore without disposing the s
     geometry.dispose();
     material.dispose();
   }
+});
+
+test('footprint focus keeps context opaque and attenuates only unrelated shaded colors', {skip: !THREE}, async () => {
+  const {createSelectionAppearance} = await helpers;
+  const {selectionMatcher} = await import('../spike/selectionState.mjs');
+  const texture = new THREE.Texture();
+  const source = new THREE.MeshStandardMaterial({color:0x55aa22,map:texture});
+  const geometry = new THREE.BoxGeometry();
+  const model = new THREE.Mesh(geometry,source);
+  model.userData.record = {type:'Component',ref:'U1'};
+  const substrate = new THREE.Mesh(geometry,source);
+  const pads = new THREE.InstancedMesh(geometry,source,2);
+  pads.userData.records = [{type:'Pad',ref:'U1',net:'GND'},{type:'Pad',ref:'U2',net:'GND'}];
+  pads.setColorAt(0,new THREE.Color(.8,.1,.2));
+  pads.setColorAt(1,new THREE.Color(.1,.8,.2));
+  const colors = pads.instanceColor;
+  const originalColors = [...colors.array];
+  const appearance = createSelectionAppearance(THREE, () => [model,substrate,pads]);
+  try {
+    appearance.update(selectionMatcher({references:['U1']}),true,{partFocus:true});
+    assert.equal(model.material,source);
+    assert.deepEqual([...pads.instanceColor.array.slice(0,3)],originalColors.slice(0,3));
+    assert.ok(pads.instanceColor.array[3]<0);
+    for (const material of [substrate.material,pads.material]) {
+      assert.equal(material.transparent,false);
+      assert.equal(material.opacity,1);
+      assert.equal(material.depthWrite,true);
+      assert.equal(material.map,texture);
+      const {fragmentShader} = compile(material);
+      assert.match(fragmentShader,/outgoingLight \*= 0\.68/);
+      assert.doesNotMatch(fragmentShader,/dot\(outgoingLight|diffuseColor\.a \*=/);
+    }
+    assert.match(compile(pads.material).fragmentShader,/if \(vNetContext > 0\.5\) \{\s*outgoingLight \*=/);
+
+    appearance.update(selectionMatcher({references:['U1']}),true,{partFocus:true,footprintFocus:true});
+    assert.equal(model.material,source);
+    for(const material of [substrate.material,pads.material]){
+      assert.match(compile(material).fragmentShader,/outgoingLight, 0\.8\) \* 0\.48/);
+      assert.equal(material.depthWrite,true);
+      assert.equal(material.transparent,false);
+    }
+    appearance.update(() => false,true,{translucent:true});
+    assert.equal(substrate.material.transparent,true);
+    assert.equal(substrate.material.opacity,.12);
+    appearance.update(selectionMatcher({references:['U2']}),true,{partFocus:true});
+    assert.equal(model.material.transparent,false);
+    assert.ok(pads.instanceColor.array[0]<0);
+    assert.deepEqual([...pads.instanceColor.array.slice(3)],originalColors.slice(3));
+  } finally {
+    appearance.dispose();
+    geometry.dispose();
+    source.dispose();
+    texture.dispose();
+    pads.dispose();
+  }
+  assert.equal(substrate.material,source);
+  assert.equal(model.material,source);
+  assert.equal(pads.instanceColor,colors);
+  assert.deepEqual([...colors.array],originalColors);
+});
+
+test('saved footprint contours prefer the matching courtyard and fall back to fabrication',async()=>{
+  const {footprintArtwork}=await import('../spike/footprintFocus.mjs');
+  const frontCourtyard=[[0,0],[2,0],[2,2],[0,0]],frontFab=[[0,0],[1,0]];
+  const backFab=[[3,0],[3,2],[4,2],[3,0]],backSilk=[[3,1],[4,1]];
+  const drawings=[
+    {layer:'F.CrtYd',points:frontCourtyard},{layer:'F.Fab',points:frontFab},
+    {layer:'B.Fab',points:backFab},{layer:'B.SilkS',points:backSilk},
+    {layer:'B.CrtYd',points:[[NaN,0],[0,1]]},
+  ];
+  assert.deepEqual(footprintArtwork(drawings,'F'),{outline:[frontCourtyard],details:[frontFab]});
+  assert.deepEqual(footprintArtwork(drawings,'B'),{outline:[backFab],details:[backSilk]});
+  assert.deepEqual(footprintArtwork([],'F'),{outline:[],details:[]});
+});
+
+test('outline uses saved points, follows expansion and disposes on selection changes',{skip:!THREE},async()=>{
+  const {createFootprintFocus}=await import('../spike/footprintFocus.mjs');
+  class LineMaterial extends THREE.MeshBasicMaterial {
+    constructor({linewidth,...input}){super(input);this.linewidth=linewidth;}
+  }
+  class LineSegmentsGeometry extends THREE.BufferGeometry {
+    setPositions(positions){this.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));return this;}
+  }
+  const scene=new THREE.Scene();
+  const board={components:[{ref:'U1',layer:'B.Cu'},{ref:'U2',layer:'F.Cu'}],drawings:[
+    {ref:'U1',layer:'B.CrtYd',points:[[1,2],[3,2],[4,3],[1,2]]},
+    {ref:'U2',layer:'F.CrtYd',points:[[7,1],[8,1]]},
+  ]};
+  let expand=0;
+  const focus=createFootprintFocus(THREE,{scene,board,dark:true,world:([x,y])=>[x,-y],surfaceZ:side=>side==='B'?-1-expand:1+expand,
+    LineSegments2:THREE.LineSegments,LineSegmentsGeometry,LineMaterial});
+  assert.equal(focus.update(part=>part.ref==='U1',()=>true),1);
+  const [artwork]=scene.children,[selected]=artwork.children;
+  assert.equal(selected.children.length,2);
+  const outline=selected.children.at(-1);
+  assert.deepEqual([...outline.geometry.attributes.position.array.slice(0,6)],[1,-2,0,3,-2,0]);
+  assert.equal(selected.position.z,-1);
+  expand=4;focus.refreshTransforms();
+  assert.equal(selected.position.z,-5);
+  let disposed=false;outline.geometry.addEventListener('dispose',()=>disposed=true);
+  assert.equal(focus.update(part=>part.ref==='U2',()=>true),1);
+  assert.equal(disposed,true);
+  assert.equal(artwork.children[0].children.length,1,'an open stroke must have no fill');
+  assert.equal(focus.update(()=>true,()=>false),0);
+  focus.dispose();
+  assert.equal(scene.children.length,0);
 });

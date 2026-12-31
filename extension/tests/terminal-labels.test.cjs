@@ -42,3 +42,15 @@ test('actual 3D annotation controller notifies UI changes once, suppresses mecha
  mechanical=true;assert.equal(controller.update().shown,0);mechanical=false;measuring=true;assert.equal(controller.update().shown,0);measuring=false;assert.equal(controller.update().shown,1);assert.equal(sync.length,4);
  let geometryDisposals=0,materialDisposals=0,textureDisposals=0;const mesh=annotations.group.children[0];mesh.geometry.addEventListener('dispose',()=>geometryDisposals++);mesh.material.addEventListener('dispose',()=>materialDisposals++);mesh.material.map.addEventListener('dispose',()=>textureDisposals++);annotations.dispose();annotations.dispose();assert.equal(geometryDisposals,1);assert.equal(materialDisposals,1);assert.equal(textureDisposals,1);assert.equal(annotations.getState().texturePixels,0);
 });
+
+test('mounting visibility refreshes saved pad labels with a stationary camera',{skip:!threePath},async()=>{
+ const THREE=await import(pathToFileURL(threePath).href),{createTerminalAnnotations}=await helper();
+ let mounting='all';
+ const h=setup(THREE,[pad({pinNumber:'S1',at:[-1,0],footprintMounting:'smd'}),pad({pinNumber:'T1',at:[1,0],footprintMounting:'tht'})],{showTerminalNumbers:true,padVisible:pad=>mounting==='all'||mounting===pad.footprintMounting,padVisibilityKey:()=>mounting});
+ const annotations=createTerminalAnnotations(THREE,h.args);
+ assert.equal(annotations.update().shown,2);
+ mounting='smd';assert.equal(annotations.update().shown,1);assert.equal(annotations.group.children[1].visible,false);
+ mounting='tht';assert.equal(annotations.update().shown,1);assert.ok(annotations.group.children[0].position.x>0);
+ mounting='all';assert.equal(annotations.update().shown,2);
+ annotations.dispose();
+});

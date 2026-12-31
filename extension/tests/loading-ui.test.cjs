@@ -63,3 +63,55 @@ test('Android local-source context does not accidentally disable its normal work
 test('late worker progress after Stop never changes the loader stage',async()=>{
  const r=runtime(),stages=[],c=new AbortController(),p=r.api.run('drawing',{},()=>{}, {signal:c.signal,onStage:stage=>stages.push(stage)});const worker=r.workers[0];c.abort();await assert.rejects(p,{name:'AbortError'});worker.onmessage({data:{stage:'late'}});assert.deepEqual(stages,[]);
 });
+
+
+test('PCB preview transfers filled copper once and restores the same primitive identities at readiness', async () => {
+ const r=runtime(),preview=[],stages=[];
+ const board='board.kicad_pcb';
+ const files=[{path:board,content:'(kicad_pcb (net 1 "GND") (zone (net 1) (layer "F.Cu") (uuid "z") (polygon (pts (xy 0 0) (xy 3 0) (xy 3 3))) (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 3 0) (xy 3 3)))))'}];
+ const pending=r.api.run('drawing',{files,rootFile:board,pcb:true},()=>assert.fail('fallback'),{
+  onStage:stage=>stages.push(stage),onDrawing:drawing=>preview.push(drawing)
+ });
+ const worker=r.workers[0];
+ const messages=[];
+ const context={TextEncoder,postMessage:(value,transfer=[])=>{
+  messages.push({value:structuredClone(value,{transfer}),transferCount:transfer.length});
+ }};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../load-worker-vscode.js'),'utf8'),context);
+ context.onmessage({data:worker.message});
+ assert.equal(worker.message.previewDrawing,true);
+ const geometry=messages.find(({value})=>value.drawing);
+ assert.ok(geometry);
+ assert.equal(geometry.transferCount,1);
+ assert.equal(messages.at(-1).transferCount,0);
+ assert.ok(!('design' in messages.at(-1).value.result));
+ for(const {value} of messages)worker.onmessage({data:value});
+ const result=await pending;
+ assert.equal(preview.length,1);
+ assert.equal(result.design,preview[0].design);
+ const fill=result.design.primitives.find(primitive=>primitive.zoneCoordinates);
+ assert.deepEqual(Array.from(fill.zoneCoordinates),[0,0,3,0,3,3]);
+ assert.ok(result.nets.nets.find(net=>net.name==='GND').primitives.includes(fill));
+ assert.ok(stages.includes('Resolving saved connectivity…'));
+ assert.equal(worker.terminated,true);
+
+ messages.length=0;
+ const invalid='../board.kicad_pcb';
+ context.onmessage({data:{...worker.message,payload:{files:[{...files[0],path:invalid}],rootFile:invalid,pcb:true}}});
+ assert.equal(messages.some(({value})=>value.drawing),false);
+ assert.match(messages.at(-1).value.error,/unsafe or unsupported/);
+});
+
+test('stopping after the board preview discards late review results',async()=>{
+ const r=runtime(),controller=new AbortController(),seen=[];
+ const pending=r.api.run('drawing',{},()=>assert.fail('fallback'),{
+  signal:controller.signal,onDrawing:drawing=>seen.push(drawing)
+ });
+ const worker=r.workers[0];
+ worker.onmessage({data:{drawing:{design:{primitives:[]}}}});
+ controller.abort();
+ worker.onmessage({data:{ok:true,result:{nets:{nets:[]}}}});
+ await assert.rejects(pending,{name:'AbortError'});
+ assert.equal(seen.length,1);
+ assert.equal(worker.terminated,true);
+});

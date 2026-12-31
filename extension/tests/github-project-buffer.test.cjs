@@ -234,3 +234,22 @@ test('headerless source probes may read their prefix again on the single larger 
  await api.file(repo,sha,'headerless.kicad_sch',256*1024*1024);
  assert.deepEqual(limits,[8*1024*1024,256*1024*1024]);assert.equal(streamed,17*1024*1024);api.dispose();
 });
+
+test('saved analysis discovery excludes unrelated entries before the file cap',async()=>{
+ require('../browser-data.js');
+ const {create:createView}=require('../github-project-view.js');
+ const paths=require('../parsing.js'),file='board.kicad_sch';
+ const api=create({foregroundOnly:true,readSession:async(_repo,_sha,_action,directory)=>{
+  if(!directory)return {sha,items:[
+   {path:'ordinary',type:'directory'},{path:'sim',type:'directory'},{path:file,type:'file'}
+  ]};
+  if(directory==='ordinary')return {sha,items:Array.from({length:1000},(_,i)=>({path:'ordinary/assets-'+i+'.json',type:'file'}))};
+  return {sha,items:[{path:'sim/power.raw',type:'file'},{path:'sim/output.json',type:'file'}]};
+ }});
+ try{
+  const result=await createView({buffer:api,paths}).read({type:'project-inventory',repository:repo,ref:sha,file,analysisOnly:true});
+  assert.equal(result.snapshotRef,sha);
+  assert.equal(result.truncated,false);
+  assert.deepEqual(result.files.map(item=>item.path),[file,'sim/power.raw','sim/output.json']);
+ }finally{api.dispose();}
+});

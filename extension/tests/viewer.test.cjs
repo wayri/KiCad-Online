@@ -15,8 +15,8 @@ function viewer(parameters, read, extras={}) {
     constructor(tag = 'div') {
       this.tagName = tag.toUpperCase(); this.children = []; this.attributes = {}; this.listeners = {};
       this.dataset = {}; this.hidden = false; this.value = ''; this.textContent = '';
-      this.classList = { toggle: () => {} }; this.messages = [];
-      this.contentWindow = { postMessage: (message, origin) => this.messages.push({message, origin}) };
+      this.classList = { add: () => {}, toggle: () => {} }; this.messages = [];
+      this.contentWindow = { origin:'chrome-extension://test-id',postMessage: (message, origin) => this.messages.push({message, origin}) };
     }
     set id(value) { this._id=value; elements.set(value,this); }
     get id() { return this._id; }
@@ -31,27 +31,43 @@ function viewer(parameters, read, extras={}) {
   const elements = new Map();
   const get = (id) => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   get('historyWorkspace').hidden = true; get('changesPanel').hidden = true; get('changeFilter').value = 'all';
-  const timers=new Set();const calls = [], listeners = new Map(), parentMessages=[],parent={postMessage:(message,origin)=>parentMessages.push({message,origin})};
+  const timers=new Set();const calls = [], listeners = new Map(), parentMessages=[],parent={origin:'chrome-extension://test-id',postMessage:(message,origin)=>parentMessages.push({message,origin})};
   const document={getElementById:get,createElement:tag=>new Element(tag)};
+  const replacements=[];
   vm.runInNewContext(source, { URL, URLSearchParams, Number, Map, Set, Promise, parent,crypto:require('node:crypto').webcrypto,
     setTimeout:(fn,ms)=>{const timer={fn,ms};timers.add(timer);return timer;},clearTimeout:timer=>timers.delete(timer),
-    KiCadGitHub: require('../parsing.js'), KiCadBrowserData: data, KiCadDesignDiff: diff, KiCadViewState: viewState, KiCadPairedReview:pairedReview,
-    location: { search: '?'+new URLSearchParams(parameters) },
+    KiCadGitHub: require('../parsing.js'), KiCadBrowserData: data, KiCadBomFieldTable:require("../bom-field-table.js"), KiCadDesignDiff: diff, KiCadViewState: viewState, KiCadPairedReview:pairedReview,
+    location: { search: '?'+new URLSearchParams(parameters), replace:url=>replacements.push(new URL(url)) },
     matchMedia: () => ({ matches: true }), addEventListener: (name, callback) => {const all=listeners.get(name)||[];all.push(callback);listeners.set(name,all);},
     chrome: { runtime: { getURL: (name) => 'chrome-extension://test-id/'+name,
       sendMessage: async (message) => { calls.push(message); return read(message); } } },
     document,...extras });
-  return { get, document, calls, parent, parentMessages,expire:()=>{for(const timer of [...timers])timer.fn();},dispatch:(type,event)=>listeners.get(type)?.forEach(fn=>fn(event)),pagehide:()=>listeners.get('pagehide')?.forEach(fn=>fn()), message: (event) => listeners.get('message').forEach(callback=>callback(event)), click: (text) => get('toolbar').children.find((node) => node.textContent === text).click() };
+  return { get, document, calls, parent, parentMessages,replacements,expire:()=>{for(const timer of [...timers])timer.fn();},dispatch:(type,event)=>listeners.get(type)?.forEach(fn=>fn(event)),pagehide:()=>listeners.get('pagehide')?.forEach(fn=>fn()), message: (event) => listeners.get('message').forEach(callback=>callback(event)), click: (text) => get('toolbar').children.find((node) => node.textContent === text).click() };
 }
 const parameters = {repository:'wayri/board', headRepository:'fork/board', file:'new.kicad_sch',
   oldFile:'old.kicad_sch', base:'a'.repeat(40), head:'b'.repeat(40)};
 const sch = (value) => `(kicad_sch (symbol (lib_id "Device:R") (uuid "one") (at 10 20 0) (property "Reference" "R1") (property "Value" "${value}")))`;
 
+test('viewer messages skip loading and opaque windows, then use the exact viewer origin',()=>{
+  const origin='chrome-extension://test-id',messages=[],message={type:'kicad-review:command',command:'set-theme'};
+  const target={origin:'null',location:{protocol:'about:'},postMessage:(...args)=>messages.push(args)};
+  assert.equal(data.postViewerMessage(target,message,origin),false);
+  target.origin=origin;
+  assert.equal(data.postViewerMessage(target,message,origin),false);
+  target.location.protocol='chrome-extension:';
+  assert.equal(data.postViewerMessage(target,message,origin),true);
+  Object.defineProperty(target,'origin',{get(){throw new Error('Cross-origin access');}});
+  assert.equal(data.postViewerMessage(target,message,origin),false);
+  assert.deepEqual(messages,[[message,origin]]);
+});
+
 test('sheet-browser search from Layout waits for the schematic frame and never sends the action to the PCB',async()=>{
  let search;const view=viewer({...parameters,base:'',file:'board.kicad_pcb'},message=>({ok:true,result:{files:[{path:'root.kicad_sch'}]}}),{KiCadWorkspaceSearch:{mount:options=>{search=options;return{destroy(){}};}}}),pcb=view.get('headDrawing').children[0];
  view.message({origin:'chrome-extension://test-id',source:pcb.contentWindow,data:{type:'kicad-review:view',phase:'ready',file:'board.kicad_pcb',view:{x:0,y:0,zoom:1}}});await search.open({kind:'command',action:'sheet-tree'});
  assert.equal(pcb.messages.some(item=>item.message.command==='search-result'),false);const schematic=view.get('pairDrawing').children[0];assert.ok(schematic);assert.equal(schematic.messages.length,0);
- view.message({origin:'chrome-extension://test-id',source:schematic.contentWindow,data:{type:'kicad-review:view',phase:'ready',file:'root.kicad_sch',view:{x:0,y:0,zoom:1}}});assert.equal(schematic.messages.at(-1).message.command,'search-result');assert.equal(schematic.messages.at(-1).message.result.action,'sheet-tree');
+ const ready={origin:'chrome-extension://test-id',source:schematic.contentWindow,data:{type:'kicad-review:view',phase:'ready',file:'root.kicad_sch',view:{x:0,y:0,zoom:1}}};
+ schematic.contentWindow.origin='null';view.message(ready);assert.equal(schematic.messages.length,0);
+ schematic.contentWindow.origin=ready.origin;view.message(ready);assert.equal(schematic.messages.at(-1).message.command,'search-result');assert.equal(schematic.messages.at(-1).message.result.action,'sheet-tree');
 });
 
 test('renamed designs compare properties and focus inside extension frames', async () => {
@@ -72,6 +88,139 @@ test('renamed designs compare properties and focus inside extension frames', asy
   assert.equal(view.get('changeList').children[0].textContent, 'No changes match this filter.');
 });
 
+test('History Changes starts in slider mode and shows inline saved values and variant overrides',async()=>{
+ const drawing=value=>sch(value).replace('(at 10 20 0)', '(at 10 20 0) (instances (project "Board" (path "/root" (variant (name "Production") (field (name "Value") (value "'+value+'"))))))');
+ const view=viewer({...parameters,comparisonView:'slider'},({ref,file})=>({ok:true,result:[{path:file,content:drawing(ref[0]==='a'?'1k':'2k')}]}));
+ await tick();
+ assert.equal(view.get('toolbar').hidden,false);
+ assert.equal(view.get('comparison').dataset.mode,'slider');
+ assert.equal(view.get('comparisonWipe').hidden,false);
+ const position=view.get('comparisonPosition'),styles={};
+ view.get('comparison').style={setProperty:(key,value)=>{styles[key]=value;}};
+ position.value='30';position.listeners.input();
+ assert.equal(styles['--base-share'],'30%');
+ assert.equal(position.getAttribute('aria-valuetext'),'30% Old, 70% New');
+ assert.equal(view.get('changesPanel').hidden,false);
+ const table=view.get('changeProperties').children.find(node=>node.tagName==='TABLE');
+ const value=table.children.find(row=>row.children[0]?.textContent==='Value');
+ assert.deepEqual(value.children[1].children.map(node=>[node.tagName,node.textContent]),[['SPAN','1k'],['SPAN',' → '],['INS','2k']]);
+ const reference=table.children.find(row=>row.children[0]?.textContent==='Reference');
+ assert.equal(reference.children[1].textContent,'R1');
+ assert.equal(reference.children[1].children.length,0);
+ view.get('changeDomain').value='variant';view.get('changeDomain').listeners.change();
+ assert.equal(view.get('changeList').children[0].children[0].children[0].textContent,'R1');
+ const head=view.get('headDrawing').children[0];
+ assert.equal(new URL(head.src).searchParams.get('reviewPanes'),'hidden');
+ view.message({origin:'chrome-extension://test-id',source:head.contentWindow,data:{type:'kicad-review:view',phase:'ready',file:parameters.file,view:{x:0,y:0,zoom:1}}});
+ view.click('Side by side');
+ assert.equal(head.messages.at(-1).message.command,'review-pane-visibility');
+ assert.equal(head.messages.at(-1).message.suppressed,false);
+ assert.equal(view.get('comparison').dataset.mode,'compare');
+ assert.equal(view.get('comparisonWipe').hidden,true);
+});
+
+test('automatic comparison accents mark removals and additions while unchanged values stay neutral',async()=>{
+ const text=(id,content)=>`(text "${content}" (uuid "${id}") (at 10 20 0))`;
+ const before=`(kicad_sch ${text('same','Shared')}${text('removed','Old note')}${text('changed','Old value')})`;
+ const after=`(kicad_sch ${text('same','Shared')}${text('added','New note')}${text('changed','New value')})`;
+ const view=viewer({...parameters,comparisonView:'slider'},({ref,file})=>({ok:true,result:[{path:file,content:ref===parameters.base?before:after}]}));
+ await tick();
+ const frames=[['base',parameters.oldFile],['head',parameters.file]];
+ for (const [side,file] of frames){
+  const drawing=view.get(side+'Drawing').children[0];
+  view.message({origin:'chrome-extension://test-id',source:drawing.contentWindow,data:{type:'kicad-review:view',phase:'ready',file,view:{x:0,y:0,zoom:1}}});
+  const highlight=drawing.messages.find(item=>item.message.command==='comparison-highlight').message;
+  const expected=side==='base'?'removed':'added';
+  assert.equal(highlight.changeKind,expected);
+  assert.deepEqual(Array.from(highlight.uuids),[expected]);
+ }
+ const rows=view.get('changeList').children;
+ assert.equal(rows.length,3);
+ const modified=rows.find(row=>row.className==='change-row modified');
+ assert.equal(modified.children[1].textContent,'modified');
+ modified.click();
+ assert.equal(modified.getAttribute('aria-pressed'),'true');
+ const table=view.get('changeProperties').children.find(el=>el.tagName==='TABLE');
+ const unchanged=table.children.find(row=>row.children[0]?.textContent==='X (mm)');
+ assert.equal(unchanged.children[1].textContent,'10');
+ assert.equal(unchanged.children[1].children.length,0);
+ const value=table.children.find(row=>row.children[0]?.textContent==='Text');
+ assert.deepEqual(value.children[1].children.map(node=>node.tagName),['SPAN','SPAN','INS']);
+ const removed=rows.find(row=>row.className==='change-row removed');
+ removed.click();
+ const oldTable=view.get('changeProperties').children.find(el=>el.tagName==='TABLE');
+ const deleted=oldTable.children.find(row=>row.children[0]?.textContent==='Text');
+ assert.equal(deleted.children[1].children[0].tagName,'DEL');
+});
+
+test('slider fits the overlapping drawing bounds after frame load and ribbon resize',async()=>{
+ const observers=[];
+ class ResizeObserver {
+  constructor(callback){this.callback=callback;this.observed=[];observers.push(this);}
+  observe(node){this.observed.push(node);}
+ }
+ const view=viewer({...parameters,comparisonView:'slider'},({file})=>({ok:true,result:[{path:file,content:sch('1k')}]}),{ResizeObserver});
+ await tick();
+ const comparison=view.get('comparison'),styles={};
+ comparison.style={setProperty:(key,value)=>{styles[key]=value;}};
+ const base=view.get('baseDrawing').children[0],head=view.get('headDrawing').children[0];
+ assert.equal(comparison.dataset.wipeAligned,'false');
+ let headTop=94;
+ const before={getBoundingClientRect:()=>({top:72,bottom:488})};
+ const after={getBoundingClientRect:()=>({top:headTop,bottom:490})};
+ for (const [frame,drawing] of [[base,before],[head,after]]){
+  frame.clientHeight=500;
+  frame.contentDocument={getElementById:id=>id==='drawingHost'?drawing:null};
+  frame.listeners.load();
+ }
+ assert.deepEqual(observers[0].observed,[base,head,before,after]);
+ assert.equal(comparison.dataset.wipeAligned,'true');
+ assert.equal(styles['--wipe-top'],'94px');
+ assert.equal(styles['--wipe-bottom'],'12px');
+ headTop=121;
+ observers[0].callback();
+ assert.equal(styles['--wipe-top'],'121px');
+ assert.equal(view.get('linkComparisonViews').hidden,true);
+ view.click('Side by side');
+ assert.equal(view.get('linkComparisonViews').hidden,false);
+ assert.equal(view.get('comparisonDivider').hidden,true);
+ assert.equal(view.get('toolbar').children.some(node=>['Unified compare','Full sheets'].includes(node.textContent)),false);
+ assert.ok(view.get('workspaceHelpers').children[1].children.some(node=>node.textContent==='Unified compare'));
+});
+
+test('closing History comparison opens the current branch tip in the single drawing viewer',async()=>{
+ const tip='c'.repeat(40);
+ const view=viewer({...parameters,comparisonView:'slider',historyBranch:'release/board',projectShell:'1',variantProject:'design.kicad_pro'},message=>
+  message.type==='revision-resolve'?{ok:true,result:{sha:tip}}:{ok:true,result:[]},
+  {KiCadProjectLaunch:{branchName:value=>value,mountBranchPicker(){}}});
+ await tick();
+ view.get('closeComparisonControls').click();
+ await tick();
+ const read=view.calls.find(message=>message.type==='revision-resolve');
+ assert.equal(read.ref,'release/board');
+ assert.equal(read.repository,parameters.headRepository);
+ const [target]=view.replacements;
+ assert.equal(target.pathname,'/browser-viewer.html');
+ assert.equal(target.searchParams.get('head'),tip);
+ assert.equal(target.searchParams.get('file'),parameters.file);
+ assert.equal(target.searchParams.get('historyBranch'),'release/board');
+ assert.equal(target.searchParams.get('projectShell'),'1');
+ assert.equal(target.searchParams.get('variantProject'),'design.kicad_pro');
+ assert.equal(target.searchParams.has('base'),false);
+ assert.equal(target.searchParams.has('comparisonView'),false);
+});
+
+test('closing comparison falls back to its Head revision if the branch tip could not be read',async()=>{
+ const view=viewer(parameters,message=>message.type==='revision-resolve'?{ok:false,error:'Repository unavailable'}:{ok:true,result:[]});
+ view.get('closeComparisonControls').click();
+ await tick();
+ assert.equal(view.calls.find(message=>message.type==='revision-resolve').ref,'HEAD');
+ const [target]=view.replacements;
+ assert.equal(target.searchParams.get('head'),parameters.head);
+ assert.equal(target.searchParams.get('comparisonReturn'),'head');
+ assert.equal(target.searchParams.has('base'),false);
+});
+
 test('added and removed designs never request the absent revision', async () => {
   for (const status of ['added','removed']) {
     const view = viewer({...parameters, status}, ({file}) => ({ok:true,result:[{path:file,content:sch('1k')}]}));
@@ -88,7 +237,7 @@ test('added and removed designs never request the absent revision', async () => 
 test('selecting an object removed from a schematic reveals its base drawing', async () => {
   const view = viewer(parameters, ({ref,file}) => ({ok:true,result:[{path:file,
     content:ref[0] === 'a' ? sch('1k') : '(kicad_sch)'}]}));
-  assert.equal(view.get('basePanel').hidden, true, 'schematic starts in head mode');
+  assert.equal(view.get('basePanel').hidden, false, 'direct schematic comparison starts side by side');
   view.click('Changes'); await tick();
   view.get('changeList').children[0].click();
   assert.equal(view.get('basePanel').hidden, false);
@@ -197,6 +346,50 @@ test('paired review keeps same repository revision and relays only trusted selec
  view.message({origin:'chrome-extension://test-id',source:main.contentWindow,data:{type:'kicad-review:comments-changed'}});
  assert.equal(pair.messages.at(-1).message.command,'refresh-comments');
 });
+test('comment navigation waits for the saved drawing and preserves the requested 3D or Layout mode',()=>{
+ const origin='chrome-extension://test-id',repository='wayri/board',ref='a'.repeat(40);
+ const schematicFile='root.kicad_sch',boardFile='board.kicad_pcb';
+ const view=viewer({repository,file:schematicFile,head:ref},()=>({ok:true,result:[]}));
+ const schematic=view.get('headDrawing').children[0];
+ const ready=(frame,file)=>view.message({origin,source:frame.contentWindow,data:{type:'kicad-review:view',phase:'ready',file,ref,view:{x:0,y:0,zoom:1}}});
+ const target={anchor:{repository,ref,file:boardFile,view:'3d',position:{x:10,y:20}},noteId:'board-marker',thread:{kind:'issue',number:1}};
+ const jump=(source,target)=>view.message({origin,source,data:{type:'kicad-review:open-comment-view',target}});
+ ready(schematic,schematicFile);
+ jump({},target);
+ jump(schematic.contentWindow,{...target,anchor:{...target.anchor,repository:'other/board'}});
+ assert.equal(view.get('pairDrawing').children.length,0);
+ jump(schematic.contentWindow,target);
+ const board=view.get('pairDrawing').children[0];
+ assert.ok(board);
+ assert.equal(board.messages.length,0);
+ assert.equal(view.get('pairPanel').hidden,false);
+ ready(board,boardFile);
+ const commands=frame=>frame.messages.filter(row=>row.message.command==='locate-comment');
+ assert.equal(commands(board).length,1);
+ assert.deepEqual(commands(board)[0].message.target.anchor.position,{x:10,y:20});
+ assert.equal(commands(board)[0].message.target.mode,'3d');
+ jump(board.contentWindow,{...target,anchor:{...target.anchor,view:'layout'}});
+ assert.equal(commands(board)[1].message.target.mode,'layout');
+ jump(board.contentWindow,{...target,anchor:{...target.anchor,file:schematicFile,view:'schematic'}});
+ assert.equal(commands(schematic)[0].message.target.mode,'schematic');
+ assert.equal(view.get('pairPanel').hidden,true);
+});
+
+test('comments added while the companion loads trigger one refresh when it is ready',()=>{
+ const origin='chrome-extension://test-id',view=viewer({repository:'wayri/board',file:'board.kicad_pcb',head:'a'.repeat(40),pairedFile:'root.kicad_sch'},()=>({ok:true,result:[]}));
+ const main=view.get('headDrawing').children[0],pair=view.get('pairDrawing').children[0];
+ const changed={origin,source:main.contentWindow,data:{type:'kicad-review:comments-changed'}};
+ const ready={origin,source:pair.contentWindow,data:{type:'kicad-review:view',phase:'ready',file:'root.kicad_sch',view:{x:0,y:0,zoom:1}}};
+ view.message(changed);
+ pair.contentWindow.origin='null';
+ view.message(changed);view.message(ready);
+ assert.equal(pair.messages.length,0);
+ pair.contentWindow.origin=origin;
+ view.message(ready);view.message(ready);
+ assert.deepEqual(pair.messages.map(item=>item.message.command),['refresh-comments']);
+ assert.equal(main.messages.length,0);
+});
+
 test('paired cross-highlight waits for the companion to finish loading and retains the latest selection',()=>{
  const view=viewer({repository:'wayri/board',file:'board.kicad_pcb',head:'a'.repeat(40),pairedFile:'root.kicad_sch'},()=>({ok:true,result:[]}));
  const main=view.get('headDrawing').children[0],pair=view.get('pairDrawing').children[0];
@@ -234,7 +427,7 @@ test('primary workspace tabs retain drawings while project settings are open', a
  const view=viewer({...parameters,base:''},()=>({ok:false,error:'unexpected read'}));
  const frame=view.get('headDrawing').children[0];
  const tab=name=>[...view.get('workspaceTabs').children,...view.get('workspaceHelpers').children[1].children].find(button=>button.getAttribute('aria-label')===name+' view');
- assert.deepEqual(view.get('workspaceTabs').children.map(button=>button.getAttribute('aria-label')),['Schematic view','Layout view','3D view','BoM view','Simulation view','History view']);
+ assert.deepEqual(view.get('workspaceTabs').children.map(button=>button.getAttribute('aria-label')),['Schematic view','Layout view','3D view','BoM view','Simulation view','Analytics view','History view']);
  view.get('workspaceHelpers').open=true;tab('Project').click();assert.equal(view.get('workspaceHelpers').open,false);assert.equal(view.get('comparison').hidden,true);
  const project=view.get('projectWorkspace').children[0];assert.equal(new URL(project.src).searchParams.get('projectOnly'),'1');
  tab('Schematic').click();assert.equal(view.get('comparison').hidden,false);assert.equal(view.get('headDrawing').children[0],frame);
@@ -250,6 +443,19 @@ test('layout tab uses lazy repository inventory and preserves both drawing frame
  assert.equal(view.get('headPanel').hidden,true);assert.equal(view.get('pairPanel').hidden,false);
  tabs.find(button=>button.getAttribute('aria-label')==='Schematic'+' view').click();tabs.find(button=>button.getAttribute('aria-label')==='Layout'+' view').click();await tick();
  assert.equal(view.get('headDrawing').children[0],frame);assert.equal(view.get('pairDrawing').children[0],pair);assert.equal(view.calls.length,1);
+});
+
+test('schematic tab opens the board’s named root among subsheets and keeps its frame on return',async()=>{
+ const root='encoder/Encoder.kicad_sch',board='encoder/Encoder.kicad_pcb';
+ const view=viewer({...parameters,base:'',file:board,oldFile:board},()=>({ok:true,result:{files:[{path:'encoder/bank1.kicad_sch'},{path:root},{path:'encoder/bank2.kicad_sch'}]}}));
+ const tab=name=>view.get('workspaceTabs').children.find(button=>button.getAttribute('aria-label')===name+' view');
+ tab('Schematic').click();await tick();
+ const frame=view.get('pairDrawing').children[0];
+ assert.equal(new URL(frame.src).searchParams.get('file'),root);
+ assert.equal(view.get('pairChooser').hidden,true);
+ tab('Layout').click();tab('Schematic').click();await tick();
+ assert.equal(view.get('pairDrawing').children[0],frame);
+ assert.equal(view.calls.filter(call=>call.type==='project-inventory').length,1);
 });
 
 test('project entry opens settings without a nested drawing and accepts only its own drawing commands', async () => {
@@ -320,15 +526,18 @@ test('outer request deadline and page exit cancel pending work without requiring
  }
 });
 
- test('compact view tabs wait for trusted ready before switching 3D and expose saved analysis and Draftsman',async()=>{
+ test('compact view tabs wait for trusted ready before switching 3D and expose saved analysis without PrintView',async()=>{
  const view=viewer({...parameters,base:'',file:'board.kicad_pcb'},()=>({ok:true,result:{files:[]}}));
  const tab=name=>[...view.get('workspaceTabs').children,...view.get('workspaceHelpers').children[1].children].find(button=>button.getAttribute('aria-label')===name+' view');
  const frame=view.get('headDrawing').children[0];tab('3D').click();await tick();assert.equal(frame.messages.length,0);
  view.message({origin:'chrome-extension://test-id',source:frame.contentWindow,data:{type:'kicad-review:view',phase:'ready',file:'board.kicad_pcb',view:{x:0,y:0,zoom:1}}});
  assert.ok(frame.messages.some(({message})=>message.command==='workspace-view'&&message.mode==='3d'));
  tab('Layout').click();await tick();assert.equal(frame.messages.at(-1).message.mode,'layout');
- tab('PrintView').click();await tick();assert.equal(frame.messages.at(-1).message.mode,'draftsman');
- tab('Simulation').click();await tick();assert.equal(frame.messages.at(-1).message.mode,'simulation');
+ assert.equal(tab('PrintView'),undefined);
+ tab('Simulation').click();await tick();
+ assert.equal(view.get('simulationWorkspace').hidden,false);
+ assert.equal(new URL(view.get('simulationWorkspace').children[0].src).searchParams.get('library'),'1');
+ assert.equal(frame.messages.at(-1).message.mode,'layout');
  });
 
 
@@ -413,8 +622,15 @@ test('BoM top tab uses head inventory and preserves the loaded drawing',async()=
 
 test('one split button opens and closes a paired drawing without a second Unsplit control',async()=>{
  const view=viewer({...parameters,base:''},message=>message.type==='drawing-files'?{ok:true,result:{files:['board.kicad_pcb']}}:{ok:true,result:[]});
- const split=view.get('splitView');split.click();await tick();assert.equal(split.textContent,'Unsplit');assert.equal(split.getAttribute('aria-pressed'),'true');assert.equal(view.get('pairPanel').hidden,false);
- assert.equal(view.get('projectTools').children.filter(n=>n.textContent==='Unsplit').length,1);split.click();await tick();assert.equal(split.textContent,'Split view');assert.equal(split.getAttribute('aria-pressed'),'false');assert.equal(view.get('pairPanel').hidden,true);
+ const main=view.get('headDrawing').children[0];
+ view.message({origin:'chrome-extension://test-id',source:main.contentWindow,data:{type:'kicad-review:view',phase:'ready',file:parameters.file,view:{x:0,y:0,zoom:1}}});
+ const split=view.get('splitView');split.click();await tick();assert.equal(split.getAttribute('aria-label'),'Unsplit');
+ assert.equal(main.messages.at(-1).message.command,'review-pane-visibility');
+ assert.equal(main.messages.at(-1).message.suppressed,true);
+ assert.equal(new URL(view.get('pairDrawing').children[0].src).searchParams.get('reviewPanes'),'hidden');assert.equal(split.getAttribute('aria-pressed'),'true');assert.equal(view.get('pairPanel').hidden,false);
+ assert.equal(view.get('projectTools').children.filter(n=>n.getAttribute('aria-label')==='Unsplit').length,1);split.click();await tick();assert.equal(split.getAttribute('aria-label'),'Split view');assert.equal(split.getAttribute('aria-pressed'),'false');assert.equal(view.get('pairPanel').hidden,true);
+ assert.equal(main.messages.at(-1).message.command,'review-pane-visibility');
+ assert.equal(main.messages.at(-1).message.suppressed,false);
  const companion=view.get('pairDrawing').children[0];assert.ok(companion);
  split.click();await tick();assert.equal(view.get('pairDrawing').children[0],companion);assert.equal(view.calls.length,1);
 });
@@ -424,15 +640,65 @@ test('BoM loads exact saved project parts and keeps companion frame selection sy
  const companion=await options.companion('3d'),query=new URL(companion.url).searchParams;assert.equal(query.get('file'),'new.kicad_pcb');assert.equal(query.get('ref'),parameters.head);assert.equal(query.get('bomCompanion'),'1');assert.equal(query.get('headerViews'),'1');assert.equal(query.get('headerSearch'),'1');const frame=view.get('bomDrawing');options.onFrame(frame);
  const selection={kind:'part',reference:'R1',uuid:'one',path:'new.kicad_pcb'};view.message({source:frame.contentWindow,origin:'chrome-extension://test-id',data:{type:'kicad-review:selection',selection}});assert.equal(lastSelection,selection);assert.equal(view.get('headDrawing').children[0].messages.at(-1).message.selection,selection);
 });
+test('BoM from Layout reads the project schematic and its explicitly linked KiCad view',async()=>{
+ let options;
+ const schematic='design/Assembly.kicad_sch',board='design/Routed.kicad_pcb',project='design/Assembly.kicad_pro';
+ const fields_ordered=[{name:'Reference',label:'Ref',show:true},{name:'Value',label:'Part value',show:false}];
+ const view=viewer({...parameters,base:'',file:board,variantProject:project},message=>{
+  if(message.type==='project'&&message.file===schematic)return {ok:true,result:[{path:schematic,content:sch('2k2')}]};
+  if(message.type==='project-file'&&message.file===project)return {ok:true,result:{content:JSON.stringify({schematic:{bom_settings:{fields_ordered}}})}};
+  return {ok:true,result:{files:[{path:schematic},{path:board}]}};
+ },{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{mount(value){options=value;return {show:async()=>{}};}}});
+ view.get('workspaceTabs').children.find(node=>node.attributes['aria-label']==='BoM view').click();await tick();
+ const result=await options.loadDrawing();
+ assert.equal(result.objects.find(object=>object.reference==='R1').path,schematic);
+ assert.equal(result.views[0].columns[1].show,false);
+ assert.deepEqual(view.calls.filter(message=>['project','project-file'].includes(message.type)).map(message=>message.file).sort(),[project,schematic]);
+});
+
 test('only scoped native drawing variant events update BoM and new companions receive the selected variant',async()=>{
- let options,updated;const view=viewer({...parameters,base:''},message=>message.type==='project'?{ok:true,result:[{path:'new.kicad_sch',content:sch('4k7')}]}:{ok:true,result:{files:[{path:'new.kicad_sch'},{path:'new.kicad_pcb'}]}},{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{mount(value){options=value;return{show:async()=>{},refreshDrawing(value){updated=value;}};}}});
+ let options,updated;const view=viewer({...parameters,base:''},message=>message.type==='project'?{ok:true,result:[{path:'new.kicad_sch',content:sch('4k7')}]}:{ok:true,result:{files:[{path:'new.kicad_sch'},{path:'new.kicad_pcb'}]}},{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{...require('../bom-browser.js'),mount(value){options=value;return{show:async()=>{},refreshDrawing(value){updated=value;}};}}});
  view.get('workspaceTabs').children.find(n=>n.attributes['aria-label']==='BoM view').click();await tick();const frame=view.get('headDrawing').children[0],config={schemaVersion:1,variants:[{id:'prototype',name:'Prototype',parts:[{path:'new.kicad_sch',reference:'R1',populated:false,properties:{Value:'2k2'}}]}]},message={type:'kicad-review:assembly-variant',repository:'fork/board',ref:parameters.head,file:'new.kicad_sch',rootFile:'new.kicad_sch',variant:'prototype',config};
  for(const event of [{source:{}},{origin:'https://github.com'},{data:{...message,ref:parameters.base}},{data:{...message,file:'unrelated.kicad_sch'}},{data:{...message,variant:'missing'}}]){view.message({source:frame.contentWindow,origin:'chrome-extension://test-id',data:message,...event});await tick();assert.equal(updated,undefined);}
  view.message({source:frame.contentWindow,origin:'chrome-extension://test-id',data:message});await tick();await tick();assert.equal(updated.variant,'prototype');assert.equal(updated.objects.find(o=>o.reference==='R1').populated,false);assert.equal(updated.objects.find(o=>o.reference==='R1').properties.Value,'2k2');
  const companion=await options.companion('3d'),paired=view.get('bomDrawing');paired.src=companion.url;options.onFrame(paired);view.message({source:paired.contentWindow,origin:'chrome-extension://test-id',data:{type:'kicad-review:view',phase:'ready',file:'new.kicad_pcb',view:{x:0,y:0,zoom:1},ref:parameters.head}});assert.equal(paired.messages.find(m=>m.message.command==='assembly-variant').message.variant,'prototype');
 });
+test('BoM variant selection loads saved KiCad variants with no companion and relays the choice to drawings',async()=>{
+ const file='new.kicad_sch',project='new.kicad_pro';
+ const source=`(kicad_sch (uuid "root")
+  (symbol (lib_id "Device:R") (uuid "one") (at 10 20 0)
+   (property "Reference" "R1") (property "Value" "4k7")
+   (instances (project "New"
+    (path "/root" (reference "R1") (unit 1)
+     (variant (name "Bench") (dnp yes) (field (name "Value") (value "2k2"))))))))`;
+ let options,updated;
+ const view=viewer({...parameters,base:''},message=>{
+  if(message.type==='project')return {ok:true,result:[{path:file,content:source}]};
+  if(message.type==='project-file'&&message.file===project)return {ok:true,result:{content:JSON.stringify({schematic:{variants:[{name:'Bench'},{name:'Unchanged'}]}})}};
+  return {ok:true,result:{files:[{path:file},{path:'new.kicad_pcb'}]}};
+ },{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{...require('../bom-browser.js'),mount(value){options=value;return{show:async()=>{},refreshDrawing(value){updated=value;}};}}});
+ view.get('workspaceTabs').children.find(n=>n.attributes['aria-label']==='BoM view').click();await tick();
+ const initial=await options.loadDrawing();
+ assert.deepEqual(Array.from(initial.variants,item=>item.id),['default','native:Bench','native:Unchanged']);
+ const ready=frame=>view.message({source:frame.contentWindow,origin:'chrome-extension://test-id',data:{type:'kicad-review:view',phase:'ready',file,view:{x:0,y:0,zoom:1},ref:parameters.head}});
+ const drawing=view.get('headDrawing').children[0];ready(drawing);
+ options.onVariantChange('native:Bench');await tick();
+ const changed=updated.objects.find(o=>o.reference==='R1');
+ assert.equal(changed.properties.Value,'2k2');
+ assert.equal(changed.populated,false);
+ assert.ok(updated.changedPartIds.has(changed.id));
+ const lastVariant=frame=>frame.messages.filter(m=>m.message.command==='assembly-variant').at(-1)?.message.variant;
+ assert.equal(lastVariant(drawing),'native:Bench');
+ const companion=view.get('bomDrawing');companion.src=(await options.companion('schematic')).url;options.onFrame(companion);ready(companion);
+ assert.equal(lastVariant(companion),'native:Bench');
+ options.onVariantChange('native:Unchanged');await tick();
+ assert.equal(updated.changedPartIds.size,0);
+ options.onVariantChange('default');await tick();
+ assert.equal(updated.variant,'default');
+ assert.equal(updated.objects.find(o=>o.reference==='R1').properties.Value,'4k7');
+});
 test('native BoM resolves variables after the active variant overlay using the saved file context',async()=>{
- let options,updated;const source={path:'new.kicad_sch',content:sch('${MPN}'),textVariables:{MPN:'OPA197',ALT_MPN:'TLV9004'}},view=viewer({...parameters,base:''},message=>message.type==='project'?{ok:true,result:[source]}:{ok:true,result:{files:[{path:source.path}]}},{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{resolveDrawing:require('../bom-browser.js').resolveDrawing,mount(value){options=value;return{show:async()=>{},refreshDrawing(value){updated=value;}};}}});view.get('workspaceTabs').children.find(n=>n.attributes['aria-label']==='BoM view').click();await tick();const initial=await options.loadDrawing();assert.equal(initial.objects.find(o=>o.reference==='R1').properties.Value,'OPA197');
+ let options,updated;const source={path:'new.kicad_sch',content:sch('${MPN}'),textVariables:{MPN:'OPA197',ALT_MPN:'TLV9004'}},view=viewer({...parameters,base:''},message=>message.type==='project'?{ok:true,result:[source]}:{ok:true,result:{files:[{path:source.path}]}},{KiCadDesignModel:require('../design-model.js'),KiCadBomBrowser:{...require('../bom-browser.js'),mount(value){options=value;return{show:async()=>{},refreshDrawing(value){updated=value;}};}}});view.get('workspaceTabs').children.find(n=>n.attributes['aria-label']==='BoM view').click();await tick();const initial=await options.loadDrawing();assert.equal(initial.objects.find(o=>o.reference==='R1').properties.Value,'OPA197');
  const frame=view.get('headDrawing').children[0],config={schemaVersion:1,variants:[{id:'alternate',name:'Alternate',parts:[{path:source.path,reference:'R1',properties:{Value:'${ALT_MPN}'}}]}]};view.message({source:frame.contentWindow,origin:'chrome-extension://test-id',data:{type:'kicad-review:assembly-variant',repository:'fork/board',ref:parameters.head,file:source.path,rootFile:source.path,variant:'alternate',config}});await tick();await tick();const part=updated.objects.find(o=>o.reference==='R1');assert.equal(part.properties.Value,'TLV9004');assert.equal(part.variableProvenance.Value.raw,'${ALT_MPN}');assert.equal(part.variableProvenance.Value.variables[0].source,'Project');
 });
 
@@ -528,4 +794,25 @@ test('workspace M routes to the ready schematic while header inputs keep their k
  assert.equal(schematic.messages.at(-1).message.command,'sheet-map-shortcut');
  view.get('historyWorkspace').hidden=false;
  assert.equal(press([]),false);
+});
+
+test('Detaching Simulation uses current report when mounted and otherwise opens the project library',()=>{
+ const opens=[];
+ const view=viewer({...parameters,base:''},()=>({ok:true,result:{files:[]}}),{
+   KiCadDetachedView:{openSimulation:options=>opens.push(options)},
+   location:{href:'chrome-extension://test-id/browser-viewer.html',search:'?'+new URLSearchParams({...parameters,base:''})}
+ });
+ const command={detail:{mode:'simulation'}};
+ view.dispatch('kicad-review:detach-view',command);
+ assert.equal(opens[0].library,true);
+ assert.equal(opens[0].file,parameters.file);
+ assert.equal(opens[0].ref,parameters.head);
+ const simulation=view.get('workspaceTabs').children.find(node=>node.getAttribute('aria-label')==='Simulation view');
+ simulation.click();
+ const frame=view.get('simulationWorkspace').children[0];
+ let detached=0;frame.contentWindow.KiCadDetachSimulation=()=>detached++;
+ view.dispatch('kicad-review:detach-view',command);
+ assert.equal(detached,1);
+ assert.equal(opens.length,1);
+ assert.equal(view.get('simulationWorkspace').hidden,false);
 });

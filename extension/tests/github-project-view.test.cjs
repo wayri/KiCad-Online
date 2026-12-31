@@ -11,7 +11,7 @@ test('oversized folder metadata recovers only verified same-name project drawing
 });
 
 test('legacy project recovery uses legacy same-name companions and never guesses missing files',async()=>{
- const reads=[],api=create({data,paths,buffer:{inventory:async()=>{throw Object.assign(Error('No tree'),{code:'GITHUB_TREE_UNAVAILABLE'});},file:async(repository,sha,path)=>{reads.push(path);return path==='board.pro'?'':null;}}});
+ const reads=[],api=create({data,paths,buffer:{inventory:async()=>{throw Object.assign(Error('No tree'),{code:'GITHUB_TREE_UNAVAILABLE'});},file:async(repository,sha,path)=>{reads.push(path);return path==='board.pro'?'':null;},asset:async(repository,sha,path)=>{reads.push(path);return null;}}});
  const result=await api.read({type:'project-inventory',repository:'public/legacy',ref:fixture.sha,file:'board.pro'});
  assert.deepEqual(reads,['board.pro','board.sch','board.brd']);assert.deepEqual(result.files.map(item=>item.path),['board.pro']);assert.match(result.warnings.join(' '),/incomplete/);
 });
@@ -58,6 +58,50 @@ test('a direct schematic still loads its saved children when optional parent dis
  assert.deepEqual(result.map(file=>file.path),['design/root.kicad_sch','shared/child.kicad_sch']);assert.match(result[0].discoveryWarning,/Parent-sheet discovery was incomplete/);assert.equal(reads.includes('shared/child.kicad_sch'),true);
 });
 
+test('website project loads case-distinct and compacted subsheet directories even after an exact child succeeds',async()=>{
+ const root='design/root.kicad_sch';
+ const sheet=path=>'(sheet (property "Sheetfile" "'+path+'"))';
+ const files=new Map([
+  [root,'(kicad_sch '+[
+   'channels/monitor.kicad_sch','CHANNELS/control.kicad_sch','channels/units/ADC.kicad_sch',
+   'CHANNELS/twin.kicad_sch','channels/units/adc.kicad_sch'
+  ].map(sheet).join(' ')+')'],
+  ['design/channels/monitor.kicad_sch','(kicad_sch)'],
+  ['design/Channels/control.kicad_sch','(kicad_sch)'],
+  ['design/Channels/Units/adc.kicad_sch','(kicad_sch '+sheet('../../../shared/reference.kicad_sch')+')'],
+  ['design/channels/twin.kicad_sch','(kicad_sch)'],
+  ['design/Channels/twin.kicad_sch','(kicad_sch)'],
+  ['shared/reference.kicad_sch','(kicad_sch)']
+ ]);
+ const directories=new Map([
+  ['', ['design','shared']],
+  ['design',['design/channels','design/Channels']],
+  ['design/Channels',['design/Channels/Units']],
+ ]);
+ const requests=[];
+ const api=create({data,paths,buffer:{
+  directory:async(_repository,sha,dir)=>{
+   assert.equal(sha,fixture.sha);
+   requests.push(dir);
+   const directoriesAtPath=(directories.get(dir)||[]).map(path=>({path,type:'directory'}));
+   if(dir==='design')directoriesAtPath.push({path:'design/Channels/Units',type:'directory',hasSimplifiedPath:true});
+   return {items:[...directoriesAtPath,...[...files.keys()].filter(path=>path.split('/').slice(0,-1).join('/')===dir).map(path=>({path,type:'file'}))]};
+  },
+  inventory:async()=>assert.fail('A partially loaded hierarchy should not trigger a full repository crawl'),
+  file:async(_repository,sha,path)=>{assert.equal(sha,fixture.sha);return files.get(path)??null;}
+ }});
+ const result=await api.read({type:'project',repository:'public/hierarchy',ref:fixture.sha,file:root});
+ assert.equal(result.recentSnapshotRef,fixture.sha);
+ assert.deepEqual(new Set(result.map(file=>file.path)),new Set([
+  root,'design/channels/monitor.kicad_sch','design/Channels/control.kicad_sch',
+  'design/Channels/Units/adc.kicad_sch','shared/reference.kicad_sch'
+ ]));
+ assert.equal(result.length,5);
+ assert.match(result[0].discoveryWarning,/CHANNELS\/twin\.kicad_sch/);
+ assert.doesNotMatch(result[0].discoveryWarning,/control|ADC|adc/);
+ for(const dir of ['design/channels','design/Channels','design/Channels/Units'])assert.ok(requests.includes(dir));
+});
+
 test('a direct leaf recovers its saved hierarchy through the website inventory when optional directory metadata is unavailable',async()=>{
  const files=new Map([['design/sheets/child.kicad_sch','(kicad_sch)'],['design/root.kicad_sch','(kicad_sch (sheet (property "Sheetfile" "sheets/child.kicad_sch")))']]),reads=[];
  const api=create({data,paths,buffer:{directory:async()=>{throw Error('Folder metadata unavailable');},inventory:async()=>({sha:fixture.sha,files:[...files.keys()].map(path=>({path,size:0})),warnings:[]}),file:async(repository,sha,file)=>{reads.push({sha,file});return files.get(file)??null;}}});
@@ -72,4 +116,33 @@ test('companion discovery retains nested drawings and widens to sibling folders 
  assert.deepEqual(result.files,wide.map(file=>file.path).sort());assert.equal(result.snapshotRef,fixture.sha);assert.equal(inventories.length,2);assert.equal(inventories[0].options.scoped,true);assert.equal(inventories[1].options.scoped,undefined);assert.ok(inventories.every(read=>read.sha===fixture.sha));
  const onlyLocal=create({data,paths,buffer:{inventory:async(repository,sha,signal,options)=>{assert.equal(options.scoped,true,'do not widen a usable local project inventory');return {snapshotRef:sha,files:wide,warnings:[]};}}});
  assert.deepEqual((await onlyLocal.read({type:'drawing-files',repository:'public/hierarchy',ref:fixture.sha,file:'design/sch/root.kicad_sch'})).files,result.files);
+});
+
+test('preview uses bounded raw GitHub bytes and never falls back to text retrieval',async()=>{
+ const file='sim/wave.txt',request={type:'project-file',repository:'public/board',ref:fixture.sha,file,previewOnly:true};
+ let content=Buffer.from('time voltage');
+ const api=create({data,paths,buffer:{
+  file:async()=>assert.fail('Preview cannot use GitHub JSON blob fallback.'),
+  asset:async(repository,sha,path,limit)=>{
+   assert.deepEqual([repository,sha,path,limit],[request.repository,fixture.sha,file,512*1024]);
+   return content&&{base64:content.toString('base64')};
+  }
+ }});
+ assert.deepEqual(await api.read(request),{path:file,content:'time voltage',snapshotRef:fixture.sha});
+ content=Buffer.alloc(512*1024+1,65);
+ await assert.rejects(api.read(request),/512 KiB/);
+ content=null;
+ await assert.rejects(api.read(request),/preview is unavailable/);
+});
+
+test('metadata-only detection can find Altium beside a KiCad project without fetching drawings',async()=>{
+ const api=create({data,paths,buffer:{
+  inventory:async(_repository,sha,_signal,{scoped})=>{
+   assert.equal(scoped,false);
+   return {snapshotRef:sha,files:[{path:'design/KiCad.kicad_pro'},{path:'other/Altium.PrjPcb'}],warnings:[]};
+  },
+  file:async()=>{throw Error('Format detection must not read file contents');}
+ }});
+ const result=await api.read({type:'project-inventory',repository:'public/board',ref:fixture.sha,file:'design/KiCad.kicad_pro',formatOnly:true});
+ assert.deepEqual(result,{format:'mixed',snapshotRef:fixture.sha});
 });

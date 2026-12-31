@@ -182,6 +182,12 @@ dialog.project-download::backdrop{background:#0005}
 .project-download section{padding:12px}.project-download section>label{display:grid;gap:5px;margin-bottom:10px}.project-download select{width:100%;min-height:30px}
 .project-download-files{max-height:180px;overflow:auto;border:1px solid var(--border,#cbd5e1);padding:5px}.project-download-files label{display:flex;align-items:center;gap:5px;padding:3px;overflow-wrap:anywhere}.project-download-files input{flex:none}
 .project-download details{margin-top:10px}.project-download details p{white-space:pre-wrap;max-height:160px;overflow:auto;font-size:11px}.project-download [role=status]{font-size:11px;margin-bottom:0}.project-download footer{border-top:1px solid var(--border,#cbd5e1)}
+.project-download-progress{display:flex;align-items:center;gap:9px;margin-top:10px;color:var(--text);font-size:11px;font-variant-numeric:tabular-nums}
+.project-download-progress progress{flex:1;min-width:0;height:10px;accent-color:var(--accent,#347b70);border:0;border-radius:6px;overflow:hidden;background:var(--control,#e2e8f0)}
+.project-download-progress progress::-webkit-progress-bar{background:var(--control,#e2e8f0)}
+.project-download-progress progress::-webkit-progress-value{background:var(--accent,#347b70)}
+.project-download-progress progress::-moz-progress-bar{background:var(--accent,#347b70)}
+.project-download-progress span{min-width:4ch;text-align:right}
 .project-download [hidden]{display:none!important}
 
 .project-download .ui-icon{width:14px;height:14px;vertical-align:middle;flex:none}.project-download label>span{display:flex;justify-content:space-between;align-items:center}

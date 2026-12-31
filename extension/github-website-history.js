@@ -18,7 +18,7 @@
    if(!message||!date||!Number.isFinite(Date.parse(date))||seen.has(sha.toLowerCase()))continue;seen.add(sha.toLowerCase());if(commits.length<30)commits.push({sha:sha.toLowerCase(),message,author,date});
   }
   if(count&&!commits.length)throw Error('GitHub commit feed has no valid commits for this repository.');
-  if(SHA.test(ref)&&commits[0]?.sha!==ref.toLowerCase())throw Error('GitHub commit feed returned a different pinned revision.');
+  if(SHA.test(ref)&&commits[0]?.sha!==ref.toLowerCase())throw Object.assign(Error('GitHub commit feed returned a different pinned revision.'),{code:'GITHUB_HISTORY_REVISION_MISMATCH'});
   return {repository,ref,commits,hasMore:false,nextPage:null,warnings:['GitHub website feed: only the available initial commit window is shown. Enter a commit SHA or open GitHub for older history.']};
  }
  // Only project metadata is returned across the tab boundary. Never forward
@@ -59,6 +59,37 @@
   if(!end||end[1].toLowerCase()!==oid)throw Error('Invalid GitHub branch head pagination.');
   return {repository,ref,sha:oid};
  }
+ function validateHistoryPage(value,{repository,ref}){
+  if(value?.ref!==ref||!SHA.test(ref)||!Array.isArray(value.commits)||!value.commits.length||value.commits.length>30||value.commits[0]?.sha!==ref.toLowerCase())throw Error('Invalid GitHub history page.');
+  const seen=new Set(),commits=value.commits.map(row=>{
+   const {sha,message,author,date}=row||{};
+   if(!SHA.test(sha||'')||sha!==sha.toLowerCase()||seen.has(sha)||typeof message!=='string'||!message||message.length>4000||typeof author!=='string'||author.length>300||typeof date!=='string'||date.length>100||!Number.isFinite(Date.parse(date)))throw Error('Invalid GitHub history commit.');
+   seen.add(sha);return {sha,message,author,date};
+  });
+  return {repository,ref,commits,hasMore:false,nextPage:null,warnings:['GitHub commit page: the initial history window is shown. Use a saved commit SHA to open older history.']};
+ }
+ function parseHistoryPage(objects,{repository,ref}){
+  repositoryCheck(repository);
+  if(!SHA.test(ref)||!Array.isArray(objects)||objects.length>100)throw Error('Invalid GitHub history location.');
+  const routes=objects.map(value=>value?.payload?.commitsRefRoute).filter(value=>value!==undefined);
+  if(routes.length!==1)throw Error('GitHub website history metadata is unavailable or conflicting.');
+  const route=routes[0],repo=route?.repo,canonical=repo?.ownerLogin+'/'+repo?.name,info=route?.refInfo;
+  const pinned=ref.toLowerCase();
+  if(canonical.toLowerCase()!==repository.toLowerCase()||info?.refType!=='tree'||info.name?.toLowerCase()!==pinned||info.currentOid?.toLowerCase()!==pinned||route?.currentCommit?.oid?.toLowerCase()!==pinned)throw Object.assign(Error('GitHub history page returned a different pinned revision.'),{code:'GITHUB_HISTORY_REVISION_MISMATCH'});
+  const groups=route.commitGroups;
+  if(!Array.isArray(groups)||groups.length>100)throw Error('Invalid GitHub history groups.');
+  const commits=[];
+  for(const group of groups){
+   if(!Array.isArray(group?.commits)||group.commits.length>100)throw Error('Invalid GitHub history group.');
+   for(const row of group.commits){
+    if(!SHA.test(row?.oid||'')||!exactPath(row.url,'/'+canonical+'/commit/'+row.oid))throw Error('Invalid GitHub history commit location.');
+    const clean=(value,max)=>typeof value==='string'?value.replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,max):'';
+    commits.push({sha:row.oid.toLowerCase(),message:clean(row.shortMessage,4000)||'Commit',author:clean(row.authors?.[0]?.displayName||row.authors?.[0]?.login,300),date:clean(row.committedDate||row.authoredDate,100)});
+    if(commits.length===30)return validateHistoryPage({ref,commits},{repository,ref});
+   }
+  }
+  return validateHistoryPage({ref,commits},{repository,ref});
+ }
  function validateBranches(value,repository){
   repositoryCheck(repository);if(value?.repository!==repository||!Array.isArray(value.branches)||value.branches.length>100||typeof value.partial!=='boolean'||value.branches.some(branch=>!branchName(branch?.name)||typeof branch.isDefault!=='boolean')||new Set(value.branches.map(branch=>branch.name)).size!==value.branches.length)throw Error('Invalid GitHub website branches response.');
   return {repository,branches:value.branches.map(({name,isDefault})=>({name,isDefault})),partial:value.partial,warnings:value.partial?['GitHub website branch window: additional branches may exist. Enter another branch name to load it.']:[]};
@@ -67,5 +98,5 @@
   if(value?.repository!==repository||!SHA.test(value?.sha||'')||!value.sha.toLowerCase().startsWith(ref.toLowerCase())||value.parentsKnown!==true)throw Error('Invalid GitHub website commit response.');
   return parseCommit([{payload:{commitRoute:{commit:{oid:value.sha,url:'/'+repository+'/commit/'+value.sha,parents:value.parents}}}}],{repository,ref});
  }
- const api={parseAtom,parseBranches,parseCommit,parseBranchHead,validateBranches,validateCommit,MAX_BYTES};root.KiCadGitHubWebsiteHistory=api;if(typeof module==='object'&&module.exports)module.exports=api;
+ const api={parseAtom,parseHistoryPage,validateHistoryPage,parseBranches,parseCommit,parseBranchHead,validateBranches,validateCommit,MAX_BYTES};root.KiCadGitHubWebsiteHistory=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

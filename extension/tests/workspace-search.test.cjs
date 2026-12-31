@@ -13,6 +13,16 @@ test('sheet-browser aliases expose a local reopen command without reading reposi
 });
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};};
 
+test('main search finds saved DNP and custom field values with the advanced grammar',()=>{
+ const file={path:'10k/advanced.kicad_pcb',content:'(kicad_pcb (footprint "Part:R" (at 0 0) (attr smd dnp) (property "Reference" "R10") (property "Value" "1k") (property "Notes" "Alternate 10K resistor")) (footprint "Part:R" (at 2 2) (property "Reference" "R11") (property "Value" "10k")) (footprint "Part:C" (at 4 4) (property "Reference" "C22") (property "Value" "22n"))) '};
+ const index=buildRecords({files:[file],inventory:[{path:'docs/10k.md'}]});
+ const refs=query=>searchRecords(index,query).results.map(result=>result.reference).sort();
+ assert.deepEqual(refs('-DNP'),['R10']);
+ assert.deepEqual(refs('-10k'),['R10','R11']);
+ assert.deepEqual(refs('notes:fuzzy:resitor'),['R10']);
+ assert.deepEqual(refs('ref:R1?'),['R10','R11']);
+ assert.deepEqual(refs('ref:regex:^R1[01]$ NOT -DNP'),['R11']);
+});
 test('saved schematic/layout objects preserve file identity, location and explicit PCB 3D action',()=>{
  const result=search({files:[board,sheet],inventory:[{path:'mechanical/model.step'},{path:'analysis/run.wbk'}]},'ref:U1');
  assert.equal(result.results.length,2);
@@ -163,6 +173,15 @@ test('header combobox uses inert nodes, keyboard navigation, 3D action, dismissa
  document.fire('pointerdown',{target:new Node()});assert.equal(ui.popover.hidden,true);
  document.fire('keydown',{ctrlKey:true,key:'k'});ui.input.fire('keydown',{key:'Escape'});assert.equal(ui.popover.hidden,true);
  ui.destroy();assert.equal(holder.children.length,0);assert.equal(document.events.get('keydown').size,0);
+});
+
+test('header search omits PrintView documents while retaining ordinary files',async()=>{
+ const document=new Document(),holder=new Node('header'),opened=[];
+ const ui=mount({document,holder,scope,cache:new Map(),open:item=>opened.push(item),request:async type=>type==='project-search-files'?{files:[board]}:{files:[{path:'assembly.kivi-draft.json'},{path:'assembly.pdf'}]}});
+ ui.input.value='assembly';ui.input.fire('keydown',{key:'Enter'});await pause();
+ const results=all(holder,'div').filter(node=>node.attributes.role==='option');
+ assert.deepEqual(results.map(node=>node.result.path),['assembly.pdf']);
+ ui.destroy();
 });
 
 test('dismissal prevents late search rendering and rejected async opening is visible',async()=>{

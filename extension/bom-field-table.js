@@ -81,7 +81,69 @@ function rows(parts, descriptors, groupEnabled=false) {
   return {parts:members,quantity:members.length,reference,values};
  });
 }
-const api={fields,value,rows,preset,PRESETS,MAX_PARTS};
+// KiCad's symbol fields table stores its active view and project presets in .kicad_pro.
+const NATIVE_BUILTINS = new Map([
+ ['Reference','Reference'],['Value','Value'],['Footprint','Footprint'],['Datasheet','Datasheet'],['Description','Description'],
+ ['${QUANTITY}','Qty'],['${ITEM_NUMBER}','Item number'],['${DNP}','DNP'],
+ ['${EXCLUDE_FROM_BOM}','Exclude from BOM'],['${EXCLUDE_FROM_BOARD}','Exclude from Board'],
+ ['${EXCLUDE_FROM_SIM}','Exclude from Simulation'],['${EXCLUDE_FROM_POS_FILES}','Exclude from Position Files']
+]);
+const DEFAULT_NATIVE_ORDER=['Reference','${QUANTITY}','Value','Footprint','Datasheet','${DNP}','${EXCLUDE_FROM_BOM}','${EXCLUDE_FROM_BOARD}','${EXCLUDE_FROM_SIM}','${EXCLUDE_FROM_POS_FILES}'];
+const INTERNAL_FIELDS=new Set(['lib_id','layer','width','drill','size','unit','Layers','Net','Angle','Library ID','DNP','Exclude from BOM','Exclude from board']);
+const has=(record,key)=>record!=null&&Object.hasOwn(record,key);
+const safeField=name=>typeof name==='string'&&name.length>0&&name.length<=256&&!/[\x00-\x1f\x7f]/.test(name);
+function nativeViews(content){
+ if(typeof content!=='string'||content.length>4*1024*1024)return [];
+ let schematic;
+ try{schematic=JSON.parse(content)?.schematic;}catch{return [];}
+ const parse=(view,id)=>{
+  if(!Array.isArray(view?.fields_ordered)||view.fields_ordered.length>1024)return null;
+  const columns=new Map();
+  for(const field of view.fields_ordered){
+   if(!safeField(field?.name)||typeof field.show!=='boolean'||columns.has(field.name))continue;
+   columns.set(field.name,{key:field.name,label:safeField(field.label)?field.label:field.name,show:field.show,groupBy:field.group_by===true});
+  }
+  if(!columns.size)return null;
+  return {id,name:id==='active'?'Saved KiCad view':safeField(view.name)?view.name:'KiCad preset',columns:[...columns.values()],grouped:view.group_symbols===true,excludeDnp:view.exclude_dnp===true,includeExcluded:view.include_excluded_from_bom===true,sortField:view.sort_field,sortAscending:view.sort_asc!==false};
+ };
+ return [parse(schematic?.bom_settings,'active'),...(Array.isArray(schematic?.bom_presets)?schematic.bom_presets.slice(0,64).map((view,index)=>parse(view,'preset-'+index)):[])].filter(Boolean);
+}
+function nativeFields(parts,view){
+ check(parts);
+ const saved=new Map();
+ for(const part of parts){
+  const names=part.saved?.properties??Object.keys(part.properties||{}).filter(key=>!INTERNAL_FIELDS.has(key)).map(name=>({name}));
+  for(const {name,visible} of names){
+   if(!safeField(name))continue;
+   if(!saved.has(name))saved.set(name,{visible:0,hidden:0});
+   if(typeof visible==='boolean')saved.get(name)[visible?'visible':'hidden']++;
+  }
+  for(const name of part.nativeVariantFields||[])if(safeField(name)&&!saved.has(name))saved.set(name,{visible:0,hidden:0});
+ }
+ const configured=view?.columns.filter(field=>saved.has(field.key)||NATIVE_BUILTINS.has(field.key)||field.key.startsWith('${'));
+ const defaults=DEFAULT_NATIVE_ORDER.map(key=>({key,label:NATIVE_BUILTINS.get(key),show:true,groupBy:key==='Value'||key==='Footprint'}));
+ const columns=new Map((configured||defaults).map(field=>[field.key,field]));
+ for(const key of [...NATIVE_BUILTINS.keys(),...saved.keys()]){
+  if(!columns.has(key))columns.set(key,{key,label:NATIVE_BUILTINS.get(key)||key,show:!view&&saved.has(key),groupBy:false});
+ }
+ return [...columns.values()].map(field=>({...field,canvas:saved.get(field.key)||null}));
+}
+function nativeValue(part,key,{quantity=1,index=1}={}){
+ const props=part.properties;
+ switch(key){
+  case 'Reference':return text(part.reference);
+  case 'Footprint':return text(props?.Footprint||props?.['Library ID']);
+  case '${QUANTITY}':return String(quantity);
+  case '${ITEM_NUMBER}':return String(index);
+  case '${DNP}':return part.populated===false?'DNP':'';
+  case '${EXCLUDE_FROM_BOM}':return part.excludeFromBom?'Excluded from BOM':'';
+  case '${EXCLUDE_FROM_BOARD}':return props?.['Exclude from board']==='Yes'?'Excluded from board':'';
+  case '${EXCLUDE_FROM_SIM}':return part.bomExclusions?.simulation?'Excluded from simulation':'';
+  case '${EXCLUDE_FROM_POS_FILES}':return part.bomExclusions?.position?'Excluded from position files':'';
+  default:return has(props,key)?text(props[key]):'';
+ }
+}
+const api={fields,value,rows,preset,nativeViews,nativeFields,nativeValue,PRESETS,MAX_PARTS};
 root.KiCadBomFieldTable=api;
 if (typeof module==='object'&&module.exports) module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

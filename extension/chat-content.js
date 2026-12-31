@@ -21,8 +21,24 @@
   }
   if(fence)ranges.push([fence.start,text.length]);return ranges;
  }
+ const messageSeverityPattern=/(?:^|\r?\n\r?\n)<!-- kicad-online-severity:(info|minor|major|critical)(?: ([a-f0-9]{40}|[a-f0-9]{64}))? -->\s*$/;
+ function splitMessageSeverity(text){
+  const match=messageSeverityPattern.exec(text);
+  const index=match?text.indexOf('<!--',match.index):-1;
+  if(!match||literalRanges(text).some(([start,end])=>index>=start&&index<end))return{text,severity:'info',commit:null};
+  return{text:text.slice(0,match.index),severity:match[1],commit:match[2]||null};
+ }
+ function withMessageSeverity(text,severity,commit,includeDefault=false){
+  const sha=typeof commit==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit)?commit.toLowerCase():null;
+  const level=['minor','major','critical'].includes(severity)?severity:'info';
+  if(level==='info'&&!sha&&!includeDefault)return text;
+  const body=text+'\n\n<!-- kicad-online-severity:'+level+(sha?' '+sha:'')+' -->';
+  const parsed=splitMessageSeverity(body);
+  if(parsed.severity!==level||parsed.commit!==sha)throw Error('Close the Markdown code fence before sending with comment metadata.');
+  return body;
+ }
  function content(value,options={}){
-  const input=bounded(value),raw=input.text,api=options.comments||root.KiCadReviewComments||fallback;
+  const input=bounded(value),plain=splitMessageSeverity(input.text),raw=plain.text,api=options.comments||root.KiCadReviewComments||fallback;
   const anchors=[],attachments=[],severities=[],annotations=[],edits=[],seen=new Set(),ranges=literalRanges(raw),protectedAt=index=>ranges.some(([start,end])=>index>=start&&index<end);
   let invalidMetadata=false;
   const marker=/<!--\s*kicad-review:[\s\S]*?(?:-->|$)/g;
@@ -37,7 +53,7 @@
    }else if(!note)invalidMetadata=true;
    let replaced=false;
    if(note&&api?.toMarkdown){
-    let versions=[];try{versions=[...new Set(['compact','legacy'].flatMap(layout=>[api.toMarkdown(note,{layout}),api.toMarkdown(note,{layout,stateBadge:false}),api.toMarkdown(note,{layout,severityBadge:false})]))];}catch{}
+    let versions=[];try{versions=match[0].startsWith('<!-- kicad-review:v2 ')?[api.toMarkdown(note)]:[...new Set(['compact','legacy'].flatMap(layout=>[api.toMarkdown(note,{layout}),api.toMarkdown(note,{layout,stateBadge:false}),api.toMarkdown(note,{layout,severityBadge:false})]))];}catch{}
     for(const canonical of versions){let index=raw.indexOf(canonical);while(index>=0&&protectedAt(index))index=raw.indexOf(canonical,index+1);
      if(index>=0&&index+canonical.length>=match.index+match[0].length&&!edits.some(edit=>index<edit.end&&index+canonical.length>edit.start)){
       edits.push({start:index,end:index+canonical.length,text:note.text});replaced=true;break;
@@ -47,7 +63,8 @@
    if(!replaced&&!edits.some(edit=>match.index>=edit.start&&match.index<edit.end))edits.push({start:match.index,end:match.index+match[0].length,text:''});
   }
   let text=raw;for(const edit of edits.sort((a,b)=>b.start-a.start))text=text.slice(0,edit.start)+edit.text+text.slice(edit.end);
-  return{text:text.trim(),anchors,attachments,severities,annotations,truncated:input.truncated,invalidMetadata};
+  if(plain.severity!=='info'&&!severities.includes(plain.severity))severities.push(plain.severity);
+  return{text:text.trim(),anchors,attachments,severities,annotations,commit:plain.commit,truncated:input.truncated,invalidMetadata};
  }
  function safeUrl(value){
   if(typeof value!=='string'||value.length>2048||/[\x00-\x20\x7f]/.test(value))return null;
@@ -58,7 +75,7 @@
   const budget={remaining:MAX_NODES,truncated:false};
   const node=(tag,className)=>{if(budget.remaining<=0){budget.truncated=true;return null;}budget.remaining--;const result=doc.createElement(tag);if(className)result.className=className;return result;};
   const text=(parent,value)=>{if(!value)return;if(budget.remaining<=0){budget.truncated=true;return;}budget.remaining--;parent.append(doc.createTextNode(value));};
-  function link(parent,label,url,className){const valid=safeUrl(url);if(!valid)return false;const anchor=node('a',className);if(!anchor)return true;anchor.href=valid;anchor.target='_blank';anchor.rel='noopener noreferrer';text(anchor,label);parent.append(anchor);return true;}
+  function link(parent,label,url,className,onOpen){const valid=safeUrl(url);if(!valid)return false;const anchor=node('a',className);if(!anchor)return true;anchor.href=valid;anchor.target='_blank';anchor.rel='noopener noreferrer';if(onOpen)anchor.onclick=event=>{if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();onOpen();};text(anchor,label);parent.append(anchor);return true;}
   function inline(parent,source,depth=0){
    if(depth>=4||budget.remaining<=2){text(parent,source);return;}
    let plain='',i=0;const flush=()=>{text(parent,plain);plain='';};
@@ -91,6 +108,25 @@
      const login=pattern.exec(source.slice(i));
      if(login&&!/[A-Za-z0-9_-]/.test(source[i+login[0].length]||'')){flush();const mention=node('span','chat-mention');if(mention){mention.setAttribute('data-mention',login[1]);text(mention,login[0]);parent.append(mention);}i+=login[0].length;continue;}
     }
+    if(ch==='#'&&(i===0||!/[A-Za-z0-9_/#]/.test(source[i-1]))){
+     const reference=/^#([1-9][0-9]{0,8})(?![A-Za-z0-9_])/.exec(source.slice(i));
+     const repository=options.repository;
+     if(reference&&typeof repository==='string'&&repository.length<=500&&
+        /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(repository)&&
+        repository.split('/').every(part=>part!=='.'&&part!=='..')){
+      const gitlab=options.provider==='gitlab';
+      let origin='https://github.com';
+      if(gitlab){
+       const host=safeUrl(options.host||'https://gitlab.com');
+       origin=host&&host.startsWith('https://')?new URL(host).origin:null;
+      }
+      if(origin){
+       flush();
+       link(parent,reference[0],origin+'/'+repository+(gitlab?'/-/issues/':'/issues/')+reference[1],'chat-issue-reference',options.onOpenIssue?()=>options.onOpenIssue(Number(reference[1])):undefined);
+       i+=reference[0].length;continue;
+      }
+     }
+    }
     plain+=ch;i++;
    }
    flush();
@@ -120,6 +156,6 @@
   if(parsed.truncated||budget.truncated||i<lines.length){const notice=doc.createElement('p');notice.className='chat-content-truncated';notice.textContent='Message shortened for display. Open the original thread to read the complete message.';container.append(notice);}
   return container;
  }
- const api={content,render,safeUrl,MAX_BODY_BYTES,MAX_NODES,MAX_BLOCKS};root.KiCadChatContent=api;
+ const api={content,render,safeUrl,splitMessageSeverity,withMessageSeverity,MAX_BODY_BYTES,MAX_NODES,MAX_BLOCKS};root.KiCadChatContent=api;
  if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

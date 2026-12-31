@@ -17,9 +17,27 @@ test('failed-page classification preserves cancellation and body network failure
  await assert.rejects(network.read({repository:repo,ref:sha,action:'commit'}),error=>error.code==='GITHUB_WEBSITE_NETWORK');
 });
 test('history feed stays on exact repository website with no API and supports explicit branch',async()=>{
- let called=0;const api=create({location:{href:'https://github.com/'+repo},fetch:async(url,options)=>{called++;assert.equal(url,'https://github.com/'+repo+'/commits/feature%2Fboard.atom');assert.equal(options.credentials,'same-origin');assert.equal(options.redirect,'error');return response('<feed/>',url,'application/atom+xml');}});
- assert.deepEqual(await api.read({repository:repo,ref:'feature/board',action:'history'}),{ref:'feature/board',content:'<feed/>'});assert.equal(called,1);
+ let called=0;const api=create({location:{href:'https://github.com/'+repo},fetch:async(url,options)=>{called++;assert.equal(url,'https://github.com/'+repo+'/commits/feature%2Fboard.atom');assert.equal(options.credentials,'same-origin');assert.equal(options.redirect,'error');return response('<feed xmlns="http://www.w3.org/2005/Atom"/>',url,'application/atom+xml');}});
+ assert.deepEqual(await api.read({repository:repo,ref:'feature/board',action:'history'}),{ref:'feature/board',content:'<feed xmlns="http://www.w3.org/2005/Atom"/>'});assert.equal(called,1);
  await assert.rejects(api.read({repository:'foreign/repo',ref:sha,action:'history'}),/tab/);assert.equal(called,1);
+});
+test('pinned history falls back to the authenticated HTML list when its Atom response is unavailable',async()=>{
+ const prefix='https://github.com/'+repo+'/commits/'+sha,urls=[],parent='b'.repeat(40);
+ const payload={commitsRefRoute:{repo:{ownerLogin:'owner',name:'private'},refInfo:{name:sha,refType:'tree',currentOid:sha},currentCommit:{oid:sha},commitGroups:[{commits:[sha,parent].map(oid=>({oid,url:'/'+repo+'/commit/'+oid,shortMessage:'Saved revision',committedDate:'2026-11-09T10:03:00Z',authors:[{login:'owner',token:'never-forward'}]}))}]}};
+ const make=(html=prefix+'/',status=200)=>create({location:{href:'https://github.com/'+repo+'/tree/main'},fetch:async(url,options)=>{
+  urls.push(url);assert.equal(options.credentials,'same-origin');assert.equal(options.redirect,'error');
+  if(url===prefix+'.atom')return new Response('Not found',{status:404});
+  assert.equal(url,prefix+'/');
+  if(status!==200)return new Response('',{status});
+  return response('<script type="application/json">'+JSON.stringify({payload})+'</script>',html,'text/html');
+ }});
+ const data=await make().read({repository:repo,ref:sha,action:'history'});
+ assert.deepEqual(data,{ref:sha,commits:[sha,parent].map(oid=>({sha:oid,message:'Saved revision',date:'2026-11-09T10:03:00Z',author:'owner'}))});
+ assert.deepEqual(urls,[prefix+'.atom',prefix+'/']);
+ await assert.rejects(make('https://github.com/login').read({repository:repo,ref:sha,action:'history'}),error=>error.code==='GITHUB_HISTORY_UNAVAILABLE');
+ await assert.rejects(make(prefix+'/',403).read({repository:repo,ref:sha,action:'history'}),error=>error.code==='GITHUB_WEBSITE_DENIED');
+ payload.commitsRefRoute.commitGroups[0].commits[0].url='/foreign/repo/commit/'+sha;
+ await assert.rejects(make().read({repository:repo,ref:sha,action:'history'}),error=>error.code==='GITHUB_HISTORY_UNAVAILABLE');
 });
 test('branch and commit metadata use exact website URLs, strip session fields and forbid redirects',async()=>{
  const repository='wayri/KiCad-Online',branches=require('./fixtures/github-history/github-all-branches-observed.json'),commit=require('./fixtures/github-history/github-commit-observed.json'),ref=commit.payload.commitRoute.commit.oid,calls=[];

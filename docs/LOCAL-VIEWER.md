@@ -14,9 +14,26 @@ portable-review tools are used by the app and extension.
 
 Open extension Options → **Open local KiCad workspace**. Choose **Open files**,
 **Open folder**, or drop files/a folder onto the workspace or a drawing pane.
-Folder selection preserves relative paths and includes subsheets/models. Browser
-directory-drop support varies; use Open folder if dropping a directory is not
-supported. Files are read into memory and are not uploaded to a Git host.
+Folder selection preserves relative paths and includes subsheets and models.
+Use **Open folder** if your browser does not support dropping a directory.
+Files are read locally without uploading them to a Git host.
+
+### Drive, NAS, and other Git hosts
+
+- Use **Open folder** for a mounted NAS share, a Google Drive folder synced to
+  this computer, or a local Git clone. Make cloud-only files available on the
+  computer before selecting the project folder. An import reads a snapshot, so
+  reopen the folder to pick up later changes. Git metadata is skipped.
+- In the browser extension dashboard, paste a public Google Drive file or folder
+  link and supply an API key from a Google Cloud project with Drive API enabled.
+  The key is used for that import only. Private Drive projects can be opened
+  through a synced folder. [Google Drive API guidance](https://developers.google.com/workspace/drive/api/guides/search-files#list_files_in_a_public_folder)
+- Paste a public Bitbucket Cloud repository root URL, or select **Gitea / Forgejo**
+  and paste the HTTPS repository root URL. For Gitea and Forgejo, the API must be
+  served at the host root. The dashboard imports saved files from the default
+  branch at a resolved commit. To review a different branch, private repository,
+  or Git LFS files, open a local checkout with those files materialized. Provider
+  comments and pull request history are unavailable in an imported snapshot.
 
 The left file browser preserves physical folders, including nested documentation
 and other filenames. Use **Expand**, **Collapse**, or each folder's disclosure arrow;

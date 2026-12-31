@@ -328,11 +328,12 @@ const KiCadGitLabReviewApi = (() => {
     if (typeof project?.path_with_namespace !== "string" || project.path_with_namespace.toLowerCase() !== repository.toLowerCase() || !Number.isSafeInteger(project.id) || project.id <= 0) throw fail("GitLab returned another project identity.", true);
     const policy = await commentPolicyStatus(host, repository,project.id);
     if (!policy.allowed) throw fail(`Repository comment policy blocked publication: ${policy.reason}`, true);
+    const draftBody=KiCadReviewComments.toMarkdown(note,{pendingUpload:true});
     await KiCadReviewComments.reservePublication(chrome.storage.local, JSON.stringify(['gitlab',host]), Date.now());
     if((note.capture||note.attachments?.length)&&project.visibility!=='public'&&project.enforce_auth_checks_on_uploads!==true)throw fail('GitLab image uploads can be public by URL. For a private/internal project, enable Require authentication to view media files in GitLab project settings, or remove the screenshot to post text only.',true);
     const attachments=note.capture?[await uploadCapture(note,host,repository,project.id,token,current)]:note.attachments?.map(value=>checkedAttachment(value,host,repository,project.id));
     const mutationPath=`/api/v4/projects/${project.id}`;
-    const body = KiCadReviewComments.toMarkdown(attachments?.length?{...note,attachments}:note);
+    const body=note.capture?KiCadReviewComments.toMarkdown({...note,attachments}):draftBody;
     if (epoch(host) !== current) throw fail("GitLab account changed or signed out.", true);
     await chrome.storage.local.set({ [key]: { status: "pending", startedAt: new Date().toISOString(),...(attachments?.length?{attachments}:{}) } });
     try {
@@ -353,22 +354,25 @@ const KiCadGitLabReviewApi = (() => {
   // Issue discussions include ordinary notes and DiscussionNotes omitted by the Notes API.
   const readCapabilityCache=new Map();let capabilityGeneration=0;
   function invalidateReadCapabilities(){capabilityGeneration++;readCapabilityCache.clear();}
-  async function readThread({host,repository,ref,file,kind='issue',number,provider='gitlab',includeCapabilities=false,sessionRead=null,reviewTransport=null}={}) {
+  async function readThread({host,repository,ref,file,kind='issue',number,provider='gitlab',includeCapabilities=false,largeHistory=false,sessionRead=null,reviewTransport=null}={}) {
     host=validateHost(host);repository=repositoryPath(repository);
     KiCadReviewComments.normalizeScope({provider,host,repository,ref,file});
     if(provider!=='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(number)||number<1)throw fail('Invalid GitLab thread request.',true);
     const sessionOnly=Boolean(reviewTransport==='website-session'&&typeof sessionRead==='function');
     const current=epoch(host),headers=sessionOnly?{}:await authorizationHeaders(host),token=sessionOnly?undefined:headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true,sessionRead,sessionOnly};
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
+    const maxComments=largeHistory===true?KiCadReviewComments.threadCommentLimit:200;
+    const maxBytes=(largeHistory===true?8:1)*1024*1024;
+    const maxRequests=largeHistory===true?Math.ceil(maxComments/50)+1:10;
     const warnings=[],comments=[],seen=new Set();let bytes=0,stopped=false;
     const warn=text=>{if(!warnings.includes(text))warnings.push(text);};
     const text=value=>{
       if(value===null||value===undefined)return '';
       if(typeof value!=='string')throw fail('GitLab returned invalid thread text.',true);
-      const encoded=new TextEncoder().encode(value),available=Math.min(65536,Math.max(0,1024*1024-bytes));
-      if(encoded.length>available)warn('Thread text was truncated at 64 KiB per entry or 1 MiB total.');
+      const encoded=new TextEncoder().encode(value),available=Math.min(65536,Math.max(0,maxBytes-bytes));
+      if(encoded.length>available)warn('Thread text was truncated at 64 KiB per entry or the total text budget.');
       const result=new TextDecoder().decode(encoded.slice(0,available),{stream:true});bytes+=new TextEncoder().encode(result).length;
-      if(bytes>=1024*1024-3)stopped=true;return result;
+      if(bytes>=maxBytes-3)stopped=true;return result;
     };
     const timestamp=value=>typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(value)&&Number.isFinite(Date.parse(value));
     const encodedRepo=encodeURIComponent(repository);
@@ -388,7 +392,7 @@ const KiCadGitLabReviewApi = (() => {
     const issue=await request(host,endpoint,options);
     if(issue?.iid!==number||issue.project_id!==project.id||!['opened','closed'].includes(issue.state)||typeof issue.title!=='string')throw fail('GitLab returned an invalid Issue identity.',true);
     const thread={provider:'gitlab',host,repository,projectId:project.id,kind:'issue',number,title:issue.title.slice(0,1024),state:issue.state==='opened'?'open':'closed',...record(issue,true)};
-    for(let page=1;page<=8&&!stopped;page++){
+    for(let page=1;page<=maxRequests-2&&!stopped;page++){
       const groups=await request(host,`${endpoint}/discussions?per_page=100&page=${page}`,options);
       if(!Array.isArray(groups)||groups.length>100)throw fail('GitLab returned invalid issue discussions.',true);
       for(const group of groups){
@@ -396,16 +400,16 @@ const KiCadGitLabReviewApi = (() => {
         let parent=null;
         for(const note of group.notes){
           if(note?.system===true)continue;
-          if(comments.length>=200||stopped){stopped=true;break;}
+          if(comments.length>=maxComments||stopped){stopped=true;break;}
           const entry=record(note,false,group.individual_note?null:parent,group.individual_note?null:group.id);
           if(entry){entry.replyDiscussionId=group.id;entry.canReply=true;if(!parent)parent=entry.id;if(!seen.has(entry.id)){seen.add(entry.id);comments.push(entry);}}
         }
         if(stopped)break;
       }
       if(groups.length<100)break;
-      if(page===8)stopped=true;
+      if(page===maxRequests-2)stopped=true;
     }
-    if(stopped)warn('Thread readback was truncated at 200 comments, 10 requests or the text limit. Open GitLab for the complete conversation.');
+    if(stopped)warn('Thread readback was truncated at '+maxComments+' comments, '+maxRequests+' requests or the text limit. Open GitLab for the complete conversation.');
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
     const capabilityKey=JSON.stringify([host,current,capabilityGeneration,repository.toLowerCase(),!!token,kind,number,thread.updatedAt,thread.state]),cached=includeCapabilities&&(token||typeof sessionRead==='function')?readCapabilityCache.get(capabilityKey):null;
     const reused=cached&&Date.now()-cached.at<30000;
@@ -486,13 +490,17 @@ const KiCadGitLabReviewApi = (() => {
       if(action==='edit'&&(target.author?.toLowerCase()!==policy.login.toLowerCase()||target.updatedAt!==message.expectedUpdatedAt))throw fail('Message ownership or revision changed. Refresh before editing.',true);
       if(action==='edit'&&(target.bodyTruncated||target.body.includes('kicad-review:')))throw fail('Edit complete drawing annotations on the service to preserve their anchors.',true);
       if(action==='reply'&&!target.replyDiscussionId)throw fail('This GitLab note has no verified reply discussion.',true);
-      let body=message.body;
+      let body=note?KiCadReviewComments.toMarkdown(note,{pendingUpload:true}):message.body;
       await KiCadReviewComments.reservePublication(chrome.storage.local,JSON.stringify(['gitlab',host]),Date.now());
       if(note){
         if((note.capture||note.attachments?.length)&&project.visibility!=='public'&&project.enforce_auth_checks_on_uploads!==true)throw fail('Private GitLab image uploads require authenticated media access. Remove the screenshot or enable the project setting.',true);
-        const attachments=note.capture?[await uploadCapture(note,host,repository,project.id,token,current)]:note.attachments?.map(value=>checkedAttachment(value,host,repository,project.id));
-        body=KiCadReviewComments.toMarkdown(attachments?.length?{...note,attachments}:note);
+        if(note.capture){
+          const attachment=await uploadCapture(note,host,repository,project.id,token,current);
+          body=KiCadReviewComments.toMarkdown({...note,attachments:[attachment]});
+        }else for(const attachment of note.attachments||[])checkedAttachment(attachment,host,repository,project.id);
       }
+      if(action==='reply')body=`> Reply to [${target.author||'message'}](${target.url})\n\n`+body;
+      if(new TextEncoder().encode(body).length>60000)throw fail('Message exceeds 60,000 UTF-8 bytes with its drawing context and reply link. Nothing posted.',true);
       if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
       await chrome.storage.local.set({[key]:{status:'pending',digest}});
       try{
@@ -501,7 +509,7 @@ const KiCadGitLabReviewApi = (() => {
         const value=await request(host,path,{...options,method:action==='edit'?'PUT':'POST',body:{body}}),result=action==='create'?value.notes?.[0]:value;
         if(!Number.isSafeInteger(result?.id)||result.id<1||action==='edit'&&String(result.id)!==target.id)throw fail('GitLab did not confirm the chat message. Inspect the thread before retrying.');
         if(typeof result.updated_at!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(result.updated_at)||!Number.isFinite(Date.parse(result.updated_at)))throw fail('GitLab did not confirm the message revision. Inspect the thread before retrying.');
-        const response={provider:'gitlab',kind,number,messageId:String(result.id),author:policy.login,createdAt:action==='edit'?target.createdAt:result.updated_at,url:`${host}/${repository}/-/issues/${number}#note_${result.id}`,updatedAt:result.updated_at,replyTo:action==='reply'?(target.replyTo||target.id):null};
+        const response={provider:'gitlab',kind,number,messageId:String(result.id),author:policy.login,createdAt:action==='edit'?target.createdAt:result.updated_at,url:`${host}/${repository}/-/issues/${number}#note_${result.id}`,updatedAt:result.updated_at,replyTo:action==='reply'?target.id:null};
         invalidateReadCapabilities();
         // Remote acceptance is authoritative even if local receipt storage is full.
         const receipt={status:'done',digest,result:response};
@@ -515,7 +523,7 @@ const KiCadGitLabReviewApi = (() => {
   async function chatThreadList(message={}) {
     const host=validateHost(message.host),repository=repositoryPath(message.repository),{kind,page=1,sessionRead=null}=message;
     KiCadReviewComments.normalizeScope({...message,provider:'gitlab',host,repository});
-    if(message.provider!==undefined&&message.provider!=='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(page)||page<1||page>5||message.cursor!==undefined&&message.cursor!==null)throw fail('Invalid chat conversation listing.',true);
+    if(message.provider!==undefined&&message.provider!=='gitlab'||!['issue','discussion'].includes(kind)||!Number.isSafeInteger(page)||page<1||message.cursor!==undefined&&message.cursor!==null)throw fail('Invalid chat conversation listing.',true);
     if(kind==='discussion')return {threads:[],hasMore:false,supported:false,warnings:['GitLab conversations are listed under Issues.']};
     const sessionOnly=Boolean(message.reviewTransport==='website-session'&&typeof sessionRead==='function');
     const current=epoch(host),headers=sessionOnly?{}:await authorizationHeaders(host),token=sessionOnly?undefined:headers.Authorization?.slice(7),options={token,expectedEpoch:current,conditional:true,sessionRead,sessionOnly};
@@ -531,7 +539,7 @@ const KiCadGitLabReviewApi = (() => {
       threads.push({kind:'issue',number:row.iid,title:row.title.slice(0,1024),state:row.state==='opened'?'open':'closed',author:author?.username||null,updatedAt,url:`${host}/${repository}/-/issues/${row.iid}`});
     }
     if(epoch(host)!==current)throw fail('GitLab account changed or signed out.',true);
-    const more=rows.length===20;return {threads,hasMore:more&&page<5,...(more&&page<5?{nextPage:page+1}:{}),warnings,...(more&&page===5?{truncated:true}:{})};
+    const more=rows.length===20;return {threads,hasMore:more,...(more?{nextPage:page+1}:{}),warnings};
   }
   function boardScope(message) {
     const host=validateHost(message.host),repository=repositoryPath(message.repository);

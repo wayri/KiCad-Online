@@ -2,13 +2,16 @@
 ((root)=>{'use strict';
  const S=()=>root.KiCadAnalysisSpatial,D=()=>root.KiCadAnalysisData;
  function mount(options){
-  const $=id=>document.getElementById(id);let plot=null,saved=null,board=null,background=[],view=null,scene=null,surface=null,values=null,current=null,generation=0,dead=false,probes=[],historyMap=null;
+  const $=id=>document.getElementById(id);let plot=null,saved=null,board=null,background=[],view=null,scene=null,surface=null,values=null,current=null,generation=0,dead=false,probes=[],historyMap=null,boardLoad=null;
   const dark=()=>document.body.classList.contains('dark');
   function stop(){view?.dispose();scene?.dispose();view=scene=null;current=null;}
   const message=text=>{$('overlayStatus').textContent=text;};
-  async function setReport(value){
-   const ticket=++generation;stop();saved=value;board=null;background=S().contextGeometry(value);message('Saved result geometry; no source PCB attached.');
-   const bindings=S().sourceBindings(value);if(!bindings.length)return;
+  function setReport(value){
+   generation++;stop();saved=value;board=null;boardLoad=null;plot=surface=values=null;
+   background=S().contextGeometry(value);message('Saved result geometry; no source PCB attached.');
+  }
+  async function loadSourceBoard(ticket){
+   const bindings=S().sourceBindings(saved);if(!bindings.length)return;
    try{
     const inventory=await options.request('project-inventory',{});if(dead||ticket!==generation)return;
     const files=(inventory.files||[]).filter(f=>/\.kicad_pcb$/i.test(f.path));
@@ -68,7 +71,9 @@
    if(dead)return;probes=pinned;const plotChanged=plot!==next,changed=plotChanged||values!==next?.values;if(plotChanged)stop();plot=next;
    if(changed){surface=plot?S().toSurface(plot,saved):null;values=plot?.values;}
    const spatial=Boolean(surface?.triangles?.length);$('overlayControls').hidden=!spatial;
-   const kind=spatial?$('resultView').value:'map';$('overlay2d').hidden=kind!=='2d';$('overlay3d').hidden=kind!=='3d';$('chart').hidden=!plot||kind!=='map';
+   const kind=spatial?$('resultView').value:'map';
+   if(kind!=='map'&&!boardLoad)boardLoad=loadSourceBoard(generation);
+   $('overlay2d').hidden=kind!=='2d';$('overlay3d').hidden=kind!=='3d';$('chart').hidden=!plot||kind!=='map';
    if(kind!==current){stop();current=kind;}
    try{
     if(kind==='2d'){if(!view)make2d();else draw2d();}

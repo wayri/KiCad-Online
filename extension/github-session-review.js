@@ -81,8 +81,26 @@
  function leaseSafe(doc,location){
   const path=new URL(location.href).pathname;if(/\/(?:edit|new|upload|settings)(?:\/|$)/.test(path))return false;
   const visible=n=>n.isConnected!==false&&!n.hidden&&!n.closest('[hidden],[aria-hidden="true"]')&&n.getClientRects().length>0;
+  const nonDraftInput=n=>{
+   if(n.isContentEditable||String(n.tagName||'').toUpperCase()==='TEXTAREA')return false;
+   const type=String(n.type||'').toLowerCase();
+   if(['hidden','search','checkbox','radio','submit','button','file','url','range','color'].includes(type))return true;
+   if(n.getAttribute?.('aria-readonly')==='true'||n.hasAttribute?.('data-autoselect'))return true;
+   const role=String(n.getAttribute?.('role')||'').toLowerCase();
+   if(['searchbox','combobox'].includes(role))return true;
+   const name=String(n.getAttribute?.('name')||n.name||'').toLowerCase();
+   if(['q','query','filter','search','utf8'].includes(name))return true;
+   const hint=String(n.getAttribute?.('aria-label')||n.getAttribute?.('placeholder')||'').trim();
+   if(/^(?:search|filter|find|go to file|clone|copy)\b/i.test(hint))return true;
+   if(n.closest?.('[role="search"],.subnav-search,.file-navigation,[data-kicad-vizdiff]'))return true;
+   const form=n.form||n.closest?.('form');
+   if(form&&String(form.getAttribute?.('method')||form.method||'get').toLowerCase()==='get')return true;
+   if(typeof n.defaultValue==='string'&&n.defaultValue.trim().length>0&&n.value===n.defaultValue)return true;
+   return false;
+  };
   return ![...doc.querySelectorAll('main textarea,main input,main [contenteditable="true"]')].some(n=>{
-   if(!visible(n)||n.disabled||n.readOnly||['hidden','search','checkbox','radio','submit','button','file'].includes(String(n.type||'').toLowerCase()))return false;
+   if(!visible(n)||n.disabled||n.readOnly||nonDraftInput(n))return false;
+   if(n.closest?.('[data-kicad-vizdiff]'))return false;
    return String(n.isContentEditable?n.textContent:n.value||'').trim().length>0;
   });
  }
@@ -228,6 +246,36 @@
     if(info&&title&&!/^(?:Projects?|View all|New project)$/i.test(title)){const id='web:'+info.kind+'/'+info.owner+'/projects/'+info.num;if(!boards.has(id))boards.set(id,{id,number:info.num,title:title.slice(0,200),url:info.url});}
    }
   }
+  function catalogPage(repository,kind,cursor) {
+   const url=new URL('https://github.com/'+repository+'/'+section(kind));
+   if(kind==='issue')url.searchParams.set('q','is:issue');
+   if(cursor!=null){
+    const separator=cursor.indexOf('='),key=cursor.slice(0,separator),value=cursor.slice(separator+1);
+    const valid=key==='page'?/^[1-9][0-9]{0,8}$/.test(value)&&Number(value)>1:
+      ['cursor','after'].includes(key)&&/^[A-Za-z0-9._~+/=: -]{1,256}$/.test(value);
+    if(!valid)throw problem('Invalid conversation page.');
+    url.searchParams.set(key,value);
+   }
+   return url;
+  }
+  function nextCatalogPage(doc,current){
+   for(const link of [...doc.querySelectorAll('a[rel~="next"],a.next_page,a[aria-label="Next"],a[aria-label="Next page"]')].slice(0,100)){
+    let url;
+    try{url=new URL(link.getAttribute('href')||'',current);}catch{continue;}
+    if(url.origin!==current.origin||url.username||url.password||url.hash||url.pathname.toLowerCase()!==current.pathname.toLowerCase())continue;
+    const valid=new Set([...current.searchParams.keys(),'page','cursor','after']);
+    if([...url.searchParams.keys()].some(key=>!valid.has(key))||
+      (url.searchParams.has('q')&&url.searchParams.get('q')!==current.searchParams.get('q')))continue;
+    const paging=['page','cursor','after'].filter(key=>url.searchParams.has(key));
+    if(paging.length!==1)continue;
+    const [key]=paging,value=url.searchParams.get(key);
+    if(url.searchParams.getAll(key).length!==1||value===current.searchParams.get(key))continue;
+    if(key==='page'){
+     if(/^[1-9][0-9]{0,8}$/.test(value)&&Number(value)===Number(current.searchParams.get('page')||1)+1)return key+'='+value;
+    }else if(/^[A-Za-z0-9._~+/=: -]{1,256}$/.test(value))return key+'='+value;
+   }
+   return null;
+  }
   async function dispatch(message){
    const {repository,action,number}=message,kind=message.kind||'issue';scope(repository,location);if(!['issue','discussion'].includes(kind))throw problem('Unsupported website conversation type.');const currentComposer=initialPrepare=>composer(document,{repository,number,kind},initialPrepare);
    const creating=['prepare-create','verify-create','commit-create'].includes(action);
@@ -315,11 +363,32 @@
     currentPage();const account=login(document);if(!account)throw problem('Sign in to GitHub in this repository before creating an issue.');
     if(action==='prepare-create'){
      if(typeof message.title!=='string'||!message.title.trim()||message.title.length>256||typeof message.body!=='string'||!message.body.trim()||new TextEncoder().encode(message.body).length>60000)throw problem('Enter a valid issue title and message.');
+     // The initial HTML can be replaced as GitHub hydrates the issue form.
+     await delay(650);currentPage();
+     if(login(document)!==account)throw problem('GitHub account changed. Nothing sent.');
      const fields=fieldsFor();if(fields.title.value.trim()&&fields.title.value!==message.title||fields.box.value.trim()&&fields.box.value!==message.body)throw problem('The new-conversation helper already contains another draft. Nothing was overwritten.');
-     Object.getOwnPropertyDescriptor(root.HTMLInputElement.prototype,'value').set.call(fields.title,message.title);
-     Object.getOwnPropertyDescriptor(root.HTMLTextAreaElement.prototype,'value').set.call(fields.box,message.body);
-     for(const item of [fields.title,fields.box]){item.dispatchEvent(new Event('input',{bubbles:true}));item.dispatchEvent(new Event('change',{bubbles:true}));}await delay(150);
-     const next=fieldsFor();if(next.title!==fields.title||next.box!==fields.box||next.title.value!==message.title||next.box.value!==message.body||next.button.disabled)throw problem('GitHub has not enabled Create for this draft. Nothing sent.');
+     // A controlled title update can restore the previous textarea value.
+     // Let the page reconcile each field before preparing the next one.
+     const originalBody=fields.box.value;
+     const fill=(item,prototype,value)=>{
+      item.focus?.({preventScroll:true});
+      Object.getOwnPropertyDescriptor(prototype,'value').set.call(item,value);
+      item.dispatchEvent(root.InputEvent?new root.InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:value}):new Event('input',{bubbles:true}));
+      item.dispatchEvent(new Event('change',{bubbles:true}));
+     };
+     fill(fields.title,root.HTMLInputElement.prototype,message.title);
+     await delay(80);currentPage();
+     const ready=fieldsFor();
+     if(login(document)!==account||ready.title!==fields.title||ready.title.value!==message.title||ready.box!==fields.box||ready.box.value!==originalBody)throw problem('GitHub draft changed while setting the title. Nothing sent. Checks: '+newDraftChecks(ready,{fields,title:message.title,body:originalBody}).join(', ')+'.');
+     fill(fields.box,root.HTMLTextAreaElement.prototype,message.body);
+     let next;
+     for(let i=0;i<20;i++){
+      await delay(100);currentPage();next=fieldsFor();
+      if(login(document)!==account)throw problem('GitHub account changed. Nothing sent.');
+      const checks=newDraftChecks(next,{fields,title:message.title,body:message.body});
+      if(!checks.length)break;
+      if(checks.some(c=>c!=='button-disabled')||i===19)throw problem('GitHub could not prepare Create. Nothing sent. Checks: '+checks.join(', ')+'.');
+     }
      if(message.capture){const fresh=await page(repository,newPath);if(login(fresh)!==account)throw problem('GitHub account changed before image upload. Nothing posted.');currentPage();}
      const attachment=message.capture?await pasteScreenshot(next.box,message.capture,repository):null;currentPage();const after=fieldsFor();if(after.title!==fields.title||after.box!==fields.box||after.title.value!==message.title||login(document)!==account)throw problem('GitHub new-conversation draft changed during preparation. Nothing posted.');
      const ticket=root.crypto.randomUUID();while(pending.size>=8)pending.delete(pending.keys().next().value);pending.set(ticket,{repository,account,kind,category,newIssue:true,title:message.title,body:next.box.value,fields,expires:Date.now()+30000});return {ticket,account,repository,body:next.box.value,...(attachment?{attachment}:{})};
@@ -331,15 +400,19 @@
     fields.button.click();return {attempted:true,account};
    }
    if(action==='list'){
+    if(message.cursor!=null&&(typeof message.cursor!=='string'||message.cursor.length>280))throw problem('Invalid conversation page.');
+    const url=catalogPage(repository,kind,message.cursor);
+    const doc=await pageUrl(repository,url.href,kind==='discussion'?'Discussions':'Issues');
+    const cursor=nextCatalogPage(doc,url),account=login(doc);
+    const paging={account,hasMore:cursor!==null,...(cursor?{cursor}:{}),transport:'website-session'};
     if(kind==='discussion'){
-     const doc=await page(repository,'/discussions'),threads=new Map();
+     const threads=new Map();
      for(const link of [...doc.querySelectorAll('h3 a[href]')].slice(0,500)){let url;try{url=new URL(link.getAttribute('href'),'https://github.com');}catch{continue;}
       const number=Number(url.pathname.split('/')[4]),title=String(link.textContent||'').trim();if(!integer(number)||!title||!issueLocation(url.href,repository,number,false,'discussion'))continue;
       threads.set(number,{kind:'discussion',number,title:title.slice(0,1024),url:url.href,state:'unknown',updatedAt:'',author:null});
      }
-     return {threads:[...threads.values()].slice(0,50),account:login(doc),hasMore:false,pagination:'website-only',transport:'website-session',warnings:['Website Discussion listing covers only the displayed result page (normally open conversations); open a known number for other Discussions.']};
+     return {threads:[...threads.values()],...paging,warnings:[]};
     }
-    const doc=await page(repository,'/issues?q=is%3Aissue'),account=login(doc);
     const threads=new Map();for(const item of objects(doc)){
      if(!integer(item.number)||typeof item.title!=='string'||!issueLocation(item.url,repository,item.number))continue;
      const state=String(item.state||'').toLowerCase();if(!['open','closed'].includes(state))continue;
@@ -360,11 +433,7 @@
      const state=row.querySelector('.octicon-issue-opened,[aria-label="Open issue"]')?'open':row.querySelector('.octicon-issue-closed,[aria-label="Closed issue"]')?'closed':null;
      if(state)threads.set(number,{kind:'issue',number,title:title.slice(0,1024),url:url.href,state,updatedAt:'',author:null});
     }
-    // A website-owned, same-repository next link establishes partial coverage.
-    // The extension does not follow arbitrary pagination URLs or infer completeness
-    // from the number of issue records embedded in this page.
-    const hasMore=[...doc.querySelectorAll('a[rel~="next"],a.next_page')].slice(0,100).some(link=>{try{const href=new URL(link.getAttribute('href')||'', 'https://github.com/'+repository+'/issues');return href.origin==='https://github.com'&&!href.username&&!href.password&&href.pathname==='/'+repository+'/issues'&&/^[2-9][0-9]*$/.test(href.searchParams.get('page')||'');}catch{return false;}});
-    return {threads:[...threads.values()].slice(0,50),account,hasMore,pagination:'website-only',transport:'website-session',warnings:['Website issue listing is limited to the current result page'+(hasMore?'; more Issues are available on GitHub':'')+'; use Open by number for other conversations.']};
+    return {threads:[...threads.values()],...paging,warnings:[]};
    }
    const exactPage=()=>{scope(repository,location);if(!editorPage(location,repository,number,false,kind))throw problem('Keep the selected conversation open in the matching GitHub tab.');};
    if(action==='verify'){

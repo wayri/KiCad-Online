@@ -276,3 +276,64 @@ test('legacy child entry resolves its saved root before looking up the root cach
  const files=await data.loadProject('Ttl/vna2','2cf0efb22da56a168a7f07bf5e2c30631343997b','hw/sub/power.sch',async(_r,_s,path)=>{reads.push(path);return sources[path]??null;},null,'github',async()=>['hw/main.sch','hw/sub/power.sch']);
  assert.deepEqual(files.map(f=>f.path),['hw/main.sch','hw/sub/power.sch']);assert.equal(data.rootSheetPath(files,'hw/sub/power.sch'),'hw/main.sch');assert.equal(reads.filter(p=>p==='hw/main-cache.lib').length,1);assert.ok(!reads.includes('hw/sub/power-cache.lib'));assert.equal(files[0].legacyLibraries,files[1].legacyLibraries);
 });
+
+test('project formats distinguish Altium, native KiCad, and mixed source trees',()=>{
+ const {projectFormat,projectLoadingTitle,updateAltiumBadge}=require('../browser-data.js');
+ const converted={path:'Layout.kicad_pcb',content:'(kicad_pcb (generator "kicad-online-altium-experimental"))'};
+ assert.equal(projectFormat([converted,{path:'Layout.PcbDoc'},{path:'README.md'}]),'altium');
+ assert.equal(projectFormat(['hardware/Root.kicad_pro']),'kicad');
+ assert.equal(projectFormat(['artwork.gbr']),null);
+ assert.equal(projectFormat([{name:'Root.PrjPcb'},{name:'Root.kicad_sch'}]),'mixed');
+ assert.equal(projectFormat(['Other/Root.SchDoc'],'kicad'),'mixed');
+ assert.equal(projectLoadingTitle('altium'),'Loading an Altium project…');
+ const badge={setAttribute(name,value){this[name]=value;}};
+ updateAltiumBadge(badge,'altium');
+ assert.equal(badge.textContent,'A!');
+ assert.match(badge['aria-label'],/Altium support is experimental/);
+ updateAltiumBadge(badge,'kicad');
+ assert.equal(badge.hidden,true);
+});
+
+test('simulation probe handoff is scoped to a safe saved waveform and the displayed revision',()=>{
+ const {simulationProbeRequest}=require('../browser-data.js');
+ const sha='a'.repeat(40),path='simulation/sweep.raw',file='schematics/filter.kicad_sch';
+ const request={path,file,snapshot:sha,focusNet:'/filter/out',probe:{probePlot:'4',probeX:'1.2e-6',probeSweep:'01',ignored:'anything'}};
+ assert.deepEqual(simulationProbeRequest(request,sha),{path,file,snapshot:sha,focusNet:'/filter/out',probe:{probePlot:'4',probeX:'1.2e-6',probeSweep:'01'}});
+ assert.equal(simulationProbeRequest(request,'main').snapshot,sha);
+ assert.equal(simulationProbeRequest({...request,path:'../private.raw'},sha),null);
+ assert.equal(simulationProbeRequest({...request,file:'layout.kicad_pcb'},sha),null);
+ assert.equal(simulationProbeRequest({...request,snapshot:'b'.repeat(40)},sha),null);
+ assert.equal(simulationProbeRequest({...request,focusNet:'bad\nnet'},sha),null);
+ assert.deepEqual(simulationProbeRequest({...request,probe:{probePlot:'-3',probeX:'Infinity',probeSweep:100}},sha).probe,{});
+});
+
+test('resolves case-mismatched and backslash subsheets in messy repos via directory entries and inventory', async () => {
+  const files = new Map([
+    ['TSMC.kicad_sch', '(kicad_sch (sheet (property "Sheetfile" "subsheets/HDRM.kicad_sch")) (sheet (property "Sheetfile" "subsheets\\\\BPCR.kicad_sch")))'],
+    ['Subsheets/HDRM.kicad_sch', '(kicad_sch)'],
+    ['Subsheets/BPCR.kicad_sch', '(kicad_sch)']
+  ]);
+  const entries = {
+    '': [{ path: 'TSMC.kicad_sch', type: 'file' }, { path: 'Subsheets', type: 'directory' }],
+    'Subsheets': [{ path: 'Subsheets/HDRM.kicad_sch', type: 'file' }, { path: 'Subsheets/BPCR.kicad_sch', type: 'file' }]
+  };
+  const read = async (_repo, _ref, path) => files.get(path) ?? null;
+  const listDir = async (_repo, _ref, dir) => (entries[dir] || []).filter(e => e.type === 'file').map(e => e.path);
+  const listEntries = async (_repo, _ref, dir) => entries[dir] || [];
+  // Session-mode style (listEntries only, no full tree listSchematics):
+  const loadedSession = await data.loadProject('owner/TSMC', 'main', 'TSMC.kicad_sch', read, listDir, 'github', null, listEntries);
+  assert.deepEqual(loadedSession.map(f => f.path), ['TSMC.kicad_sch', 'Subsheets/HDRM.kicad_sch', 'Subsheets/BPCR.kicad_sch']);
+  assert.equal(loadedSession[0].discoveryWarning, undefined);
+  // Full inventory style (listSchematics):
+  const loadedInventory = await data.loadProject('owner/TSMC', 'main', 'TSMC.kicad_sch', read, null, 'github', async () => [...files.keys()]);
+  assert.deepEqual(loadedInventory.map(f => f.path), ['TSMC.kicad_sch', 'Subsheets/HDRM.kicad_sch', 'Subsheets/BPCR.kicad_sch']);
+  assert.equal(data.rootSheetPath(loadedInventory, 'Subsheets/HDRM.kicad_sch'), 'TSMC.kicad_sch');
+});
+
+test('resolveSheetPath handles moved subsheets by suffix or unique closest basename and refuses ambiguous twins', () => {
+  assert.equal(data.childPath('TSMC.kicad_sch', 'subsheets\\HDRM.kicad_sch'), 'subsheets/HDRM.kicad_sch');
+  assert.equal(data.childPath('TSMC.kicad_sch', '\\\\server\\share\\HDRM.kicad_sch'), null);
+  assert.equal(data.resolveSheetPath('TSMC.kicad_sch', 'subsheets/HDRM.kicad_sch', ['TSMC.kicad_sch', 'Subsheets/HDRM.kicad_sch']), 'Subsheets/HDRM.kicad_sch');
+  assert.equal(data.resolveSheetPath('hw/root.kicad_sch', 'power.kicad_sch', ['hw/root.kicad_sch', 'hw/modules/power.kicad_sch', 'archive/old/deep/power.kicad_sch']), 'hw/modules/power.kicad_sch');
+  assert.equal(data.resolveSheetPath('root.kicad_sch', 'power.kicad_sch', ['root.kicad_sch', 'a/power.kicad_sch', 'b/power.kicad_sch']), null);
+});

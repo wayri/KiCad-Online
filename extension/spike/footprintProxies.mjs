@@ -57,7 +57,7 @@ export function footprintProxies(board) {
 }
 
 const near = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]) < 1e-5;
-function closedOutline(paths) {
+export function closedOutline(paths) {
   if (paths.length > 512) return [];
   const remaining = paths.filter(p => p.length > 1).map(p => [...p]), loops = [];
   while (remaining.length) {

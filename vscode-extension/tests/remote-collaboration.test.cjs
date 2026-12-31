@@ -191,7 +191,7 @@ test('real shared GitHub adapter reads issue body/comments and Discussion nested
 test('real GitHub publication posts one screenshot-backed issue and retains receipt for duplicate retry',async()=>{
  const posts=[];const h=harness({factory:realFactory('github'),transport:async(url,init)=>{
   if(url.includes('user-attachments')){posts.push(url);return json({url:'https://github.com/user-attachments/assets/12345678-1234-1234-1234-123456789abc'});}
-  if(url.endsWith('/issues')&&init.method==='POST'){posts.push(url);const body=JSON.parse(init.body);assert.match(body.body,/user-attachments/);assert.match(body.body,/kicad-review:v1/);return json({number:9,node_id:'issue9'});}
+  if(url.endsWith('/issues')&&init.method==='POST'){posts.push(url);const body=JSON.parse(init.body);assert.match(body.body,/user-attachments/);assert.match(body.body,/kicad-review:v2 [A-Za-z0-9_-]+ -->$/);return json({number:9,node_id:'issue9'});}
   if(url.includes('/contents/'))return new Response(null,{status:404});
   if(url.endsWith('/user'))return json({login:'reviewer'});
   return json({id:9,full_name:'owner/board',private:false,default_branch:'main',permissions:{push:true}});

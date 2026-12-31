@@ -92,3 +92,24 @@ test('ERC child-sheet markers require an explicit drawing association and then j
  const overlay=new h.Node(),pins=new h.Node(),draw=()=>{pins.replaceChildren();overlay.replaceChildren();h.api.draw(overlay,pins,p=>p,(tag,attrs)=>Object.assign(new h.Node(tag),{attributes:attrs}));};draw();assert.equal(pins.children.length,0);
  const select=h.get('reportSheetMappings').children[0].children[0];select.value='sub/power.kicad_sch';select.onchange();draw();assert.equal(pins.children.length,2);let target;h.options.locateRule=value=>{target=value;return true;};pins.children[0].onclick();assert.equal(target.file,'sub/power.kicad_sch');assert.deepEqual({...target.position},{x:142.24,y:92.71});
 });
+
+test('active finding popup avoids and suppresses overlapping inactive rule markers',async()=>{
+ const data={source:'design/board.kicad_pcb',date:'2026-10-29T00:00:00Z',kicad_version:'10.0',coordinate_units:'mm',violations:[
+  {type:'clearance',description:'Selected finding',severity:'error',items:[{description:'Active pad',pos:{x:400,y:240}}]},
+  {type:'clearance',description:'Marker above left',severity:'error',items:[{description:'Pad A',pos:{x:200,y:130}}]},
+  {type:'clearance',description:'Marker above right',severity:'error',items:[{description:'Pad B',pos:{x:520,y:130}}]},
+  {type:'clearance',description:'Marker below left',severity:'error',items:[{description:'Pad C',pos:{x:200,y:310}}]},
+  {type:'clearance',description:'Marker below right',severity:'error',items:[{description:'Pad D',pos:{x:520,y:310}}]}
+ ]};
+ const h=harness();const content=JSON.stringify(data);
+ h.get('ruleReportFile').files=[{name:'drc.json',size:content.length,text:async()=>content}];await h.get('ruleReportFile').onchange();
+ const overlay=new h.Node(),pins=new h.Node(),draw=()=>{pins.replaceChildren();overlay.replaceChildren();h.api.draw(overlay,pins,p=>p,(tag,attrs)=>Object.assign(new h.Node(tag),{attributes:attrs}));};
+ draw();pins.children[0].onclick();draw();
+ const note=pins.children.find(n=>n.className==='rule-location-note');assert.ok(note);
+ const nx=parseFloat(note.style.left),ny=parseFloat(note.style.top),nw=parseFloat(note.style.width),nh=parseFloat(note.style.maxHeight);
+ const inactive=pins.children.filter(n=>n.className==='pin rule-marker');
+ for(const pin of inactive){
+  const px=parseFloat(pin.style.left),py=parseFloat(pin.style.top);
+  assert.equal(px>=nx-16&&px<=nx+nw+16&&py>=ny-16&&py<=ny+nh+16,false,'inactive marker must not overlap popup');
+ }
+});

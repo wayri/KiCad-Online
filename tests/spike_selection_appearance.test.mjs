@@ -34,7 +34,7 @@ test('net inspection makes substrate cap and edge materials translucent grey, th
  const materialArray=board.material,mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({color:0xffaa00}),1);mesh.userData.records=[{net:'GND'}];mesh.setColorAt(0,new THREE.Color(0x20ff30));const colors=mesh.instanceColor;
  const appearance=createSelectionAppearance(THREE,()=>[board,mesh]);
  appearance.update(()=>false,true,{translucent:true});assert.notEqual(board.material,materialArray);
- for(const material of board.material){assert.equal(material.transparent,true);assert.equal(material.depthWrite,false);assert.equal(material.opacity,.14);const shader={fragmentShader:'#include <opaque_fragment>'};material.onBeforeCompile(shader);assert.match(shader.fragmentShader,/dot\(outgoingLight/);}
+ for(const material of board.material){assert.equal(material.transparent,true);assert.equal(material.depthWrite,false);assert.equal(material.opacity,.12);const shader={fragmentShader:'#include <opaque_fragment>'};material.onBeforeCompile(shader);assert.match(shader.fragmentShader,/dot\(outgoingLight/);}
  assert.equal(mesh.material.transparent,true);assert.equal(mesh.instanceColor,colors);
  appearance.restore();assert.equal(board.material,materialArray);assert.equal(cap.opacity,1);assert.equal(cap.depthWrite,true);assert.equal(cap.transparent,false);assert.equal(mesh.instanceColor,colors);
 });
@@ -53,7 +53,7 @@ test('dense net inspection shares ordinary translucent materials and disposes ea
  const appearance=createSelectionAppearance(THREE,()=>objects);
  appearance.update(()=>false,true,{translucent:true});
  const ghost=objects[0].material;
- assert.equal(ghost.opacity,.14);
+ assert.equal(ghost.opacity,.12);
  assert.equal(objects.every(object=>object.material===ghost),true);
  let disposed=0;
  ghost.addEventListener('dispose',()=>disposed++);
@@ -77,14 +77,14 @@ test('unselected footprint stand-ins fade like linked models while selected inst
  const linked=new THREE.Mesh(geometry,material);linked.userData.record={type:'Component',ref:'U3'};
  const appearance=createSelectionAppearance(THREE,()=>[standIns,linked]);
  appearance.update(selectionMatcher({references:['U1']}),true);
- assert.equal(linked.material.opacity,.24);
+ assert.equal(linked.material.opacity,.18);
  assert.equal(standIns.material.transparent,true);
  assert.equal(standIns.material.depthWrite,false);
  assert.deepEqual(standIns.instanceColor.array.slice(0,3),sourceColors.array.slice(0,3));
  assert.ok(standIns.instanceColor.array[3]<0);
  const shader={vertexShader:'#include <common>\n#include <color_vertex>',fragmentShader:'#include <common>\n#include <opaque_fragment>'};
  standIns.material.onBeforeCompile(shader);
- assert.match(shader.fragmentShader,/if \(vNetContext > 0\.5\)[\s\S]*diffuseColor\.a \*= 0\.24/);
+ assert.match(shader.fragmentShader,/if \(vNetContext > 0\.5\)[\s\S]*diffuseColor\.a \*= 0\.16/);
  appearance.update(selectionMatcher({references:['U2']}),true);
  assert.ok(standIns.instanceColor.array[0]<0);
  assert.deepEqual(standIns.instanceColor.array.slice(3),sourceColors.array.slice(3));

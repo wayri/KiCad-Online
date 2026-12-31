@@ -24,6 +24,7 @@
     else if(/^\/repository\/commits\/[^/]+$/.test(tail)){if(!validRef(decodeURIComponent(tail.split('/').at(-1))))throw Error('Invalid GitLab content revision.');keys=[];}
     else if(/^\/repository\/files\/[^/]+\/raw$/.test(tail)){if(!validPath(decodeURIComponent(tail.split('/')[3])))throw Error('Invalid GitLab content file.');keys=['ref'];}
     else if(/^\/merge_requests\/[1-9][0-9]{0,8}$/.test(tail))keys=[];
+    else if(tail==='/merge_requests'&&/^\?state=opened&scope=all&order_by=updated_at&sort=desc&per_page=25&page=(?:[1-9]\d?|100)$/.test(target.search))keys=['state','scope','order_by','sort','per_page','page'];
     else throw Error('GitLab content transport supports bounded read endpoints only.');
     const seen=new Set();for(const [key,value]of target.searchParams){
       if(!keys.includes(key)||seen.has(key)||value.length>500||/[\x00-\x1f\x7f]/.test(value))throw Error('Invalid GitLab content query.');seen.add(key);
@@ -77,30 +78,41 @@
     }catch(error){if(error.name==='AbortError')throw Error(signal?.aborted?'Project loading cancelled.':'GitLab retrieval timed out.');throw error;}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
   async function json(url){const result=await response(url);if(!result)throw new Error('GitLab resource was not found or access is unavailable.');return {...result,value:JSON.parse(new TextDecoder().decode(result.bytes))};}
-  async function file(repository,ref,path,maxBytes=Infinity){
+  async function file(repository,ref,path,maxBytes=Infinity,analysisBytes=false,withPages=false){
     scope(repository,ref,path);
     const result=await response(`${endpoint(repository)}/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(ref)}`,Math.min(root.KiCadBrowserData.fileByteLimit(path),maxBytes));
     if(!result)return null;
+    if(analysisBytes)return root.KiCadBrowserData.savedAnalysisPayload(result.bytes);
     if(/\.(?:schdoc|pcbdoc)$/i.test(path)){
       const altium=root.KiCadAltiumImporter||(typeof require==='function'?require('./altium-importer.js'):null);
       if(!altium)throw Error('Experimental Altium importer is unavailable; reload the extension.');
       return (/\.pcbdoc$/i.test(path)?altium.convertPcbDoc(result.bytes,path,{preservePaths:true}):altium.convertSchDoc(result.bytes,path,{preservePaths:true})).content;
     }
+    if(/\.(?:dsn|edf|alg|mcm|brd)$/i.test(path)){
+      const orcad=root.KiCadOrCadAllegroImporter||(typeof require==='function'?require('./orcad-allegro-importer.js'):null);
+      if(orcad){
+        if(orcad.isOrCadSchematic(path)){
+          const drawing=orcad.convertDsn(result.bytes,path,{preservePaths:true});
+          return withPages ? drawing : drawing.content;
+        }
+        if(orcad.isAllegroBoard(path,result.bytes))return orcad.convertAllegroBoard(result.bytes,path,{preservePaths:true}).content;
+      }
+    }
     return new TextDecoder().decode(result.bytes);
   }
   async function resolve(repository,ref,path){scope(repository,ref,path);const {value}=await json(`${endpoint(repository)}/commits/${encodeURIComponent(ref)}`);if(!SHA.test(value?.id)||SHA.test(ref)&&value.id.toLowerCase()!==ref.toLowerCase())throw new Error('GitLab did not resolve the requested immutable revision.');return {repository,ref,sha:value.id.toLowerCase()};}
-  async function tree(repository,ref,directory='',recursive=true){
+  async function tree(repository,ref,directory='',recursive=true,{acceptPath=()=>true,pageLimit=10}={}){
     if(directory&&!validPath(directory))throw new Error('Invalid GitLab directory.');
     const entries=[],warnings=[];let more=false;
-    for(let page=1;page<=10;page++){
+    for(let page=1;page<=pageLimit;page++){
       const query=new URLSearchParams({ref,recursive:String(recursive),per_page:'100',page:String(page),...(directory?{path:directory}:{})});
-      const {value,next,link}=await json(`${endpoint(repository)}/tree?${query}`);if(!Array.isArray(value)||value.length>100)throw new Error('Invalid GitLab tree listing.');entries.push(...value);
+      const {value,next,link}=await json(`${endpoint(repository)}/tree?${query}`);if(!Array.isArray(value)||value.length>100)throw new Error('Invalid GitLab tree listing.');entries.push(...value.filter(item=>item?.type==='blob'&&item.mode!=='120000'&&validPath(item.path)&&acceptPath(item.path)));
       more=!!next||/rel="next"/.test(link)||value.length===100;if(!more)break;
     }
-    if(more)warnings.push('GitLab tree discovery stopped at 1000 entries; the project listing may be incomplete.');
-    return {entries:entries.filter(item=>item?.type==='blob'&&item.mode!=='120000'&&validPath(item.path)),warnings};
+    if(more)warnings.push('GitLab tree discovery stopped at '+pageLimit*100+' entries; the project listing may be incomplete.');
+    return {entries,warnings,truncated:more};
   }
-  async function directory(repository,ref,path,includeBoards=false){const result=await tree(repository,ref,path,false);if(result.warnings.length)throw new Error(result.warnings[0]);return result.entries.filter(item=>(includeBoards?/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc)$/i:/\.(?:kicad_sch|sch|schdoc)$/i).test(item.path)&&item.path.split('/').slice(0,-1).join('/')===path).map(item=>item.path);}
+  async function directory(repository,ref,path,includeBoards=false){const result=await tree(repository,ref,path,false);if(result.warnings.length)throw new Error(result.warnings[0]);return result.entries.filter(item=>(includeBoards?/\.(?:kicad_(?:sch|pcb)|sch|schdoc|pcbdoc|dsn|edf|alg|mcm|brd)$/i:/\.(?:kicad_sch|sch|schdoc|dsn|edf)$/i).test(item.path)&&item.path.split('/').slice(0,-1).join('/')===path).map(item=>item.path);}
   async function schematics(repository,ref){
     if(!validRepository(repository)||!SHA.test(ref||''))throw new Error('A pinned GitLab commit is required for schematic discovery.');
     const listing=await tree(repository,ref);if(listing.warnings.length)throw new Error(listing.warnings[0]);
@@ -108,11 +120,19 @@
     if(files.length>root.KiCadBrowserData.PROJECT_MAX_FILES)throw new Error('More than 128 parent-sheet candidates; open the project root directly.');
     return files.sort();
   }
-  async function inventory(repository,ref,path){
+  async function inventory(repository,ref,path,{analysisOnly=false,formatOnly=false}={}){
     scope(repository,ref,path);
     const snapshot=await resolve(repository,ref,path);
     const directory=/\.(?:kicad_pro|pro|prjpcb)$/i.test(path)?path.split('/').slice(0,-1).join('/'):'';
-    const listing=await tree(repository,snapshot.sha,directory);
+    const data=root.KiCadBrowserData;
+    const listing=await tree(repository,snapshot.sha,analysisOnly||formatOnly?'':directory,true,analysisOnly&&!formatOnly?{acceptPath:data.analysisPath,pageLimit:20}:undefined);
+    if(formatOnly)return {format:data.projectFormat([path,...listing.entries]),snapshotRef:snapshot.sha};
+    if(analysisOnly){
+      const candidates=data.sortAnalysisFiles(listing.entries.filter(item=>root.KiCadGitHub.filePath(item.path)),path);
+      const capped=candidates.length>data.ANALYSIS_INVENTORY_LIMIT;
+      if(capped)listing.warnings.push('Saved analysis discovery reached 1000 candidate files; inventory is incomplete.');
+      return {files:candidates.slice(0,data.ANALYSIS_INVENTORY_LIMIT).map(item=>({path:item.path,size:0})),snapshotRef:snapshot.sha,warnings:listing.warnings,truncated:listing.truncated||capped};
+    }
     const files=listing.entries.filter(item=>root.KiCadGitHub.filePath(item.path)&&(!directory||item.path.startsWith(directory+'/')));
     return {files:files.sort((a,b)=>a.path.localeCompare(b.path)).map(item=>({path:item.path,size:0})),snapshotRef:snapshot.sha,warnings:listing.warnings};
   }
@@ -122,7 +142,19 @@
     const paths=[...new Set(listing.entries.filter(item=>/\.(wrl|vrml|glb|step|stp)$/i.test(item.path)&&!/[?#%]/.test(item.path)).map(item=>item.path))].sort();
     return {paths,snapshotRef:ref,warnings:listing.warnings};
   }
-  async function projectFile(repository,ref,path){scope(repository,ref,path);if(!root.KiCadGitHub.filePath(path))throw new Error('Unsupported project file.');const content=await file(repository,ref,path);if(content===null)throw new Error('Project file unavailable at this revision.');return {path,content};}
+  async function projectFile(repository,ref,path,{previewOnly=false,analysisBytes=false}={}){
+    scope(repository,ref,path);
+    if(!root.KiCadGitHub.filePath(path))throw new Error('Unsupported project file.');
+    if(previewOnly&&/\.(?:schdoc|pcbdoc)$/i.test(path))throw Error('Converted Altium drawings do not support a bounded text preview.');
+    const pinned=previewOnly&&!SHA.test(ref)?(await resolve(repository,ref,path)).sha:ref;
+    const limit=previewOnly?root.KiCadBrowserData.PREVIEW_BYTE_LIMIT:Infinity;
+    const binary=analysisBytes&&root.KiCadBrowserData.simulationBinaryPath(path);
+    const content=await file(repository,pinned,path,limit,binary);
+    if(content===null)throw new Error('Project file unavailable at this revision.');
+    if(binary)return {path,...content,...(previewOnly?{snapshotRef:pinned}:{})};
+    if(previewOnly&&new TextEncoder().encode(content).length>limit)throw Error('Project preview exceeds 512 KiB.');
+    return {path,content,...(previewOnly?{snapshotRef:pinned}:{})};
+  }
   async function search(repository,ref,path){const listing=await inventory(repository,ref,path),warnings=[...listing.warnings];const drawings=listing.files.filter(item=>root.KiCadBrowserData.validPath(item.path)).sort((a,b)=>(b.path===path?1:0)-(a.path===path?1:0)),settings=listing.files.filter(item=>/\.kicad_pro$/i.test(item.path));const files=[],saved=[],budget=96*MIB;let total=0;
     for(const item of drawings.slice(0,32)){if(total>=budget){warnings.push('Project search reached its 96 MiB source limit.');break;}try{const content=await file(repository,listing.snapshotRef,item.path,Math.min(64*MIB,budget-total));if(content===null){warnings.push(`${item.path}: unavailable.`);continue;}const bytes=new TextEncoder().encode(content).length;if(total+bytes>budget){warnings.push('Project search reached its 96 MiB source limit.');break;}total+=bytes;files.push({path:item.path,content});}catch(error){warnings.push(`${item.path}: ${error.message}`);}}
     for(const item of settings.slice(0,8)){try{const content=await file(repository,listing.snapshotRef,item.path,MIB);if(content!==null&&new TextEncoder().encode(content).length<=MIB)saved.push({path:item.path,content});else warnings.push(`${item.path}: settings unavailable or exceed 1 MiB.`);}catch(error){warnings.push(`${item.path}: ${error.message}`);}}

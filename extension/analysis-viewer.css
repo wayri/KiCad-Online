@@ -17,3 +17,68 @@ body.tool-surface.analysis-tool nav[aria-label="Analysis views"] button{flex:0 0
 .analysis-tool #simulationStatus{margin:5px 0 0}
 .analysis-tool .sim-stage:has(.sim-hint:not([hidden])) canvas{height:clamp(160px,34vh,290px)}
 @media(max-width:490px){.analysis-tool .analysis-toolbar{grid-template-columns:minmax(0,1fr)}}
+
+body.analysis-with-project-files {
+ display:grid;
+ grid-template-columns:minmax(190px, 245px) minmax(0, 1fr);
+ grid-template-rows:auto 1fr;
+ min-height:100dvh;
+}
+body.analysis-with-project-files > header { grid-column:1 / -1; }
+body.analysis-with-project-files > :is(main,.simulation-library-host) {
+ grid-column:2;
+ grid-row:2;
+ min-width:0;
+}
+.simulation-project-files {
+ position:sticky;
+ top:var(--ui-header-height,52px);
+ grid-column:1;
+ grid-row:2;
+ align-self:start;
+ min-height:calc(100dvh - var(--ui-header-height,52px));
+ max-height:calc(100dvh - var(--ui-header-height,52px));
+ overflow:auto;
+ padding:12px 10px;
+ background:var(--panel);
+ border-inline-end:1px solid var(--line);
+}
+.simulation-project-files h2 { margin:0 0 8px; font-size:14px; }
+.simulation-project-files input { width:100%; min-height:30px; font-size:12px; }
+.simulation-project-files p { margin:8px 0; color:var(--muted); font-size:12px; }
+.simulation-project-files p:empty { display:none; }
+.simulation-file-group { display:grid; gap:2px; margin-top:8px; }
+.simulation-file-group h3 {
+ margin:0;
+ padding:3px 6px;
+ color:var(--muted);
+ font-size:11px;
+ overflow-wrap:anywhere;
+}
+.simulation-file-group button {
+ width:100%;
+ min-height:30px;
+ padding:4px 6px;
+ border-color:transparent;
+ text-align:left;
+ font-size:12px;
+ overflow-wrap:anywhere;
+}
+.simulation-file-group button[aria-current=true] {
+ background:var(--selected);
+ border-color:var(--accent);
+}
+@media (max-width:640px) {
+ body.analysis-with-project-files {
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto auto 1fr;
+ }
+ body.analysis-with-project-files > :is(main,.simulation-library-host) { grid-column:1; grid-row:3; }
+ .simulation-project-files {
+  position:static;
+  min-height:0;
+  max-height:35dvh;
+  border-inline-end:0;
+  border-block-end:1px solid var(--line);
+ }
+}

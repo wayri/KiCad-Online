@@ -17,23 +17,43 @@ export function selectionMatcher(selection = {}, board = {}) {
   // A selected net includes the bodies of parts whose saved pads belong to it.
   const connectedParts = new Set();
   if(nets.size)for (const pad of board.pads || []) if (nets.has(pad.net) && pad.ref) connectedParts.add(pad.ref);
-  return record => Boolean(record && (
-    references.has(record.ref) || nets.has(record.net) || uuids.has(record.uuid) ||
-    uuids.has(record.id) || (typeof record.id === 'string' && uuids.has(record.id.split(':')[0])) ||
-    (connectedParts.has(record.ref) && (record.type === 'Component' || typeof record.library === 'string'))
-  ));
+  const hasRefs = references.size > 0, hasNets = nets.size > 0, hasUuids = uuids.size > 0, hasConnected = connectedParts.size > 0;
+  if (!hasRefs && !hasNets && !hasUuids && !hasConnected) return () => false;
+  return record => {
+    if (!record) return false;
+    if (hasRefs && record.ref && references.has(record.ref)) return true;
+    if (hasNets && record.net && nets.has(record.net)) return true;
+    if (hasUuids) {
+      if (record.uuid && uuids.has(record.uuid)) return true;
+      const id = record.id;
+      if (typeof id === 'string') {
+        if (uuids.has(id)) return true;
+        const colon = id.indexOf(':');
+        if (colon > 0 && uuids.has(id.slice(0, colon))) return true;
+      }
+    }
+    if (hasConnected && record.ref && connectedParts.has(record.ref) && (record.type === 'Component' || typeof record.library === 'string')) return true;
+    return false;
+  };
 }
 
 /** Highlight geometry reveals hidden copper, but may not intercept saved objects. */
 export function pickSavedGeometry(raycaster, native, revealed, mode) {
   const pick = objects => {
     if (!objects.length) return null;
+    let footprintPad=null;
     for (const hit of raycaster.intersectObjects(objects, false)) {
       const {records, record} = hit.object.userData;
       const saved = records?.[hit.instanceId] || record;
-      if (selectableRecord(saved, mode)) return {hit, record:saved};
+      if (!selectableRecord(saved, mode)) continue;
+      const result={hit,record:saved};
+      if(mode==='part'&&selectableRecord(saved,'pin')){
+        footprintPad??=result;
+        continue;
+      }
+      return footprintPad&&footprintPad.record.ref!==saved.ref?footprintPad:result;
     }
-    return null;
+    return footprintPad;
   };
   const source = pick(native);
   if (source && source.record.type !== 'Board') return source;
@@ -86,7 +106,7 @@ export function selectableRecord(record, mode = 'all') {
   const terminal = record.type === 'Pad' || (typeof record.ref === 'string' && typeof record.name === 'string' && Array.isArray(record.at) && Number.isFinite(record.width) && Number.isFinite(record.height));
   if (mode === 'pin') return terminal;
   if (mode === 'object') return terminal || !(record.type === 'Component' || typeof record.library === 'string');
-  if (mode === 'part') return !terminal && (record.type === 'Component' || typeof record.library === 'string');
+  if (mode === 'part') return terminal || record.type === 'Component' || typeof record.library === 'string';
   if (mode === 'net') return typeof record.net === 'string' && Boolean(record.net);
   return true;
 }

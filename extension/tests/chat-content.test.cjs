@@ -34,6 +34,18 @@ test('links allow only explicit credential-free HTTP(S) and screenshots never lo
  assert.equal(tags(result,'img').length,0);
  for(const url of ['javascript:alert(1)','data:image/png;base64,abc','file:///x','https://user:password@example.com','https://example.com/\r\nfoo','../x','vscode://x'])assert.equal(chat.safeUrl(url),null);
 });
+test('issue references use the current repository and can open in the review panel',()=>{
+ const opened=[];
+ const result=chat.render(document(),'See #42 and `#7`.',{repository:'owner/board',onOpenIssue:number=>opened.push(number)});
+ const [issue]=tags(result,'a');
+ assert.equal(tags(result,'a').length,1);
+ assert.equal(issue.href,'https://github.com/owner/board/issues/42');
+ issue.onclick({button:0,preventDefault(){}});
+ assert.deepEqual(opened,[42]);
+ const unsafe=chat.render(document(),'See #42.',{repository:'owner/../private'});
+ assert.equal(tags(unsafe,'a').length,0);
+});
+
 test('canonical validated annotation becomes message text and small source-bound context metadata',()=>{
  const note=sample(),exported=comments.toMarkdown(note),body='Earlier conversation.\n\n'+exported+'\n\nA follow-up.';
  const result=chat.content(body);assert.equal(result.text,'Earlier conversation.\n\n'+note.text+'\n\nA follow-up.');
@@ -43,11 +55,11 @@ test('canonical validated annotation becomes message text and small source-bound
 });
 
 test('legacy and compact provider posts both reverse-sync to content and unchanged location metadata',()=>{
- for(const layout of ['legacy','compact'])for(const options of [{},{stateBadge:false},{severityBadge:false}]){
+ for(const layout of ['legacy','compact','footer'])for(const options of [{},{stateBadge:false},{severityBadge:false}]){
   const note=sample(),body=comments.toMarkdown(note,{layout,...options}),result=chat.content(body);
   assert.equal(result.text,note.text);assert.deepEqual(result.anchors,[comments.normalizeAnchor(note.anchor)]);
   const edited=chat.content(body.replace('Check U3','Review edited on provider'));
-  assert.match(edited.text,/Review edited on provider/);assert.doesNotMatch(edited.text,/kicad-review:v1/);
+  assert.match(edited.text,/Review edited on provider/);assert.doesNotMatch(edited.text,/kicad-review:v[12]/);
  }
 });
 test('malicious or invalid annotation metadata is rejected and never becomes executable DOM or a context card',()=>{
@@ -65,7 +77,7 @@ test('markers inside fenced or inline code stay literal and do not create annota
 });
 test('edited exported prose is retained rather than silently replaced with hidden metadata text',()=>{
  const exported=comments.toMarkdown(sample()).replace('Check U3','Important edited message');
- const result=chat.content(exported);assert.equal(result.anchors.length,1);assert.match(result.text,/Important edited message/);assert.doesNotMatch(result.text,/kicad-review:v1/);
+ const result=chat.content(exported);assert.equal(result.anchors.length,1);assert.match(result.text,/Important edited message/);assert.doesNotMatch(result.text,/kicad-review:v[12]/);
 });
 test('validated attachment URLs are returned without creating images or issuing requests',()=>{
  const note=sample();note.attachments=[{provider:'github',repository:'owner/board',mime:'image/png',url:'https://github.com/user-attachments/assets/12345678-1234-1234-1234-123456789abc',width:640,height:480}];

@@ -2,6 +2,7 @@
 
 // Pure validation and interchange helpers. Nothing here posts to GitHub.
 const KiCadReviewComments = (() => {
+  const commentsPerView=2000,threadCommentLimit=3*commentsPerView;
   const severityOptions=Object.freeze([
     {value:'info',label:'Info',color:'#69bbdd',symbol:'🔵'},
     {value:'level-1',label:'Level 1',color:'#4fc08d',symbol:'🟢'},
@@ -53,6 +54,9 @@ const KiCadReviewComments = (() => {
   function create(binding = null) {
   const FORMAT = "kicad-visual-review-comments";
   const MAX_IMPORT = 1024 * 1024;
+  // Leave space for provider reply links and Browser Session delivery receipts
+  // below the 60,000-byte write and 65,536-byte read budgets.
+  const MAX_ANNOTATION_BYTES = 59000;
   const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
   const REF = /^[A-Za-z0-9._/-]{1,200}$/;
   const ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -60,7 +64,7 @@ const KiCadReviewComments = (() => {
   const SEVERITIES = new Set(severityOptions.map(item=>item.value));
   const STATES = new Set(stateOptions.map(item=>item.value));
   const MENTION = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
-  const MARKER = /<!-- kicad-review:v1 ([A-Za-z0-9_-]{1,32000}) -->/g;
+  const MARKER = /<!-- kicad-review:(v[12]) ([A-Za-z0-9_-]{1,64000}) -->/g;
   const optional = (value, name, limit) => {
     if (value === undefined || value === null || value === "") return undefined;
     if (typeof value !== "string" || !value.trim() || value.length > limit || /[\x00-\x1f\x7f]/.test(value)) {
@@ -114,10 +118,23 @@ const KiCadReviewComments = (() => {
     if(typeof source!=='string'||!/^\s*\(kicad_sch(?:\s|\))/.test(source))return null;
     try{const parser=globalThis.KiCadDesignDiff?.parse||(typeof module==='object'&&module.exports?require('./design-diff.js').parse:null);if(!parser)return null;const tree=parser(source),field=tree.find(value=>Array.isArray(value)&&value[0]==='uuid'),value=field?.[1],uuid=typeof value==='string'?value:value?.quoted;return typeof uuid==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(uuid)?uuid:null;}catch{return null;}
   }
+  function commitSHA(value){
+    return typeof value==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value)?value.toLowerCase():null;
+  }
+  function commentCommit(anchor){return commitSHA(anchor?.commit)||commitSHA(anchor?.ref);}
   function normalizeAnchor(anchor) {
     const result = normalizeScope(anchor);
+    if(anchor.commit!==undefined){
+      const commit=commitSHA(anchor.commit),refCommit=commitSHA(result.ref);
+      if(!commit||refCommit&&commit!==refCommit)throw Error('Invalid comment commit.');
+      result.commit=commit;
+    }
+    if(anchor.view!==undefined){
+      if(!['schematic','layout','3d'].includes(anchor.view))throw new Error('Invalid comment view.');
+      result.view=anchor.view;
+    }
     if(anchor.side!==undefined){if(!['front','back'].includes(anchor.side))throw new Error('Invalid comment board side.');result.side=anchor.side;}
-    for (const [name, limit] of [["uuid", 200], ["objectId", 200], ["reference", 100], ["netName", 500], ["kind", 80], ["variant", 100], ["sheetUuid", 200], ["sheetName", 500], ["instancePath", 2000]]) {
+    for (const [name, limit] of [["uuid", 200], ["objectId", 200], ["reference", 100], ["netName", 500], ["kind", 80], ["variant", typeof anchor.variant === "string" && anchor.variant.startsWith("native:") ? 207 : 100], ["sheetUuid", 200], ["sheetName", 500], ["instancePath", 2000]]) {
       const value = optional(anchor[name], name, limit);
       if (value !== undefined) result[name] = value;
     }
@@ -137,6 +154,74 @@ const KiCadReviewComments = (() => {
     }
     if(anchor.area!==undefined){const {x,y,width,height}=anchor.area||{};if(![x,y,width,height].every(Number.isFinite)||width<=0||height<=0||width>1e6||height>1e6||[x,y,x+width,y+height].some(n=>Math.abs(n)>1e6))throw new Error('Invalid comment area.');result.area={x,y,width,height};}
     return result;
+  }
+  function anchorsRelated(selected,candidate,sameNote=false){
+    if(!selected||!candidate)return false;
+    const repo=anchor=>anchor.provider==='gitlab'?anchor.repository:anchor.repository?.toLowerCase();
+    if((selected.provider||'github')!==(candidate.provider||'github')||
+       (selected.host||'https://github.com')!==(candidate.host||'https://github.com')||
+       repo(selected)!==repo(candidate)||(commentCommit(selected)||selected.ref)!==(commentCommit(candidate)||candidate.ref)||selected.file!==candidate.file)return false;
+    for(const name of ['view','side','sheetUuid','instancePath','variant']){
+      if(selected[name]&&candidate[name]&&selected[name]!==candidate[name])return false;
+    }
+    // A repeated-sheet marker must never pull in another occurrence by position.
+    if((selected.instancePath||candidate.instancePath)&&selected.instancePath!==candidate.instancePath)return false;
+    if(sameNote)return true;
+    const a=selected.area,b=candidate.area,p=selected.position,q=candidate.position;
+    const contains=(area,point)=>point.x>=area.x&&point.x<=area.x+area.width&&point.y>=area.y&&point.y<=area.y+area.height;
+    if(a||b){
+      if(a&&b)return a.x<b.x+b.width&&b.x<a.x+a.width&&a.y<b.y+b.height&&b.y<a.y+a.height;
+      return Boolean(a&&q&&contains(a,q)||b&&p&&contains(b,p));
+    }
+    if(selected.reviewTarget||candidate.reviewTarget)return false;
+    const terminal=anchor=>['pin','pad','terminal'].includes(anchor.kind);
+    if(terminal(selected)||terminal(candidate)){
+      if(!terminal(selected)||!terminal(candidate))return false;
+      if(selected.reference&&candidate.reference&&selected.reference!==candidate.reference)return false;
+      if(selected.uuid&&candidate.uuid&&selected.uuid!==candidate.uuid)return false;
+      if(selected.reference?.includes('.')&&selected.reference===candidate.reference)return true;
+      if(p&&q)return p.x===q.x&&p.y===q.y;
+      return Boolean(selected.objectId&&selected.objectId===candidate.objectId&&(!selected.reference||!candidate.reference));
+    }
+    if(selected.uuid&&candidate.uuid)return selected.uuid===candidate.uuid;
+    if(selected.objectId&&candidate.objectId)return selected.objectId===candidate.objectId;
+    if(selected.reference&&candidate.reference)return selected.reference===candidate.reference;
+    if(selected.netName&&candidate.netName)return selected.netName===candidate.netName;
+    return Boolean(p&&q&&p.x===q.x&&p.y===q.y);
+  }
+  function markerMessages(records,selection,notesFor){
+    if(!selection?.anchor)return records;
+    const related=new Set(),children=new Map(),pending=[];
+    for(const row of records){
+      const notes=notesFor(row);
+      if(notes.some(note=>anchorsRelated(selection.anchor,note.anchor,note.id===selection.anchorNoteId))){
+        related.add(row);if(!row.root)pending.push(String(row.id));
+      }else if(!notes.length&&row.replyTo&&!row.root&&String(row.id)!==String(row.replyTo)){
+        const parent=String(row.replyTo);
+        if(!children.has(parent))children.set(parent,[]);
+        children.get(parent).push(row);
+      }
+    }
+    for(let i=0;i<pending.length;i++)for(const row of children.get(pending[i])||[]){
+      if(related.has(row))continue;
+      related.add(row);pending.push(String(row.id));
+    }
+    return records.filter(row=>related.has(row));
+  }
+  function anchorView(anchor){
+    if(/\.(?:kicad_pcb|pcbdoc)$/i.test(anchor.file))return anchor.view==='3d'?'3d':'layout';
+    if(/\.(?:kicad_sch|sch|schdoc)$/i.test(anchor.file))return 'schematic';
+    return null;
+  }
+  function anchorContext(anchor){
+    const view=anchor.view||(anchor.file?.toLowerCase().endsWith('.kicad_sch')?'schematic':
+      anchor.file?.toLowerCase().endsWith('.kicad_pcb')?'pcb':undefined);
+    const label={schematic:'Schematic',layout:'Layout','3d':'3D',pcb:'PCB'}[view];
+    const field=anchor.reviewTarget;
+    const target=field?(field.surface==='bom'?'BoM':'Property')+' · '+field.field:
+      anchor.area?'Area':anchor.netName?'Net':anchor.position&&!anchor.reference&&!anchor.kind?'Point':null;
+    const reference=field?.references?.length===1?field.references[0]:anchor.reference||anchor.netName;
+    return [label,target,reference].filter(Boolean).join(' · ')||'Drawing';
   }
   function forWorkspace(localScope, remoteScope) {
     const local=normalizeScope(localScope),remote=normalizeScope(remoteScope);
@@ -234,13 +319,84 @@ const KiCadReviewComments = (() => {
     }
     return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
-  function decodeNote(encoded) {
+  function decodeNote(version,encoded) {
     const binary = atob(encoded.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - encoded.length % 4) % 4));
-    return validateComment(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(
-      Uint8Array.from(binary, (character) => character.charCodeAt(0)))));
+    const value=JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(binary, (character) => character.charCodeAt(0))));
+    return validateComment(version==='v1'?value:expandNote(value));
   }
-  function toMarkdown(value, {severityBadge=true,stateBadge=true,layout='compact'} = {}) {
+  // v2 uses fixed short keys and coordinate tuples. Keep the exact note text
+  // for publication recovery even when a provider rewrites visible Markdown.
+  function compactNote(note) {
+    const a=note.anchor;
+    return {
+      i:note.id,t:note.text,c:note.createdAt,
+      u:note.updatedAt===note.createdAt?undefined:note.updatedAt,
+      s:note.severity==='info'?undefined:note.severity,
+      e:note.state==='open'?undefined:note.state,
+      d:note.threadType,g:note.tags.length?note.tags:undefined,
+      m:note.mentions.length?note.mentions:undefined,
+      r:note.remoteRefs.length?note.remoteRefs:undefined,b:note.attachments,
+      a:{
+        r:a.repository,c:a.ref,j:a.commit,f:a.file,h:a.host,b:a.side,w:a.view,
+        u:a.uuid,o:a.objectId,l:a.reference,n:a.netName,k:a.kind,
+        v:a.variant,s:a.sheetUuid,t:a.sheetName,i:a.instancePath,x:a.reviewTarget,
+        p:a.position?[a.position.x,a.position.y]:undefined,
+        q:a.area?[a.area.x,a.area.y,a.area.width,a.area.height]:undefined
+      }
+    };
+  }
+  function expandNote(value) {
+    const a=value.a;
+    if(a.p!==undefined&&(!Array.isArray(a.p)||a.p.length!==2)||
+       a.q!==undefined&&(!Array.isArray(a.q)||a.q.length!==4))throw Error('Invalid comment coordinates.');
+    return {
+      id:value.i,text:value.t,createdAt:value.c,updatedAt:value.u,
+      severity:value.s,state:value.e,threadType:value.d,tags:value.g,
+      mentions:value.m,remoteRefs:value.r,attachments:value.b,
+      anchor:{
+        repository:a.r,ref:a.c,commit:a.j,file:a.f,
+        ...(a.h!==undefined?{provider:'gitlab',host:a.h}:{}),side:a.b,view:a.w,
+        uuid:a.u,objectId:a.o,reference:a.l,netName:a.n,kind:a.k,variant:a.v,
+        sheetUuid:a.s,sheetName:a.t,instancePath:a.i,reviewTarget:a.x,
+        position:a.p&&{x:a.p[0],y:a.p[1]},
+        area:a.q&&{x:a.q[0],y:a.q[1],width:a.q[2],height:a.q[3]}
+      }
+    };
+  }
+  function appendMedia(lines,note,localAttachments) {
+    if(note.attachments?.length)for(const attachment of note.attachments){
+      lines.push('',`![Captured drawing area (${attachment.width} × ${attachment.height})](${attachment.url})`);
+    }
+    else if(note.capture)lines.push('', 'A drawing screenshot is stored with the local review note. Download it and attach it manually if needed.');
+    if(localAttachments)lines.push('', 'Attachments are saved locally. Attach them manually on the provider website.');
+  }
+  const footer = note => `<!-- kicad-review:v2 ${encodeNote(compactNote(note))} -->`;
+  const metadataFooter = value => footer(validateComment(value));
+
+  function toMarkdown(value, {severityBadge=true,stateBadge=true,layout='footer',localAttachments=false,pendingUpload=false} = {}) {
     const note = validateComment(value), anchor = note.anchor;
+    if(layout==='footer'){
+      const lines=[escapedComment(note.text)];
+      if(note.mentions.length){
+        const mentionPattern=collaborationScope(anchor).provider==='gitlab'
+          ? /(?:^|[^A-Za-z0-9_./+@-])@([A-Za-z0-9_][A-Za-z0-9_.-]{0,254})/g
+          : /(?:^|[^A-Za-z0-9_./+@-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/g;
+        const inline=new Set([...note.text.matchAll(mentionPattern)].map(match=>match[1].toLowerCase()));
+        const extra=note.mentions.filter(login=>!inline.has(login.toLowerCase()));
+        if(extra.length)lines.push('',extra.map(login=>'@'+login).join(' '));
+      }
+      appendMedia(lines,note,localAttachments);
+      const body=[...lines,'',footer(note)].join('\n');
+      // The published image URL is also encoded in metadata, and GitLab
+      // attachment records can repeat the host and repository path.
+      const scope=collaborationScope(anchor);
+      const mediaBudget=pendingUpload&&note.capture?1024+4*(scope.repository.length+(scope.host?.length||0)):0;
+      if(new TextEncoder().encode(body).length+mediaBudget>MAX_ANNOTATION_BYTES){
+        throw Error('This message and its drawing context exceed the publishing limit. Shorten the message or remove some review context. Nothing posted.');
+      }
+      return body;
+    }
     const fileUrl = revisionUrl(anchor);
     const fileValue = fileUrl ? `[${escaped(anchor.file)}](<${fileUrl}>)` : escaped(anchor.file);
     let targetLabel = "Component / object";
@@ -260,6 +416,7 @@ const KiCadReviewComments = (() => {
       ...(anchor.area ? [["Start (mm)", `${anchor.area.x}, ${anchor.area.y}`], ["End (mm)", `${anchor.area.x + anchor.area.width}, ${anchor.area.y + anchor.area.height}`]] : []),
       ["Repository", anchor.repository],
       ["Revision", anchor.ref],
+      ...(anchor.commit&&anchor.commit!==anchor.ref?[["Commit", anchor.commit]]:[]),
       ["Design file", fileValue, true],
       ...(anchor.sheetName ? [["Sheet", anchor.sheetName]] : []),
       ...(anchor.sheetUuid ? [["Sheet UUID", anchor.sheetUuid]] : []),
@@ -277,8 +434,7 @@ const KiCadReviewComments = (() => {
     const lines = layout==='legacy'?["## KiCad visual review", "", ...(severityBadge?[`> ${level.symbol} **${level.label}** · review severity`, ...(stateBadge?[`> ${stateInfo(note.state).symbol} **${stateInfo(note.state).label}** · review state`]:[]), ""]:[]), "### "+escaped(commentLines[0]), "", escapedComment(commentLines.slice(1).join("\n")), "",
       "### Design context", "", "| Detail | Value |", "| --- | --- |",
       ...rows.map(([label, item, rawMarkdown]) => `| ${tableCell(label)} | ${rawMarkdown ? item : tableCell(item)} |`)]:[escapedComment(note.text)];
-    if(note.attachments?.length)for(const attachment of note.attachments)lines.push('',`![Captured drawing area (${attachment.width} × ${attachment.height})](${attachment.url})`);
-    else if(note.capture)lines.push("", "A drawing screenshot is stored with the local review note. Download it and attach it manually if needed.");
+    appendMedia(lines,note,localAttachments);
     if(layout!=='legacy'){
       const summary=['Design context',...(severityBadge?[level.label,...(stateBadge?[stateInfo(note.state).label]:[])]:[])].join(' · ');
       lines.push('',`<details><summary>${summary}</summary>`,'','| Detail | Value |','| --- | --- |',
@@ -295,7 +451,8 @@ const KiCadReviewComments = (() => {
     const notes = [];
     for (const match of text.matchAll(MARKER)) {
       if (notes.length >= 100) break;
-      try { notes.push(decodeNote(match[1])); } catch { /* Ignore unrelated or malformed markers. */ }
+      if(match[1]==='v1'&&match[2].length>32000)continue;
+      try { notes.push(decodeNote(match[1],match[2])); } catch { /* Ignore unrelated or malformed markers. */ }
     }
     return notes;
   }
@@ -305,11 +462,11 @@ const KiCadReviewComments = (() => {
     if(!thread||!['issue','discussion'].includes(thread.kind)||!Number.isSafeInteger(thread.number)||thread.number<1||!['open','closed'].includes(thread.state))return [];
     const base=host+'/'+targetRepository+(provider==='gitlab'?'/-/issues/':thread.kind==='discussion'?'/discussions/':'/issues/')+thread.number;
     if(thread.url!==base)return [];const notes=[],seen=new Set();
-    for(const [index,row]of [thread,...(Array.isArray(thread.comments)?thread.comments.slice(-200):[])].entries()){
+    for(const [index,row]of [thread,...(Array.isArray(thread.comments)?thread.comments.slice(-threadCommentLimit):[])].entries()){
       if(typeof row.body!=='string'||typeof row.url!=='string'||row.url!==base&&!row.url.startsWith(base+'#'))continue;
       let parsed;try{const content=globalThis.KiCadChatContent||(typeof module==='object'&&module.exports?require('./chat-content.js'):null);parsed=content?.content?content.content(row.body,{comments:{fromMarkdown,toMarkdown}}).annotations:fromMarkdown(row.body);}catch{continue;}
       for(const note of parsed){const a=note.anchor;if((a.provider||'github')!==provider||(a.host||'https://github.com')!==host||a.repository.toLowerCase()!==scope.repository.toLowerCase()||a.ref!==scope.ref||a.file!==scope.file)continue;
-        const key=row.url+':'+note.id;if(seen.has(key)||notes.length>=500)continue;seen.add(key);
+        const key=row.url+':'+note.id;if(seen.has(key)||notes.length>=threadCommentLimit)continue;seen.add(key);
         const author=typeof row.author==='string'&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}(?:\[bot\])?$/.test(row.author)?row.author:'unknown';
         notes.push({...note,github:{provider,...(provider==='gitlab'?{host}:{}),url:row.url,number:thread.number,state:thread.state,source:thread.kind+(index?(row.replyTo?'-reply':'-comment'):''),author,...(typeof row.createdAt==='string'?{createdAt:row.createdAt}:{}),...(typeof row.updatedAt==='string'?{updatedAt:row.updatedAt}:{})}});
       }
@@ -427,7 +584,7 @@ const KiCadReviewComments = (() => {
     publicationReservations.set(key,work);
     try { await work; } finally { if (publicationReservations.get(key) === work) publicationReservations.delete(key); }
   }
-  return { stateOptions, stateInfo, isState, issueState, effectiveState, stateMatches, threadLinks, createThreadStateCache, mergeAnnotations, severityOptions, severityInfo, isSeverity, forWorkspace, sourceSheetUuid, threadAnnotations, normalizeScope, normalizeAnchor, validateComment, validateAttachment, toMarkdown, fromMarkdown, parseSidecar, serializeSidecar,
+  return { commitSHA, commentCommit, commentsPerView, threadCommentLimit, anchorsRelated, markerMessages, stateOptions, stateInfo, isState, issueState, effectiveState, stateMatches, threadLinks, createThreadStateCache, mergeAnnotations, severityOptions, severityInfo, isSeverity, forWorkspace, sourceSheetUuid, threadAnnotations, normalizeScope, normalizeAnchor, anchorContext,anchorView, validateComment, validateAttachment, toMarkdown, metadataFooter, fromMarkdown, parseSidecar, serializeSidecar,
     reservePublication, exportComments, parseComments, receiptKey, isUnread, commentType, createdDateRange, sortAndFilter };
   }
   return create();

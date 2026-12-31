@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const {create} = require('../interactive-pdf.js');
+const {create,createAsync} = require('../interactive-pdf.js');
 const fontBytes = fs.readFileSync(path.join(__dirname, '../vendor/pdfjs/standard_fonts/LiberationSans-Regular.ttf'));
 const xy = (x,y) => ({x,y});
 const page = (name,primitives=[]) => ({path:name,design:{page:{width:297,height:210},primitives}});
@@ -134,4 +134,14 @@ test('fails explicitly for invalid fonts, malformed geometry and exceeded page, 
   assert.throws(()=>render([{...page('a',[diagonal]),nets:[{id:'n',primitives:[diagonal]}]}]),/wire hit regions|annotations/);
   const text = {...label,text:'A'.repeat(32000)};
   assert.throws(()=>render([page('text',Array(265).fill(text))]),/32 MiB output/);
+});
+
+test('asynchronous export reports writing stages and produces the same PDF bytes',async()=>{
+ const pages=[page('root.kicad_sch',[body,label]),page('board.kicad_pcb',[wire])],steps=[];
+ const actual=await createAsync(pages,{fontBytes},async(done,total,label)=>steps.push({done,total,label}));
+ assert.deepEqual(actual,create(pages,{fontBytes}));
+ assert.equal(steps[0].label,'Writing page 1 / 2');
+ assert.equal(steps.at(-1).label,'Finalizing PDF…');
+ assert.ok(steps.every((step,i)=>step.done<=step.total&&(!i||steps[i-1].done<=step.done)));
+ await assert.rejects(createAsync(pages,{fontBytes},async()=>{throw Error('cancelled');}),/cancelled/);
 });

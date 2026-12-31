@@ -153,6 +153,13 @@ test('compact drawing preparation preserves saved identities and can still rebui
   const compact=projectObjects(files,null,snapshot,{forConnectivity:true});
   assert.deepEqual(compact.map(record=>record.key),full.map(record=>record.key));
   assert.ok(compact.every(record=>record.signature===null&&!('Source fingerprint' in record.metadata.properties)));
+  compact[0].id='mutated';
+  compact[0].metadata.position.x=999;
+  compact[0].metadata.properties.Reference='mutated';
+  const reused=projectObjects(files,null,snapshot,{forConnectivity:true});
+  assert.equal(reused[0].id,undefined);
+  assert.equal(reused[0].metadata.position.x,10);
+  assert.equal(reused[0].metadata.properties.Reference,'R1');
   assert.deepEqual(projectObjects(files,null,snapshot),full);
   const unicode='abc Ω 😀 '+String.fromCharCode(0xd800)+'x'+String.fromCharCode(0xdc00);
   assert.equal(sourceByteLength(unicode),Buffer.byteLength(unicode,'utf8'));
@@ -166,4 +173,35 @@ test('saved coordinate fast path preserves the AST and falls back for uncommon f
  assert.throws(()=>parse('(kicad_pcb (xy 1e999 2))'),/Invalid numeric/);
  assert.throws(()=>parse('(kicad_pcb (xy 1 2)'),/Incomplete/);
  assert.deepEqual(parseMetadata(`(kicad_pcb (version 20240108) (zone ${fast}))`),['kicad_pcb',['version',20240108]]);
+});
+
+test('BoM snapshots preserve saved part records while omitting unrelated drawable objects',()=>{
+ const diff=require('../design-diff.js'),model=require('../design-model.js');
+ const files=[{
+  path:'board.kicad_pcb',
+  content:'(kicad_pcb (version 20260206) (variants (variant (name "Assembly"))) (segment (start 0 0) (end 1 1) (width 0.2) (layer "F.Cu")) (zone (filled_polygon (pts (xy 1 1) (xy 2 2) (xy 2 1)))) (footprint "Test:R" (layer "F.Cu") (at 3 4) (property "Reference" "R1") (property "Value" "1k") (attr smd dnp) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))))',
+ },{
+  path:'root.kicad_sch',
+  content:'(kicad_sch (uuid "root") (lib_symbols (symbol "Test:R" (property "Value" "Resistor"))) (wire (pts (xy 0 0) (xy 3 0))) (symbol (lib_id "Test:R") (at 3 4 0) (unit 1) (property "Reference" "R1") (property "Value" "1k")))',
+ }];
+ const full=model.buildProject(files),snapshot=diff.prepareProject(files,{forBom:true}),bom=model.buildProject(files,null,snapshot);
+ assert.deepEqual(bom.objects,full.objects.filter(item=>['symbol','footprint'].includes(item.kind)));
+ assert.deepEqual(bom.variants,full.variants);
+ assert.ok(!diff.preparedFile(snapshot,files[0].path).some(form=>Array.isArray(form)&&form[0]==='zone'));
+});
+
+test('arrows follow old to new origins only for unique moved parts',()=>{
+  const {movementArrows}=require('../design-diff.js');
+  const compare=(a,b)=>compareProjects([file('x.kicad_sch',schematic(a))],[file('x.kicad_sch',schematic(b))]).changes;
+  const ids=new Set(['symbol-1']);
+  const moved=compare(symbol('1k',-1),symbol('2k',0));
+  assert.deepEqual(movementArrows(moved,ids),[{uuid:'symbol-1',from:{x:-1,y:20,side:'front'},to:{x:0,y:20,side:'front'}}]);
+  assert.deepEqual(movementArrows(compare(symbol('1k'),symbol('2k')),ids),[]);
+  assert.deepEqual(movementArrows([...moved,...moved],ids),[]);
+  assert.deepEqual(movementArrows(moved,new Set()),[]);
+  const change={...moved[0],kind:'footprint'};
+  change.after.properties.layer='B.Cu';
+  assert.equal(movementArrows([change],ids)[0].to.side,'back');
+  change.after.position.x=Infinity;
+  assert.deepEqual(movementArrows([change],ids),[]);
 });

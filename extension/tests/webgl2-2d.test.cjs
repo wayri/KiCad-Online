@@ -20,7 +20,7 @@ function createMockWebGL2() {
     getShaderParameter: () => true, getShaderInfoLog: () => '', deleteShader() {},
     createProgram: () => ({}), attachShader() {}, linkProgram() {},
     getProgramParameter: () => true, getProgramInfoLog: () => '', deleteProgram() {},
-    getUniformLocation: (_p, name) => ({ name }),
+    getUniformLocation: (_p, name) => ({ name }), getParameter: () => 8192,
     createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, deleteBuffer() {},
     createVertexArray: () => ({}), bindVertexArray() {}, deleteVertexArray() {},
     enableVertexAttribArray() {}, vertexAttribPointer() {}, vertexAttribIPointer() {}, vertexAttribDivisor() {},
@@ -35,6 +35,49 @@ function createMockWebGL2() {
   return { gl, texSub };
 }
 
+test('WebGL rebuilds schematic symbol ink when DNP population changes',()=>{
+  const {gl}=createMockWebGL2();
+  const scene=Object.create(WebGL2Scene.prototype);
+  Object.assign(scene,{gl,segBuf:{},shapeBuf:{},drillBuf:{},selTex:{}});
+  let segmentBytes;
+  let bound;
+  gl.bindBuffer=(_target,buffer)=>{bound=buffer;};
+  gl.bufferData=(_target,data)=>{if(bound===scene.segBuf)segmentBytes=new Uint8Array(data);};
+  const symbol={type:'line',kind:'symbol',uuid:'R1',points:[{x:0,y:0},{x:2,y:0}],color:'#840000'};
+  const viewport={primitives:[symbol],pcb:false,dnpSymbolColor:'#73538b'};
+  const helpers={points:p=>p.points,schematicColor:color=>color,objectCategory:()=>null};
+  const ink=()=>[...segmentBytes.slice(20,24)];
+  scene.compile(viewport,helpers);
+  assert.deepEqual(ink(),[132,0,0,255]);
+  viewport.dnpSymbolIds=new Set(['R1']);
+  scene.compile(viewport,helpers);
+  assert.deepEqual(ink(),[115,83,139,255]);
+  assert.ok(new Uint16Array(segmentBytes.buffer)[13]&2048);
+  viewport.dnpSymbolIds=undefined;
+  scene.compile(viewport,helpers);
+  assert.deepEqual(ink(),[132,0,0,255]);
+});
+
+test('WebGL compile uploads geometry without populating the Canvas2D point cache or hydrating packed zones',()=>{
+  const {gl}=createMockWebGL2();
+  const scene=Object.create(WebGL2Scene.prototype);
+  Object.assign(scene,{gl,segBuf:{},shapeBuf:{},drillBuf:{},polyBuf:{},polyIndexBuf:{},selTex:{}});
+  let bound;
+  const uploads=new Map();
+  gl.bindBuffer=(_target,buffer)=>{bound=buffer;};
+  gl.bufferData=(_target,data)=>{uploads.set(bound,data.slice());};
+  const track={type:'line',kind:'track',points:[{x:1,y:2},{x:3,y:4}]};
+  const zone={type:'polygon',kind:'zone',fill:true,stroke:false,
+    zoneCoordinates:new Float64Array([1,2,3,2,3,4]),get points(){throw Error('Packed zone was expanded');}};
+  const viewport={primitives:[track,zone],pcb:true,primitivePoints(){throw Error('Canvas2D cache was used');}};
+  scene.compile(viewport,{points:p=>p.points,objectCategory:()=>null});
+  assert.equal(scene.segCount,1);
+  assert.deepEqual([...new Float32Array(uploads.get(scene.segBuf).buffer).slice(0,4)],[1,2,3,4]);
+  assert.equal(scene.bgPolys.length,1);
+  assert.deepEqual([...uploads.get(scene.polyBuf).slice(0,6)],[1,2,3,2,3,4]);
+  assert.deepEqual([...uploads.get(scene.polyIndexBuf)],[0,1,2]);
+});
+
 test('KiCadWebGL2 compiles instanced SDF geometry and updates selection masks in O(K)', () => {
   assert.deepEqual(parseRGBA('#2563eb', 1), [37, 99, 235, 255]);
   const { gl, texSub } = createMockWebGL2();
@@ -42,8 +85,11 @@ test('KiCadWebGL2 compiles instanced SDF geometry and updates selection masks in
     style: {}, width: 0, height: 0, setAttribute() {}, addEventListener() {}, removeEventListener() {},
     getContext: type => (type === 'webgl2' ? gl : null), remove() {},
   };
-  const host = { firstChild: null, style: {}, ownerDocument: { createElement: () => canvas }, insertBefore() {}, append() {} };
+  const children = [];
+  const surface = { style: {}, append: child => children.push(child), remove() {} };
+  const host = { firstChild: null, style: {}, ownerDocument: { createElement: tag => tag === 'div' ? surface : canvas }, insertBefore() {}, append() {} };
   const scene = new WebGL2Scene(host, () => {});
+  assert.deepEqual(children, [canvas]);
   const seg = { type: 'line', kind: 'track', layer: 'F.Cu', points: [{ x: 0, y: 0 }, { x: 8, y: 0 }], width: 0.2, color: '#c83434' };
   const pad = { type: 'pad', kind: 'pad', layer: 'F.Cu', padCenter: { x: 8, y: 0 }, padWidth: 1.2, padHeight: 1.2, padShape: 'oval', padAngle: 0, fill: true };
   const hole = { type: 'circle', kind: 'drill', layer: 'F.Cu', x: 8, y: 0, r: 0.3, fill: true, hole: true };
